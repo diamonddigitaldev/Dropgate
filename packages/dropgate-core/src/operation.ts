@@ -79,7 +79,7 @@ export interface OperationContext<S> {
   /** Aborts when the operation is cancelled, however it's cancelled. Every request it makes uses this. */
   readonly signal: AbortSignal;
   /** Merges `patch` into the snapshot, and tells the subscribers. */
-  update(patch: Partial<S>): void;
+  readonly update: (patch: Partial<S>) => void;
   /** The operation's pause and resume: the work says when it can pause, and stops for one at its checkpoints. */
   readonly pausing: PauseControl;
 }

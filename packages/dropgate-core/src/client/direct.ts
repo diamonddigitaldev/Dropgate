@@ -9,7 +9,7 @@ import { isDownloadSink } from '../sink.js';
 import { toFileSources } from '../source.js';
 import type { Transport } from '../transport.js';
 import type {
-  Base64Adapter, DirectAcceptOptions, DirectCodeState, DirectOffer, DirectOptions, DirectPeerConnectionClass, DirectReceiveHandle,
+  Base64Adapter, DirectAcceptOptions, DirectOffer, DirectOptions, DirectPeerConnectionClass, DirectReceiveHandle,
   DirectReceiveOptions, DirectReceiveSnapshot, DirectResult, DirectSendHandle, DirectSendOptions, DirectSendSnapshot, DirectShare,
   RequestOptions, ServerInfo,
 } from '../types.js';
@@ -379,7 +379,7 @@ export async function startDirectSend(host: DirectHost, opts: DirectSendOptions)
     sender = await untilAborted(opening, scope.signal);
   } catch (err) {
     host.appClosers.delete(closeForApp);
-    const reason = scope.cancellation ? scope.signal.reason : err;
+    const reason: unknown = scope.cancellation ? scope.signal.reason : err;
     scope.finish();
     throw reason;
   }
@@ -397,9 +397,9 @@ function sendHandle(host: DirectHost, scope: CancelScope, sender: DirectSender, 
     const pausedBy = sender.pausedBy;
     const status = runningStatus(sender.state, pausedBy);
     return {
-      status: status as DirectSendSnapshot['status'],
+      status,
       text: runningText('sender', status, pausedBy),
-      code: sender.room.codeState as DirectCodeState,
+      code: sender.room.codeState,
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
       totalBytes,
@@ -451,7 +451,7 @@ function sendHandle(host: DirectHost, scope: CancelScope, sender: DirectSender, 
         for (const stop of stops) stop();
       }
     },
-    finalSnapshot: (outcome, last) => finalFields('sender', outcome, { ...last, code: sender.room.codeState as DirectCodeState }),
+    finalSnapshot: (outcome, last) => finalFields('sender', outcome, { ...last, code: sender.room.codeState }),
     onEnd: (handle) => {
       host.appClosers.delete(closeForApp);
       host.registry.remove(handle);
@@ -516,7 +516,7 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
   if (byLink === (opts.code !== undefined)) throw invalid("A direct receive takes the sender's link or its code, one of the two.");
   // INVALID_ARGUMENT or INVALID_CODE before anything is sent.
   const secret = byLink ? linkSecret(opts.link, host.baseUrl, host.base64) : undefined;
-  const code = byLink ? undefined : normalizeCode(opts.code as string);
+  const code = byLink ? undefined : normalizeCode(opts.code);
   const settings = directSettings(opts.direct, host.settings);
   const RTCPeerConnection = peerConnectionClass(host.RTCPeerConnection);
   const WebSocket = webSocketClass();
@@ -568,6 +568,7 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       receiver = receiveDirect(provider, channel);
     } finally {
       channelSecret?.fill(0);
+      // eslint-disable-next-line no-useless-assignment -- zeroed, and let go of too
       channelSecret = undefined;
     }
     const r = receiver;

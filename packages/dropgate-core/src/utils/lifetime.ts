@@ -1,5 +1,3 @@
-type LifetimeUnit = 'minutes' | 'hours' | 'days' | 'unlimited';
-
 const MULTIPLIERS: Record<string, number> = {
   minutes: 60 * 1000,
   hours: 60 * 60 * 1000,
@@ -7,10 +5,11 @@ const MULTIPLIERS: Record<string, number> = {
 };
 
 /**
- * Convert a lifetime value and unit to milliseconds.
+ * Convert a lifetime value and unit (`minutes`, `hours`, `days` or `unlimited`,
+ * in any case) to milliseconds.
  * Returns 0 for 'unlimited' or invalid inputs.
  */
-export function lifetimeToMs(value: number, unit: LifetimeUnit | string): number {
+export function lifetimeToMs(value: number, unit: string): number {
   const u = String(unit || '').toLowerCase();
   const v = Number(value);
 

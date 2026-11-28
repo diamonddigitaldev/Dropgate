@@ -40,7 +40,6 @@ import type {
   OpenedUpload,
   UploadMetadata,
   DeleteOptions,
-  DirectOptions,
   DirectPeerConnectionClass,
   DirectSendOptions,
   DirectSendHandle,
@@ -570,7 +569,7 @@ export class DropgateClient {
     this.base64 = opts.base64 || getDefaultBase64();
 
     try {
-      this.#direct = directSettings(opts.direct as DirectOptions | undefined, DEFAULT_DIRECT_SETTINGS);
+      this.#direct = directSettings(opts.direct, DEFAULT_DIRECT_SETTINGS);
     } catch (err) {
       throw withTransport(err, this.transport);
     }
@@ -592,6 +591,7 @@ export class DropgateClient {
       return out;
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getter below has its own `this`
     const client = this;
     this.server = Object.freeze({
       get baseUrl() { return client.baseUrl; },
@@ -619,7 +619,7 @@ export class DropgateClient {
         return refused ? Promise.reject(refused) : startDirectReceive(directHost, o);
       }),
       appClosing: () => appClosing(directHost),
-    }) as DirectApi;
+    });
     this.links = Object.freeze({
       resolve: stamped((value: string, o?: RequestOptions) => this._resolve(value, o)),
     });
@@ -1139,12 +1139,12 @@ export class DropgateClient {
     // A pause stops the chunk being sent and asks the server to hold the
     // upload; a resume asks it to go on, and which chunks it holds.
     const pauseMs = pauseLength(serverInfo);
-    const pauseRequest = (route: 'pause' | 'resume', dropped: (err: DropgateError) => DropgateError) => retrying(async () => {
+    const pauseRequest = (route: 'pause' | 'resume', dropped: (err: DropgateError) => DropgateError) => retrying(async (): Promise<{ deadline?: unknown; received?: unknown }> => {
       const out = await send(`${baseUrl}/api/v4/upload/${route}`, {
         method: 'POST', timeoutMs: timeouts.initMs ?? 15000, signal,
         headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId },
       });
-      if (out.res.ok) return (out.json ?? {}) as { deadline?: unknown; received?: unknown };
+      if (out.res.ok) return out.json ?? {};
       const err = errorFromStatus(out.res.status, out.json, `The upload couldn't be ${route === 'pause' ? 'paused' : 'resumed'}.`);
       throw err.code === 'NOT_FOUND' ? dropped(err) : withRetryAfter(err, out.res);
     }, {
@@ -1519,7 +1519,7 @@ export class DropgateClient {
           if (closed) throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'This upload has been closed.' });
           const handle = this._startDownload(o ?? ({} as DownloadSinkOptions), { read: async () => read, lease: shared });
           running.add(handle);
-          handle.result.finally(() => running.delete(handle));
+          void handle.result.finally(() => running.delete(handle));
           return handle;
         } catch (err) {
           throw withTransport(err, this.transport);
@@ -1543,7 +1543,7 @@ export class DropgateClient {
       toJSON: () => hidden,
       toString: () => hidden,
       [Symbol.for('nodejs.util.inspect.custom')]: () => hidden,
-    }) as OpenedUpload;
+    });
   }
 
   /**
@@ -1751,7 +1751,7 @@ export class DropgateClient {
           const { signal: waitSignal, waiting, cleanup } = makeWaitSignal(pausing.signal, timeoutMs);
           let stopWatching = (): void => { };
           // Only what the server sends goes wrong in a way that may recover; what's written stays as it went.
-          const failed = (err: unknown, code: 'SERVER_UNREACHABLE' | 'CONNECTION_LOST') => (waitSignal.aborted ? waitSignal.reason : toDropgateError(err, code));
+          const failed = (err: unknown, code: 'SERVER_UNREACHABLE' | 'CONNECTION_LOST'): unknown => (waitSignal.aborted ? waitSignal.reason : toDropgateError(err, code));
           try {
             let res: Response;
             try {
@@ -1963,7 +1963,7 @@ export class DropgateClient {
       const { res, json } = await fetchJson(this.fetchFn, `${baseUrl}/api/v4/lease/${route}`, {
         method: 'POST', timeoutMs: 15000, signal: run.signal, headers: { Accept: 'application/json', 'Dropgate-Lease': taken.lease },
       });
-      if (res.ok) return (json ?? {}) as { deadline?: unknown };
+      if (res.ok) return json ?? {};
       const err = errorFromStatus(res.status, json, pausing ? "The download couldn't be paused." : "The download couldn't be resumed.");
       throw err.code === 'NOT_FOUND' ? droppedDownload(!pausing, err) : withRetryAfter(err, res);
     }, {
@@ -1995,7 +1995,7 @@ export class DropgateClient {
         const credentials = await OperationCredentials.required(auth, 'direct.send', baseUrl, signal);
         return credentials.token() as string;
       },
-    }) as DirectHost;
+    });
   }
 
   /**

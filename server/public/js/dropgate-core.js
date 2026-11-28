@@ -4649,7 +4649,7 @@ var encoder = new TextEncoder();
 var utf8Length = (s) => encoder.encode(s).length;
 var CONTROL = /\p{Cc}/u;
 var CONTROL_ALL = /\p{Cc}/gu;
-var INVISIBLE = /[؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/gu;
+var INVISIBLE = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu;
 var WINDOWS_ILLEGAL = /[<>:"/\\|?*]/g;
 var RESERVED = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\s*)(\..*)?$/i;
 var TRAILING_DOTS_AND_SPACES = /[. ]+$/;
@@ -13171,7 +13171,7 @@ var DropgateClient = class {
           if (closed) throw new DropgateError({ code: "INVALID_ARGUMENT", message: "This upload has been closed." });
           const handle = this._startDownload(o ?? {}, { read: async () => read2, lease: shared });
           running.add(handle);
-          handle.result.finally(() => running.delete(handle));
+          void handle.result.finally(() => running.delete(handle));
           return handle;
         } catch (err) {
           throw withTransport(err, this.transport);

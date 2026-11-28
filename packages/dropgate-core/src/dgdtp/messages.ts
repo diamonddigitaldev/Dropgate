@@ -292,7 +292,7 @@ function checkFlag(value: unknown, what: string): asserts value is boolean {
 
 /** A record's plaintext. INVALID_ARGUMENT for a field outside what its type allows. */
 export function encodeMessage(message: Message): Uint8Array<ArrayBuffer> {
-  const m = message as Message;
+  const m = message;
   switch (m?.type) {
     case 'bind':
       checkFixed(m.closeSecret, CLOSE_SECRET_BYTES, "BIND's close secret");
@@ -535,7 +535,7 @@ export function encodeManifest(files: readonly ManifestFile[]): Uint8Array<Array
   }
   let total = 0;
   let length = MANIFEST_START_BYTES;
-  const parts = files.map((file, index) => {
+  const parts = files.map((file: ManifestFile, index) => {
     const { name, size, type } = file ?? ({} as ManifestFile);
     validateFilename(name, { index });
     checkSize(size, "A file's size");

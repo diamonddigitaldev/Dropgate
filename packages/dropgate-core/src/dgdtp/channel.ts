@@ -619,6 +619,7 @@ class Attempt {
     const generation = this.#generation;
     const maxRecordBytes = this.#maxRecord;
     const maxPlaintext = maxRecordBytes - NOISE_TAG_BYTES;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the channel's methods below have their own `this`
     const attempt = this;
     const ended = () => attempt.#error ?? insecure();
     const peerHello = Object.freeze({ ...hello });

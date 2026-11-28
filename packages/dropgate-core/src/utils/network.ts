@@ -113,7 +113,7 @@ export interface WaitSignal extends AbortSignalWithCleanup {
    * Runs `start` and waits for what it gives, aborting the signal with
    * TIMED_OUT if that takes longer than the timeout.
    */
-  waiting<T>(start: () => Promise<T>): Promise<T>;
+  waiting: <T>(start: () => Promise<T>) => Promise<T>;
 }
 
 /**

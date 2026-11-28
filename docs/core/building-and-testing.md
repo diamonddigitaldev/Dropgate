@@ -5,9 +5,12 @@ Requires Node.js 24 or later. From `packages/dropgate-core`:
 ```bash
 npm ci
 npm run typecheck
+npm run lint
 npm run build
 npx vitest run
 ```
+
+`npm run lint` runs ESLint over `src/` with its recommended rules and typescript-eslint's type-aware ones ([`eslint.config.mjs`](../../packages/dropgate-core/eslint.config.mjs)). CI runs it with the typecheck.
 
 The Dropgate Server's Web UI and the Dropgate Client load core's ESM build as their own copy, [`server/public/js/dropgate-core.js`](../../server/public/js/dropgate-core.js) and [`client/src/dropgate-core.js`](../../client/src/dropgate-core.js). `npm run build` writes both ([`scripts/copy-build.mjs`](../../packages/dropgate-core/scripts/copy-build.mjs)). They're committed, so the server, its Docker image and the client run and package without building core first. After changing core, build it and commit the copies with the change, and never edit them by hand. `npm run dev` only rebuilds `dist/`.
 

@@ -48,5 +48,5 @@ export function getDefaultBase64(): Base64Adapter {
  * Returns globalThis.fetch if available.
  */
 export function getDefaultFetch(): FetchFn | undefined {
-  return globalThis.fetch?.bind(globalThis) as FetchFn | undefined;
+  return globalThis.fetch?.bind(globalThis);
 }

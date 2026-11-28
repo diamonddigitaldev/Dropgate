@@ -796,13 +796,13 @@ export async function sendDirect(provider: CryptoProvider, options: DirectSendOp
   const { files, rendezvous, peer } = options ?? ({} as DirectSendOptions);
   if (typeof peer !== 'function') throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'A direct send needs a peer connection for each receiver.' });
   if (!Array.isArray(files)) throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'A direct send takes a list of files.' });
-  files.forEach((file, index) => {
+  files.forEach((file: FileSource, index) => {
     if (!file || typeof file.read !== 'function' || typeof file.name !== 'string') {
       throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `File at index ${index} is missing or invalid.`, details: { index } });
     }
   });
-  const manifest = encodeManifest(files.map((file) => ({ name: file.name, size: file.size, type: file.type ?? '' })));
-  const sizes = files.map((file) => file.size);
+  const manifest = encodeManifest(files.map((file: FileSource) => ({ name: file.name, size: file.size, type: file.type ?? '' })));
+  const sizes = files.map((file: FileSource) => file.size);
   const totalSize = sizes.reduce((sum, size) => sum + size, 0);
   const hash = await manifestHash(provider, manifest);
   const room = await openRoom(provider, { rendezvous, code: options.code === true, letters: options.letters });

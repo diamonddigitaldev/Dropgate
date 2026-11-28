@@ -60,7 +60,7 @@ const isOperationError = (err: unknown) => (err as { name?: unknown } | null)?.n
 async function generateX25519(subtle: SubtleCrypto): Promise<CryptoKeyPair> {
   for (let tries = 1; ; tries++) {
     try {
-      return await subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']) as CryptoKeyPair;
+      return await subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
     } catch (err) {
       if (tries >= X25519_GENERATE_TRIES || !isOperationError(err)) throw err;
     }
@@ -151,7 +151,7 @@ export function webCryptoProvider(webCrypto: WebCryptoLike): NamedCryptoProvider
       // them even with no crypto.subtle, with @noble/hashes' SHA-256 (core
       // never chooses it there, but it can still be made so: the tests do).
       if (subtle) return new Uint8Array(await subtle.digest('SHA-256', own(data)));
-      return nobleSha256(data) as Uint8Array<ArrayBuffer>;
+      return nobleSha256(data);
     },
     async sha512(data) {
       return new Uint8Array(await needSubtle().digest('SHA-512', view(data)));

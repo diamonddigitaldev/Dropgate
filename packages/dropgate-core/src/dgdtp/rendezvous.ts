@@ -163,7 +163,7 @@ function bytesOf(...parts: Array<number | Uint8Array>): Uint8Array<ArrayBuffer> 
 
 function checkVersion(version: ProtocolVersion): void {
   for (const n of [version?.major, version?.minor]) {
-    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 255) throw invalid('A protocol version is two numbers, 0 to 255.');
+    if (!Number.isInteger(n) || n < 0 || n > 255) throw invalid('A protocol version is two numbers, 0 to 255.');
   }
 }
 
@@ -766,7 +766,7 @@ export function receiverRendezvous(options: RendezvousOptions): ReceiverRendezvo
         }
         if (typeof by.locator !== 'string' || by.locator.length !== codeLetters) throw invalid(`This server's codes have ${codeLetters} locator letters.`);
       }
-      const join = rendezvousMessage.join({ version, ...by } as Parameters<typeof rendezvousMessage.join>[0]);
+      const join = rendezvousMessage.join({ version, ...by });
       let joined: { resolve: (nonce: Uint8Array<ArrayBuffer>) => void; reject: (err: unknown) => void } | undefined;
       const answer = new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => { joined = { resolve, reject }; });
       answer.catch(() => undefined);

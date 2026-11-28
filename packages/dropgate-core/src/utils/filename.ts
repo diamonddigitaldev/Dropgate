@@ -25,7 +25,7 @@ const CONTROL_ALL = /\p{Cc}/gu;
 // Bidi controls and zero-width (invisible) characters: each is shown as a
 // visible `[U+XXXX]` in a saved name, so `photo‮gnp.exe` can't pass
 // for `photo.png`.
-const INVISIBLE = /[؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/gu;
+const INVISIBLE = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu;
 
 // Characters Windows refuses in a name; `:` also covers `name:stream`.
 const WINDOWS_ILLEGAL = /[<>:"/\\|?*]/g;

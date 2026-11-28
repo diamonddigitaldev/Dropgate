@@ -50,7 +50,7 @@ export class OperationRegistry {
 
   /** Adds a handle as its operation starts. */
   add<T, S>(handle: OperationHandle<T, S>): OperationHandle<T, S> {
-    this.running.set(handle.id, handle as OperationHandle<unknown, unknown>);
+    this.running.set(handle.id, handle);
     return handle;
   }
 

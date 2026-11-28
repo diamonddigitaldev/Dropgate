@@ -144,7 +144,7 @@ jobs:
       os: ${{ matrix.os }}
 
   core:
-    name: Core typecheck, build and tests
+    name: Core typecheck, lint, build and tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -177,6 +177,10 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      # ESLint's recommended rules and typescript-eslint's, type-aware, over src/ (eslint.config.mjs).
+      - name: Lint
+        run: npm run lint
 
       - name: Build
         run: npm run build

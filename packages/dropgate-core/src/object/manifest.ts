@@ -44,7 +44,7 @@ export function checkFiles(files: readonly ManifestFile[]): void {
   if (!Array.isArray(files) || files.length < 1 || files.length > MAX_FILES) {
     throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `An upload holds 1 to ${MAX_FILES} files.` });
   }
-  files.forEach((file, index) => {
+  files.forEach((file: ManifestFile, index) => {
     validateFilename(file?.name, { index });
     if (file.size === 0) throw new DropgateError({ code: 'FILE_EMPTY', details: { index } });
     if (!Number.isSafeInteger(file.size) || file.size < 1) {

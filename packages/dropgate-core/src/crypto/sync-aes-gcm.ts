@@ -20,14 +20,14 @@ const checkKey = (key: Uint8Array) => {
 export function sealAesGcmNow(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, associatedData: Uint8Array): Uint8Array<ArrayBuffer> {
   checkKey(key);
   checkNonce(nonce);
-  return gcm(key, nonce, associatedData).encrypt(plaintext) as Uint8Array<ArrayBuffer>;
+  return gcm(key, nonce, associatedData).encrypt(plaintext);
 }
 
 /** What `sealed` holds, if it opens under `key`, `nonce` and `associatedData`; else it throws. */
 export function openAesGcmNow(key: Uint8Array, nonce: Uint8Array, sealed: Uint8Array, associatedData: Uint8Array): Uint8Array<ArrayBuffer> {
   checkKey(key);
   checkNonce(nonce);
-  return gcm(key, nonce, associatedData).decrypt(sealed) as Uint8Array<ArrayBuffer>;
+  return gcm(key, nonce, associatedData).decrypt(sealed);
 }
 
 /**
