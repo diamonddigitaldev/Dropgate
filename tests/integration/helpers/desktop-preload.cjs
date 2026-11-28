@@ -245,18 +245,15 @@ app.whenReady().then(() => {
 
 // Each request to a server, as the session that sends it sees it. The app
 // hooks no request itself, so these listeners are the sessions' only ones.
-// It's onBeforeSendHeaders, answered at once with nothing changed, not
-// onSendHeaders: Electron 44 hands a request with only observing listeners
-// (onSendHeaders, onCompleted, …) to them on another thread, and copying an
-// upload's Blob body there crashed the app now and then (SIGSEGV on Linux,
-// an access violation on Windows) as core sent a chunk. A listener that can
-// change the request sees it on the thread that sends it.
-const watchRequests = (ses) => ses.webRequest.onBeforeSendHeaders(({ url, webContents }, callback) => {
+// They only observe (onSendHeaders), so a request goes on without waiting for
+// them. Electron 44 crashed now and then copying an upload's Blob body for an
+// observing listener (electron/electron#55075, fixed in 45.1.0), and this was
+// onBeforeSendHeaders until then.
+const watchRequests = (ses) => ses.webRequest.onSendHeaders(({ url, webContents }) => {
     if (/^(https?|wss?):/.test(url)) {
         const page = webContents && !webContents.isDestroyed() ? path.basename(new URL(webContents.getURL()).pathname) || null : null;
         record({ event: 'request', url, session: ses === session.defaultSession ? 'ui' : 'isolated', persistent: ses.isPersistent(), page });
     }
-    callback({});
 });
 app.on('session-created', watchRequests);
 app.whenReady().then(() => watchRequests(session.defaultSession));
@@ -317,7 +314,7 @@ app.on('web-contents-created', (_event, contents) => {
         if (channel === 'transfer:changed') record({ event: 'transfer-changed', id: push?.id, state: push?.state });
         return send.call(this, channel, ...args);
     };
-    // What a page's CSP refused, as Chromium tells its console. (Electron 44 gives the details on the event.)
+    // What a page's CSP refused, as Chromium tells its console. (Electron 44 and later give the details on the event.)
     contents.on('console-message', (details, ...legacy) => {
         const message = typeof details?.message === 'string' ? details.message : String(legacy[1] ?? '');
         if (/Content Security Policy/i.test(message)) record({ event: 'csp', page: path.basename(new URL(contents.getURL() || 'about:blank').pathname), message });
