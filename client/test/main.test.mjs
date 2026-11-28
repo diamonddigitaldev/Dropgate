@@ -195,6 +195,16 @@ test('the build is the kit\'s config(): its base, the asking installer, Open Wit
     assert.doesNotMatch(main, /setAppUserModelId/, 'the kit sets it, from start({ appId })');
 });
 
+test('on Windows, every uninstall but an update\'s removes Location Data, whether Also remove settings and logs is ticked or not', () => {
+    const installer = fs.readFileSync(build.nsis.include, 'utf8');
+    const uninstall = installer.slice(installer.indexOf('!macro customUnInstall'));
+    const removes = [...uninstall.matchAll(/KitRemoveFolder "\$APPDATA\\\$\{(\w+)\}\\Location Data"/g)].map(([, folder]) => folder);
+    assert.deepEqual(removes, ['APP_FILENAME', 'APP_PRODUCT_FILENAME', 'APP_PACKAGE_NAME'], 'Location Data, in each of the app\'s data folders');
+    // Not as an update runs the old version's uninstaller, and before the box's own branch.
+    const notUpdate = uninstall.indexOf('${ifNot} ${isUpdated}');
+    assert.ok(notUpdate >= 0 && notUpdate < uninstall.indexOf('Location Data'), 'inside ${ifNot} ${isUpdated}');
+});
+
 test('the packaged app holds what it loads: the client\'s src/, and only the kit\'s, Bootstrap\'s and Material Icons\' files the pages use', () => {
     const { files } = build;
     assert.equal(files[0], 'src/**/*', 'an allowlist: the client\'s own files are its src/');

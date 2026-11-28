@@ -65,7 +65,7 @@ Download the file for your OS from the latest release on the [releases page](htt
 4. Choose whether to add **Share with Dropgate** to the menu a file shows when it's right-clicked (ticked by default). Your choice is kept for updates.
 5. It adds a desktop shortcut, and one in the Start menu's **Diamond Digital Development** folder.
 
-To open files with the app, drop them on its desktop shortcut, or use **Share with Dropgate**. It claims no file type, so it's never any file's default. Uninstalling it (**Settings** > **Apps**) takes away everything the installer added. Your settings, saved servers and any location data the app downloaded (in `%APPDATA%\dropgate-client`) go too if you tick **Also remove settings and logs** as it starts; otherwise they stay, so a reinstall starts where you left off.
+To open files with the app, drop them on its desktop shortcut, or use **Share with Dropgate**. It claims no file type, so it's never any file's default. Uninstalling it (**Settings** > **Apps**) takes away everything the installer added, and any location data the app downloaded. Your settings and saved servers (in `%APPDATA%\dropgate-client`) go too if you tick **Also remove settings and logs** as it starts; otherwise they stay, so a reinstall starts where you left off.
 
 ### Linux
 

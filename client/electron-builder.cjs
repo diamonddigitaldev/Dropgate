@@ -15,7 +15,11 @@
 // - The location data (DB-IP's two MMDBs) goes in the app's resources, from
 //   location-data/, which scripts/location-data.cjs downloads and checks. It's never
 //   committed, and that script is beforePack too: a build without good data fails.
+// - On Windows, every uninstall (never an update's) removes the location data the
+//   monthly refresh downloaded, whether "Also remove settings and logs" is ticked
+//   or not; the box still decides the settings.
 const { config } = require('@diamonddigitaldev/electron-kit/builder');
+const { REFRESHED_DATA_FOLDER } = require('./src/constants');
 
 module.exports = config(require('./package.json'), {
     build: {
@@ -61,4 +65,5 @@ module.exports = config(require('./package.json'), {
     allFiles: true,
     // Share with Dropgate: the file, then --upload (main.js uploads it in the background).
     contextMenu: { label: 'Share with Dropgate', args: ['--upload'] },
+    uninstall: { alwaysRemove: [REFRESHED_DATA_FOLDER] },
 });
