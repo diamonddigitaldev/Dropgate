@@ -262,8 +262,8 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
     const eightChunks = () => plainObject({ files: [{ name: 'big.bin', bytes: fileBytes(8 * CHUNK, 3) }], chunkSize: CHUNK });
 
     /**
-     * A chunk request whose body is sent `first` bytes now, the rest when the
-     * test says (or never): its answer, once it comes.
+     * A chunk request whose body is sent `first` bytes now (0: only its
+     * headers), the rest when the test says (or never): its answer, once it comes.
      */
     const slowChunk = async (uploadId, index, bytes, first) => {
         const req = http.request(new URL(`${server.baseUrl}/api/v4/upload/chunks/${index}`), {
@@ -280,7 +280,8 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
             req.on('error', () => resolve({ status: 'cut off' }));
         });
         // Handed to the connection, then a moment for the server to read it.
-        await new Promise((resolve) => req.write(bytes.subarray(0, first), resolve));
+        if (first > 0) await new Promise((resolve) => req.write(bytes.subarray(0, first), resolve));
+        else req.flushHeaders();
         await sleep(150);
         return { answered, rest: () => req.end(bytes.subarray(first)), cut: () => req.destroy() };
     };
@@ -370,8 +371,12 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
         const object = eightChunks();
         const uploadId = await startUpload(server, object);
         const first = await slowChunk(uploadId, 0, object.chunks[0], CHUNK / 2);
-        const second = await answer(await uploads.chunk(server, uploadId, 0, object.chunks[0]));
-        assert.deepEqual([second.status, second.body.code], [429, 'RATE_LIMITED']);
+        // The second sends only its headers: the server answers before it reads a body, then
+        // closes the connection, and a body still being sent could lose that answer.
+        const second = await slowChunk(uploadId, 0, object.chunks[0], 0);
+        const refused = await second.answered;
+        assert.deepEqual([refused.status, refused.retryAfter, refused.body?.code], [429, '1', 'RATE_LIMITED']);
+        second.cut();
         first.rest();
         assert.equal((await first.answered).status, 200);
         assert.equal((await uploads.chunk(server, uploadId, 0, object.chunks[0])).status, 200);
