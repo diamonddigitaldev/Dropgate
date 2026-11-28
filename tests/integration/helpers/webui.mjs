@@ -207,7 +207,7 @@ const capitalised = (text) => text[0].toUpperCase() + text.slice(1);
  * ever. Playwright hears that a navigation starts, and its requests, so its
  * frame waits for the navigation for good. Firefox only, for openReceivePage()'s
  * loseNavigation: it reaches into Playwright's own objects in this process (as
- * of Playwright 1.63), and says so if they've changed.
+ * of Playwright 1.65), and says so if they've changed.
  * @param {import('@playwright/test').Page} page
  */
 function loseNavigations(page) {
