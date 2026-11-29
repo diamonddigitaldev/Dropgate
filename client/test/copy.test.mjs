@@ -68,6 +68,10 @@ test('items between bullets are in Title Case, unless an item is a sentence', ()
     assert.deepEqual(untitled('Uploaded · end-to-end encrypted'), ['end-to-end encrypted']);
     assert.deepEqual(untitled('1 paused · 2 Ready'), ['1 paused']);
     assert.deepEqual(untitled('Online · Dropgate 4.0.0 · End-to-end Encrypted'), ['End-to-end Encrypted']);
+    // A version is a number, its pre-release part too; a word that only looks like one isn't.
+    assert.deepEqual(untitled('Online · Dropgate 4.0.0-alpha.1 · End-to-End Encrypted'), []);
+    assert.deepEqual(untitled('Online · Dropgate v4.0.0-beta.2 · End-to-End Encrypted'), []);
+    assert.deepEqual(untitled('Online · Dropgate 4.0-alpha · End-to-End Encrypted'), ['Dropgate 4.0-alpha']);
     // A unit after its number is a symbol, never recased; anywhere else, it's a word.
     assert.deepEqual(untitled('Netherlands · Example Hosting B.V. (AS64500) · Latency 18 ms'), []);
     assert.deepEqual(untitled('Netherlands · Latency ms'), ['Latency ms']);

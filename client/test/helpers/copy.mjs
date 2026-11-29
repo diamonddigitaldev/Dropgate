@@ -132,6 +132,8 @@ const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'in', '
 /** Whether a word (and each part of a hyphenated one) is in Title Case: a capital, a number or a name, or a short word after the first. */
 function titleCased(word, first) {
     const bare = word.replace(/^[("'“]+|[)"'”,;:]+$/g, '');
+    // A version ("4.0.0", "v4.0.0-alpha.1") is a number, its pre-release part and all.
+    if (/^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(bare)) return true;
     const [head, ...rest] = bare.split('-');
     const ok = (part, leading) => !/^[a-z]/.test(part) || (!leading && SMALL.has(part));
     return ok(head, first) && rest.every((part) => ok(part, false));

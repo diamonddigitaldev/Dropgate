@@ -10,6 +10,12 @@ import path from 'node:path';
 import { madeUpFile } from '../helpers/files.mjs';
 import { expect, test } from '../helpers/desktop.mjs';
 
+// A new install starts on its own build's channel: an -alpha version's is Alpha, a -beta's Beta, any other Stable.
+const version = JSON.parse(fs.readFileSync(new URL('../../../client/package.json', import.meta.url), 'utf8')).version;
+const ownChannel = /-alpha(\.|$)/.test(version) ? 'alpha' : /-beta(\.|$)/.test(version) ? 'beta' : 'stable';
+// Another channel to choose, so a restart shows the choice was kept, not the default.
+const otherChannel = ownChannel === 'beta' ? 'alpha' : 'beta';
+
 /** Settings, open at a tab. */
 async function openSettings(window, tab) {
     await window.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -25,12 +31,11 @@ test('Settings has Dropgate\'s Servers tab, then Update, then Credits, last, wit
     expect(await window.getByRole('tab').allTextContents(), 'the Settings tabs').toEqual(['Servers', 'Transfers', 'Privacy', 'Network', 'Update', 'Credits']);
     const automatic = update.getByRole('switch', { name: 'Download updates automatically' });
     await expect(automatic, 'automatic downloads, on a new profile').toBeChecked();
-    // Run from source, a 3.x build is a stable one.
-    await expect(update.getByRole('combobox', { name: 'Update channel' })).toHaveValue('stable');
+    await expect(update.getByRole('combobox', { name: 'Update channel' }), `the channel of a new ${version} install`).toHaveValue(ownChannel);
     await automatic.click();
-    await update.getByRole('combobox', { name: 'Update channel' }).selectOption('beta');
+    await update.getByRole('combobox', { name: 'Update channel' }).selectOption(otherChannel);
     await expect.poll(() => window.evaluate(() => window.kitAPI.getSettings().then(({ autoDownloadUpdates, updateChannel }) => ({ autoDownloadUpdates, updateChannel }))))
-        .toEqual({ autoDownloadUpdates: false, updateChannel: 'beta' });
+        .toEqual({ autoDownloadUpdates: false, updateChannel: otherChannel });
 
     const credits = await openSettings(window, 'Credits');
     await expect(credits).toContainText('Dropgate Client');
@@ -49,7 +54,7 @@ test('Settings has Dropgate\'s Servers tab, then Update, then Credits, last, wit
 
     const again = await openSettings(window, 'Update');
     await expect(again.getByRole('switch', { name: 'Download updates automatically' }), 'automatic downloads after a restart').not.toBeChecked();
-    await expect(again.getByRole('combobox', { name: 'Update channel' }), 'the channel after a restart').toHaveValue('beta');
+    await expect(again.getByRole('combobox', { name: 'Update channel' }), 'the channel after a restart').toHaveValue(otherChannel);
 });
 
 test('keeps no log on disk by default, through an upload and a restart', async ({ desktop }) => {
