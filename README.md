@@ -134,7 +134,7 @@ GitHub Actions checks their links, and the names they give, against the code on 
 
 ## Releases
 
-Core, the server and the client share one version, and are released together, from a tag that is that version (such as `3.0.13`). The version is changed by hand, in one commit, in each part's `package.json` and `package-lock.json`, and in the version badge at the top of its README. On every push and pull request, GitHub Actions checks that they all give the same version, and fails if one doesn't ([`check-versions.mjs`](./.github/scripts/check-versions.mjs)).
+Core, the server and the client share one version, and are released together, from a tag that is that version (such as `4.0.0-alpha.1`). The version is changed by hand, in one commit, in each part's `package.json` and `package-lock.json`, and in the version badge at the top of its README. On every push and pull request, GitHub Actions checks that they all give the same version, and fails if one doesn't ([`check-versions.mjs`](./.github/scripts/check-versions.mjs)).
 
 Each release is built and published from its tag by one workflow, [`release.yml`](./.github/workflows/release.yml), when its GitHub release is published. In order:
 
@@ -162,7 +162,7 @@ A job's permissions can't depend on what started it, so each job that attaches, 
 The workflow's dry run does everything but attach, push and publish, with a read-only token and no ID token:
 
 * it checks that it's run from `master` or `4.0.0`, and the versions against the release the packages' version would make;
-* while npm already has the version, as it has `3.0.13`, it warns and goes on;
+* while npm already has the version, as it has for every version released, it warns and goes on;
 * it lists every file the release would attach, with their sizes and SHA-256, and the tags it would push, and builds and checks everything as a release does;
 * last of all, it runs npm's dry run of publishing core, which lists every file in the package. While npm has the version, it passes `--force`, which skips only npm's own checks against the registry. npm's dry run skips provenance, so the run checks what provenance needs without asking for a token: given one, npm would swap it for a real token, even in a dry run.
 
