@@ -290,9 +290,11 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
         const object = eightChunks();
         const uploadId = await startUpload(server, object);
         const before = await steadyBufferBytes();
-        // Each sends all but its last byte and stays open, as a client that never finishes would.
+        // Each taken one sends all but its last byte and stays open, as a client that never finishes
+        // would. The rest send only their headers: the server answers them before it reads a body,
+        // then closes the connection, and a body still being sent could lose that answer.
         const slow = [];
-        for (let i = 0; i < 8; i++) slow.push(await slowChunk(uploadId, i, object.chunks[i], CHUNK - 1));
+        for (let i = 0; i < 8; i++) slow.push(await slowChunk(uploadId, i, object.chunks[i], i < AT_ONCE ? CHUNK - 1 : 0));
         const held = (await steadyBufferBytes()) - before;
         assert.ok(held < CHUNK, `the server holds ${(held / MIB).toFixed(1)} MiB more in Buffers: less than one chunk`);
 
