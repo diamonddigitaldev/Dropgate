@@ -107,10 +107,20 @@ export async function startTlsProxy(target) {
         });
         toServer.on('finish', () => { seen.passedOn = Date.now(); });
         toServer.on('error', (err) => {
+            // Ended by the proxy itself, below: not the server's doing.
+            if (seen.dropped) return;
             seen.error = { at: Date.now(), message: why(err) };
             res.destroy();
         });
-        res.on('close', () => { seen.closed = { at: Date.now(), finished: res.writableFinished }; });
+        res.on('close', () => {
+            seen.closed = { at: Date.now(), finished: res.writableFinished };
+            // The app's end gone before its answer: as a reverse proxy does, end the request to the
+            // server too, so the server isn't left waiting for the rest of a body that will never come.
+            if (!res.writableFinished) {
+                seen.dropped = true;
+                toServer.destroy();
+            }
+        });
         req.pipe(toServer);
     });
     proxy.on('connection', (socket) => {
@@ -164,7 +174,7 @@ export async function startTlsProxy(target) {
                 if (r.error) what.push(`couldn't reach the server at ${ms(r.error.at)} (${r.error.message})`);
                 what.push(r.answered ? `the server answered ${r.answered.status} at ${ms(r.answered.at)}` : 'no answer from the server');
                 if (r.closed?.finished) what.push(`${r.bytesOut} bytes sent to the app by ${ms(r.closed.at)}`);
-                else if (r.closed) what.push(`the connection closed at ${ms(r.closed.at)}, after ${r.bytesOut} bytes of the answer`);
+                else if (r.closed) what.push(`the connection closed at ${ms(r.closed.at)}, after ${r.bytesOut} bytes of the answer${r.dropped ? ', so the request to the server was ended too' : ''}`);
                 else what.push(`${r.bytesOut} bytes of the answer sent so far`);
                 lines.push({ at: r.at, text: `${r.method} ${r.url} on connection ${r.connection ?? '?'}: ${what.join(', ')}` });
             }
