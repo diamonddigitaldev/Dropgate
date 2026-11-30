@@ -234,7 +234,8 @@ jobs:
           done
           echo "Nothing was attached or uploaded."
 
-      # Unpacked away from the repository, it installs and passes its tests.
+      # Unpacked away from the repository, it installs and passes its tests,
+      # skipping the two that need core's vectors beside it.
       - &check-server-archive
         name: Check the server's archive stands alone
         run: |
@@ -247,7 +248,8 @@ jobs:
 
       # Unpacked away from the repository, it installs, typechecks, builds and
       # passes its tests. Its build and tests skip the copies in the server and
-      # the client, which aren't there.
+      # the client, and the docs, which aren't there, and its run leaves out
+      # the tests against the real server (vitest.config.ts).
       - &check-core-archive
         name: Check core's archive stands alone
         run: |

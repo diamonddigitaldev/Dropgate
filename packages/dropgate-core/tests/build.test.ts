@@ -216,7 +216,8 @@ function auditRows(note: string) {
 }
 
 describe.runIf(inRepository())('The audit note in docs/core/crypto.md', () => {
-  const note = readFileSync(AUDIT_NOTE, 'utf8').replace(/\r\n/g, '\n');
+  // Outside the repository the docs aren't there, and vitest still collects a suite it skips.
+  const note = inRepository() ? readFileSync(AUDIT_NOTE, 'utf8').replace(/\r\n/g, '\n') : '';
 
   it("names each @noble package once, at the version the lockfile installs, with the date it was checked", () => {
     const rows = auditRows(note);
