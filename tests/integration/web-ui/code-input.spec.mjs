@@ -162,8 +162,9 @@ test.describe('on the home page', () => {
             'hello there',
             // Two codes: it can't tell which.
             'ABCD-1234 or EFGH-5678',
-            // An upload's bare ID can't be typed or pasted any more: its link can.
-            crypto.randomUUID(),
+            // An upload's bare ID can't be typed or pasted any more: its link can. A fixed one, since
+            // about 1 random ID in 200 holds a code's shape between its dashes ("…-edff-4471-…").
+            '3f2a9c1e-7b4d-4e8a-9c2f-1a6b8d0e5f73',
             'ABCO-1234',
             // A code's shape inside a longer run of digits isn't a code.
             'Ref ABCD-12345',
