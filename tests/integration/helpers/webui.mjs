@@ -63,14 +63,29 @@ export async function download(page, trigger) {
 /**
  * Open a share link as a fresh page load, and return the response. An encrypted
  * upload's link carries its key after a #, and going to it again while it's
- * already open would only move to that fragment, without loading the page.
+ * already open would only move to that fragment, without loading the page. So
+ * the page goes somewhere else first: a small file of the same server, not
+ * about:blank. The server's pages say Cross-Origin-Opener-Policy: same-origin
+ * and about:blank doesn't, so WebKit hands a load from about:blank to a page of
+ * the server over to a new process. Now and then, after a download, a load it
+ * handed over never commits, though the server sent the whole page: goto()
+ * waits out the test on a blank page (about 3 times in 1,000 in Linux's WebKit
+ * under load). Between two answers of the same origin nothing is handed over.
  * @param {import('@playwright/test').Page} page
  * @param {string} link
  */
 export async function openLink(page, link) {
-    await page.goto('about:blank');
+    await page.goto(/^https?:/i.test(link) ? new URL(SAME_ORIGIN_STOP, link).href : SAME_ORIGIN_STOP);
     return page.goto(link);
 }
+
+/** Leave the server's page it's on, as openLink() does, for a page of the server to be opened next. */
+export async function leavePage(page) {
+    await page.goto(new URL(SAME_ORIGIN_STOP, page.url()).href);
+}
+
+// Where openLink() goes first: a file every server serves, with the pages' headers and nothing to run.
+const SAME_ORIGIN_STOP = '/manifest.json';
 
 /**
  * Open a share link and expect the server's "not found" page, as someone would

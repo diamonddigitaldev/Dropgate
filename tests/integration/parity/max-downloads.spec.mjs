@@ -4,7 +4,7 @@
 // ZIP count once, when the page goes.
 import { madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, expectGone, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, expectGone, leavePage, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
 
 // The server's default is single-use links, and its page won't offer more.
 const ALLOW_UP_TO_5 = { UPLOAD_MAX_FILE_DOWNLOADS: '5' };
@@ -82,7 +82,7 @@ for (const encrypted of [true, false]) {
             await openLink(page, link);
             await downloadZip(page, files);
             // Leaving it counts the second.
-            await page.goto('about:blank');
+            await leavePage(page);
 
             await expectGone(page, link);
             expect(server.storedFiles(), 'files the server still holds').toEqual([]);
