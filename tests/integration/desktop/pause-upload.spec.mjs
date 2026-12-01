@@ -48,11 +48,11 @@ async function holdChunks(window) {
  * the app, its window, the transfer window the upload runs in, the file and
  * its path on disk.
  */
-async function startUpload(desktop, name, seed, { encrypted, clock = false, clockAt = null, args = [] }) {
+async function startUpload(desktop, name, seed, { encrypted, clock = false, clockAt = null }) {
     const file = madeUpFile(name, SIZE, seed);
     desktop.secrets.addFiles([file], { storedByServer: !encrypted });
     const filePath = desktop.addFile(file);
-    const app = await desktop.launch(filePath, ...args);
+    const app = await desktop.launch(filePath);
     const window = await app.window();
     await desktop.setUp(window);
     // The upload's clock, where core and the paused upload's notification run, is moved forward rather than waited on.
@@ -219,7 +219,8 @@ for (const [lang, clock, time] of [['en-GB', '24-hour', /03:0[12]/], ['en-US', '
         test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '1' } });
 
         test("a paused upload's deadline before 10 o'clock has a 2-digit hour", async ({ desktop }) => {
-            const { app, window, uploader } = await startUpload(desktop, `Early hours ${clock} é.bin`, 47, { encrypted: false, clockAt: nextLocalTime(3, 0), args: [`--lang=${lang}`] });
+            desktop.language = lang;
+            const { app, window, uploader } = await startUpload(desktop, `Early hours ${clock} é.bin`, 47, { encrypted: false, clockAt: nextLocalTime(3, 0) });
             await pauseButton(window).click();
             await expect(uploadStatus(window)).toHaveText(new RegExp(`^Paused\\. Kept until ${time.source}\\.$`));
             await expect.poll(() => pauseNotifications(app).length, { message: 'the notification, as it pauses' }).toBe(1);

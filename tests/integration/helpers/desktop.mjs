@@ -243,6 +243,12 @@ class Desktop {
     dbIp = null;
     /** Other addresses the app may ask in this test, each as an origin: by default, only the test's server's and its TLS proxy's. */
     alsoAllowed = [];
+    /**
+     * The next launch's language, such as 'en-GB': none, the machine's. Given as --lang, which Linux's
+     * Chromium ignores, reading it from the environment instead, so as LANGUAGE and LANG too.
+     * @type {string | null}
+     */
+    language = null;
 
     /**
      * @param {object} opts
@@ -310,8 +316,10 @@ class Desktop {
         this.netLogs.push({ label: `run ${this.runs.length + 1}`, file: netLog, handsOn: false });
         const app = await electron.launch({
             executablePath: electronPath(),
-            args: ['-r', PRELOAD, `--user-data-dir=${this.profile}`, NO_PROXY, `--log-net-log=${netLog}`, CLIENT_DIR, ...args],
+            args: ['-r', PRELOAD, `--user-data-dir=${this.profile}`, NO_PROXY, `--log-net-log=${netLog}`, CLIENT_DIR, ...args,
+                ...(this.language ? [`--lang=${this.language}`] : [])],
             env: appEnv({
+                ...(this.language ? { LANGUAGE: this.language.replace('-', '_'), LANG: `${this.language.replace('-', '_')}.UTF-8` } : {}),
                 DROPGATE_TEST_EVENTS: eventsFile,
                 DROPGATE_TEST_REAL_CLIPBOARD: this.real ? '1' : '0',
                 DROPGATE_TEST_DICTIONARY_URL: this.dictionaryUrl,
