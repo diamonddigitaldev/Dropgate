@@ -699,7 +699,9 @@ function validateMaxDownloadsInput() {
   if (!state.uploadEnabled || state.mode !== 'standard') return true;
 
   const max = state.maxFileDownloads;
-  const value = parseInt(els.maxDownloadsValue.value, 10);
+  // An empty box is put right when it's left, or when the upload starts.
+  const raw = els.maxDownloadsValue.value;
+  const value = raw === '' ? 1 : parseInt(raw, 10);
 
   // Handle invalid input
   if (isNaN(value) || value < 0) {
@@ -739,6 +741,24 @@ function validateMaxDownloadsInput() {
   els.maxDownloadsHelp.className = 'form-text text-body-secondary';
   return true;
 }
+
+/** Put Lifetime right once it's left: unlimited reads 0, and an empty or non-positive box 0.5. */
+function normaliseLifetimeValue() {
+  if (els.lifetimeUnit.value === 'unlimited') {
+    els.lifetimeValue.value = '0';
+    setDisabled(els.lifetimeValue, true);
+    return;
+  }
+  setDisabled(els.lifetimeValue, false);
+  const value = parseFloat(els.lifetimeValue.value);
+  if (Number.isNaN(value) || value <= 0) els.lifetimeValue.value = '0.5';
+}
+
+/** Put Max downloads right once it's left: an empty box reads 1. */
+function normaliseMaxDownloads() {
+  if (els.maxDownloadsValue.value === '') els.maxDownloadsValue.value = '1';
+}
+
 function showProgress({ title, sub, percent, doneBytes, totalBytes, icon, iconColor }) {
   showPanels('progress');
   if (icon != null) {
@@ -906,6 +926,9 @@ async function startStandardUpload() {
     showToast('Select at least one file first.', 'warning');
     return;
   }
+
+  normaliseLifetimeValue();
+  normaliseMaxDownloads();
 
   // Check if E2EE is available - show warning if not
   const hasE2EE = state.uploadEnabled && state.e2ee && window.isSecureContext;
@@ -1331,27 +1354,28 @@ function wireUI() {
     setMode('p2p');
   });
 
-  // Lifetime input - mirror Electron behavior
-  const normaliseLifetimeValue = () => {
-    if (els.lifetimeUnit.value === 'unlimited') {
-      els.lifetimeValue.value = '0';
-      setDisabled(els.lifetimeValue, true);
-      return;
-    }
-
-    setDisabled(els.lifetimeValue, false);
-    const value = parseFloat(els.lifetimeValue.value);
-    if (Number.isNaN(value) || value <= 0) {
-      els.lifetimeValue.value = '0.5';
-    }
-  };
-
+  // Lifetime and Max downloads. A box emptied while it's typed in stays empty, so
+  // its number can be replaced, and is put right when it's left.
   els.lifetimeValue?.addEventListener('input', () => {
     if (!state.uploadEnabled) return;
-    normaliseLifetimeValue();
     validateLifetimeInput();
     updateStartEnabled();
   });
+
+  for (const event of ['change', 'blur']) {
+    els.lifetimeValue?.addEventListener(event, () => {
+      if (!state.uploadEnabled) return;
+      normaliseLifetimeValue();
+      validateLifetimeInput();
+      updateStartEnabled();
+    });
+    els.maxDownloadsValue?.addEventListener(event, () => {
+      if (!state.uploadEnabled) return;
+      normaliseMaxDownloads();
+      validateMaxDownloadsInput();
+      updateStartEnabled();
+    });
+  }
 
   els.lifetimeUnit?.addEventListener('change', () => {
     if (!state.uploadEnabled) return;
@@ -1362,9 +1386,6 @@ function wireUI() {
 
   els.maxDownloadsValue?.addEventListener('input', () => {
     if (!state.uploadEnabled) return;
-    if (els.maxDownloadsValue.value === '') {
-      els.maxDownloadsValue.value = '1';
-    }
     validateMaxDownloadsInput();
     updateStartEnabled();
   });
