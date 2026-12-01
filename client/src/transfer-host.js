@@ -245,6 +245,7 @@ function createTransferHost({
         contents.setWindowOpenHandler(() => ({ action: 'deny' }));
         contents.on('will-attach-webview', (event) => event.preventDefault());
         // It stopped (closed by quitting, or its renderer crashed): what ran there ends with it.
+        // 'closed' comes inside destroy() however the window goes, so while `ready` is true its page is there to send to.
         win.on('closed', () => stopped('The transfer window stopped.'));
         contents.on('render-process-gone', () => {
             if (win && !win.isDestroyed()) win.destroy();

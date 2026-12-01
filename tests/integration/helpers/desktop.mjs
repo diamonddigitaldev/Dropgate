@@ -807,6 +807,9 @@ export const test = base.extend({
             const appRequests = desktop.appRequests();
             // Quitting finishes each run's net log.
             await close();
+            // An error box is what a person sees of an uncaught exception in main: the preload writes each one down instead.
+            const errorBoxes = desktop.runs.flatMap((run, i) => run.eventsOf('error-box').map(({ title, content }) => `run ${i + 1}: ${title}\n${content}`));
+            expect.soft(errorBoxes, 'error boxes main would have shown').toEqual([]);
             if (bodyPassed) expectNoLookups(desktop);
             if (testInfo.status !== testInfo.expectedStatus) {
                 // A test.fail() test that passed: failing it now would count as the failure it expects, and hide the pass.
