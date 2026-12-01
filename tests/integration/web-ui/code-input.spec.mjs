@@ -118,6 +118,10 @@ test.describe('on the home page', () => {
         ['a code in lower case with spaces', (code) => ` ${code.toLowerCase().replace('-', ' ')} `],
         ['a code without its dash', (code) => code.replace('-', '')],
         ['text with one code in it', (code) => `Your code is ${code}. See you soon!`],
+        ['a code on its own line', (code) => `Here it is:\n${code}\nThanks`],
+        // An upload's ID with a code's shape between its dashes doesn't count as a second code.
+        ['one code before an upload\'s ID', (code) => `${code} for cf8a1b76-edff-4471-9c2f-1a6b8d0e5f73`],
+        ['one code after an upload\'s ID', (code) => `cf8a1b76-edff-4471-9c2f-1a6b8d0e5f73 is the upload, ${code} the code`],
     ]) {
         test(`pasting ${what} opens the receive page`, async ({ page, server }) => {
             await openHome(page);
@@ -162,12 +166,13 @@ test.describe('on the home page', () => {
             'hello there',
             // Two codes: it can't tell which.
             'ABCD-1234 or EFGH-5678',
-            // An upload's bare ID can't be typed or pasted any more: its link can. A fixed one, since
-            // about 1 random ID in 200 holds a code's shape between its dashes ("…-edff-4471-…").
+            // An upload's bare ID can't be typed or pasted any more: its link can.
             '3f2a9c1e-7b4d-4e8a-9c2f-1a6b8d0e5f73',
             'ABCO-1234',
-            // A code's shape inside a longer run of digits isn't a code.
+            // A code's shape inside a longer run of digits isn't a code, nor is one a dash joins to more.
             'Ref ABCD-12345',
+            'Ref X-ABCD-1234',
+            'Ref ABCD-1234-5',
         ]) {
             await pasteInto(field, pasted);
             await expect(page.locator('#code-status'), pasted).toHaveText(NOT_A_CODE);
@@ -177,6 +182,19 @@ test.describe('on the home page', () => {
         await expect(page.locator('#code-status')).toHaveText('');
         await expect(field).not.toHaveAttribute('aria-invalid', 'true');
         await expect(page.locator('#code-hint')).toBeVisible();
+    });
+
+    test("an upload's ID with a code's shape between its dashes isn't a code: nothing opens, and no try is spent", async ({ page, server }) => {
+        await openHome(page);
+        let sockets = 0;
+        page.on('websocket', () => { sockets += 1; });
+        const field = page.locator('#codeInput');
+        // "EDFF-4471" sits between the ID's dashes.
+        await pasteInto(field, 'cf8a1b76-edff-4471-9c2f-1a6b8d0e5f73');
+        await expect(page.locator('#code-status')).toHaveText(NOT_A_CODE);
+        await expectHolds(page, '');
+        await expect(page).toHaveURL(`${server.baseUrl}/`);
+        expect(sockets, 'connections opened').toBe(0);
     });
 
     test("pasting another server's link says it must be from this one, and a link this server doesn't know isn't a Dropgate link", async ({ page, server }) => {

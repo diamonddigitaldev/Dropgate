@@ -8,7 +8,8 @@
 // - Backspace, Delete, the arrows, Home and End are the field's own.
 // - Pasting (or dropping text): a code in any form fills it; a link goes to
 //   the page (onLink); a piece of a code that fits where the caret is goes in
-//   as typed; text with exactly one code in it gives that code; anything else
+//   as typed; text with exactly one code in it gives that code (not one a dash
+//   joins to more letters or digits, as in an upload's ID); anything else
 //   says "That isn't a code or a Dropgate link."
 // - There's no Go: once all eight are in, however they got there, the code
 //   goes (onGo). Enter sends a whole code again, after something stopped it.
@@ -18,7 +19,9 @@ const LETTER = 'A-HJ-NP-Z';
 const PREFIX = new RegExp(`^(?:[${LETTER}]{0,4}|[${LETTER}]{4}[0-9]{0,4})$`);
 const WHOLE = new RegExp(`^[${LETTER}]{4}[0-9]{4}$`);
 const TYPED_CODE = new RegExp(`^([${LETTER}]{4})-?([0-9]{4})$`, 'i');
-const CODE_IN_TEXT = new RegExp(`(?:^|[^A-Za-z0-9])([${LETTER}]{4})[-\\s]?([0-9]{4})(?![A-Za-z0-9])`, 'gi');
+// A code in text stands apart: no letter or digit against it, and no dash joining it to more of them
+// (an upload's ID, "cf8a1b76-edff-4471-…", isn't a code, nor is "Ref ABCD-12345").
+const CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)([${LETTER}]{4})[-\\s]?([0-9]{4})(?![A-Za-z0-9])(?!-[A-Za-z0-9])`, 'gi');
 const A_LETTER = new RegExp(`^[${LETTER}]$`);
 const LINK = /^https?:\/\/\S+$/i;
 const LENGTH = 8;
