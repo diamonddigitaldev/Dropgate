@@ -12,7 +12,7 @@
 // does every file on disk. The upload runs in the app's transfer window, so
 // that's where its chunks are held, and its clock moved.
 import fs from 'node:fs';
-import { deadlineTimes, installClock } from '../helpers/clock.mjs';
+import { deadlineTimes, installClock, nextLocalTime } from '../helpers/clock.mjs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { ENCRYPTED, NOT_ENCRYPTED, cardButton, defaultServerRow, expect, securityWarning, serverStatus, test, uploadButton, uploadCard, uploadLink, uploadStatus } from '../helpers/desktop.mjs';
 import { download } from '../helpers/webui.mjs';
@@ -48,17 +48,18 @@ async function holdChunks(window) {
  * the app, its window, the transfer window the upload runs in, the file and
  * its path on disk.
  */
-async function startUpload(desktop, name, seed, { encrypted, clock = false }) {
+async function startUpload(desktop, name, seed, { encrypted, clock = false, clockAt = null, args = [] }) {
     const file = madeUpFile(name, SIZE, seed);
     desktop.secrets.addFiles([file], { storedByServer: !encrypted });
     const filePath = desktop.addFile(file);
-    const app = await desktop.launch(filePath);
+    const app = await desktop.launch(filePath, ...args);
     const window = await app.window();
     await desktop.setUp(window);
     // The upload's clock, where core and the paused upload's notification run, is moved forward rather than waited on.
     // Playwright's clock is the whole app's, so it's the window's too.
     const uploader = await app.transferWindow();
-    await installClock(uploader, { moved: clock });
+    if (clockAt) await uploader.clock.install({ time: clockAt });
+    else await installClock(uploader, { moved: clock });
     await expect(uploadCard(window).locator('.kit-card-name')).toHaveText([name]);
     await expect(serverStatus(defaultServerRow(window))).toHaveText(encrypted ? ENCRYPTED : NOT_ENCRYPTED);
     const chunks = await holdChunks(uploader);
@@ -211,6 +212,25 @@ test.describe('on a server keeping a paused upload 1 minute', () => {
         await uploader.unrouteAll({ behavior: 'ignoreErrors' });
     });
 });
+
+// A deadline before 10 o'clock keeps both digits of its hour, on either clock, in the card and the notification.
+for (const [lang, clock, time] of [['en-GB', '24-hour', /03:0[12]/], ['en-US', '12-hour', /03:0[12]\sAM/]]) {
+    test.describe(`on a ${clock} clock (${lang}), with a server keeping a paused upload 1 minute`, () => {
+        test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '1' } });
+
+        test("a paused upload's deadline before 10 o'clock has a 2-digit hour", async ({ desktop }) => {
+            const { app, window, uploader } = await startUpload(desktop, `Early hours ${clock} é.bin`, 47, { encrypted: false, clockAt: nextLocalTime(3, 0), args: [`--lang=${lang}`] });
+            await pauseButton(window).click();
+            await expect(uploadStatus(window)).toHaveText(new RegExp(`^Paused\\. Kept until ${time.source}\\.$`));
+            await expect.poll(() => pauseNotifications(app).length, { message: 'the notification, as it pauses' }).toBe(1);
+            expect(pauseNotifications(app)[0].body).toMatch(new RegExp(`^The server drops it at ${time.source} unless it's resumed\\.$`));
+
+            await cancelButton(window).click();
+            await expect(uploadStatus(window)).toHaveText(/^Cancelled$/);
+            await uploader.unrouteAll({ behavior: 'ignoreErrors' });
+        });
+    });
+}
 
 test.describe('on a server keeping a paused upload 30 minutes', () => {
     test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '30' } });

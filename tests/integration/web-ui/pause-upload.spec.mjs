@@ -4,7 +4,7 @@
 // server's deadline, the upload ends. Pause isn't there on a server with
 // pausing turned off, and the download pages have none: a browser's own
 // download manager does that.
-import { deadlineTimes, installClock } from '../helpers/clock.mjs';
+import { deadlineTimes, installClock, nextLocalTime } from '../helpers/clock.mjs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
@@ -99,6 +99,27 @@ for (const encrypted of [false, true]) {
             await expect(page.locator('#status-title')).toHaveText(/download complete/i);
             expect(got.name).toBe(savedName(file.name));
             expect(summary(got.bytes)).toEqual(summary(file.buffer));
+        });
+    });
+}
+
+// A deadline before 10 o'clock keeps both digits of its hour, on either clock.
+for (const [locale, clock, until] of [['en-GB', '24-hour', /^Paused\. Kept until 03:3[01]\.$/], ['en-US', '12-hour', /^Paused\. Kept until 03:3[01]\sAM\.$/]]) {
+    test.describe(`on a ${clock} clock (${locale})`, () => {
+        test.use({ locale, serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '30' } });
+
+        test("a paused upload's deadline before 10 o'clock has a 2-digit hour", async ({ page }) => {
+            await page.clock.install({ time: nextLocalTime(3, 0) });
+            const chunks = await holdChunks(page);
+            await startUpload(page, madeUpFile(`Early hours ${clock} é.bin`, SIZE, 38), { encrypted: true });
+            await expect.poll(() => chunks.sent.length, { message: 'the second chunk should be on its way' }).toBe(2);
+
+            await page.locator('#pauseStandardUpload').click();
+            await expect(page.locator('#progressSub')).toHaveText(until);
+
+            await page.locator('#cancelStandardUpload').click();
+            await expect(page.locator('#toast-host')).toContainText(/upload cancelled/i);
+            await page.unrouteAll({ behavior: 'ignoreErrors' });
         });
     });
 }

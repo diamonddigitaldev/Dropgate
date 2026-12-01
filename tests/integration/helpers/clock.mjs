@@ -2,7 +2,8 @@
 // starts, so a check of it means the same at any hour.
 //
 // The Web UI and the desktop app (formatDeadline() in each) give a deadline as
-// a local time, "2:35 PM", with " tomorrow" after it when it's the next day.
+// a local time with a 2-digit hour, "02:35 PM" or "14:35", with " tomorrow"
+// after it when it's the next day.
 // With DROPGATE_TEST_CLOCK_AT=HH:MM, the tests that check one start their
 // pages' clocks at that time instead of now: 23:45 puts a 30-minute deadline
 // in tomorrow, whatever the hour the tests run.
@@ -23,7 +24,7 @@ export const deadlineTimes = (page, minutes, { timeOnly = false } = {}) => page.
     const now = new Date();
     return [ms, ms + minute].map((after) => {
         const at = new Date(now.getTime() + after);
-        const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         return timeOnly || at.toDateString() === now.toDateString() ? time : `${time} tomorrow`;
     });
 }, { ms: minutes * MINUTE, minute: MINUTE, timeOnly });
@@ -40,8 +41,18 @@ function clockStart() {
     if (!at) return null;
     const [, hours, minutes] = /^(\d{1,2}):(\d{2})$/.exec(at) ?? [];
     if (hours === undefined) throw new Error(`DROPGATE_TEST_CLOCK_AT is a local time, HH:MM, not "${at}".`);
+    return nextLocalTime(Number(hours), Number(minutes));
+}
+
+/**
+ * The next time it's `hours`:`minutes` here: always later than now, so a page
+ * whose clock starts there is ahead of the server's, as clockStart()'s is.
+ * @param {number} hours
+ * @param {number} minutes
+ */
+export function nextLocalTime(hours, minutes) {
     const start = new Date();
-    start.setHours(Number(hours), Number(minutes), 0, 0);
+    start.setHours(hours, minutes, 0, 0);
     if (start <= new Date()) start.setDate(start.getDate() + 1);
     return start;
 }

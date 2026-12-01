@@ -67,15 +67,18 @@ export function countOf(n, one) {
   return `${digits} ${n === 1 ? one : `${one}s`}`;
 }
 
-/** When something paused ends (an upload's server stops holding it, a direct transfer's pause limit), as a local time: "14:32", or "14:32 tomorrow". */
+// A time as the device's clock shows it, always with a 2-digit hour: "03:29", or "03:29 AM".
+const CLOCK = { hour: '2-digit', minute: '2-digit' };
+
+/** When something paused ends (an upload's server stops holding it, a direct transfer's pause limit), as a local time: "03:29", or "03:29 tomorrow". */
 export function formatDeadline(ms) {
   const at = new Date(ms);
-  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = at.toLocaleTimeString([], CLOCK);
   const today = new Date();
   if (at.toDateString() === today.toDateString()) return time;
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   if (at.toDateString() === tomorrow.toDateString()) return `${time} tomorrow`;
-  return at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return at.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', ...CLOCK });
 }
 
 /**

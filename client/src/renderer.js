@@ -1698,9 +1698,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        /** A time of day, as the person's clock shows it. */
-        const timeOf = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
         function drawConnection(connection) {
             const { on, checking, result, stun, health } = connection;
             connectionLine.set(lineOf(health, health.text));
@@ -2470,15 +2467,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // --- Utility Functions ---
 
-        /** When a paused upload's server stops holding it, as a local time: "14:32", or "14:32 tomorrow". */
+        /** When a paused upload's server stops holding it, as a local time: "03:29", or "03:29 tomorrow". */
         function formatDeadline(ms) {
             const at = new Date(ms);
-            const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            const time = timeOf(at);
             const today = new Date();
             if (at.toDateString() === today.toDateString()) return time;
             const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
             if (at.toDateString() === tomorrow.toDateString()) return `${time} tomorrow`;
-            return at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+            return at.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+
+        /** A time of day as the person's clock shows it, always with a 2-digit hour: "03:29", or "03:29 AM". */
+        function timeOf(at) {
+            return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         }
 
         /**

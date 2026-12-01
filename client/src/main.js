@@ -1275,7 +1275,8 @@ function settle() {
  * when the pause is shorter). The notification gives the time, never a file.
  */
 function pauseEnding(id, deadline) {
-    const time = new Date(deadline).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    // In the app's locale, as the window writes the deadline: main's own is the system's.
+    const time = new Date(deadline).toLocaleTimeString(app.getLocale(), { hour: '2-digit', minute: '2-digit' });
     const kind = transfers.get(id)?.kind === 'download' ? 'Download' : 'Upload';
     showNotification(`${kind} Still Paused`, `The server drops it at ${time} unless it's resumed.`);
 }
