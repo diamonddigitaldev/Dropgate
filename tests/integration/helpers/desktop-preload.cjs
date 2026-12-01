@@ -34,6 +34,8 @@
 //   { at, pid, event: 'power-save', action, type, id } the power-save blocker started or stopped
 //   { at, pid, event: 'csp', message }                 a page's console said its Content Security Policy refused something
 //   { at, pid, event: 'utility', name, pid: child }    a utility process was started: its file's name
+//   { at, pid, event: 'error-box', title, content }    an error box was shown, such as Electron's for an
+//                                                      uncaught exception in main: never really shown
 //   { at, pid, event: 'exit', code }
 //
 // The tray icon is kept in globalThis.__dropgateTray, with its menu, so a test
@@ -131,6 +133,10 @@ for (const method of ['showItemInFolder', 'openPath']) {
         return method === 'openPath' ? Promise.resolve('') : undefined;
     };
 }
+
+// An error box, such as the one Electron shows for an uncaught exception in
+// main: written down, never shown, so a test isn't held by it and can tell it came.
+dialog.showErrorBox = (title, content) => record({ event: 'error-box', title, content });
 
 const DICTIONARIES = process.env.DROPGATE_TEST_DICTIONARY_URL;
 if (!DICTIONARIES?.startsWith('http://127.0.0.1:')) {

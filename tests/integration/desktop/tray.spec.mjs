@@ -102,6 +102,21 @@ test('closing the window with nothing going quits, with no tray icon', async ({ 
     expect(app.eventsOf('tray'), 'the tray icon').toEqual([]);
 });
 
+test('closing the window with an upload waiting to start quits, with no error in main', async ({ desktop }) => {
+    const file = madeUpFile('Waiting as it closes é.bin', 1000, 80);
+    desktop.secrets.addFiles([file]);
+    const app = await desktop.launch(desktop.addFile(file));
+    const window = await app.window();
+    await desktop.setUp(window);
+    await expect(uploadCard(window).locator('.kit-card-name')).toHaveText([file.name]);
+    expect((await transfersIn(window)).map((card) => card.state), 'its card, before Upload').toEqual(['waiting']);
+
+    await closeWindow(app, window);
+    expect(await app.exited(), "the app's exit code").toBe(0);
+    expect(app.eventsOf('error-box'), 'an error box from main').toEqual([]);
+    expect(app.stderr.filter((line) => /Uncaught|Object has been destroyed/.test(line)), "main's own errors").toEqual([]);
+});
+
 test('Quit from the tray cancels every transfer, running, paused and queued: the server holds none of them, and nothing of them is in the profile', async ({ desktop, server }) => {
     const own = madeUpFile('Quit from tray, own é.bin', SIZE, 71);
     const shared = Array.from({ length: 4 }, (_, i) => madeUpFile(`Quit from tray, shared ${i + 1} é.bin`, SIZE, 72 + i));

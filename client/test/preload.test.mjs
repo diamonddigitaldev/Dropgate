@@ -81,8 +81,15 @@ test('every request from the page is answered in window-channels.js, through kit
 
 test('every message main.js sends reaches the page, and the page hears nothing main.js never sends', () => {
     // v3 sent file-open-error, which its preload never passed on, so an Open File that failed said nothing.
-    const sent = unique([...main.matchAll(/\.send\(IPC\.([A-Z_]+)/g)].map((m) => IPC[m[1]]));
+    const sent = unique([...main.matchAll(/\bsendTo\([^,]+, IPC\.([A-Z_]+)/g)].map((m) => IPC[m[1]]));
     assert.deepEqual(sent.sort(), [...PUSHES].sort());
+});
+
+test('main.js sends to a window only through sendTo(), which skips a window or page that has gone', () => {
+    // A window closing destroys its page first: a send to it then threw "Object has been destroyed" in main.
+    const sends = [...main.matchAll(/\.send\(/g)].length;
+    assert.equal(sends, 1, 'webContents.send() is called in sendTo() alone');
+    assert.match(main, /function sendTo\(win, channel, payload\) \{\s+if \(!win \|\| win\.isDestroyed\(\) \|\| win\.webContents\.isDestroyed\(\)\) return;\s+win\.webContents\.send\(channel, payload\);/);
 });
 
 test('channel names are "domain:action", unique, and none is one of the kit\'s', () => {

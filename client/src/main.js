@@ -243,7 +243,7 @@ const transfers = new Transfers({
         pacer.drop(card.id);
         // A finished upload's manage token goes with its card.
         host?.forget(card.id);
-        mainWindow()?.webContents.send(IPC.TRANSFER_REMOVED, [card.id]);
+        sendTo(mainWindow(), IPC.TRANSFER_REMOVED, [card.id]);
         followGoing();
     },
 });
@@ -252,7 +252,7 @@ const transfers = new Transfers({
 const goingTransfers = () => transfers.list().filter((card) => GOING.includes(card.state));
 
 // Each transfer as the window draws it, at most TRANSFERS.UPDATES_PER_SECOND times a second.
-const pacer = new Pacer(TRANSFERS.UPDATES_PER_SECOND, (_id, card) => mainWindow()?.webContents.send(IPC.TRANSFER_CHANGED, card));
+const pacer = new Pacer(TRANSFERS.UPDATES_PER_SECOND, (_id, card) => sendTo(mainWindow(), IPC.TRANSFER_CHANGED, card));
 
 // The app's own windows: the main one (the kit's). Share with Dropgate makes none.
 const appWindows = new Set();
@@ -290,6 +290,16 @@ let ends = [];
 let endsTimer = null;
 
 const mainWindow = () => kit.windows.main();
+
+/**
+ * Send a window's page a message, unless the window or its page has gone. As
+ * a window closes, its page goes before the window does, and a send to it
+ * then would throw.
+ */
+function sendTo(win, channel, payload) {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send(channel, payload);
+}
 const ICON = path.join(__dirname, 'img', 'dropgate');
 
 function createWindow({ show } = {}) {
@@ -420,7 +430,7 @@ if (kit.primary) {
             session: kit.sessions.isolated('transfer'),
             onUnavailable: (reason) => stopRunning(reason, INTERFACE_UNAVAILABLE),
             onChanging: () => stopRunning('The network interface changed.', INTERFACE_CHANGED),
-            onChanged: (state) => mainWindow()?.webContents.send(IPC.NETWORK_CHANGED, state),
+            onChanged: (state) => sendTo(mainWindow(), IPC.NETWORK_CHANGED, state),
             stunSource: () => {
                 const saved = servers.default();
                 return stunSourceOf(saved, saved ? checks.get(saved.id) : null);
@@ -780,11 +790,11 @@ function askInsecure(id) {
 /** Send a question to the window asked, once: a share's Upload Security Warning, or a fallback's step down. */
 function sendQuestion(id) {
     const upload = transfers.get(id);
-    const contents = mainWindow()?.webContents;
-    if (!upload?.ask || upload.ask.sent || contents?.id !== upload.ask.owner) return;
+    const main = mainWindow();
+    if (!upload?.ask || upload.ask.sent || main?.webContents.id !== upload.ask.owner) return;
     upload.ask.sent = true;
-    if (upload.ask.fallback) contents.send(IPC.TRANSFER_ASK_FALLBACK, { id, ...upload.ask.fallback });
-    else contents.send(IPC.TRANSFER_ASK_INSECURE, { id });
+    if (upload.ask.fallback) sendTo(main, IPC.TRANSFER_ASK_FALLBACK, { id, ...upload.ask.fallback });
+    else sendTo(main, IPC.TRANSFER_ASK_INSECURE, { id });
 }
 
 /** The saved servers, the default and each one's last check, as the window's server channels answer them. */
@@ -817,7 +827,7 @@ async function fallBack(card, reason) {
         const check = await host.check(serverOf(next.url)).catch(() => ({ ok: false }));
         if (servers.get(next.id)) {
             checks.set(next.id, check);
-            mainWindow()?.webContents.send(IPC.SERVERS_CHANGED, listedServers());
+            sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers());
         }
         if (quitting || card.fellFrom !== run || transfers.get(id)?.state !== 'running') return;
         // The chosen adapter went: no server can be reached, so nothing is tried.
@@ -1171,13 +1181,13 @@ function finishUpload(result, upload) {
 
     if (result.status === 'success') {
         copyPrivately(result.link).catch((err) => kit.log.warn(`Couldn't copy the link to the clipboard (${err?.name ?? 'error'}).`));
-        if (main) main.webContents.send(IPC.UPLOAD_STATUS, { type: 'success', data: { ...result, id } });
+        sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { ...result, id } });
         if (!watching) tellOfEnd({ kind: 'upload', status: 'success' });
     } else if (result.status === 'cancelled') {
         // Whoever cancelled it knows; nothing to notify.
-        if (main) main.webContents.send(IPC.UPLOAD_STATUS, { type: 'cancelled', data: { id } });
+        sendTo(main, IPC.UPLOAD_STATUS, { type: 'cancelled', data: { id } });
     } else {
-        if (main) main.webContents.send(IPC.UPLOAD_STATUS, { type: 'error', data: { ...result, id } });
+        sendTo(main, IPC.UPLOAD_STATUS, { type: 'error', data: { ...result, id } });
         if (!watching) tellOfEnd({ kind: 'upload', status: 'error', error: result.error });
     }
 
@@ -1288,9 +1298,9 @@ async function handleOpenDialog() {
     const filePath = filePaths[0];
     lastOpenDialogDir = path.dirname(filePath);
     try {
-        win.webContents.send(IPC.FILE_OPENED, handOver(win, filePath));
+        sendTo(win, IPC.FILE_OPENED, handOver(win, filePath));
     } catch (error) {
         kit.log.warn(`Couldn't read the file picked with Open File (${error?.code ?? 'error'}).`);
-        win.webContents.send(IPC.FILE_OPEN_ERROR, `Could not read ${path.basename(filePath)}.`);
+        sendTo(win, IPC.FILE_OPEN_ERROR, `Could not read ${path.basename(filePath)}.`);
     }
 }
