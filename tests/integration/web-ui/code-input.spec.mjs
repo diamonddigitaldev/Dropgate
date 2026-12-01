@@ -20,7 +20,7 @@ import { expect, test } from '../helpers/test.mjs';
 import { pasteInto, typeIntoCodeBoxes } from '../helpers/webui.mjs';
 
 const NOT_A_CODE = "That isn't a code or a Dropgate link.";
-const HINT = 'Four letters, then four digits. It opens once all eight are in. You can paste a code or a link.';
+const HINT = 'Four letters, then four digits. You may also paste a code or a link.';
 
 /** Open the home page, once it has the server's settings. */
 async function openHome(page) {
