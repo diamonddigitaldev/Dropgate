@@ -54,12 +54,13 @@ test.describe('Settings > Network', () => {
             await window.getByRole('switch', { name: 'Keep log on disk for troubleshooting' }).check();
             await openSettings(window, 'Network');
             await window.locator('#network-interface').selectOption(STAND_IN);
-            await expect(window.locator('#network-interface-help')).toHaveText(new RegExp(`^Dropgate connects only through ${STAND_IN},`));
+            await expect(window.locator('#network-interface-help')).toHaveText(new RegExp(`^Dropgate connects only through ${STAND_IN}\\.`));
 
             // The refresh, through the adapter: this month's, kept and used.
             await window.getByRole('switch', { name: 'Refresh location data monthly' }).check();
             await expect.poll(() => dbip.asked(), { message: 'what the stand-in was asked', timeout: 30_000 }).toEqual([fileOf('country', THIS_MONTH), fileOf('asn', THIS_MONTH)]);
-            await expect(window.locator('#location-data-line')).toHaveText(/, refreshed on the 1st\./);
+            const thisMonth = new Date(`${THIS_MONTH}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+            await expect(window.locator('#location-data-line')).toHaveText(`Country and ISP come from DB-IP's location data for ${thisMonth}, looked up on this computer.`);
 
             // The check, through the adapter, its country and ISP from the refreshed data; the bar and its details drawn.
             await desktop.setUp(window);

@@ -332,7 +332,7 @@ export function rendezvousError(code: number, server?: ProtocolVersion, version:
     case RENDEZVOUS_ERROR.AUTH_DENIED:
       return new DropgateError({ code: 'AUTH_DENIED' });
     case RENDEZVOUS_ERROR.TOO_MANY_TRIES:
-      return new DropgateError({ code: 'RATE_LIMITED', message: 'Too many codes have been tried from this network. Wait a few minutes, then try again.' });
+      return new DropgateError({ code: 'RATE_LIMITED', message: 'Too many codes tried from this network. Try again in a few minutes.' });
     default:
       // MALFORMED and LIMIT: the server found this client's messages wrong; or a code this version doesn't know.
       return invalidResponse();

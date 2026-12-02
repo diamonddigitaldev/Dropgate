@@ -319,7 +319,7 @@ test.describe('while it runs', () => {
         await page.close();
         const closed = 'The sender closed Dropgate before the transfer finished.';
         // A page busy sending doesn't always get its message out before it's gone.
-        const lost = "The connection was lost, so the transfer couldn't continue.";
+        const lost = 'The connection was lost.';
         await receiverSays(receiver, 'Transfer Failed', new RegExp(`^(${closed.replace(/\./g, '\\.')}|${lost.replace(/\./g, '\\.')})$`));
     });
 });

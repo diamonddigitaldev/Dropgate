@@ -15,7 +15,7 @@ test('starts with no server and the default options, then remembers the server a
     let window = await app.window();
 
     // A new profile has no server, so it asks nothing of any.
-    await expect(actionLine(window)).toHaveText(/no server url/i);
+    await expect(actionLine(window)).toHaveText(/^No server\. Add one in Settings › Servers\.$/);
     await openServers(window);
     await expect(window.locator('#servers-count')).toHaveText('No servers yet');
     await expect(serverRows(window)).toHaveCount(0);
@@ -46,7 +46,7 @@ test('starts with no server and the default options, then remembers the server a
     app = await desktop.launch();
     window = await app.window();
 
-    await expect(actionLine(window)).not.toHaveText(/no server url|could not connect/i);
+    await expect(actionLine(window)).not.toHaveText(/no server\.|couldn't connect/i);
     await openServers(window);
     const again = serverRow(window, desktop.serverUrl);
     await expect(again, 'the server after a restart').toHaveCount(1);

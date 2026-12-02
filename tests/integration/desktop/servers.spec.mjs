@@ -185,7 +185,7 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await openServers(window);
     await plain.getByRole('button', { name: 'Remove' }).click();
     const asks = window.getByRole('alertdialog', { name: 'Remove This Server?' });
-    await expect(asks).toContainText('Share Space leaves your list, with its settings for new uploads. Uploads already under way to it carry on.');
+    await expect(asks).toContainText('Uploads already under way to Share Space carry on.');
     await asks.getByRole('button', { name: 'Cancel' }).click();
     await expect(serverRows(window)).toHaveCount(2);
     await plain.getByRole('button', { name: 'Remove' }).click();
@@ -274,7 +274,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await plain.getByRole('button', { name: 'Test', exact: true }).click();
     await expect(serverStatus(plain)).toHaveText("Can't connect");
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-danger\b/);
-    await expect(serverStatus(plain).locator('.kit-status-text')).toHaveAttribute('title', /^Connection failed\. Check the URL, and that the server is running\./);
+    await expect(serverStatus(plain).locator('.kit-status-text')).toHaveAttribute('title', /^Couldn't connect to the server\. Check the address, and that it's running\./);
     await expect(plain.locator('.server-limits')).toBeHidden();
     await expect(plain.getByLabel('Max downloads')).toBeDisabled();
 });

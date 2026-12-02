@@ -141,10 +141,10 @@ describe("what Dropgate 3's direct transfer got wrong, each now a plain test of 
     const attempts: string[] = [];
     run.sender.onAttemptEnded((err) => attempts.push(`${err.code}: ${err.message}`));
     await expect(run.receive()).rejects.toMatchObject({
-      code: 'VERSION_UNSUPPORTED', message: 'Update required: the sender is using a newer version of Dropgate. Update this app to receive from them.',
+      code: 'VERSION_UNSUPPORTED', message: 'The sender is using a newer version of Dropgate. Update this app to receive from them.',
     });
     await until(() => attempts.length === 1, "the sender's attempt ending");
-    expect(attempts).toEqual(['VERSION_UNSUPPORTED: Update required: the receiver is using an older version of Dropgate. They need to update.']);
+    expect(attempts).toEqual(['VERSION_UNSUPPORTED: The receiver is using an older version of Dropgate. They need to update.']);
     // Noise's two messages and BIND, nothing more: no list of files, no data.
     const data = run.pairs[0].data as NonNullable<PeerPair['data']>;
     expect(data.sent.receiver.map((m) => m.byteLength)).toEqual([48, 67]);

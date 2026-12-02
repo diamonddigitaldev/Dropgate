@@ -35,9 +35,8 @@ const NEXT_MONTH = monthFromNow(1);
 /** A month as the app says it: "November 2026". */
 const monthName = (month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-/** The card's line, as the mockup has it for each state of the switch. */
-const cameWith = (month) => `Country and ISP come from DB-IP's free location data, ${monthName(month)}, which came with this version. Your IP address isn't sent anywhere to look them up.`;
-const refreshedOn = (month) => `Country and ISP come from DB-IP's free location data, ${monthName(month)}, refreshed on the 1st. Your IP address isn't sent anywhere to look them up.`;
+/** The card's line: the month of the location data in use, whichever way the switch is. */
+const dataLine = (month) => `Country and ISP come from DB-IP's location data for ${monthName(month)}, looked up on this computer.`;
 
 const line = (window) => window.locator('#location-data-line');
 const refreshSwitch = (window) => window.getByRole('switch', { name: 'Refresh location data monthly' });
@@ -79,7 +78,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
         const app = await desktop.launch();
         const window = await app.window();
         await openNetwork(window);
-        await expect(line(window)).toHaveText(cameWith(LAST_MONTH));
+        await expect(line(window)).toHaveText(dataLine(LAST_MONTH));
         await expect(refreshSwitch(window)).not.toBeChecked();
         await expect(refreshHelp(window)).toHaveText(`Dropgate uses the location data that came with this version (${monthName(LAST_MONTH)}).`);
         expect((await saved(window)).locationRefresh).toBe(false);
@@ -110,17 +109,17 @@ test.describe('the Location Data card and the monthly refresh', () => {
             const window = await app.window();
             await openNetwork(window);
             await window.locator('#network-interface').selectOption(STAND_IN);
-            await expect(window.locator('#network-interface-help')).toHaveText(new RegExp(`^Dropgate connects only through ${STAND_IN},`));
+            await expect(window.locator('#network-interface-help')).toHaveText(new RegExp(`^Dropgate connects only through ${STAND_IN}\\.`));
 
             // Turned on, it's the person asking: it goes now. DB-IP has nothing yet, so nothing is kept.
             await refreshSwitch(window).check();
             await expect(refreshHelp(window)).toHaveText("Once a month, Dropgate downloads DB-IP's newest location data from db-ip.com, which sees your IP address.");
             await expect.poll(() => dbip.asked(), { message: 'what the stand-in was asked' }).toEqual([filesOf(THIS_MONTH)[0]]);
-            await expect(line(window)).toHaveText(refreshedOn(LAST_MONTH));
+            await expect(line(window)).toHaveText(dataLine(LAST_MONTH));
             expect(await copySlipsShown(window, [STAND_IN], 'Settings > Network, the refresh on'), 'the copy rules').toEqual([]);
             // Never sooner than the next launch: not by the switch, however long it's left.
             await refreshSwitch(window).uncheck();
-            await expect(line(window)).toHaveText(cameWith(LAST_MONTH));
+            await expect(line(window)).toHaveText(dataLine(LAST_MONTH));
             await refreshSwitch(window).check();
             await window.waitForTimeout(3_000);
             expect(dbip.requests).toHaveLength(1);
@@ -132,7 +131,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
             const second = await desktop.launch();
             const window2 = await second.window();
             await openNetwork(window2);
-            await expect(line(window2)).toHaveText(refreshedOn(THIS_MONTH), { timeout: 30_000 });
+            await expect(line(window2)).toHaveText(dataLine(THIS_MONTH), { timeout: 30_000 });
             expect(dbip.asked().slice(1)).toEqual(filesOf(THIS_MONTH));
             expect(dbip.requests.map(({ from }) => from), 'from the stand-in adapter alone').toEqual([STAND_IN_ADDRESS, STAND_IN_ADDRESS, STAND_IN_ADDRESS]);
             expect(dbip.requests.map(({ host }) => host)).toEqual(Array(3).fill('download.db-ip.com'));
@@ -159,7 +158,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
             const third = await desktop.launch();
             const window3 = await third.window();
             await openNetwork(window3);
-            await expect(line(window3)).toHaveText(refreshedOn(THIS_MONTH));
+            await expect(line(window3)).toHaveText(dataLine(THIS_MONTH));
             await window3.waitForTimeout(3_000);
             expect(dbip.requests, 'nothing more asked').toHaveLength(3);
             expect(toDbIp(third)).toEqual([]);
@@ -181,7 +180,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
         // The second checked, and refused: given the time to have been kept, nothing is.
         await window.waitForTimeout(2_000);
         expect(fs.existsSync(desktop.refreshedData) ? fs.readdirSync(desktop.refreshedData) : [], 'nothing kept').toEqual([]);
-        await expect(line(window)).toHaveText(refreshedOn(LAST_MONTH));
+        await expect(line(window)).toHaveText(dataLine(LAST_MONTH));
         await checkSwitch(window).check();
         await expect(meta(window)).toHaveText(/^Netherlands · Example Hosting B\.V\. \(AS64500\) · Latency \d+ ms$/);
         expect(dbip.requests.map(({ from }) => from), 'with Any, as the OS routes it: not the stand-in adapter').not.toContain(STAND_IN_ADDRESS);
@@ -194,7 +193,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
         const window = await app.window();
         await openNetwork(window);
         await refreshSwitch(window).check();
-        await expect(line(window)).toHaveText(refreshedOn(THIS_MONTH));
+        await expect(line(window)).toHaveText(dataLine(THIS_MONTH));
         await app.quit();
 
         // As a refresh would have left them last month, then this release, bringing next month's.
@@ -204,7 +203,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
         const next = await again.window();
         await desktop.setUp(next);
         await openNetwork(next);
-        await expect(line(next)).toHaveText(refreshedOn(NEXT_MONTH));
+        await expect(line(next)).toHaveText(dataLine(NEXT_MONTH));
         await expect.poll(() => fs.existsSync(desktop.refreshedData), { message: "the refresh's older files, deleted" }).toBe(false);
         await checkSwitch(next).check();
         await expect(meta(next)).toHaveText(/^Netherlands · /);
@@ -213,7 +212,7 @@ test.describe('the Location Data card and the monthly refresh', () => {
 
         // Off, the app's own are said to be the ones used.
         await refreshSwitch(next).uncheck();
-        await expect(line(next)).toHaveText(cameWith(NEXT_MONTH));
+        await expect(line(next)).toHaveText(dataLine(NEXT_MONTH));
         await expect(refreshHelp(next)).toHaveText(`Dropgate uses the location data that came with this version (${monthName(NEXT_MONTH)}).`);
     });
 });

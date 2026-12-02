@@ -25,12 +25,12 @@ const { encryptsBy } = require('./servers');
 function shareUpload(settings, check) {
     const stop = (message) => ({ ok: false, message });
     // The chosen adapter's gone: the server was never asked, so the reason's that.
-    if (!check?.ok) return stop(check?.code === INTERFACE_UNAVAILABLE ? check.message : 'Could not connect to the server.');
+    if (!check?.ok) return stop(check?.code === INTERFACE_UNAVAILABLE ? check.message : "Couldn't connect to the server.");
     const { serverInfo } = check;
-    if (!serverInfo?.version || !serverInfo?.capabilities) return stop('Cannot determine the server\'s version or capabilities.');
+    if (!serverInfo?.version || !serverInfo?.capabilities) return stop("That isn't a Dropgate server.");
     const upload = serverInfo.capabilities.upload;
     if (upload && upload.enabled === false) return stop('File uploads are disabled on this server.');
-    if (!check.dgup?.compatible) return stop(check.dgup?.message || 'Server is not compatible.');
+    if (!check.dgup?.compatible) return stop(check.dgup?.message || "This version of Dropgate can't work with the server.");
 
     let unit = Object.hasOwn(LIFETIME_UNIT_MS, settings.lifetime?.unit) ? settings.lifetime.unit : 'hours';
     let value = unit === 'unlimited' ? 0 : settings.lifetime?.value;
@@ -45,7 +45,7 @@ function shareUpload(settings, check) {
         if (unit !== 'unlimited' && !(Number.isFinite(value) && value > 0)) value = 0.5;
         if (limitHours > 0 && value * LIFETIME_UNIT_MS[unit] > limitHours * LIFETIME_UNIT_MS.hours) {
             const hours = Number.isInteger(limitHours) ? countOf(limitHours, 'hour') : `${limitHours} hours`;
-            return stop(`File lifetime too long. Server limit: ${hours}.`);
+            return stop(`The server keeps files up to ${hours}.`);
         }
 
         const limit = upload.maxFileDownloads ?? 1;

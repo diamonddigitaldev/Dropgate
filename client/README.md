@@ -174,7 +174,7 @@ A finished upload has **Delete**, which asks first, then deletes it from the ser
 
 ### Several at Once
 
-Up to 3 transfers run at once, uploads and downloads together (**Settings**, under **Transfers**, sets it from 1 to 6); any more wait as queued ("Queued: Starts when one of the 3 running finishes."), and start in the order they were added as one finishes. A paused one doesn't hold a place: resumed while the others take every place, it waits for one. When transfers end while the window isn't in front of you, one notification tells of those ending together ("3 Uploads Finished", "2 Downloads Finished"), with counts and never a file's name, and after uploads the latest link is the one on the clipboard. While a transfer runs, your computer isn't let suspend the app.
+Up to 3 transfers run at once, uploads and downloads together (**Settings**, under **Transfers**, sets it from 1 to 6); any more wait as queued ("Queued."), and start in the order they were added as one finishes. A paused one doesn't hold a place: resumed while the others take every place, it waits for one. When transfers end while the window isn't in front of you, one notification tells of those ending together ("3 Uploads Finished", "2 Downloads Finished"), with counts and never a file's name, and after uploads the latest link is the one on the clipboard. While a transfer runs, your computer isn't let suspend the app.
 
 ### The Tray and Quitting
 

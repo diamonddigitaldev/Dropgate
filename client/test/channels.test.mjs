@@ -642,7 +642,7 @@ test('transfer:start takes uploads waiting that this window made, or a share it 
     const unsetPage = unset.main.windowPage();
     const { files: [file] } = await unset.main.invoke(IPC.FILES_ADD, unsetPage, [FILE]);
     const { id } = await unset.main.invoke(IPC.TRANSFER_ADD_UPLOAD, unsetPage, { files: [file.handle] });
-    await refusesAll(unset, IPC.TRANSFER_START, unsetPage, [[{ ids: [id], encrypt: false }]], /Server URL is not configured\./);
+    await refusesAll(unset, IPC.TRANSFER_START, unsetPage, [[{ ids: [id], encrypt: false }]], /No server\. Add one in Settings › Servers\./);
 });
 
 test('transfer:pause, transfer:resume and transfer:cancel take one upload main made, by its ID', async () => {

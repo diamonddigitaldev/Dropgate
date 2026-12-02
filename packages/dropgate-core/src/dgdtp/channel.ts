@@ -274,8 +274,8 @@ function otherVersion(role: SignalRole, own: number, theirs: number): DropgateEr
     code: 'VERSION_UNSUPPORTED',
     origin: 'peer',
     message: older
-      ? `Update required: the ${other} is using an older version of Dropgate. They need to update.`
-      : `Update required: the ${other} is using a newer version of Dropgate. Update this app to ${role === 'receiver' ? 'receive from' : 'send to'} them.`,
+      ? `The ${other} is using an older version of Dropgate. They need to update.`
+      : `The ${other} is using a newer version of Dropgate. Update this app to ${role === 'receiver' ? 'receive from' : 'send to'} them.`,
     details: { component: 'dgdtp', update: older ? 'peer' : 'client' },
   });
 }

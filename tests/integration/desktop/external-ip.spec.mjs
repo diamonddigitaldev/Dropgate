@@ -63,11 +63,11 @@ test.describe('with the check off, as it is by default', () => {
 
         await openNetwork(window);
         await expect(toggle(window)).not.toBeChecked();
-        await expect(window.locator('#external-ip-check-help')).toHaveText("Your External IP isn't checked, and nothing is asked of any server for it.");
+        await expect(window.locator('#external-ip-check-help')).toHaveText("Your External IP isn't checked.");
         await expect(line(window)).toHaveText('Connected');
-        await expect(line(window)).toHaveAttribute('title', `Connected, through whichever adapter ${process.platform === 'win32' ? 'Windows' : 'Linux'} chooses.`);
+        await expect(line(window)).toHaveAttribute('title', `Connected. ${process.platform === 'win32' ? 'Windows' : 'Linux'} chooses the adapter.`);
         await expect(ips(window)).toBeEmpty();
-        await expect(meta(window)).toHaveText("Your External IP isn't checked. Turn on Check my External IP below to see it, with its country and ISP.");
+        await expect(meta(window)).toHaveText('Not checked. Turn on Check my External IP below.');
         await expect(checked(window)).toBeHidden();
         await expect(checkAgain(window)).toBeHidden();
 
@@ -96,7 +96,7 @@ test.describe('with no adapter chosen', () => {
         await expect(line(window)).toHaveText('Connected');
         await expect(meta(window)).toHaveText(/^Latency \d+ ms$/);
         await expect(checked(window)).toHaveText(/^Checked at \S+( \S+)?, by asking 127\.0\.0\.2\.$/);
-        await expect(window.locator('#external-ip-check-help')).toHaveText(/^Dropgate asks 127\.0\.0\.2, the STUN server .+ \(your default server\) lists, for your address at launch, when your network changes, and when you click Check Again\. Over IPv6 too, where the adapter has it\. That server sees your IP address\. Country and ISP are looked up on this computer\.$/);
+        await expect(window.locator('#external-ip-check-help')).toHaveText(/^Dropgate asks .+'s STUN server, 127\.0\.0\.2, for your address\. That server sees your IP address\.$/);
         await expect(checkAgain(window)).toBeEnabled();
         expect(requestsAt(stun), 'turned on: from wherever the OS sends it').toEqual([{ family: 4, source: '127.0.0.1' }]);
         expect(stun.requests[0].bytes.length, 'a binding request, and nothing else').toBe(20);
@@ -236,7 +236,7 @@ test.describe('with an adapter chosen', () => {
             const asked = stun.requests.length;
             desktop.setAdapters({});
             await expect(line(window)).toHaveText(`${STAND_IN} isn't connected`);
-            await expect(line(window)).toHaveAttribute('title', `Dropgate is set to use only ${STAND_IN} (Settings > Network), so it connects through nothing until it's back.`);
+            await expect(line(window)).toHaveAttribute('title', `Dropgate uses only ${STAND_IN}, so nothing connects until it's back.`);
             await expect(window.locator('#connection-status .kit-card-status')).toHaveClass(/kit-tone-danger/);
             await expect(ips(window)).toBeEmpty();
             await expect(checkAgain(window)).toBeDisabled();
@@ -264,7 +264,7 @@ test.describe('with nothing to ask', () => {
         await expect(line(window)).toHaveAttribute('title', "There's no saved server, so there's no STUN server to ask.");
         await expect(window.locator('#connection-status .kit-card-status')).toHaveClass(/kit-tone-warning/);
         await expect(meta(window)).toHaveText("There's no saved server, so there's no STUN server to ask.");
-        await expect(window.locator('#external-ip-check-help')).toHaveText(/^Dropgate asks the STUN server your default server lists for your address at launch/);
+        await expect(window.locator('#external-ip-check-help')).toHaveText("Dropgate asks your default server's STUN server for your address. That server sees your IP address.");
     });
 
     test('a default with no STUN server: yellow, with why, and nothing sent', async ({ desktop }) => {

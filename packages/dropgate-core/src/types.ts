@@ -215,7 +215,7 @@ export interface ProtocolCompatibility {
    * the server is the older, `client` if this client is.
    */
   update?: 'client' | 'server';
-  /** What it means, for people: "Update required" worded for the side that needs it, or that it's fine. */
+  /** What it means, for people: which side needs updating, or that it's fine. */
   message: string;
 }
 

@@ -222,7 +222,7 @@ function answerWindowChannels(main) {
         const targetOf = (upload) => servers.get(upload.savedServer?.id) ?? (upload.ask ? null : servers.default());
         const targets = new Map(own.map((id) => [id, targetOf(transfers.get(id))]));
         if ([...targets.values()].some((target) => !target) || ids.some((id) => !targets.has(id) && !transfers.get(id).server)) {
-            throw new Error('Server URL is not configured.');
+            throw new Error('No server. Add one in Settings › Servers.');
         }
         for (const target of targets.values()) {
             const check = checks.get(target.id);

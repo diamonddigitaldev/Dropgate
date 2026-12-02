@@ -1368,7 +1368,7 @@ describe('The file name rule and the size rule in the client', () => {
       const server = fakeServer({ chunkSize: MB, maxSizeMB: 1 });
       const half = () => new File([new Uint8Array(MB / 2 + 1)], 'half.bin');
       const outcome = await createClient(server.fetchFn).hosted.upload({ files: [half(), half()], lifetimeMs: 60_000, encrypt }).result;
-      expect(outcome.status === 'failed' && outcome.error, `encrypt: ${encrypt}`).toMatchObject({ code: 'FILE_TOO_LARGE', message: expect.stringMatching(/too large together/) });
+      expect(outcome.status === 'failed' && outcome.error, `encrypt: ${encrypt}`).toMatchObject({ code: 'FILE_TOO_LARGE', message: encrypt ? "With encryption, this upload is over the server's limit of 1 MB." : "This upload is over the server's limit of 1 MB." });
       expect(server.paths().filter((path) => path !== 'GET /api/info')).toEqual([]);
     }
   });
@@ -1660,7 +1660,7 @@ describe('Retries', () => {
       expect(new Set(back.gaps.slice(5)).size, 'the capped waits differ').toBeGreaterThan(1);
 
       const gone = await run(6 * 60_000);
-      expect(gone.outcome.status === 'failed' && gone.outcome.error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringMatching(/^The server dropped this upload/) });
+      expect(gone.outcome.status === 'failed' && gone.outcome.error).toMatchObject({ code: 'NOT_FOUND', message: "The server couldn't be reached for too long, so it dropped this upload." });
       const triedFor = gone.failed.at(-1)! - gone.failed[0];
       expect(triedFor, "tried until the server's 5 minutes were up").toBeGreaterThan(5 * 60_000 - 31_000);
       expect(triedFor).toBeLessThanOrEqual(5 * 60_000 + 200);
@@ -2342,7 +2342,7 @@ describe('Pausing and resuming an upload', () => {
       await fromDisk.resume();
       const failed = await fromDisk.result;
       expect(failed.status === 'failed' && failed.error).toMatchObject({
-        code: 'SOURCE_UNAVAILABLE', message: "A file changed after the upload started, so the rest of it can't be read as it was.",
+        code: 'SOURCE_UNAVAILABLE', message: 'A file changed after the upload started.',
       });
       expect(disk.chunkIndexes).toEqual([0, 1, 1]);
       expect(Buffer.from(disk.chunkBodies[2]).equals(Buffer.from(disk.chunkBodies[1]))).toBe(true);

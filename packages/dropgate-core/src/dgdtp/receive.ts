@@ -78,7 +78,7 @@ type Phase = 'offer' | 'offered' | 'accepting' | 'receiving' | 'finalising' | 'r
 
 const noLongerOffered = () => new DropgateError({ code: 'INVALID_ARGUMENT', message: 'There is no offer waiting to be accepted or declined.' });
 const cantPause = () => new DropgateError({ code: 'PAUSE_UNAVAILABLE', message: 'A direct transfer can be paused once it has been accepted, until all its data has arrived.' });
-const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', message: "The connection was lost, so the transfer couldn't continue." });
+const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', message: 'The connection was lost.' });
 
 /** The receiver's side of one direct transfer over `channel`. */
 export class DirectReceiver {

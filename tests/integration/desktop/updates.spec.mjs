@@ -270,7 +270,7 @@ test('with an adapter chosen, every request of a check and a download comes from
 
         // Any again: as the app was launched.
         await networkSelect(window).selectOption('');
-        await expect(networkHelp(window)).toHaveText(/whichever adapter/);
+        await expect(networkHelp(window)).toHaveText(/chooses the adapter/);
         const any = await asked(() => checkForUpdates(window));
         expect(any.answer.state, 'what the check found').toBe('available');
         expect(sourcesOf(any.requests), 'where the check came from, with Any again').toEqual(['127.0.0.1']);

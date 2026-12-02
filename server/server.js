@@ -912,10 +912,10 @@ if (enableUpload) {
 
         if (MAX_FILE_LIFETIME_MS !== Infinity) {
             if (lifetimeMs === 0) {
-                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps uploads for at most ${maxFileLifetimeHours} hours.` });
+                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps files up to ${maxFileLifetimeHours} hours.` });
             }
             if (lifetimeMs > MAX_FILE_LIFETIME_MS) {
-                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps uploads for at most ${maxFileLifetimeHours} hours.` });
+                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps files up to ${maxFileLifetimeHours} hours.` });
             }
         }
 
@@ -924,10 +924,10 @@ if (enableUpload) {
         let effectiveMaxDownloads = maxFileDownloads;
         if (maxDownloads !== undefined && maxFileDownloads !== 1) {
             if (maxFileDownloads !== 0 && maxDownloads === 0) {
-                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows at most ${maxFileDownloads} downloads.` });
+                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows up to ${maxFileDownloads} downloads.` });
             }
             if (maxFileDownloads !== 0 && maxDownloads > maxFileDownloads) {
-                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows at most ${maxFileDownloads} downloads.` });
+                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows up to ${maxFileDownloads} downloads.` });
             }
             effectiveMaxDownloads = maxDownloads;
         }

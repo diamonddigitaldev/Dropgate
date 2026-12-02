@@ -372,7 +372,7 @@ function createTransferHost({
          */
         download(id, folder, { files = null, asZip = false } = {}, count = 1) {
             if (!isId(id) || running.has(id)) throw new Error('Expected a new download.');
-            if (!kept.has(id)) throw new Error('The link to this download is no longer held: Paste it again.');
+            if (!kept.has(id)) throw new Error('Paste the link again.');
             const saving = files ? files.length : count;
             const shape = asZip ? 'zip' : saving > 1 ? 'files' : 'file';
             start();

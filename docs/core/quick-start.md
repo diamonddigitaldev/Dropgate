@@ -25,7 +25,7 @@ Its calls are grouped by feature: `client.hosted` uploads and downloads through 
 const { serverInfo, dgup, dgdtp, transport } = await client.server.connect({ timeoutMs: 5000 });
 
 console.log('Server version:', serverInfo.version); // for display only
-if (!dgup.compatible) console.log(dgup.message);    // "Update required: ..." for whichever side needs it
+if (!dgup.compatible) console.log(dgup.message);    // says which side needs updating
 console.log('Direct transfers work:', dgdtp.compatible);
 console.log('Secure connection:', transport.secure);
 console.log('Upload enabled:', serverInfo.capabilities?.upload?.enabled);

@@ -58,7 +58,7 @@
                 <input type="text" class="form-control selectable" id="link-input" placeholder="https://drop.example.com/…#…" spellcheck="false" autocomplete="off">
                 <button class="btn btn-outline-secondary" type="button" id="add-link-btn">Add</button>
             </div>
-            <div class="form-text" id="link-help">A Dropgate link. Adding it reads its list of files; nothing is downloaded or counted until you press Download.</div>
+            <div class="form-text" id="link-help">Nothing is downloaded or counted until you press Download.</div>
         </div>
         <div id="download-bulk"></div>
         <div id="download-area" class="upload-area">
@@ -81,9 +81,8 @@
             </button>
         </div>
         <!-- renderer.js leaves out Share with Dropgate where there's none (Linux). -->
-        <p class="form-text mt-0" id="servers-help">A new upload starts on the default server, with that server's settings, and so does Share with Dropgate. Servers are tried in this order when an upload allows fallback. Each server is checked only when it's used.</p>
+        <p class="form-text mt-0" id="servers-help">New uploads and Share with Dropgate go to the default server. With fallback on, the others are tried in this order.</p>
         <div id="server-list" class="server-list"></div>
-        <p class="form-text mt-2">Saved servers are kept in the app's settings on this computer: Each one's address, name, order and settings for new uploads. What a check finds is kept in memory only.</p>
     </div>
 
     <!-- Settings > Transfers, moved into its tab by renderer.js: where new downloads
@@ -97,10 +96,10 @@
                 <button class="btn btn-outline-secondary" type="button" id="downloads-browse-btn">Browse</button>
                 <button class="btn btn-outline-secondary" type="button" id="downloads-reset-btn">Reset</button>
             </div>
-            <div class="form-text reserved" id="downloads-folder-help">New downloads will be saved here: The system's Downloads folder unless you choose another. Each download can choose its own.</div>
+            <div class="form-text reserved" id="downloads-folder-help">New downloads are saved here. Each download can choose its own.</div>
         </div>
         <div id="at-once-field"></div>
-        <p class="form-text">File lifetime and max downloads for new uploads are each server's own, in Servers.</p>
+        <p class="form-text">Each server has its own file lifetime and max downloads, in Servers.</p>
     </div>
 
     <!-- Settings > Privacy, moved into its tab by renderer.js: the kit's keepLogOnDisk, off by default,

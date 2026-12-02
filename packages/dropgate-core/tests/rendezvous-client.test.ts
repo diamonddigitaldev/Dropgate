@@ -449,7 +449,7 @@ describe("the server's errors in core's words", () => {
   it('an address that has tried too many codes lately is told to wait, in its own words', () => {
     expect(rendezvousError(9)).toMatchObject({
       code: 'RATE_LIMITED', origin: 'server',
-      message: 'Too many codes have been tried from this network. Wait a few minutes, then try again.',
+      message: 'Too many codes tried from this network. Try again in a few minutes.',
     });
     expect(rendezvousError(10).code).toBe('INVALID_RESPONSE');
   });

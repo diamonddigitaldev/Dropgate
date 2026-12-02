@@ -122,11 +122,11 @@ describe('starting an upload', () => {
     test('a lifetime or download limit over the server\'s is refused, with its own code', async () => {
         const body = startBody(twoFiles());
         const lifetime = (error) => ({ status: 400, body: { code: 'LIFETIME_NOT_ALLOWED', error } });
-        assert.deepEqual(await start({ ...body, lifetimeMs: 0 }), lifetime('This server keeps uploads for at most 24 hours.'));
-        assert.deepEqual(await start({ ...body, lifetimeMs: 25 * 60 * 60 * 1000 }), lifetime('This server keeps uploads for at most 24 hours.'));
+        assert.deepEqual(await start({ ...body, lifetimeMs: 0 }), lifetime('This server keeps files up to 24 hours.'));
+        assert.deepEqual(await start({ ...body, lifetimeMs: 25 * 60 * 60 * 1000 }), lifetime('This server keeps files up to 24 hours.'));
         const downloads = (error) => ({ status: 400, body: { code: 'DOWNLOADS_NOT_ALLOWED', error } });
-        assert.deepEqual(await start({ ...body, maxDownloads: 0 }), downloads('This server allows at most 5 downloads.'));
-        assert.deepEqual(await start({ ...body, maxDownloads: 6 }), downloads('This server allows at most 5 downloads.'));
+        assert.deepEqual(await start({ ...body, maxDownloads: 0 }), downloads('This server allows up to 5 downloads.'));
+        assert.deepEqual(await start({ ...body, maxDownloads: 6 }), downloads('This server allows up to 5 downloads.'));
         assert.equal((await start({ ...body, maxDownloads: 5 })).status, 201);
     });
 

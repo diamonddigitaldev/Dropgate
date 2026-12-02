@@ -246,7 +246,7 @@ test.describe('on a server keeping a paused upload 30 minutes', () => {
         chunks.release();
         await resumeButton(window).click();
 
-        const message = "A file changed after the upload started, so the rest of it can't be read as it was.";
+        const message = 'A file changed after the upload started.';
         await expect(uploadStatus(window)).toHaveText(`Failed: ${message}`);
         await expect.poll(() => app.eventsOf('upload-finished').map(({ status, error }) => ({ status, error })), { message: 'how the upload finished' })
             .toEqual([{ status: 'error', error: message }]);

@@ -268,7 +268,7 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     await clock.advance(1000 + 2000 + 1000, 500);
     const outcomes = [await receiver.done, await run.sender.done];
     expect(outcomes.map(said)).toEqual(['failed CONNECTION_LOST', 'failed CONNECTION_LOST']);
-    for (const o of outcomes) expect(o).toMatchObject({ error: { message: "The connection was lost, so the transfer couldn't continue." } });
+    for (const o of outcomes) expect(o).toMatchObject({ error: { message: 'The connection was lost.' } });
   });
 });
 
@@ -920,8 +920,8 @@ const ROWS: Row[] = [
     },
   },
   {
-    what: 'the connection dropped', receiver: "failed CONNECTION_LOST: The connection was lost, so the transfer couldn't continue.",
-    sender: "failed CONNECTION_LOST: The connection was lost, so the transfer couldn't continue.",
+    what: 'the connection dropped', receiver: 'failed CONNECTION_LOST: The connection was lost.',
+    sender: 'failed CONNECTION_LOST: The connection was lost.',
     run: async () => {
       const clock = new FakeClock();
       const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 73))], { clock });

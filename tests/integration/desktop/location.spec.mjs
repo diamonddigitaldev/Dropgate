@@ -66,7 +66,7 @@ test.describe('with no adapter chosen, on IPv4', () => {
         await desktop.setUp(window);
         await openNetwork(window);
 
-        await expect(meta(window)).toHaveText("Your External IP isn't checked. Turn on Check my External IP below to see it, with its country and ISP.");
+        await expect(meta(window)).toHaveText('Not checked. Turn on Check my External IP below.');
         await expect(flags(window)).toHaveCount(0);
 
         await toggle(window).check();
@@ -74,7 +74,7 @@ test.describe('with no adapter chosen, on IPv4', () => {
         await expect(flags(window)).toHaveCount(1);
         await expectFlag(flags(window), 'NL');
         await expect(meta(window)).toHaveText(/^Netherlands · Example Hosting B\.V\. \(AS64500\) · Latency \d+ ms$/);
-        await expect(window.locator('#external-ip-check-help')).toHaveText(/That server sees your IP address\. Country and ISP are looked up on this computer\.$/);
+        await expect(window.locator('#external-ip-check-help')).toHaveText(/That server sees your IP address\.$/);
         await expect(window.locator('#connection-warning'), 'on the card: none').toHaveCount(0);
 
         // Nothing but the binding request left the service: no connection, no name, no request for the lookup.
@@ -130,7 +130,7 @@ test.describe('with no adapter chosen, on IPv4', () => {
 
         await toggle(window).uncheck();
         await expect(flags(window)).toHaveCount(0);
-        await expect(meta(window)).toHaveText(/^Your External IP isn't checked\./);
+        await expect(meta(window)).toHaveText(/^Not checked\. Turn on Check my External IP below\.$/);
         await app.quit();
 
         expect(heldIn(desktop.profile, { texts: [V4, NL.country, NL.isp, 'AS64500'], bytes: [] }), 'what the profile holds').toEqual([]);
@@ -179,7 +179,7 @@ test.describe('with both addresses', () => {
             await expectFlag(ip(window, 1).locator('img'), 'GB');
             await expectFlag(detailsIp(window, 1).locator('img'), 'GB');
             await expect(warning(window)).toBeVisible();
-            await expect(details(window).locator('#details-warning-text')).toHaveText('Your IPv4 and IPv6 addresses are in different countries (NL and GB), so one of them may not be going through your VPN.');
+            await expect(details(window).locator('#details-warning-text')).toHaveText('Your IPv4 and IPv6 addresses are in different countries (NL and GB). One may not be going through your VPN.');
             await expect(details(window).locator('#details-facts dt:text-is("Country") + dd > div')).toHaveText(['IPv4: Netherlands (NL)', 'IPv6: United Kingdom (GB)']);
             await expect(details(window).locator('#details-facts dt:text-is("ISP") + dd > div')).toHaveText(['IPv4: Example Hosting B.V. (AS64500)', 'IPv6: Example Broadband Ltd (AS64511)']);
             await expect(window.locator('#connection-warning'), 'on the card: none').toHaveCount(0);

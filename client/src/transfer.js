@@ -86,7 +86,7 @@ class GrantedFile {
         const bytes = new Uint8Array(end - start);
         for (let at = start; at < end; at += READ_PIECE_BYTES) {
             const answer = await ask({ op: 'read', handle: this.handle, start: at, end: Math.min(end, at + READ_PIECE_BYTES) });
-            if (answer.changed) throw unavailable("A file changed after the upload started, so the rest of it can't be read as it was.");
+            if (answer.changed) throw unavailable('A file changed after the upload started.');
             if (answer.gone) throw unavailable("A file can't be read any more: It was moved or deleted.");
             if (!answer.bytes) throw unavailable("A file couldn't be read.");
             bytes.set(answer.bytes, at - start);
@@ -343,7 +343,7 @@ engine.onDownload(async ({ id, output, files, asZip }) => {
     const kept = links.get(id);
     let operation;
     try {
-        if (!kept) throw new Error('The link to this download is no longer held: Paste it again.');
+        if (!kept) throw new Error('Paste the link again.');
         operation = (await clientFor(kept.server)).hosted.download({
             id: kept.upload,
             secret: kept.secret,

@@ -23,10 +23,10 @@ import {
 /** What the Adapter card says, on this OS. */
 const OS = process.platform === 'win32' ? 'Windows' : 'Linux';
 const ANY = `Any interface (as ${OS} chooses)`;
-const ANY_HELP = `Dropgate connects through whichever adapter ${OS} chooses for each connection.`;
-const CHOSEN_HELP = (name) => `Dropgate connects only through ${name}, and looks names up through it too. If it disconnects, every transfer stops at once and nothing connects until it's back: Dropgate never uses another adapter.`;
-const GONE_HELP = (name) => `${name} isn't connected, so Dropgate connects through nothing. Connect it again, or choose another adapter.`;
-const NOTE = `Update checks go through the chosen adapter too. Direct transfers can't be held to one adapter, so they're off while one is chosen. Choosing one also sets aside ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings for Dropgate.`;
+const ANY_HELP = `${OS} chooses the adapter for each connection.`;
+const CHOSEN_HELP = (name) => `Dropgate connects only through ${name}. If it disconnects, nothing connects until it's back.`;
+const GONE_HELP = (name) => `${name} isn't connected. Connect it again, or choose another adapter.`;
+const NOTE = `While one is chosen, Dropgate doesn't use ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings or direct transfers.`;
 
 /** How a transfer's card and a refusal say it. */
 const FAILED = `Failed: ${STAND_IN} isn't connected.`;
@@ -507,7 +507,7 @@ test.describe('the setting', () => {
         await openNetwork(window);
         const prompt = window.getByRole('alertdialog', { name: 'Change the Network Interface?' });
         await networkSelect(window).selectOption(STAND_IN);
-        await expect(prompt).toContainText('1 transfer is running, and changing the network interface stops it. Retry starts it again.');
+        await expect(prompt).toContainText('This stops 1 running transfer. Retry starts it again.');
         await prompt.getByRole('button', { name: 'Cancel' }).click();
         await expect(networkSelect(window)).toHaveValue('');
         expect(await transfersIn(window).then((list) => list.at(-1).state)).toBe('running');

@@ -96,7 +96,7 @@ const PAIRS = [
     { what: 'unlimited downloads, on a server with a limit', text: `This server doesn't allow unlimited downloads. It allows up to ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'too many downloads', text: `Too many: This server allows up to ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server with uploads off', text: 'File uploads are disabled on this server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
-    { what: "a server that can't be reached", text: 'Could not connect to the server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: "a server that can't be reached", text: "Couldn't connect to the server.", desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     // How an upload will go.
     { what: 'an upload end-to-end encrypted', text: `End-to-end encrypted. ${X} can't read your files or their names.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server without end-to-end encryption', text: `Not encrypted: ${X} doesn't support end-to-end encryption, so the server can read your files.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },

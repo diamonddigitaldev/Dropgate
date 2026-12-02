@@ -1464,8 +1464,8 @@ async function init() {
     await loadServerInfo();
   } catch (err) {
     console.error(err);
-    els.maxUploadHint.textContent = 'Could not connect to the server.';
-    showToast('Could not connect to the server.', 'warning');
+    els.maxUploadHint.textContent = "Couldn't connect to the server.";
+    showToast("Couldn't connect to the server.", 'warning');
   }
 
   // Defaults

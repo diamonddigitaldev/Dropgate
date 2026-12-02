@@ -425,13 +425,13 @@ describe("core's rendezvous client and the real server, over werift", () => {
     // This client older than the server: update the app.
     const older = await failure(receiverRendezvous({ url: client.url, codeLetters: 2, version: { major: 3, minor: 9 } }).join({ roomId: provider.randomBytes(16) }));
     expect(older).toMatchObject({
-      code: 'VERSION_UNSUPPORTED', message: 'Update required: this server runs a newer version of Dropgate. Update this app to use it.',
+      code: 'VERSION_UNSUPPORTED', message: 'This server runs a newer version of Dropgate. Update this app to use it.',
       details: { component: 'dgdtp', update: 'client', client: { major: 3, minor: 9 }, server: { major: 4, minor: 0 } },
     });
     // This client newer: the server's operator updates it. The sender's CREATE is checked the same way.
     const newer = await failure(openRoom(provider, { rendezvous: senderRendezvous({ url: client.url, codeLetters: 2, version: { major: 5, minor: 0 } }) }));
     expect(newer).toMatchObject({
-      code: 'VERSION_UNSUPPORTED', message: 'Update required: this server runs an older version of Dropgate. Its operator needs to update it.',
+      code: 'VERSION_UNSUPPORTED', message: 'This server runs an older version of Dropgate. Its operator needs to update it.',
       details: { component: 'dgdtp', update: 'server' },
     });
     // A CREATE the server can't read (cut short on its way): MALFORMED, so INVALID_RESPONSE.

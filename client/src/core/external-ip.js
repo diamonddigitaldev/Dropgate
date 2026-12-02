@@ -56,7 +56,7 @@ const monthFrom = (month) => (typeof month === 'string' && /^\d{4}-(?:0[1-9]|1[0
 function countryWarningOf(result) {
     const [v4, v6] = [result?.places?.v4?.code, result?.places?.v6?.code];
     if (!v4 || !v6 || v4 === v6) return null;
-    return `Your IPv4 and IPv6 addresses are in different countries (${v4} and ${v6}), so one of them may not be going through your VPN.`;
+    return `Your IPv4 and IPv6 addresses are in different countries (${v4} and ${v6}). One may not be going through your VPN.`;
 }
 
 /**
@@ -104,14 +104,14 @@ function stunSourceOf(server, check) {
 function healthOf({ online, name, present, on, checking, result, stun = null }, os = OS_NAME) {
     if (!online) return { tone: 'danger', text: 'Offline', short: 'Offline', title: `${os} says this computer has no network connection.` };
     if (name !== null && present === false) {
-        return { tone: 'danger', text: `${name} isn't connected`, short: `${name} isn't connected`, title: `Dropgate is set to use only ${name} (Settings > Network), so it connects through nothing until it's back.` };
+        return { tone: 'danger', text: `${name} isn't connected`, short: `${name} isn't connected`, title: `Dropgate uses only ${name}, so nothing connects until it's back.` };
     }
     if (name !== null && present === null) return { tone: 'running', text: 'Checking…', short: 'Checking…', title: `Finding out whether ${name} is connected.` };
     if (on && checking) return { tone: 'running', text: 'Checking your External IP…', short: 'Checking…', title: stun ? `Asking ${stun} for your address.` : 'Asking for your address.' };
     if (on && !result) return { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not checked yet', title: "Your External IP hasn't been checked since the app started." };
     if (on && !result.ok) return { tone: 'warning', text: 'Connected · External IP Unavailable', short: 'External IP unavailable', title: result.reason };
     if (name !== null) return { tone: 'success', text: `Connected through ${name}`, short: name, title: `Connected. Dropgate uses only ${name}.` };
-    return { tone: 'success', text: 'Connected', short: 'Connected', title: `Connected, through whichever adapter ${os} chooses.` };
+    return { tone: 'success', text: 'Connected', short: 'Connected', title: `Connected. ${os} chooses the adapter.` };
 }
 
 class ExternalIp {

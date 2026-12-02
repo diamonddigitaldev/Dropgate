@@ -99,7 +99,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Share with Dropgate is Windows' right-click entry: elsewhere, the Servers tab doesn't mention it.
         if (!navigator.userAgent.includes('Windows')) {
-            $('servers-help').textContent = "A new upload starts on the default server, with that server's settings. Servers are tried in this order when an upload allows fallback. Each server is checked only when it's used.";
+            $('servers-help').textContent = 'New uploads go to the default server. With fallback on, the others are tried in this order.';
         }
 
         /** How many transfers run at once: Settings > Transfers' transfersAtOnce, read with the settings. */
@@ -318,7 +318,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function statusOf(view) {
             switch (view.state) {
                 case 'waiting': return { text: 'Ready', tone: 'ready' };
-                case 'queued': return { text: `Queued: Starts when one of the ${atOnce} running finishes.`, tone: 'muted' };
+                case 'queued': return { text: 'Queued.', tone: 'muted' };
                 case 'paused':
                     return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
                 case 'running': {
@@ -736,11 +736,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!value) return;
             const kind = linkKind(value);
             if (kind === 'direct') {
-                kit.ui.toast('Direct transfers come to the desktop app later. For now, this box takes links to uploads.', { type: 'info' });
+                kit.ui.toast('Only links to uploads work here for now.', { type: 'info' });
                 return;
             }
             if (kind === 'older') {
-                kit.ui.toast("That link was made with an older version of Dropgate, which this app can't download.", { type: 'warning' });
+                kit.ui.toast("This app can't open links from older versions of Dropgate.", { type: 'warning' });
                 return;
             }
             if (kind !== 'hosted') {
@@ -798,7 +798,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             switch (view.state) {
                 case 'reading': return { text: 'Reading the file list…', tone: 'running' };
                 case 'waiting': return { text: 'Ready', tone: 'ready' };
-                case 'queued': return { text: `Queued: Starts when one of the ${atOnce} running finishes.`, tone: 'muted' };
+                case 'queued': return { text: 'Queued.', tone: 'muted' };
                 case 'paused':
                     return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
                 case 'running':
@@ -943,8 +943,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             if (bundles.length === 0) {
                 body.push(element('p', 'kit-dialog-detail', many
-                    ? 'None of these is a link to several files, so there is nothing more to choose: Where each is saved is chosen beside Save to.'
-                    : "A single file has nothing more to choose: Where it's saved is chosen beside Save to."));
+                    ? 'Single files have nothing more to choose.'
+                    : 'A single file has nothing more to choose.'));
                 kit.ui.dialog({ title: 'Advanced Options', icon: 'tune', body, actions: [{ label: 'Close', value: false, cancel: true }] });
                 return;
             }
@@ -984,8 +984,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 label: 'Save as one ZIP',
                 checked: bundles.every((view) => view.asZip),
                 help: {
-                    on: 'The files are saved together, as one ZIP file.',
-                    off: 'Each file is saved on its own, together in a new folder.',
+                    on: 'Saved as one ZIP file.',
+                    off: 'Saved in a new folder.',
                 },
             });
             body.push(zip.element);
@@ -1028,8 +1028,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Why a check couldn't connect, and what to try. */
         function connectionFailedText(serverUrl, error) {
             if (error?.code === 'REDIRECT_NOT_FOLLOWED' || error?.code === INTERFACE_UNAVAILABLE) return error.message;
-            const text = 'Connection failed. Check the URL, and that the server is running.';
-            return isPlainHttp(serverUrl) ? text : `${text} If the server only serves plain HTTP, enter its address starting with http://.`;
+            const text = "Couldn't connect to the server. Check the address, and that it's running.";
+            return isPlainHttp(serverUrl) ? text : `${text} For a server with no HTTPS, start the address with http://.`;
         }
 
         // --- Settings > Servers ---
@@ -1212,8 +1212,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 id: `server-${id}-fallback`,
                 label: 'Allow Fallback',
                 help: {
-                    on: "A new upload to this server may move on to the next server below if this one can't take it before it starts. Each upload's Advanced Options can change it.",
-                    off: "A new upload to this server goes here only. Each upload's Advanced Options can change it.",
+                    on: "If this server can't take a new upload before it starts, the next one below is tried.",
+                    off: 'New uploads go to this server only.',
                 },
                 onChange: async (checked) => takeList(await api.setServerOptions(id, { allowFallback: checked }).catch(() => saved)),
             });
@@ -1236,7 +1236,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (!server) return;
                 const ok = await kit.ui.confirm({
                     title: 'Remove This Server?',
-                    body: `${server.name} leaves your list, with its settings for new uploads. Uploads already under way to it carry on.`,
+                    body: `Uploads already under way to ${server.name} carry on.`,
                     confirmLabel: 'Remove',
                     variant: 'danger',
                     icon: 'delete',
@@ -1399,7 +1399,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             input.spellcheck = false;
             input.autocomplete = 'off';
             const field = formField('Server address', input, 'add-server-address');
-            const usual = "Its address, starting with https://, or http:// for a server with no HTTPS. Invite links aren't supported yet.";
+            const usual = "Starts with https://, or http:// for a server with no HTTPS. Invite links aren't supported yet.";
             setHelp(field.help, usual);
             const found = element('div', 'server-found');
             found.hidden = true;
@@ -1452,9 +1452,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const check = await api.checkServer(value).catch(() => null);
                     restore();
                     if (!open || input.value.trim() !== value) return;
-                    if (!check) setHelp(field.help, "That isn't a server's address: Enter one such as https://drop.example.com.", 'danger');
+                    if (!check) setHelp(field.help, 'Enter an address such as https://drop.example.com.', 'danger');
                     else if (!check.ok) setHelp(field.help, connectionFailedText(value, check), 'danger');
-                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) setHelp(field.help, 'That address answered, but not as a Dropgate server.', 'danger');
+                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) setHelp(field.help, "That isn't a Dropgate server.", 'danger');
                     else {
                         showFound(check);
                         checked = value;
@@ -1504,8 +1504,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             label: 'Keep log on disk for troubleshooting',
             checked: settings.keepLogOnDisk,
             help: {
-                on: "The app's log is also kept in a file on this computer, with none of your file names, folders or links in it, so you can send it with a bug report. Turning it off deletes the file.",
-                off: "The app's log is kept in memory only, and goes when the app closes.",
+                on: 'Saves the log to a file you can send with a bug report. It holds none of your file names, folders or links. Turning it off deletes the file.',
+                off: 'The log is kept in memory until the app closes.',
             },
             onChange: (checked) => kitApi.setSettings({ keepLogOnDisk: checked }),
         });
@@ -1540,9 +1540,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             interfaceSelect.replaceChildren(...options);
             interfaceSelect.value = name ?? '';
             interfaceSelect.classList.toggle('is-invalid', gone);
-            let help = `Dropgate connects through whichever adapter ${OS} chooses for each connection.`;
-            if (gone) help = `${name} isn't connected, so Dropgate connects through nothing. Connect it again, or choose another adapter.`;
-            else if (name !== null) help = `Dropgate connects only through ${name}, and looks names up through it too. If it disconnects, every transfer stops at once and nothing connects until it's back: Dropgate never uses another adapter.`;
+            let help = `${OS} chooses the adapter for each connection.`;
+            if (gone) help = `${name} isn't connected. Connect it again, or choose another adapter.`;
+            else if (name !== null) help = `Dropgate connects only through ${name}. If it disconnects, nothing connects until it's back.`;
             $('network-interface-help').textContent = help;
             drawLocation(network.location);
             drawConnection(network.connection);
@@ -1706,7 +1706,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             $('connection-ips').replaceChildren(...(shows ? [['v4', result.v4], ['v6', result.v6]].filter(([, ip]) => ip).map(([family, ip]) => externalIpOf(ip, result.places?.[family])) : []));
 
             let meta = "Your External IP isn't known while there's no connection.";
-            if (!on) meta = "Your External IP isn't checked. Turn on Check my External IP below to see it, with its country and ISP.";
+            if (!on) meta = 'Not checked. Turn on Check my External IP below.';
             else if (shows) meta = resultLineOf(result);
             else if (!cutOff && checking) meta = stun ? `Asking ${stun}…` : 'Asking for your address…';
             else if (!cutOff && result) meta = result.reason;
@@ -1755,8 +1755,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         let externalIpSwitch = null;
         let externalIpOnHelp = null;
         function drawExternalIpSwitch({ stun, server }) {
-            const asks = stun && server ? `Dropgate asks ${stun}, the STUN server ${server} (your default server) lists,` : 'Dropgate asks the STUN server your default server lists';
-            const onHelp = `${asks} for your address at launch, when your network changes, and when you click Check Again. Over IPv6 too, where the adapter has it. That server sees your IP address. Country and ISP are looked up on this computer.`;
+            const asks = stun && server ? `Dropgate asks ${server}'s STUN server, ${stun},` : "Dropgate asks your default server's STUN server";
+            const onHelp = `${asks} for your address. That server sees your IP address.`;
             if (onHelp === externalIpOnHelp) return;
             externalIpOnHelp = onHelp;
             const focused = externalIpSwitch && document.activeElement === externalIpSwitch.input;
@@ -1764,7 +1764,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 id: 'external-ip-check',
                 label: 'Check my External IP',
                 checked: externalIpSwitch ? externalIpSwitch.input.checked : settings.externalIpCheck === true,
-                help: { on: onHelp, off: "Your External IP isn't checked, and nothing is asked of any server for it." },
+                help: { on: onHelp, off: "Your External IP isn't checked." },
                 onChange: (checked) => {
                     kitApi.setSettings({ externalIpCheck: checked });
                     drawBarSwitches();
@@ -1787,8 +1787,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const line = $('location-data-line');
             if (!location) line.textContent = '';
             else if (!month) line.textContent = "This copy of Dropgate has no location data, so country and ISP aren't shown.";
-            else if (on) line.textContent = `Country and ISP come from DB-IP's free location data, ${monthName(month)}, refreshed on the 1st. Your IP address isn't sent anywhere to look them up.`;
-            else line.textContent = `Country and ISP come from DB-IP's free location data, ${monthName(month)}, which came with this version. Your IP address isn't sent anywhere to look them up.`;
+            else line.textContent = `Country and ISP come from DB-IP's location data for ${monthName(month)}, looked up on this computer.`;
 
             const offHelp = `Dropgate uses the location data that came with this version${location?.own ? ` (${monthName(location.own)})` : ''}.`;
             if (offHelp === refreshOffHelp) return;
@@ -1817,8 +1816,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             label: 'Show the connection in the bottom bar',
             checked: bar.on,
             help: {
-                on: "The bar along the bottom of the window shows the connection's health, and your External IP when it's checked. Click it for the details.",
-                off: "The bottom bar is hidden. The connection's health shows here only.",
+                on: 'Click the bar for the details.',
+                off: "The connection's health shows here only.",
             },
             onChange: (checked) => {
                 bar.on = checked;
@@ -1832,7 +1831,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 id: 'network-bar-ipv4',
                 label: 'Show IPv4',
                 checked: bar.v4,
-                help: { on: 'The bottom bar shows your IPv4 External IP, with its flag.', off: "The bottom bar leaves out your IPv4 address. It's still here and in the details." },
+                help: { on: 'Shown with its flag.', off: 'Still shown here and in the details.' },
                 onChange: (checked) => {
                     bar.v4 = checked;
                     kitApi.setSettings({ barShowsIpv4: checked });
@@ -1843,7 +1842,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 id: 'network-bar-ipv6',
                 label: 'Show IPv6',
                 checked: bar.v6,
-                help: { on: 'The bottom bar shows your IPv6 External IP, with its flag, where the adapter has one.', off: "The bottom bar leaves out your IPv6 address. It's still here and in the details." },
+                help: { on: 'Shown with its flag, where the adapter has one.', off: 'Still shown here and in the details.' },
                 onChange: (checked) => {
                     bar.v6 = checked;
                     kitApi.setSettings({ barShowsIpv6: checked });
@@ -1861,7 +1860,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const shown of Object.values(showSwitches)) shown.input.disabled = !bar.on || !checkOn;
         }
 
-        $('network-interface-note').textContent = `Update checks go through the chosen adapter too. Direct transfers can't be held to one adapter, so they're off while one is chosen. Choosing one also sets aside ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings for Dropgate.`;
+        $('network-interface-note').textContent = `While one is chosen, Dropgate doesn't use ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings or direct transfers.`;
 
         interfaceSelect.addEventListener('change', async () => {
             const name = interfaceSelect.value || null;
@@ -1870,7 +1869,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (running > 0) {
                 const ok = await kit.ui.confirm({
                     title: 'Change the Network Interface?',
-                    body: `${countOf(running, 'transfer')} ${running === 1 ? 'is' : 'are'} running, and changing the network interface stops ${running === 1 ? 'it' : 'them'}. Retry starts ${running === 1 ? 'it' : 'them'} again.`,
+                    body: `This stops ${countOf(running, 'running transfer')}. Retry starts ${running === 1 ? 'it' : 'them'} again.`,
                     confirmLabel: 'Change and Stop',
                     variant: 'warning',
                     icon: 'lan',
@@ -1930,7 +1929,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             max: 6,
             value: atOnce,
             valueText: (n) => countOf(n, 'transfer'),
-            help: (n) => `Up to ${countOf(n, 'transfer')} at once, uploads and downloads together. The rest wait as Queued; a paused one doesn't take a place.`,
+            help: (n) => `Up to ${countOf(n, 'transfer')} at once, uploads and downloads together.`,
             onChange: (n) => {
                 atOnce = n;
                 kitApi.setSettings({ transfersAtOnce: n });
@@ -2013,7 +2012,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function askFallback({ id, from, to, reason, plain, unencrypted, lifetime, downloads, asked }) {
             const view = shown.get(id)?.view;
             const steps = [];
-            if (plain) steps.push(`${to.host} is plain HTTP, so the upload won't be end-to-end encrypted, and the server can read your files.`);
+            if (plain) steps.push(`${to.host} is plain HTTP, so the server can read your files.`);
             else if (unencrypted) steps.push(`${to.host} doesn't support end-to-end encryption, so the server can read your files.`);
             if (lifetime !== null) steps.push(`It keeps files up to ${hours(lifetime)}, and this upload asks for ${lifetimeText(asked.lifetime)}.`);
             if (downloads !== null) steps.push(`It allows up to ${countOf(downloads, 'download')}, and this upload asks for ${downloadsText(asked.maxDownloads)}.`);
@@ -2141,7 +2140,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await api.startTransfers(falling.map((view) => view.id), encryptsBy(check)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
-                if (current().length > 0) api.uploadFinished({ status: 'error', error: compatible.message || 'Server is not compatible.' });
+                if (current().length > 0) api.uploadFinished({ status: 'error', error: compatible.message || "This version of Dropgate can't work with the server." });
                 return;
             }
             const outside = current().filter((view) => outsideLimits(view.options, upload));
@@ -2156,7 +2155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const encrypt = encryptsBy(check);
             if (current().length === 0) return;
             if (!encrypt && !(await askUploadAnyway())) {
-                api.uploadFinished({ status: 'error', error: 'Upload cancelled by user (insecure connection).' });
+                api.uploadFinished({ status: 'error', error: 'Not encrypted, so it was cancelled.' });
                 return;
             }
             const waiting = current().map((view) => view.id);
@@ -2253,7 +2252,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (server && !checkOf(id)?.ok) await testServer(id);
                 const compatible = compatibilityOf(server, checkOf(id));
                 if (!compatible.compatible) {
-                    kit.ui.toast(compatible.message || 'Could not connect to the server.', { type: 'warning' });
+                    kit.ui.toast(compatible.message || "Couldn't connect to the server.", { type: 'warning' });
                     return;
                 }
             }
@@ -2350,11 +2349,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 label: 'Allow Fallback',
                 checked: views.every((view) => view.options.allowFallback === true),
                 help: servers.length > 1 || many ? {
-                    on: "If an upload's server can't take it before it starts, the next server in Settings › Servers is tried. A less private one, or one with smaller limits, is never tried without asking. Each server tried learns your IP address and the upload's size.",
-                    off: "Each upload goes to its own server only. If that server can't take it, the upload stops and says why.",
+                    on: "If an upload's server can't take it before it starts, the next one in Settings › Servers is tried. You're asked first if it's less private or has smaller limits.",
+                    off: 'Each upload goes to its own server only.',
                 } : {
-                    on: `If ${allowing[0].host} can't take this upload before it starts, the next server in Settings › Servers is tried. A less private one, or one with smaller limits, is never tried without asking. Each server tried learns your IP address and the upload's size.`,
-                    off: `This upload goes to ${allowing[0].host} only. If it can't take it, the upload stops and says why.`,
+                    on: `If ${allowing[0].host} can't take this upload before it starts, the next one in Settings › Servers is tried. You're asked first if it's less private or has smaller limits.`,
+                    off: `This upload goes to ${allowing[0].host} only.`,
                 },
             });
             body.push(lifetimeField.wrap, downloadsField.wrap, encryption, fallback.element);
@@ -2512,14 +2511,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Whether uploads can start on a server, from its last check, or why not. */
         function compatibilityOf(server, check) {
-            if (!server) return { compatible: false, message: 'No server URL. Add one in Settings, under Servers.' };
+            if (!server) return { compatible: false, message: 'No server. Add one in Settings › Servers.' };
             if (!check) return { compatible: false, message: '' };
-            if (!check.ok) return { compatible: false, message: check.code === INTERFACE_UNAVAILABLE ? check.message : 'Could not connect to the server.' };
+            if (!check.ok) return { compatible: false, message: check.code === INTERFACE_UNAVAILABLE ? check.message : "Couldn't connect to the server." };
             const { serverInfo } = check;
-            if (!serverInfo?.version || !serverInfo?.capabilities) return { compatible: false, message: "Cannot determine the server's version or capabilities." };
+            if (!serverInfo?.version || !serverInfo?.capabilities) return { compatible: false, message: "That isn't a Dropgate server." };
             if (serverInfo.capabilities.upload?.enabled === false) return { compatible: false, message: 'File uploads are disabled on this server.' };
             // Uploads need the server's hosted transfer protocol to work with this app's.
-            if (!check.dgup?.compatible) return { compatible: false, message: check.dgup?.message ?? 'Server is not compatible.' };
+            if (!check.dgup?.compatible) return { compatible: false, message: check.dgup?.message ?? "This version of Dropgate can't work with the server." };
             return { compatible: true, message: `Server: v${check.serverVersion}${serverInfo.name ? ` (${serverInfo.name})` : ''}, Client: v${appVersion}.` };
         }
 
@@ -2546,6 +2545,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         await api.rendererReady();
     } catch (error) {
         console.error('The page could not set itself up:', error);
-        window.kit?.ui.toast(`Dropgate Client could not start: ${error.message}`, { type: 'danger', timeout: 0 });
+        window.kit?.ui.toast(`Dropgate Client couldn't start: ${error.message}`, { type: 'danger', timeout: 0 });
     }
 });

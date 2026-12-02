@@ -150,11 +150,11 @@ test('every switch\'s help line says what its state does, and changes as it\'s f
     await window.getByRole('tab', { name: 'Privacy' }).click();
     const keep = window.getByRole('switch', { name: 'Keep log on disk for troubleshooting' });
     await expect(keep).not.toBeChecked();
-    expect(await help(keep)).toBe("The app's log is kept in memory only, and goes when the app closes.");
+    expect(await help(keep)).toBe('The log is kept in memory until the app closes.');
     await keep.click();
-    expect(await help(keep)).toBe("The app's log is also kept in a file on this computer, with none of your file names, folders or links in it, so you can send it with a bug report. Turning it off deletes the file.");
+    expect(await help(keep)).toBe('Saves the log to a file you can send with a bug report. It holds none of your file names, folders or links. Turning it off deletes the file.');
     await keep.click();
-    expect(await help(keep)).toBe("The app's log is kept in memory only, and goes when the app closes.");
+    expect(await help(keep)).toBe('The log is kept in memory until the app closes.');
 
     let switches = 0;
     for (const tab of ['Servers', 'Privacy', 'Update']) {

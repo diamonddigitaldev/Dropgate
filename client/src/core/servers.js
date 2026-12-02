@@ -293,10 +293,10 @@ const movesOn = (upload, outcome) => upload?.options?.allowFallback === true && 
 function canTake(check, upload, { limits = false } = {}) {
     const no = (reason) => ({ ok: false, reason });
     if (!check) return { ok: true };
-    if (!check.ok) return no(check.message || 'Could not connect to the server.');
+    if (!check.ok) return no(check.message || "Couldn't connect to the server.");
     const info = check.serverInfo;
-    if (!info?.version || !info?.capabilities) return no("Cannot determine the server's version or capabilities.");
-    if (!check.dgup?.compatible) return no(check.dgup?.message || 'Server is not compatible.');
+    if (!info?.version || !info?.capabilities) return no("That isn't a Dropgate server.");
+    if (!check.dgup?.compatible) return no(check.dgup?.message || "This version of Dropgate can't work with the server.");
     const allows = info.capabilities.upload;
     if (!allows || allows.enabled === false) return no('File uploads are disabled on this server.');
     const size = upload.files.reduce((sum, file) => sum + file.size, 0);

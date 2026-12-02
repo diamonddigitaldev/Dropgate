@@ -31,7 +31,7 @@ test('Save downloads to and Transfers at once: the system\'s Downloads and 3 at 
     const slider = window.getByRole('slider', { name: 'Transfers at once' });
     await expect(slider).toHaveValue('3');
     await expect(slider).toHaveAttribute('aria-valuetext', '3 transfers');
-    await expect(window.locator('#transfers-at-once-help')).toHaveText("Up to 3 transfers at once, uploads and downloads together. The rest wait as Queued; a paused one doesn't take a place.");
+    await expect(window.locator('#transfers-at-once-help')).toHaveText('Up to 3 transfers at once, uploads and downloads together.');
     expect(stored(desktop).settings, 'the settings, before anything is chosen').toMatchObject({ downloadFolder: null, transfersAtOnce: 3 });
 
     const chosen = path.join(desktop.root, 'Downloads Chosen');
@@ -142,7 +142,7 @@ test('uploads and downloads count together: at one at once, a download waits beh
     await addLink(window, link);
     await expect(downloadStatus(window)).toHaveText('Ready');
     await cardButton(downloadCard(window), 'Download').click();
-    await expect(downloadStatus(window)).toHaveText('Queued: Starts when one of the 1 running finishes.');
+    await expect(downloadStatus(window)).toHaveText('Queued.');
     await window.waitForTimeout(500);
     await expect(downloadStatus(window), 'still waiting its turn').toHaveText(/^Queued/);
 

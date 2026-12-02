@@ -18,7 +18,7 @@ const titleCase = (title) => title.split(' ').every((word) => /^[A-Z0-9]/.test(w
 test('one upload ending is told of as before', () => {
     assert.deepEqual(endNotice([ok]), { title: 'Upload Successful', body: 'Link copied to clipboard.' });
     assert.deepEqual(endNotice([failed('The server dropped this paused upload.')]), { title: 'Upload Failed', body: 'The server dropped this paused upload.' });
-    assert.deepEqual(endNotice([failed('')]), { title: 'Upload Failed', body: 'An unknown error occurred.' });
+    assert.deepEqual(endNotice([failed('')]), { title: 'Upload Failed', body: 'Something unexpected went wrong.' });
 });
 
 test('several ending together are one notification, with counts, and a failure counted', () => {

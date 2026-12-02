@@ -73,7 +73,7 @@ test('a Share with Dropgate launch while the app is open uploads in the backgrou
     // With no server set, the background upload stops at once, after the kit's 500 ms would have passed.
     expect(await desktop.launchAgain(file, '--upload')).toBe(0);
     await expect.poll(() => app.eventsOf('upload-finished').map(({ status, error }) => ({ status, error })),
-        { message: 'how the background upload finished' }).toEqual([{ status: 'error', error: 'Server URL is not configured.' }]);
+        { message: 'how the background upload finished' }).toEqual([{ status: 'error', error: 'No server. Add one in Settings › Servers.' }]);
     await expect(listed(window), "Upload's uploads").toHaveCount(0);
     await expect(window.locator('#empty-state')).toBeVisible();
 });

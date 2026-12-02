@@ -17,7 +17,7 @@ test("Add Server's Check never retries a server over plain HTTP: an https:// add
     const dialog = addServerDialog(window);
     await dialog.getByLabel('Server address').fill(httpsUrl);
     await dialog.getByRole('button', { name: 'Check', exact: true }).click();
-    await expect(dialog.locator('#add-server-address-help')).toHaveText(/connection failed.*enter its address starting with http:\/\//i);
+    await expect(dialog.locator('#add-server-address-help')).toHaveText(/couldn't connect.*start the address with http:\/\//i);
     await expect(dialog.getByLabel('Server address')).toHaveValue(httpsUrl);
     await expect(dialog.getByRole('button', { name: 'Add Server', exact: true }), 'Add Server, for an address not found').toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();

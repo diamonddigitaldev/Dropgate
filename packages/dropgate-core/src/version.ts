@@ -47,13 +47,13 @@ export function checkProtocol(client: ProtocolVersion, given: unknown): Protocol
   if (!server || server.major < client.major) {
     return {
       compatible: false, client, server, update: 'server',
-      message: 'Update required: this server runs an older version of Dropgate. Its operator needs to update it.',
+      message: 'This server runs an older version of Dropgate. Its operator needs to update it.',
     };
   }
   if (server.major > client.major) {
     return {
       compatible: false, client, server, update: 'client',
-      message: 'Update required: this server runs a newer version of Dropgate. Update this app to use it.',
+      message: 'This server runs a newer version of Dropgate. Update this app to use it.',
     };
   }
   return { compatible: true, client, server, message: 'This server works with this version of Dropgate.' };

@@ -607,7 +607,7 @@ function tokensLost(ids) {
     for (const id of ids) {
         const card = transfers.get(id);
         if (card?.kind === 'download' && ['reading', 'waiting'].includes(card.state)) {
-            transfers.ended(id, { status: 'error', error: 'The link to this download is no longer held: Paste it again.' });
+            transfers.ended(id, { status: 'error', error: 'Paste the link again.' });
         }
     }
 }
@@ -707,7 +707,7 @@ async function startShare(share, filePaths) {
     // Filter out any files that no longer exist
     const validPaths = filePaths.filter((filePath) => fs.existsSync(filePath));
     if (validPaths.length === 0) {
-        showNotification('Upload Failed', 'File(s) not found.');
+        showNotification('Upload Failed', "The files weren't found.");
         endShare(share);
         return;
     }
@@ -718,13 +718,13 @@ async function startShare(share, filePaths) {
         files = validPaths.map(describeFile);
     } catch (error) {
         kit.log.error(`Couldn't read a file to share (${error?.code ?? 'error'}).`);
-        finishUpload({ status: 'error', error: 'Could not read the selected file.' }, { share });
+        finishUpload({ status: 'error', error: "Couldn't read the file." }, { share });
         return;
     }
 
     const saved = servers.default();
     if (!saved) {
-        finishUpload({ status: 'error', error: 'Server URL is not configured.' }, { share });
+        finishUpload({ status: 'error', error: 'No server. Add one in Settings › Servers.' }, { share });
         return;
     }
     const server = serverOf(saved.url);
@@ -1006,7 +1006,7 @@ function resumeQueued(card) {
 /** A share's question declined, or its window gone before it was answered. */
 function declineShare(id) {
     const card = transfers.withdraw(id);
-    finishUpload({ status: 'error', error: 'Upload cancelled by user (insecure connection).' }, card ?? undefined);
+    finishUpload({ status: 'error', error: 'Not encrypted, so it was cancelled.' }, card ?? undefined);
 }
 
 // Cancel, from any window: a running upload, one queued, one falling back, or a share's or a fallback's question declined.
@@ -1302,6 +1302,6 @@ async function handleOpenDialog() {
         sendTo(win, IPC.FILE_OPENED, handOver(win, filePath));
     } catch (error) {
         kit.log.warn(`Couldn't read the file picked with Open File (${error?.code ?? 'error'}).`);
-        sendTo(win, IPC.FILE_OPEN_ERROR, `Could not read ${path.basename(filePath)}.`);
+        sendTo(win, IPC.FILE_OPEN_ERROR, `Couldn't read ${path.basename(filePath)}.`);
     }
 }

@@ -52,10 +52,10 @@ test('the server\'s settings are held to its limits, as Upload holds them', () =
 
 test('a share doesn\'t go, with Upload\'s own message, when the server can\'t take it', () => {
     const message = (check, settings = SETTINGS) => shareUpload(settings, check).message;
-    assert.equal(message({ ok: false, code: 'NETWORK', message: 'fetch failed' }), 'Could not connect to the server.');
-    assert.equal(message(checked({}, { serverInfo: null })), 'Cannot determine the server\'s version or capabilities.');
+    assert.equal(message({ ok: false, code: 'NETWORK', message: 'fetch failed' }), "Couldn't connect to the server.");
+    assert.equal(message(checked({}, { serverInfo: null })), "That isn't a Dropgate server.");
     assert.equal(message(checked({ enabled: false })), 'File uploads are disabled on this server.');
-    assert.equal(message(checked({}, { dgup: { compatible: false, message: 'Update required: this server is older.' } })), 'Update required: this server is older.');
-    assert.equal(message(checked({ maxLifetimeHours: 24 }), { ...SETTINGS, ...life(2, 'days') }), 'File lifetime too long. Server limit: 24 hours.');
-    assert.equal(message(checked({ maxLifetimeHours: 1.5 }), { ...SETTINGS, ...life(2, 'hours') }), 'File lifetime too long. Server limit: 1.5 hours.');
+    assert.equal(message(checked({}, { dgup: { compatible: false, message: 'This server runs an older version of Dropgate.' } })), 'This server runs an older version of Dropgate.');
+    assert.equal(message(checked({ maxLifetimeHours: 24 }), { ...SETTINGS, ...life(2, 'days') }), 'The server keeps files up to 24 hours.');
+    assert.equal(message(checked({ maxLifetimeHours: 1.5 }), { ...SETTINGS, ...life(2, 'hours') }), 'The server keeps files up to 1.5 hours.');
 });

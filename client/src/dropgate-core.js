@@ -63,19 +63,19 @@ var ERROR_CODES = {
   DECRYPT_FAILED: { origin: "local", retryable: false, message: "This upload couldn't be decrypted. The key may be wrong." },
   INTEGRITY_FAILED: { origin: "server", retryable: false, message: "Received data didn't pass its integrity check." },
   INVALID_MANIFEST: { origin: "peer", retryable: false, message: "The list of files sent didn't add up." },
-  INVALID_FILENAME: { origin: "local", retryable: false, message: "A file name is empty, too long, or has a control character or path in it." },
+  INVALID_FILENAME: { origin: "local", retryable: false, message: "A file name isn't valid." },
   INVALID_CODE: { origin: "local", retryable: false, message: "That isn't a valid sharing code." },
-  FILE_EMPTY: { origin: "local", retryable: false, message: "Empty files (0 bytes) cannot be uploaded." },
+  FILE_EMPTY: { origin: "local", retryable: false, message: "Empty files can't be uploaded." },
   FILE_TOO_LARGE: { origin: "server", retryable: false, message: "The upload is larger than the server's limit." },
   LIFETIME_NOT_ALLOWED: { origin: "server", retryable: false, message: "The server doesn't allow that file lifetime." },
   CAPABILITY_UNSUPPORTED: { origin: "server", retryable: false, message: "The server doesn't support this." },
   VERSION_UNSUPPORTED: { origin: "server", retryable: false, message: "This version of Dropgate can't work with the server." },
-  INSECURE_TRANSPORT_NOT_ALLOWED: { origin: "local", retryable: false, message: "The server is on plain HTTP, which is not secure, and insecure servers are not allowed." },
-  REDIRECT_NOT_FOLLOWED: { origin: "server", retryable: false, message: "The server redirected the request elsewhere. Dropgate never follows a redirect: use the address it redirects to." },
+  INSECURE_TRANSPORT_NOT_ALLOWED: { origin: "local", retryable: false, message: "The server is plain HTTP, which isn't allowed." },
+  REDIRECT_NOT_FOLLOWED: { origin: "server", retryable: false, message: "The server redirected the request. Use the address it redirects to." },
   AUTH_REQUIRED: { origin: "server", retryable: false, message: "The server needs a credential for this." },
   AUTH_EXPIRED: { origin: "server", retryable: false, message: "The credential has expired." },
   AUTH_DENIED: { origin: "server", retryable: false, message: "The credential doesn't allow this." },
-  QUOTA_EXCEEDED: { origin: "server", retryable: false, message: "This would go over the quota the server allows." },
+  QUOTA_EXCEEDED: { origin: "server", retryable: false, message: "This would go over your quota." },
   NOT_FOUND: { origin: "server", retryable: false, message: "The upload wasn't found. It may have expired." },
   REQUEST_REJECTED: { origin: "server", retryable: false, message: "The server refused the request." },
   RATE_LIMITED: { origin: "server", retryable: true, message: "Too many requests. Try again later." },
@@ -89,7 +89,7 @@ var ERROR_CODES = {
   CODE_MISMATCH: { origin: "peer", retryable: false, message: "The code didn't match, so the connection was closed." },
   PEER_FAILED: { origin: "peer", retryable: false, message: "The other device reported an error." },
   PEER_CLOSED: { origin: "peer", retryable: false, message: "The other device closed Dropgate before the transfer finished." },
-  PAUSE_LIMIT: { origin: "local", retryable: false, message: "The transfer was paused for longer than its pause limit allows." },
+  PAUSE_LIMIT: { origin: "local", retryable: false, message: "The transfer was paused for too long." },
   INVALID_MESSAGE: { origin: "peer", retryable: false, message: "The other device sent something this version of Dropgate doesn't understand." },
   UNEXPECTED_ERROR: { origin: "local", retryable: false, message: "Something unexpected went wrong." }
 };
@@ -220,7 +220,7 @@ function checkProtocol(client, given) {
       client,
       server,
       update: "server",
-      message: "Update required: this server runs an older version of Dropgate. Its operator needs to update it."
+      message: "This server runs an older version of Dropgate. Its operator needs to update it."
     };
   }
   if (server.major > client.major) {
@@ -229,7 +229,7 @@ function checkProtocol(client, given) {
       client,
       server,
       update: "client",
-      message: "Update required: this server runs a newer version of Dropgate. Update this app to use it."
+      message: "This server runs a newer version of Dropgate. Update this app to use it."
     };
   }
   return { compatible: true, client, server, message: "This server works with this version of Dropgate." };
@@ -4417,7 +4417,7 @@ function blobSource(blob, name) {
 }
 var fileChanged = () => new DropgateError({
   code: "SOURCE_UNAVAILABLE",
-  message: "A file changed after the upload started, so the rest of it can't be read as it was."
+  message: "A file changed after the upload started."
 });
 async function fileHandleSource(handle, opts) {
   const { size, mtimeMs } = await handle.stat();
@@ -7289,7 +7289,7 @@ function otherVersion(role, own2, theirs) {
   return new DropgateError({
     code: "VERSION_UNSUPPORTED",
     origin: "peer",
-    message: older ? `Update required: the ${other} is using an older version of Dropgate. They need to update.` : `Update required: the ${other} is using a newer version of Dropgate. Update this app to ${role === "receiver" ? "receive from" : "send to"} them.`,
+    message: older ? `The ${other} is using an older version of Dropgate. They need to update.` : `The ${other} is using a newer version of Dropgate. Update this app to ${role === "receiver" ? "receive from" : "send to"} them.`,
     details: { component: "dgdtp", update: older ? "peer" : "client" }
   });
 }
@@ -8545,7 +8545,7 @@ var Link = class {
     __privateSet(this, _lastHeard, __privateGet(this, _lastSent));
     __privateSet(this, _pingTimer, new Deadline(timers, () => __privateGet(this, _closed3) ? void 0 : __privateGet(this, _lastSent) + PING_INTERVAL_MS, () => __privateMethod(this, _Link_instances, ping_fn).call(this)));
     __privateSet(this, _answerTimer, new Deadline(timers, () => __privateGet(this, _closed3) ? void 0 : __privateGet(this, _lastHeard) + this.noAnswerMs, () => {
-      __privateMethod(this, _Link_instances, end_fn2).call(this, new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost, so the transfer couldn't continue." }));
+      __privateMethod(this, _Link_instances, end_fn2).call(this, new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." }));
     }));
   }
   /** Starts reading the other side's records (both ways), the pump and liveness. */
@@ -9172,7 +9172,7 @@ _listeners2 = new WeakMap();
 // src/dgdtp/receive.ts
 var noLongerOffered = () => new DropgateError({ code: "INVALID_ARGUMENT", message: "There is no offer waiting to be accepted or declined." });
 var cantPause = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has arrived." });
-var connectionLost = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost, so the transfer couldn't continue." });
+var connectionLost = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." });
 var _provider7, _link, _timers6, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _phase, _state2, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, arrived_fn, live_fn, take_fn3, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3;
 var DirectReceiver = class {
   constructor(provider, channel, options = {}) {
@@ -10055,7 +10055,7 @@ function rendezvousError(code, server, version = PROTOCOLS.dgdtp) {
     case RENDEZVOUS_ERROR.AUTH_DENIED:
       return new DropgateError({ code: "AUTH_DENIED" });
     case RENDEZVOUS_ERROR.TOO_MANY_TRIES:
-      return new DropgateError({ code: "RATE_LIMITED", message: "Too many codes have been tried from this network. Wait a few minutes, then try again." });
+      return new DropgateError({ code: "RATE_LIMITED", message: "Too many codes tried from this network. Try again in a few minutes." });
     default:
       return invalidResponse();
   }
@@ -10504,7 +10504,7 @@ function receiverRendezvous(options) {
 
 // src/dgdtp/send.ts
 var cantPause2 = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has been sent." });
-var connectionLost2 = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost, so the transfer couldn't continue." });
+var connectionLost2 = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." });
 var _host, _link2, _generation3, _maxData2, _holds2, _stall2, _peerPauseLimit2, _phase2, _resumeSecret2, _assurance2, _queue3, _producerWake, _finalChain, _submitted, _limit2, _revision2, _consumed2, _filesDone2, _fileEndsSent, _offerTimer2, _lostTimer2, _linger, _peerStatus2, _peerClosed2, _settled, _SenderSession_instances, live_fn2, take_fn4, accept_fn, credit_fn, resultMatches_fn, result_fn, hold_fn2, holdChanged_fn2, status_fn2, statusHeard_fn2, closeHeard_fn2, produce_fn, next_fn3, wakeProducer_fn, cancelWhileFinalising_fn, lost_fn3, fail_fn2, clearOfferTimer_fn2, quiet_fn2, end_fn5, ending_fn2;
 var SenderSession = class {
   constructor(host, channel, attempt) {
@@ -12241,7 +12241,7 @@ function unreachableTooLong(cause) {
   if (cause.code === "NOT_FOUND") return cause;
   return new DropgateError({
     code: "NOT_FOUND",
-    message: "The server dropped this upload: it couldn't be reached for longer than the server waits.",
+    message: "The server couldn't be reached for too long, so it dropped this upload.",
     cause
   });
 }
@@ -12425,7 +12425,7 @@ var DropgateClient = class {
     throw new DropgateError({
       code: "INVALID_RESPONSE",
       status: res.status,
-      message: "That server didn't answer as a Dropgate server does."
+      message: "That isn't a Dropgate server."
     });
   }
   async _connect(opts) {
@@ -12582,7 +12582,7 @@ var DropgateClient = class {
     if (!caps || !caps.enabled) {
       throw new DropgateError({
         code: "CAPABILITY_UNSUPPORTED",
-        message: "Server does not support file uploads.",
+        message: "File uploads are disabled on this server.",
         details: { capability: "upload" }
       });
     }
@@ -12613,8 +12613,8 @@ var DropgateClient = class {
         maxBytes: limitBytes
       });
       if (estimatedBytes > limitBytes) {
-        const what = files.length === 1 ? "File at index 0 too large" : "These files are too large together";
-        const msg = encrypt2 ? `${what} once encryption overhead is included. Server limit: ${maxMB} MB.` : `${what}. Server limit: ${maxMB} MB.`;
+        const over = `this upload is over the server's limit of ${maxMB} MB.`;
+        const msg = encrypt2 ? `With encryption, ${over}` : `T${over.slice(1)}`;
         throw new DropgateError({ code: "FILE_TOO_LARGE", message: msg, ...files.length === 1 ? { details: { index: 0 } } : {} });
       }
     }
@@ -12631,20 +12631,20 @@ var DropgateClient = class {
       if (lt === 0) {
         throw new DropgateError({
           code: "LIFETIME_NOT_ALLOWED",
-          message: `Server does not allow unlimited file lifetime. Max: ${maxHours} hours.`
+          message: `This server keeps files up to ${maxHours} hours.`
         });
       }
       if (lt > limitMs) {
         throw new DropgateError({
           code: "LIFETIME_NOT_ALLOWED",
-          message: `File lifetime too long. Server limit: ${maxHours} hours.`
+          message: `This server keeps files up to ${maxHours} hours.`
         });
       }
     }
     if (encrypt2 && !caps.e2ee) {
       throw new DropgateError({
         code: "CAPABILITY_UNSUPPORTED",
-        message: "End-to-end encryption is not supported on this server.",
+        message: "This server doesn't support end-to-end encryption.",
         details: { capability: "e2ee" }
       });
     }
@@ -12957,7 +12957,7 @@ var DropgateClient = class {
         headers: { Accept: "application/json", "Dropgate-Upload": uploadId }
       });
       if (out.res.ok) return out;
-      const err = errorFromStatus(out.res.status, out.json, "Finalisation failed.");
+      const err = errorFromStatus(out.res.status, out.json, "The upload couldn't be finished.");
       throw err.code === "NOT_FOUND" ? droppedUpload(err) : withRetryAfter(err, out.res);
     }, {
       policy: p.policy,
@@ -12970,7 +12970,7 @@ var DropgateClient = class {
     });
     const id = finish.json?.id;
     if (typeof id !== "string" || !UPLOAD_ID.test(id)) {
-      throw new DropgateError({ code: "INVALID_RESPONSE", message: "Server did not return a valid upload id." });
+      throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server's answer to finishing the upload wasn't understood." });
     }
     p.finished();
     return {
@@ -13507,7 +13507,7 @@ var DropgateClient = class {
         await sleep(retryAfterMs(res, 5e3), signal);
         continue;
       }
-      if (!res.ok) throw errorFromStatus(res.status, json, "The download could not start.");
+      if (!res.ok) throw errorFromStatus(res.status, json, "The download couldn't start.");
       const { lease, etag, deadline } = json ?? {};
       if (typeof lease !== "string" || !base64urlToBytes(lease, 32, this.base64) || typeof etag !== "string" || !/^"[^"]+"$/.test(etag)) {
         throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server's answer to starting the download wasn't understood." });

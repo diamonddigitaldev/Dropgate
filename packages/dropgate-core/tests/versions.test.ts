@@ -99,7 +99,7 @@ describe('Version negotiation', () => {
     const connection = await client.server.connect();
     for (const protocol of ['dgup', 'dgdtp'] as const) {
       expect(connection[protocol]).toEqual({
-        compatible: false, client: v(4), server: null, update: 'server', message: expect.stringMatching(/^Update required: .*operator/),
+        compatible: false, client: v(4), server: null, update: 'server', message: expect.stringMatching(/^This server runs an older .*operator/),
       });
     }
 
@@ -124,7 +124,7 @@ describe('Version negotiation', () => {
 
     const newer = new DropgateClient({ server: BASE_URL, fetchFn: serverGiving(infoWith({ dgup: v(5), dgdtp: v(5) })).fetchFn });
     const connection = await newer.server.connect();
-    expect(connection.dgup).toMatchObject({ compatible: false, server: v(5), update: 'client', message: expect.stringMatching(/^Update required: .*Update this app/) });
+    expect(connection.dgup).toMatchObject({ compatible: false, server: v(5), update: 'client', message: expect.stringMatching(/^This server runs a newer .*Update this app/) });
     await expect(newer.hosted.metadata({ id: FILE_ID })).rejects.toMatchObject({
       code: 'VERSION_UNSUPPORTED', details: { component: 'dgup', update: 'client' },
     });

@@ -35,8 +35,8 @@ const FULL = { status: 507, json: { code: 'SERVER_FULL', error: 'The server is o
 
 /** The help lines of a server's Allow Fallback, on and off. */
 const SERVER_HELP = {
-    on: "A new upload to this server may move on to the next server below if this one can't take it before it starts. Each upload's Advanced Options can change it.",
-    off: "A new upload to this server goes here only. Each upload's Advanced Options can change it.",
+    on: "If this server can't take a new upload before it starts, the next one below is tried.",
+    off: 'New uploads go to this server only.',
 };
 
 /** Whether a request the server received came through the TLS proxy (the https:// address), or straight to its own. */
@@ -159,7 +159,7 @@ test('a step down is never used without asking: plain HTTP after HTTPS, with a s
     const question = fallbackQuestion(window);
     await expect(question).toHaveAccessibleName(`Upload to ${plainHost} Instead?`);
     await expect(question.locator('#kit-dialog-body')).toHaveText(new RegExp(`^${secureHost.replace(/[.]/g, '\\.')} couldn't take Asked first\\.bin: [A-Z]`));
-    await expect(question.locator('#kit-dialog-detail')).toHaveText(`${plainHost} is plain HTTP, so the upload won't be end-to-end encrypted, and the server can read your files. `
+    await expect(question.locator('#kit-dialog-detail')).toHaveText(`${plainHost} is plain HTTP, so the server can read your files. `
         + "It keeps files up to 6 hours, and this upload asks for 24 hours. It would go with the server's limits instead.");
     await expect(securityWarning(window), "the question is the plain server's warning: no other").toHaveCount(0);
     expect(startsAt(server), 'nothing sent anywhere while it asks').toEqual([]);
@@ -211,10 +211,10 @@ test('once its server has taken its start, a failure fails the upload, with Retr
     const dialog = window.getByRole('dialog', { name: 'Advanced Options' });
     const toggle = dialog.getByRole('switch', { name: 'Allow Fallback' });
     await expect(toggle, "its server's, to start with").toBeChecked();
-    await expect(dialog.locator('#options-fallback-help')).toHaveText(`If ${secureHost} can't take this upload before it starts, the next server in Settings › Servers is tried. `
-        + "A less private one, or one with smaller limits, is never tried without asking. Each server tried learns your IP address and the upload's size.");
+    await expect(dialog.locator('#options-fallback-help')).toHaveText(`If ${secureHost} can't take this upload before it starts, the next one in Settings › Servers is tried. `
+        + "You're asked first if it's less private or has smaller limits.");
     await toggle.setChecked(false);
-    await expect(dialog.locator('#options-fallback-help')).toHaveText(`This upload goes to ${secureHost} only. If it can't take it, the upload stops and says why.`);
+    await expect(dialog.locator('#options-fallback-help')).toHaveText(`This upload goes to ${secureHost} only.`);
     await dialog.getByRole('button', { name: 'Apply' }).click();
     await expect(off.locator('.kit-card-settings')).toHaveText('No Fallback');
     expect((await transfersIn(window)).at(-1).options.allowFallback).toBe(false);
@@ -244,7 +244,7 @@ test('Share with Dropgate takes the default server\'s Allow Fallback: one the de
     const asked = await app.window();
     const question = fallbackQuestion(asked);
     await expect(question).toHaveAccessibleName(`Upload to ${new URL(desktop.serverUrl).host} Instead?`);
-    await expect(question.locator('#kit-dialog-body')).toHaveText(`${new URL(server.baseUrl).host} couldn't take Shared and fell back.bin: File lifetime too long. Server limit: 72 hours.`);
+    await expect(question.locator('#kit-dialog-body')).toHaveText(`${new URL(server.baseUrl).host} couldn't take Shared and fell back.bin: The server keeps files up to 72 hours.`);
     await expect(question.locator('#kit-dialog-detail')).toHaveText("It keeps files up to 72 hours, and this upload asks for 100 hours. It would go with the server's limits instead.");
     await question.getByRole('button', { name: 'Upload There' }).click();
     expect(await app.exited(), "the app's exit code").toBe(0);

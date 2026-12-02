@@ -389,7 +389,7 @@ function unreachableTooLong(cause: DropgateError): DropgateError {
   if (cause.code === 'NOT_FOUND') return cause;
   return new DropgateError({
     code: 'NOT_FOUND',
-    message: "The server dropped this upload: it couldn't be reached for longer than the server waits.",
+    message: "The server couldn't be reached for too long, so it dropped this upload.",
     cause,
   });
 }
@@ -651,7 +651,7 @@ export class DropgateClient {
     throw new DropgateError({
       code: 'INVALID_RESPONSE',
       status: res.status,
-      message: "That server didn't answer as a Dropgate server does.",
+      message: "That isn't a Dropgate server.",
     });
   }
 
@@ -838,7 +838,7 @@ export class DropgateClient {
     if (!caps || !caps.enabled) {
       throw new DropgateError({
         code: 'CAPABILITY_UNSUPPORTED',
-        message: 'Server does not support file uploads.',
+        message: 'File uploads are disabled on this server.',
         details: { capability: 'upload' },
       });
     }
@@ -874,10 +874,8 @@ export class DropgateClient {
         encrypted: encrypt, chunkSize: serverChunkSize(serverInfo, this.chunkSize), maxBytes: limitBytes,
       });
       if (estimatedBytes > limitBytes) {
-        const what = files.length === 1 ? 'File at index 0 too large' : 'These files are too large together';
-        const msg = encrypt
-          ? `${what} once encryption overhead is included. Server limit: ${maxMB} MB.`
-          : `${what}. Server limit: ${maxMB} MB.`;
+        const over = `this upload is over the server's limit of ${maxMB} MB.`;
+        const msg = encrypt ? `With encryption, ${over}` : `T${over.slice(1)}`;
         throw new DropgateError({ code: 'FILE_TOO_LARGE', message: msg, ...(files.length === 1 ? { details: { index: 0 } } : {}) });
       }
     }
@@ -897,13 +895,13 @@ export class DropgateClient {
       if (lt === 0) {
         throw new DropgateError({
           code: 'LIFETIME_NOT_ALLOWED',
-          message: `Server does not allow unlimited file lifetime. Max: ${maxHours} hours.`,
+          message: `This server keeps files up to ${maxHours} hours.`,
         });
       }
       if (lt > limitMs) {
         throw new DropgateError({
           code: 'LIFETIME_NOT_ALLOWED',
-          message: `File lifetime too long. Server limit: ${maxHours} hours.`,
+          message: `This server keeps files up to ${maxHours} hours.`,
         });
       }
     }
@@ -912,7 +910,7 @@ export class DropgateClient {
     if (encrypt && !caps.e2ee) {
       throw new DropgateError({
         code: 'CAPABILITY_UNSUPPORTED',
-        message: 'End-to-end encryption is not supported on this server.',
+        message: "This server doesn't support end-to-end encryption.",
         details: { capability: 'e2ee' },
       });
     }
@@ -1283,7 +1281,7 @@ export class DropgateClient {
         headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId },
       });
       if (out.res.ok) return out;
-      const err = errorFromStatus(out.res.status, out.json, 'Finalisation failed.');
+      const err = errorFromStatus(out.res.status, out.json, "The upload couldn't be finished.");
       throw err.code === 'NOT_FOUND' ? droppedUpload(err) : withRetryAfter(err, out.res);
     }, {
       policy: p.policy, window, signal,
@@ -1294,7 +1292,7 @@ export class DropgateClient {
     });
     const id = (finish.json as { id?: unknown } | null)?.id;
     if (typeof id !== 'string' || !UPLOAD_ID.test(id)) {
-      throw new DropgateError({ code: 'INVALID_RESPONSE', message: 'Server did not return a valid upload id.' });
+      throw new DropgateError({ code: 'INVALID_RESPONSE', message: "The server's answer to finishing the upload wasn't understood." });
     }
     p.finished();
 
@@ -1908,7 +1906,7 @@ export class DropgateClient {
         await sleep(retryAfterMs(res, 5000), signal);
         continue;
       }
-      if (!res.ok) throw errorFromStatus(res.status, json, 'The download could not start.');
+      if (!res.ok) throw errorFromStatus(res.status, json, "The download couldn't start.");
       // The lease, and the upload's ETag, which a resumed download asks for the rest of.
       const { lease, etag, deadline } = (json ?? {}) as { lease?: unknown; etag?: unknown; deadline?: unknown };
       if (typeof lease !== 'string' || !base64urlToBytes(lease, 32, this.base64) || typeof etag !== 'string' || !/^"[^"]+"$/.test(etag)) {

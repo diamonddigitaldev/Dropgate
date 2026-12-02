@@ -962,5 +962,5 @@ test('INTERFACE_UNAVAILABLE moves nothing: it\'s no fallback code, and a share s
     assert.equal(movesOn(upload, { status: 'error', code: INTERFACE_UNAVAILABLE, begun: false }), false);
     assert.equal(movesOn(upload, { status: 'error', code: 'SERVER_UNREACHABLE', begun: false }), true, 'a code that does, so this says something');
     assert.deepEqual(shareUpload({ lifetime: { value: 1, unit: 'hours' }, maxDownloads: 1 }, { ok: false, code: INTERFACE_UNAVAILABLE, message: `${ADAPTER} isn't connected.` }), { ok: false, message: `${ADAPTER} isn't connected.` });
-    assert.deepEqual(shareUpload({ lifetime: { value: 1, unit: 'hours' }, maxDownloads: 1 }, { ok: false, code: 'SERVER_UNREACHABLE', message: 'x' }), { ok: false, message: 'Could not connect to the server.' });
+    assert.deepEqual(shareUpload({ lifetime: { value: 1, unit: 'hours' }, maxDownloads: 1 }, { ok: false, code: 'SERVER_UNREACHABLE', message: 'x' }), { ok: false, message: "Couldn't connect to the server." });
 });

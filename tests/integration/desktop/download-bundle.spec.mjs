@@ -95,7 +95,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     for (const box of await dialog.getByRole('checkbox').all()) await expect(box).toBeChecked();
     const zip = dialog.getByRole('switch', { name: 'Save as one ZIP' });
     await expect(zip).not.toBeChecked();
-    await expect(dialog).toContainText('Each file is saved on its own, together in a new folder.');
+    await expect(dialog).toContainText('Saved in a new folder.');
     // None ticked: Apply is off, and says why.
     for (const box of await dialog.getByRole('checkbox').all()) await box.uncheck();
     await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
@@ -150,7 +150,7 @@ test('a bundle as one ZIP: only its chosen files, read back whole under core\'s 
     await expect(dialog).toContainText('For the 2 downloads selected.');
     await expect(dialog.getByRole('checkbox'), 'no files to choose for several').toHaveCount(0);
     await dialog.getByRole('switch', { name: 'Save as one ZIP' }).check();
-    await expect(dialog).toContainText('The files are saved together, as one ZIP file.');
+    await expect(dialog).toContainText('Saved as one ZIP file.');
     await dialog.getByRole('button', { name: 'Apply' }).click();
     await expect(firstCard.locator('.kit-card-settings')).toHaveText('As One ZIP');
     await expect(secondCard.locator('.kit-card-settings')).toHaveText('As One ZIP');

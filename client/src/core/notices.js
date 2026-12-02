@@ -27,7 +27,7 @@ function endNotice(ends) {
     const linked = told.some(({ kind, status }) => kind === 'upload' && status === 'success');
 
     if (told.length === 1) {
-        if (succeeded === 0) return { title: `${one} Failed`, body: told[0].error || 'An unknown error occurred.' };
+        if (succeeded === 0) return { title: `${one} Failed`, body: told[0].error || 'Something unexpected went wrong.' };
         return told[0].kind === 'upload'
             ? { title: `${one} Successful`, body: 'Link copied to clipboard.' }
             : { title: `${one} Successful`, body: "It's saved in its folder." };

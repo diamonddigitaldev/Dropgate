@@ -63,7 +63,7 @@ test.describe('with no adapter chosen, on IPv4', () => {
         await expect(statusBar(window), 'off by default').toBeHidden();
         await openNetwork(window);
         await expect(barSwitch(window)).not.toBeChecked();
-        await expect(window.locator('#network-bar-help')).toHaveText("The bottom bar is hidden. The connection's health shows here only.");
+        await expect(window.locator('#network-bar-help')).toHaveText("The connection's health shows here only.");
         await expect(showIpv4(window)).toBeChecked();
         await expect(showIpv6(window)).toBeChecked();
         await expect(showIpv4(window), 'greyed with the bar off').toBeDisabled();
@@ -72,9 +72,9 @@ test.describe('with no adapter chosen, on IPv4', () => {
 
         await barSwitch(window).check();
         await expect(statusBar(window)).toBeVisible();
-        await expect(window.locator('#network-bar-help')).toHaveText("The bar along the bottom of the window shows the connection's health, and your External IP when it's checked. Click it for the details.");
+        await expect(window.locator('#network-bar-help')).toHaveText('Click the bar for the details.');
         await expect(itemLine(window)).toHaveText('Connected');
-        await expect(itemLine(window)).toHaveAttribute('title', `Connected, through whichever adapter ${OS} chooses.`);
+        await expect(itemLine(window)).toHaveAttribute('title', `Connected. ${OS} chooses the adapter.`);
         await expect(itemTone(window)).toHaveClass(/kit-tone-success/);
         await expect(item(window).locator('.kit-status-dot')).toBeVisible();
         await expect(itemIps(window)).toHaveCount(0);
@@ -188,7 +188,7 @@ test.describe('with no adapter chosen, on IPv4', () => {
         await showIpv4(window).uncheck();
         await expect(itemIps(window)).toHaveCount(0);
         await expect(item(window).locator('img')).toHaveCount(0);
-        await expect(window.locator('#network-bar-ipv4-help')).toHaveText("The bottom bar leaves out your IPv4 address. It's still here and in the details.");
+        await expect(window.locator('#network-bar-ipv4-help')).toHaveText('Still shown here and in the details.');
         await expect(window.locator('#connection-ips')).toHaveText(V4);
         await item(window).click();
         expect((await facts(window))[0]).toEqual(['External IP', [V4]]);
@@ -249,7 +249,7 @@ test.describe('with an adapter chosen, and both addresses', () => {
             // Gone: red, in both; nothing known shows; Check Again can't.
             desktop.setAdapters({});
             await expect(itemLine(window)).toHaveText(`${STAND_IN} isn't connected`);
-            await expect(itemLine(window)).toHaveAttribute('title', `Dropgate is set to use only ${STAND_IN} (Settings > Network), so it connects through nothing until it's back.`);
+            await expect(itemLine(window)).toHaveAttribute('title', `Dropgate uses only ${STAND_IN}, so nothing connects until it's back.`);
             await expect(itemTone(window)).toHaveClass(/kit-tone-danger/);
             await expect(itemIps(window)).toHaveCount(0);
             await expect(details(window)).toBeVisible();
@@ -300,10 +300,10 @@ test('18.17: every sentence that names the OS names the one it runs on: the adap
     await openNetwork(window);
     await barSwitch(window).check();
     await expect(window.locator('#network-interface option').first()).toHaveText(`Any interface (as ${OS} chooses)`);
-    await expect(window.locator('#network-interface-help')).toHaveText(`Dropgate connects through whichever adapter ${OS} chooses for each connection.`);
-    await expect(window.locator('#network-interface-note')).toContainText(`Choosing one also sets aside ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings for Dropgate.`);
-    await expect(window.locator('#connection-status .kit-status-text')).toHaveAttribute('title', `Connected, through whichever adapter ${OS} chooses.`);
-    await expect(itemLine(window)).toHaveAttribute('title', `Connected, through whichever adapter ${OS} chooses.`);
+    await expect(window.locator('#network-interface-help')).toHaveText(`${OS} chooses the adapter for each connection.`);
+    await expect(window.locator('#network-interface-note')).toContainText(`Dropgate doesn't use ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings`);
+    await expect(window.locator('#connection-status .kit-status-text')).toHaveAttribute('title', `Connected. ${OS} chooses the adapter.`);
+    await expect(itemLine(window)).toHaveAttribute('title', `Connected. ${OS} chooses the adapter.`);
     await item(window).click();
     expect((await facts(window)).find(([term]) => term === 'Adapter')).toEqual(['Adapter', [`Any interface, as ${OS} chooses`]]);
 

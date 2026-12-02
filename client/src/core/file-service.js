@@ -57,7 +57,7 @@ const ZONE_IDENTIFIER = '[ZoneTransfer]\r\nZoneId=3\r\n';
 function writeFailure(error, doing) {
     switch (error?.code) {
         case 'ENOSPC': return 'There is no space left on the disk.';
-        case 'ENAMETOOLONG': return "The folder's path and the file's name are too long together.";
+        case 'ENAMETOOLONG': return "The file's path is too long.";
         case 'ENOENT':
         case 'ENOTDIR': return "The folder to save to isn't there any more.";
         case 'EACCES':

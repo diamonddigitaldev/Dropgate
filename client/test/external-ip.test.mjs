@@ -18,8 +18,8 @@ const answered = (p2p) => ({ ok: true, serverInfo: { capabilities: { p2p } } });
 
 test('18.14: the IPv4/IPv6 warning shows when their countries differ, and not otherwise, not saying which is outside a VPN', () => {
     const of = (v4, v6) => countryWarningOf({ places: { v4: v4 && { code: v4 }, v6: v6 && { code: v6 } } });
-    assert.equal(of('NL', 'GB'), 'Your IPv4 and IPv6 addresses are in different countries (NL and GB), so one of them may not be going through your VPN.');
-    assert.equal(of('GB', 'NL'), 'Your IPv4 and IPv6 addresses are in different countries (GB and NL), so one of them may not be going through your VPN.');
+    assert.equal(of('NL', 'GB'), 'Your IPv4 and IPv6 addresses are in different countries (NL and GB). One may not be going through your VPN.');
+    assert.equal(of('GB', 'NL'), 'Your IPv4 and IPv6 addresses are in different countries (GB and NL). One may not be going through your VPN.');
     assert.equal(of('NL', 'NL'), null);
     assert.equal(of('NL', null), null, 'an IPv6 address not known');
     assert.equal(of(null, 'NL'), null, 'an IPv4 address not known');
@@ -117,10 +117,10 @@ test('18.13 and 18.15: each state says what it means, naming the OS and the adap
     const base = { online: true, name: null, present: null, on: false, checking: false, result: null };
     assert.deepEqual(healthOf({ ...base, online: false }, 'Linux'), { tone: 'danger', text: 'Offline', short: 'Offline', title: 'Linux says this computer has no network connection.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: false }, 'Windows'), {
-        tone: 'danger', text: "wg0 isn't connected", short: "wg0 isn't connected", title: "Dropgate is set to use only wg0 (Settings > Network), so it connects through nothing until it's back.",
+        tone: 'danger', text: "wg0 isn't connected", short: "wg0 isn't connected", title: "Dropgate uses only wg0, so nothing connects until it's back.",
     });
-    assert.deepEqual(healthOf(base, 'Linux'), { tone: 'success', text: 'Connected', short: 'Connected', title: 'Connected, through whichever adapter Linux chooses.' });
-    assert.deepEqual(healthOf(base, 'Windows'), { tone: 'success', text: 'Connected', short: 'Connected', title: 'Connected, through whichever adapter Windows chooses.' });
+    assert.deepEqual(healthOf(base, 'Linux'), { tone: 'success', text: 'Connected', short: 'Connected', title: 'Connected. Linux chooses the adapter.' });
+    assert.deepEqual(healthOf(base, 'Windows'), { tone: 'success', text: 'Connected', short: 'Connected', title: 'Connected. Windows chooses the adapter.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: true }, 'Windows'), { tone: 'success', text: 'Connected through wg0', short: 'wg0', title: 'Connected. Dropgate uses only wg0.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: null }, 'Windows'), { tone: 'running', text: 'Checking…', short: 'Checking…', title: 'Finding out whether wg0 is connected.' });
     assert.deepEqual(healthOf({ ...base, on: true }, 'Windows'), { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not checked yet', title: "Your External IP hasn't been checked since the app started." });

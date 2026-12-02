@@ -215,7 +215,7 @@ export class Link {
     this.#lastHeard = this.#lastSent;
     this.#pingTimer = new Deadline(timers, () => (this.#closed ? undefined : this.#lastSent + PING_INTERVAL_MS), () => this.#ping());
     this.#answerTimer = new Deadline(timers, () => (this.#closed ? undefined : this.#lastHeard + this.noAnswerMs), () => {
-      this.#end(new DropgateError({ code: 'CONNECTION_LOST', message: "The connection was lost, so the transfer couldn't continue." }));
+      this.#end(new DropgateError({ code: 'CONNECTION_LOST', message: 'The connection was lost.' }));
     });
   }
 

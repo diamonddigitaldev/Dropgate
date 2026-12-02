@@ -92,14 +92,14 @@ test('a code or a direct transfer\'s link says direct transfers come later; a li
     const window = await app.window();
     for (const typed of ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${'k'.repeat(43)}`, `${server.baseUrl}/p2p/ABCD-1234`]) {
         await addLink(window, typed);
-        await expect(window.getByText('Direct transfers come to the desktop app later. For now, this box takes links to uploads.').last(), typed).toBeVisible();
+        await expect(window.getByText('Only links to uploads work here for now.').last(), typed).toBeVisible();
     }
     for (const typed of ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${'k'.repeat(43)}`, `ftp://127.0.0.1/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae`]) {
         await addLink(window, typed);
         await expect(window.getByText("That isn't a Dropgate link.").last(), typed).toBeVisible();
     }
     await addLink(window, `${server.baseUrl}/b/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae#${'k'.repeat(43)}`);
-    await expect(window.getByText("That link was made with an older version of Dropgate, which this app can't download.")).toBeVisible();
+    await expect(window.getByText("This app can't open links from older versions of Dropgate.")).toBeVisible();
     await expect(downloadCards(window)).toHaveCount(0);
     expect(routes(server).filter((r) => r.startsWith('GET /api/v4/objects')), 'requests about uploads').toEqual([]);
 });

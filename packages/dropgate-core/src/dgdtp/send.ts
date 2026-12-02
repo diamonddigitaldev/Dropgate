@@ -87,7 +87,7 @@ type Prepared =
   | { kind: 'finish'; chain: Uint8Array };
 
 const cantPause = () => new DropgateError({ code: 'PAUSE_UNAVAILABLE', message: 'A direct transfer can be paused once it has been accepted, until all its data has been sent.' });
-const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', message: "The connection was lost, so the transfer couldn't continue." });
+const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', message: 'The connection was lost.' });
 
 /** The sender's side of one receiver's channel: the offer, and the transfer once this receiver is chosen. */
 export class SenderSession {

@@ -385,19 +385,19 @@ describe.each(PROVIDERS)('the secure channel end to end, on %s', (_name, provide
     const older = { major: 3 };
     for (const [what, options, receiverSays, senderSays] of [
       ['a newer receiver', { capabilities: newer },
-        'the sender is using an older version of Dropgate. They need to update.',
-        'the receiver is using a newer version of Dropgate. Update this app to send to them.'],
+        'The sender is using an older version of Dropgate. They need to update.',
+        'The receiver is using a newer version of Dropgate. Update this app to send to them.'],
       ['a newer sender', { hello: newer },
-        'the sender is using a newer version of Dropgate. Update this app to receive from them.',
-        'the receiver is using an older version of Dropgate. They need to update.'],
+        'The sender is using a newer version of Dropgate. Update this app to receive from them.',
+        'The receiver is using an older version of Dropgate. They need to update.'],
       ['an older sender', { hello: older },
-        'the sender is using an older version of Dropgate. They need to update.',
-        'the receiver is using a newer version of Dropgate. Update this app to send to them.'],
+        'The sender is using an older version of Dropgate. They need to update.',
+        'The receiver is using a newer version of Dropgate. Update this app to send to them.'],
     ] as const) {
       const t = await transfer(provider, options);
       const fault = (r: PromiseSettledResult<SecureChannel>) => (r.status === 'rejected' ? r.reason : undefined);
-      expect(fault(t.receiver), what).toMatchObject({ code: 'VERSION_UNSUPPORTED', origin: 'peer', message: `Update required: ${receiverSays}` });
-      expect(fault(t.sender), what).toMatchObject({ code: 'VERSION_UNSUPPORTED', origin: 'peer', message: `Update required: ${senderSays}` });
+      expect(fault(t.receiver), what).toMatchObject({ code: 'VERSION_UNSUPPORTED', origin: 'peer', message: receiverSays });
+      expect(fault(t.sender), what).toMatchObject({ code: 'VERSION_UNSUPPORTED', origin: 'peer', message: senderSays });
       expect(fault(t.receiver).details).toEqual({ component: 'dgdtp', update: receiverSays.includes('They') ? 'peer' : 'client' });
       // Noise's two messages and BIND, nothing more: no abort, no record.
       const data = t.peers.data as NonNullable<PeerPair['data']>;

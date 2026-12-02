@@ -73,7 +73,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 **A saved file has underscores where its name had spaces**
 - Browsers built on the WebKitGTK that Ubuntu 26.04 ships, such as GNOME Web, save every space in a downloaded file's name as an underscore: "photos (holiday).zip" is saved as "photos_(holiday).zip". The browser does this to every download from any site, a direct transfer's too. The file is the same, and Dropgate's page shows its real name. Rename it after saving if you want the spaces back. The same WebKitGTK on Ubuntu 24.04 keeps them, and so do other browsers.
 
-**"A file changed after the upload started, so the rest of it can't be read as it was."**
+**"A file changed after the upload started."**
 - A file was edited, replaced or resized while it was uploading or paused. The Dropgate Client, like a browser, won't read on, so the upload never holds part of the old file and part of the new one. Upload the file again as it is now.
 
 **Tuning chunk size**
@@ -124,17 +124,17 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **"Ready to Connect", and nothing happens:** a link opens on Connect, by design. Until it's clicked, the page asks nothing of the server or anyone else, so a link previewed by a chat app or opened by mistake doesn't tell the sender anyone came. Click Connect.
 - **The address bar says just `/p2p`:** the page takes the link's secret out of the address once Connect is clicked, and a typed code (which the home page opens as `/p2p#ABCD-1234`) as soon as the page opens. Both stay in the page's memory only. A reload after that shows the code boxes: open the link again, or ask the sender for the code their page shows now (a code is spent once tried).
 - **"No transfer has that code or link. It may have ended, or the code was used.":** the sender's page was closed or the transfer ended, or the code was typed once already. Ask the sender to send again. A link's page offers Retry, for when the sender's page was only reloading.
-- **"Too many codes have been tried from this network. Wait a few minutes, then try again.":** the server allows each address 5 tries by code in 10 minutes that don't work out (a wrong code, or a receive left before it connected), so nobody can guess at codes quickly. Wait until the oldest of those tries is 10 minutes old, or open the sender's link, which isn't counted. A right code never counts. On a network many people share (an office, a school), behind a reverse proxy check `TRUST_PROXY` is set, or everyone counts as the proxy's one address.
+- **"Too many codes tried from this network. Try again in a few minutes.":** the server allows each address 5 tries by code in 10 minutes that don't work out (a wrong code, or a receive left before it connected), so nobody can guess at codes quickly. Wait until the oldest of those tries is 10 minutes old, or open the sender's link, which isn't counted. A right code never counts. On a network many people share (an office, a school), behind a reverse proxy check `TRUST_PROXY` is set, or everyone counts as the proxy's one address.
 - **"This browser can't save the download here.":** the page couldn't load what saves the download (StreamSaver), or the browser refused it, such as in some private windows. Nothing was accepted: a link's page never connected, and a code wasn't spent. Try another browser, or a normal window. If it comes at Download, the sender's page waits for another receiver, and the link still works.
 - **"Secure Connection Required":** direct transfers need the page over HTTPS (or `localhost`).
 - **"Someone entered the wrong code. Here's a new one." on the sending page:** a code takes one try. The receiver who typed it wrong sees the transfer fail; give them the new code. **"No code is free yet…":** every code the server can hand out is held by other senders. The link works; a code shows by itself once one frees.
 
 **How a transfer ended**
 - **"The sender cancelled the transfer." / "The receiver cancelled the transfer." / "The receiver declined the transfer.":** the other person clicked Cancel or Decline.
-- **"The sender closed Dropgate before the transfer finished." (or the receiver):** their page was closed or left mid-transfer. It's best effort: a sending page closed while it's busy sending, on a slow computer, or a Firefox page closed at the very moment of Download, can be gone before that message is, so the other side reads "The connection was lost, so the transfer couldn't continue." instead. Either way the transfer has ended on both sides.
+- **"The sender closed Dropgate before the transfer finished." (or the receiver):** their page was closed or left mid-transfer. It's best effort: a sending page closed while it's busy sending, on a slow computer, or a Firefox page closed at the very moment of Download, can be gone before that message is, so the other side reads "The connection was lost." instead. Either way the transfer has ended on both sides.
 - **"This transfer is already going to someone else.":** someone else with the same link accepted first. A link or a code reaches whoever has it, but only one receiver gets the files: ask the sender to send again for you. By code, it can also mean another device was trying that code just then: after 10 seconds at most the sender's screen shows a code again, which you can type.
 - **"The offer wasn't accepted within 10 minutes.":** the receiver saw the files but didn't click Download (or Decline) in time, so the transfer ended on both sides. Send again.
-- **"The connection was lost, so the transfer couldn't continue.":** the connection dropped (a network change, a sleeping device) or the other page closed. Interrupted transfers can't be resumed yet: start again, ideally on a steadier connection.
+- **"The connection was lost.":** the connection dropped (a network change, a sleeping device) or the other page closed. Interrupted transfers can't be resumed yet: start again, ideally on a steadier connection.
 - **"Transfer Paused" with "The sender paused the transfer." (or the receiver):** only the side that paused can resume. Either side can pause too; the transfer runs once neither holds it.
 - **The receiver's page said "Handed to your browser. Check your downloads.":** the page has handed the file (several as one ZIP) to the browser's own downloads, which finish writing it. If it isn't there, look at the browser's downloads list.
 
@@ -150,11 +150,11 @@ If clients see “Too many requests”:
 **To send its log with a bug report**
 - Turn on **Keep log on disk for troubleshooting** in **Settings**, under **Privacy**, and do what went wrong again. The log is `debug.log` in the app's user data folder (`%APPDATA%\dropgate-client` on Windows, `~/.config/dropgate-client` on Linux). It holds none of your file names, folders or links. Turn the setting off afterwards, and the file is deleted.
 
-**Add Server says "Connection failed. Check the URL, and that the server is running."**
+**Add Server says "Couldn't connect to the server. Check the address, and that it's running."**
 - Its **Check** couldn't reach the server. Check the address and the port, that the server is running, and that nothing in between blocks it. Nothing is saved until **Check** has found a Dropgate server there ([Add Server checks an address first…](../tests/integration/desktop/servers.spec.mjs)).
 - An address with no `http://` or `https://` is tried over HTTPS, and the app never falls back to plain HTTP by itself. If the server only serves plain HTTP, the message says to enter its address starting with `http://`; uploads to it aren't end-to-end encrypted ([Add Server's Check never retries a server over plain HTTP…](../tests/integration/desktop/no-http-fallback.spec.mjs)).
 
-**Add Server says "That address answered, but not as a Dropgate server."**
+**Add Server says "That isn't a Dropgate server."**
 - Something answered at that address, but not Dropgate's `/api/info`. Check the port, and, behind a reverse proxy, that the address reaches the Dropgate Server itself.
 
 **An invite link isn't taken**
@@ -203,7 +203,7 @@ If clients see “Too many requests”:
 **"Failed: There is no space left on the disk."**
 - Free some space and choose **Retry**. A download needs room on the drive that holds the app's user data folder while it runs, as that's where it's written until it's whole; saved to another drive, it's then copied there (it says **Saving…** while it is), so that drive needs room for it too.
 
-**"Failed: The folder's path and the file's name are too long together."**
+**"Failed: The file's path is too long."**
 - Long paths work, on Windows too, so this is a path past what the drive itself takes. Choose a folder nearer the top of the drive in **Save to**, and choose **Retry**.
 
 **"Failed: The folder to save to can't be written to." / "… is on a disk that is read-only."**
@@ -216,7 +216,7 @@ If clients see “Too many requests”:
 **"Failed: The download ended before the whole file came."**
 - The file's bytes stopped short of the size its upload gave. Choose **Retry**. If it keeps happening, see [Received data didn't pass its integrity check](#3-hosted-upload-issues), which has the same causes.
 
-**"Failed: The link to this download is no longer held: Paste it again."**
+**"Failed: Paste the link again."**
 - The app's transfer window, which holds each download's link (its key with it) and nothing else does, stopped by itself, so the link went with it. Remove the download, paste the link again, and choose **Download**.
 
 **"Couldn't open the folder: It was moved or deleted."**
@@ -224,8 +224,8 @@ If clients see “Too many requests”:
 
 **A pasted link isn't taken**
 - **Download** takes a link to an upload, `https://<server>/<id>`, with `#` and its key after it when it's encrypted.
-- **"Direct transfers come to the desktop app later. For now, this box takes links to uploads."** A direct transfer's code, with its dash or without, or its link: open it in your browser instead, on the server's Web UI.
-- **"That link was made with an older version of Dropgate, which this app can't download."** A link from Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. Ask its sender to update and send the files again.
+- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link: open it in your browser instead, on the server's Web UI.
+- **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. Ask its sender to update and send the files again.
 - **"That isn't a Dropgate link."** Anything else, such as a link with a query, or one to a page that isn't an upload's.
 
 **"<adapter> isn't connected", or "Failed: <adapter> isn't connected."**

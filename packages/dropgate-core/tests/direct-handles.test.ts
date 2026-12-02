@@ -752,7 +752,7 @@ describe('tries by code, through the real server: each network has at most 5 tha
       const outcome = await Promise.race([refused.result, refused.offer().then(() => 'offered', () => refused.result)]);
       expect(outcome).toMatchObject({
         status: 'failed',
-        error: { code: 'RATE_LIMITED', origin: 'server', message: 'Too many codes have been tried from this network. Wait a few minutes, then try again.' },
+        error: { code: 'RATE_LIMITED', origin: 'server', message: 'Too many codes tried from this network. Try again in a few minutes.' },
       });
       // The sender never heard of it: the same code, still unused, and nothing under way.
       await new Promise((resolve) => setTimeout(resolve, 300));

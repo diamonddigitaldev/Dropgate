@@ -55,7 +55,7 @@ export function blobSource(blob: BlobLike, name?: string): FileSource {
 /** The error for a file that changed after it was chosen, as a browser's File gives one too. */
 const fileChanged = () => new DropgateError({
   code: 'SOURCE_UNAVAILABLE',
-  message: "A file changed after the upload started, so the rest of it can't be read as it was.",
+  message: 'A file changed after the upload started.',
 });
 
 /**
