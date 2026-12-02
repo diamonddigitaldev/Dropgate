@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile } from '../helpers/files.mjs';
 import { addLink, cardButton, downloadCards, expect, pickFolder, test, uploadCard, uploadCards } from '../helpers/desktop.mjs';
-import { uploadWithCore } from '../helpers/hosted.mjs';
+import { trickle, uploadWithCore } from '../helpers/hosted.mjs';
 import { heldIn, secretHashedIn } from '../helpers/profile.mjs';
 
 // The app's own uploads end-to-end encrypted (to an https:// address, through the test's TLS proxy), and a
@@ -139,15 +139,10 @@ test('after uploads, a Delete, downloads saved and one paused at quit, nothing i
     await cardButton(saved, 'Download').click();
     await expect(saved.locator('.kit-card-status')).toHaveText('Saved to Private Downloads Folder · In a Folder of Its Own', { timeout: 30_000 });
 
-    // And one paused as the app quits, its content held in the transfer window until it's paused.
-    const downloader = await app.transferWindow();
-    const held = [];
-    await downloader.route('**/api/v4/objects/*/content', (route) => {
-        held.push(route);
-    });
+    // And one paused as the app quits, its bytes slowed to a trickle in the transfer window: it can pause once its lease comes.
+    await trickle(await app.transferWindow());
     const pausing = await added(window, pausedLink);
     await cardButton(pausing, 'Download').click();
-    await expect.poll(() => held.length, { message: 'its content should be on its way' }).toBe(1);
     await cardButton(pausing, 'Pause').click();
     await expect(pausing.locator('.kit-card-status')).toHaveText(/^Paused\. Kept until /);
     expect(listing(partialsOf(desktop)), 'held open while paused').toHaveLength(1);

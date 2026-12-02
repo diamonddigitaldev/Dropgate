@@ -71,6 +71,11 @@ const download = async (client: DropgateClient, id: string, secret?: string) => 
   return { value: outcome.value, bytes: bytes() };
 };
 
+/** Waits for the upload to be gone: a download's release, at its limit, is sent without waiting for the answer. */
+const goneSoon = (client: DropgateClient, id: string, secret?: string) => expect.poll(
+  () => client.hosted.metadata({ id, secret }).then(() => 'still there', (err: { code?: string }) => err.code),
+).toBe('NOT_FOUND');
+
 /** Each request as `METHOD /path`. */
 const routes = (server: Server) => server.requests().map((r) => `${r.method} ${new URL(r.url, 'http://server').pathname}`);
 
@@ -163,9 +168,9 @@ describe('One file on Dropgate 4, against the real server', { timeout: 60_000 },
       expect(got.value).toEqual({ filename: name, receivedBytes: bytes.length, wasEncrypted: true, transport: { secure: true } });
       expect(got.bytes.equals(Buffer.from(bytes))).toBe(true);
 
-      // One lease, in its header, released as the download ended: at a limit of 1 the upload is gone at once.
-      expect(routes(server).filter((route) => route.includes('lease'))).toEqual([`POST /api/v4/objects/${value.id}/leases`, 'DELETE /api/v4/lease']);
-      await expect(client.hosted.metadata({ id: value.id, secret })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      // One lease, taken by the request for the bytes and released as the download ended: at a limit of 1 the upload goes.
+      await goneSoon(client, value.id, secret);
+      expect(routes(server).filter((route) => route.includes('lease'))).toEqual(['DELETE /api/v4/lease']);
       expect(server.storedFiles()).toEqual([]);
       expect(holding(server, spellings(secret)), 'requests holding the secret').toEqual([]);
     });
@@ -272,6 +277,45 @@ const contentRequests = (requests: ReturnType<Server['requests']>) => requests
   .filter((r) => r.method === 'GET' && /^\/api\/v4\/objects\/[^/]+\/content$/.test(r.url))
   .map((r) => ({ range: r.headers.range, ifRange: r.headers['if-range'], lease: r.headers['dropgate-lease'] }));
 
+describe('A download\'s requests, against the real server', { timeout: 60_000 }, () => {
+  it('asks once before its bytes come, the request for them taking the lease, and resolves without waiting for the release', async () => {
+    await withServer({}, async (server) => {
+      const uploader = new DropgateClient({ server: server.baseUrl });
+      const bytes = fileBytes(CHUNK * 2 + 77, 30);
+      for (const encrypt of [true, false]) {
+        const value = await upload(uploader, new File([bytes], 'quick.bin'), { encrypt, maxDownloads: 1 });
+        const secret = encrypt ? new URL(value.downloadUrl).hash.slice(1) : undefined;
+        const client = new DropgateClient({ server: server.baseUrl });
+        await client.server.info();
+        // The release is held back, unsent, until the test lets it go.
+        let sendRelease!: () => void;
+        const releaseHeld = new Promise<void>((resolve) => { sendRelease = resolve; });
+        const fetchFn: typeof fetch = async (input, init = {}) => {
+          if (init.method === 'DELETE' && String(input).endsWith('/api/v4/lease')) await releaseHeld;
+          return fetch(input, init);
+        };
+        const before = server.requests().length;
+        const { sink, bytes: got } = keeping();
+        const outcome = await new DropgateClient({ server: server.baseUrl, fetchFn }).hosted.download({ id: value.id, secret, sink }).result;
+        expect(outcome.status, `encrypted: ${encrypt}`).toBe('completed');
+        expect(got().equals(Buffer.from(bytes)), `encrypted: ${encrypt}: byte for byte`).toBe(true);
+
+        const sent = () => routes(server).slice(before).filter((route) => route !== 'GET /api/info');
+        expect(sent(), `encrypted: ${encrypt}: the metadata, then the bytes; resolved with its release unsent`)
+          .toEqual([`GET /api/v4/objects/${value.id}`, `GET /api/v4/objects/${value.id}/content`]);
+        expect(contentRequests(server.requests().slice(before))[0].lease, 'asked with no lease').toBe(undefined);
+        expect(server.storedFiles(), 'still there until the release').toEqual([`objects/${value.id}`]);
+
+        sendRelease();
+        await goneSoon(uploader, value.id, secret);
+        expect(sent().slice(0, 3)).toEqual([`GET /api/v4/objects/${value.id}`, `GET /api/v4/objects/${value.id}/content`, 'DELETE /api/v4/lease']);
+        const released = server.requests().slice(before).find((r) => r.method === 'DELETE' && r.url === '/api/v4/lease')!;
+        expect(released.headers['dropgate-lease']).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      }
+    });
+  });
+});
+
 describe('Retries and reconnecting downloads, against the real server', { timeout: 60_000 }, () => {
   it('a chunk that gets a 500, a reset, a 429 with Retry-After, no answer in time, or an answer lost on the way back is sent again, the same sealed bytes, and the upload completes intact', async () => {
     await withServer({}, async (server) => {
@@ -333,9 +377,11 @@ describe('Retries and reconnecting downloads, against the real server', { timeou
 
         const asked = contentRequests(server.requests().slice(before));
         expect(asked.length, `encrypted: ${encrypt}`).toBe(5);
-        expect(new Set(asked.map((a) => a.lease)).size, 'one lease').toBe(1);
-        const leases = server.requests().slice(before).filter((r) => r.url.endsWith('/leases') || r.url === '/api/v4/lease');
-        expect(leases.map((r) => r.method), 'taken once, released once').toEqual(['POST', 'DELETE']);
+        expect(asked[0].lease, 'the first takes it').toBe(undefined);
+        expect(new Set(asked.slice(1).map((a) => a.lease)).size, 'one lease').toBe(1);
+        const leases = () => server.requests().slice(before).filter((r) => r.url.endsWith('/leases') || r.url === '/api/v4/lease');
+        await expect.poll(() => leases().map((r) => r.method), { message: 'released once' }).toEqual(['DELETE']);
+        expect(leases()[0].headers['dropgate-lease']).toBe(asked[1].lease);
         for (const { range, ifRange } of asked.filter((a) => a.range !== undefined)) {
           expect(ifRange).toBe(`"${value.id}"`);
           const from = Number(/^bytes=(\d+)-$/.exec(String(range))![1]);
@@ -345,7 +391,7 @@ describe('Retries and reconnecting downloads, against the real server', { timeou
 
         // It counted once: one more download is allowed, and then the upload is gone.
         expect((await download(uploader, value.id, secret)).bytes.equals(Buffer.from(bytes))).toBe(true);
-        await expect(uploader.hosted.metadata({ id: value.id, secret })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        await goneSoon(uploader, value.id, secret);
       }
     });
   });
@@ -563,7 +609,10 @@ describe('Several files on Dropgate 4, against the real server', { timeout: 90_0
           expect(bytes().equals(Buffer.from(files[index].bytes))).toBe(true);
         }
         expect((await page.download({ asZip: true, sink: keeping().sink }).result).status).toBe('completed');
-        expect(leaseRoutes(), 'one lease for four downloads').toEqual([`POST /api/v4/objects/${value.id}/leases`]);
+        expect(leaseRoutes(), 'none taken first, none released while open').toEqual([]);
+        const leases = contentRequests(server.requests().slice(before)).map((a) => a.lease);
+        expect(leases[0], 'the first request takes it').toBe(undefined);
+        expect(new Set(leases.slice(1)).size, 'one lease for four downloads').toBe(1);
 
         // A second page waits while the first is open: its one place is taken.
         const second = await new DropgateClient({ server: server.baseUrl }).hosted.open({ id: value.id, secret });
@@ -755,13 +804,14 @@ describe('Pausing and resuming, against the real server', { timeout: 60_000 }, (
         expect(outcome.status, `encrypted: ${encrypt}`).toBe('completed');
         expect(got().equals(Buffer.from(bytes)), `encrypted: ${encrypt}: byte for byte`).toBe(true);
 
-        const requests = server.requests().slice(before);
-        expect(pauseRoutes(requests), `encrypted: ${encrypt}`).toEqual([
-          `POST /api/v4/objects/${value.id}/leases`, `GET /api/v4/objects/${value.id}/content`, 'POST /api/v4/lease/pause',
+        // The release, sent without waiting for it.
+        await expect.poll(() => pauseRoutes(server.requests().slice(before)), { message: `encrypted: ${encrypt}` }).toEqual([
+          `GET /api/v4/objects/${value.id}/content`, 'POST /api/v4/lease/pause',
           'POST /api/v4/lease/renew', `GET /api/v4/objects/${value.id}/content`, 'DELETE /api/v4/lease',
         ]);
+        const requests = server.requests().slice(before);
         const asked = contentRequests(requests);
-        expect(new Set(asked.map((a) => a.lease)).size, 'one lease').toBe(1);
+        expect(asked.map((a) => a.lease), 'one lease, taken by the first').toEqual([undefined, requests.find((r) => r.method === 'POST' && r.url === '/api/v4/lease/pause')!.headers['dropgate-lease']]);
         expect(asked[1].ifRange).toBe(`"${value.id}"`);
         const from = Number(/^bytes=(\d+)-$/.exec(String(asked[1].range))![1]);
         // Encrypted, from the next whole chunk (chunks 0 and 1 came whole); unencrypted, from the next byte.
@@ -769,7 +819,7 @@ describe('Pausing and resuming, against the real server', { timeout: 60_000 }, (
 
         // It counted once: one more download is allowed, and then the upload is gone.
         expect((await download(uploader, value.id, secret)).bytes.equals(Buffer.from(bytes))).toBe(true);
-        await expect(uploader.hosted.metadata({ id: value.id, secret })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        await goneSoon(uploader, value.id, secret);
       }
     });
   });

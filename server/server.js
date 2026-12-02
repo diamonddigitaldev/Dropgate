@@ -371,6 +371,8 @@ const reservedBytes = () => {
 const MAX_CHUNKS = 100000; // Maximum chunks per upload (~500GB at 5MB chunks)
 // An upload's chunk requests on their way at once, at most; one more is 429 with a Retry-After of this many seconds.
 const MAX_CHUNKS_AT_ONCE = 4;
+// How much of a chunk is held for the disk before its request is paused.
+const CHUNK_WRITE_BUFFER = 1024 * 1024;
 const CHUNKS_BUSY_RETRY_SECONDS = 1;
 const MAX_BUNDLE_FILES = 1000; // Maximum files per upload
 
@@ -578,7 +580,7 @@ app.use((req, res, next) => {
 // lets a script read the ones its answers carry. Pages get no CORS headers.
 const API_CORS = {
     allowedHeaders: ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token'],
-    exposedHeaders: ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length'],
+    exposedHeaders: ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'],
 };
 app.use('/api', cors(API_CORS));
 
@@ -833,8 +835,9 @@ if (enableUpload) {
 
     const endAtDeadline = (upload) => {
         if (v4Uploads.get(upload.id) !== upload) return;
-        // A chunk still arriving isn't quiet.
-        if (upload.busy > 0) return setDeadline(upload, UPLOAD_QUIET_MS);
+        // A chunk still arriving isn't quiet, unless the upload is paused: a
+        // paused one ends as its pause runs out, whatever connection is left open.
+        if (upload.busy > 0 && !upload.paused) return setDeadline(upload, UPLOAD_QUIET_MS);
         dropUpload(upload);
         log('debug', `Upload ended at its deadline${upload.paused ? ' while paused' : ''}. Released ${sizeInMB(upload.size)} MB.`);
     };
@@ -1027,7 +1030,7 @@ if (enableUpload) {
                 // A body sent as JSON was read already, and isn't a chunk.
                 if (req.readableEnded) return resolve({ received: 0, digest: null });
                 const hash = crypto.createHash('sha256');
-                const into = held ? null : fs.createWriteStream(upload.tempFilePath, { flags: 'r+', start: offset });
+                const into = held ? null : fs.createWriteStream(upload.tempFilePath, { flags: 'r+', start: offset, highWaterMark: CHUNK_WRITE_BUFFER });
                 let received = 0;
                 let fileError = null;
                 let settled = false;
@@ -1314,6 +1317,29 @@ const endLease = (lease) => {
     });
 };
 
+/**
+ * Takes a lease on a stored upload, with its record. Every open lease may yet
+ * count, so it's `busy` while they and the counted downloads make the limit,
+ * and null if the upload isn't there.
+ */
+const takeLease = (id) => withObjectLock(async () => {
+    const record = await getLiveObject(id);
+    if (!record) return null;
+    if (record.maxDownloads > 0 && openLeases(id) + (record.downloadCount || 0) >= record.maxDownloads) return { busy: true };
+    const lease = newLease(id);
+    v4Leases.set(lease.id, lease);
+    if (!v4LeasesByObject.has(id)) v4LeasesByObject.set(id, new Set());
+    v4LeasesByObject.get(id).add(lease);
+    setLeaseDeadline(lease, LEASE_QUIET_MS);
+    log('debug', 'Download lease taken.');
+    return { lease, record };
+});
+
+const downloadsBusy = (res) => {
+    res.set('Retry-After', String(DOWNLOADS_BUSY_RETRY_SECONDS));
+    return res.status(423).json({ code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' });
+};
+
 /** The lease a request names, if it's open and its upload is still there, with the upload's record. */
 const requestedLease = async (leaseId) => {
     const lease = typeof leaseId === 'string' ? v4Leases.get(leaseId) : undefined;
@@ -1438,26 +1464,16 @@ if (enableUpload) {
         return res.status(200).json({ encrypted: true, size: record.size, header: header.toString('base64url'), meta: record.meta });
     });
 
+    // A request for an upload's bytes with no lease takes one, as this does, so
+    // it's under the rate limiter only as this is.
+    const v4ContentAuth = (req, res, next) => (req.get('Dropgate-Lease') ? v4LeaseAuth(req, res, next) : v4ObjectAuth(req, res, next));
+
+    // The page that hands a download to the browser takes its lease here first.
     v4Router.post('/objects/:id/leases', v4ObjectAuth, async (req, res) => {
         const id = req.params.id;
-        const taken = await withObjectLock(async () => {
-            const record = await getLiveObject(id);
-            if (!record) return null;
-            // Every open lease may yet count, so a new one waits while they and the counted downloads make the limit.
-            if (record.maxDownloads > 0 && openLeases(id) + (record.downloadCount || 0) >= record.maxDownloads) return { busy: true };
-            const lease = newLease(id);
-            v4Leases.set(lease.id, lease);
-            if (!v4LeasesByObject.has(id)) v4LeasesByObject.set(id, new Set());
-            v4LeasesByObject.get(id).add(lease);
-            setLeaseDeadline(lease, LEASE_QUIET_MS);
-            return { lease };
-        });
+        const taken = await takeLease(id);
         if (!taken) return uploadNotFound(res);
-        if (taken.busy) {
-            res.set('Retry-After', String(DOWNLOADS_BUSY_RETRY_SECONDS));
-            return res.status(423).json({ code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' });
-        }
-        log('debug', 'Download lease taken.');
+        if (taken.busy) return downloadsBusy(res);
         return res.status(201).json({ lease: taken.lease.id, deadline: taken.lease.deadline, etag: `"${id}"` });
     });
 
@@ -1489,11 +1505,20 @@ if (enableUpload) {
         return res.status(204).end();
     });
 
-    v4Router.get('/objects/:id/content', v4LeaseAuth, async (req, res) => {
+    // A download's first request takes its lease and names it in Dropgate-Lease;
+    // its later ones (ranges, retries, a bundle's other files) send it back.
+    v4Router.get('/objects/:id/content', v4ContentAuth, async (req, res) => {
         const leaseId = req.get('Dropgate-Lease');
-        if (!leaseId) return res.status(400).json({ code: 'LEASE_REQUIRED', error: 'A download needs a lease, in the Dropgate-Lease header.' });
-        const found = await requestedLease(leaseId);
-        if (!found || found.lease.objectId !== req.params.id) return uploadNotFound(res);
+        let found;
+        if (!leaseId) {
+            found = await takeLease(req.params.id);
+            if (!found) return uploadNotFound(res);
+            if (found.busy) return downloadsBusy(res);
+            res.set('Dropgate-Lease', found.lease.id);
+        } else {
+            found = await requestedLease(leaseId);
+            if (!found || found.lease.objectId !== req.params.id) return uploadNotFound(res);
+        }
         const { record } = found;
         // Only an unencrypted single file's name is known to the server, so only it is named.
         const name = !record.encrypted && record.files.length === 1 ? record.files[0].name : null;

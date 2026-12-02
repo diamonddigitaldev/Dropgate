@@ -68,12 +68,12 @@ for (const encrypted of [false, true]) {
             expect(cut.sent, 'bytes before the cut').toBeGreaterThan(0);
             const contents = requests(server).filter((r) => r.route.endsWith('/content'));
             expect(contents.length, 'requests for the bytes').toBe(2);
-            expect(contents[0].headers['dropgate-lease']).toBeTruthy();
-            expect(contents[1].headers['dropgate-lease'], 'the same lease').toBe(contents[0].headers['dropgate-lease']);
+            expect(contents[0].headers['dropgate-lease'], 'the first takes the lease').toBeUndefined();
+            expect(contents[1].headers['dropgate-lease'], 'the rest under it').toMatch(/^[A-Za-z0-9_-]{43}$/);
             expect(contents[0].headers.range, 'the first asks for everything').toBeUndefined();
             expect(contents[1].headers.range, 'the second asks for the rest').toMatch(/^bytes=\d+-/);
             expect(Number(contents[1].headers.range.match(/^bytes=(\d+)-/)[1]), 'from no later than where it stopped').toBeLessThanOrEqual(cut.sent);
-            expect(requests(server).filter((r) => r.route.endsWith('/leases') && r.method === 'POST'), 'leases taken').toHaveLength(1);
+            expect(requests(server).filter((r) => r.route.endsWith('/leases') && r.method === 'POST'), 'leases taken first').toHaveLength(0);
         });
     });
 }

@@ -12246,6 +12246,14 @@ function unreachableTooLong(cause) {
   });
 }
 var LEASE_RENEW_MS = 2 * 60 * 1e3;
+function leaseFrom(res, base64) {
+  const lease = res.headers.get("Dropgate-Lease");
+  const etag = res.headers.get("ETag");
+  if (!lease || !base64urlToBytes(lease, 32, base64) || !etag || !/^"[^"]+"$/.test(etag)) {
+    throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server's answer to starting the download wasn't understood." });
+  }
+  return { lease, etag, deadline: void 0 };
+}
 function untilAborted2(promise, signal) {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
@@ -12985,12 +12993,17 @@ var DropgateClient = class {
     const { id, secret } = hostedTarget(opts);
     return this._startDownload(opts, {
       read: async (compat, signal) => this._readObject(id, secret, compat, { timeoutMs: opts.timeoutMs ?? 6e4, signal }),
-      // One lease for this download alone, paused with it, and released as it ends.
+      // One lease for this download alone, taken by its first request, paused
+      // with it, and released as it ends, without waiting for the answer.
       lease: {
-        take: (baseUrl, waitOpts) => this._takeLease(baseUrl, id, waitOpts),
+        take: async () => null,
+        took: () => {
+        },
         pause: (baseUrl, taken, run) => this._pauseLease(baseUrl, taken, run),
         resume: (baseUrl, taken, run) => this._renewLease(baseUrl, taken, run),
-        done: (baseUrl, taken) => this._releaseLease(baseUrl, taken.lease)
+        done: async (baseUrl, taken) => {
+          if (taken) void this._releaseLease(baseUrl, taken.lease);
+        }
       }
     });
   }
@@ -13034,7 +13047,7 @@ var DropgateClient = class {
   }
   /**
    * Opens an upload for a page that may download it several times: its
-   * metadata now, with no lease; then one lease, taken at the first download,
+   * metadata now, with no lease; then one lease, taken by the first download,
    * renewed every 2 minutes, shared by every download, and released at close().
    */
   async _open(opts) {
@@ -13113,23 +13126,38 @@ var DropgateClient = class {
       } catch {
       }
     };
+    const settleTaking = (got) => {
+      const was = taking;
+      taking = null;
+      was?.settle(got);
+    };
     const shared = {
-      take: async (leaseUrl, waitOpts) => {
-        if (closed) throw new DropgateError({ code: "OPERATION_CANCELLED" });
+      take: async (_leaseUrl, waitOpts) => {
         let taken = lease;
-        if (!taken) {
-          taking ?? (taking = this._takeLease(leaseUrl, id, { ...waitOpts, signal: closing.signal }).then((got) => {
-            lease = got;
-            startRenewing();
-            return got;
-          }).finally(() => {
-            taking = null;
-          }));
-          taken = await untilAborted2(taking, waitOpts.signal);
+        while (!taken) {
+          if (closed) throw new DropgateError({ code: "OPERATION_CANCELLED" });
+          if (!taking) {
+            let settle2;
+            const promise = new Promise((resolve) => {
+              settle2 = resolve;
+            });
+            taking = { promise, settle: settle2 };
+            break;
+          }
+          taken = await untilAborted2(untilAborted2(taking.promise, closing.signal), waitOpts.signal) ?? lease;
         }
         active++;
         unpauseLease();
         return taken;
+      },
+      took: (got) => {
+        if (closed) {
+          void this._releaseLease(baseUrl, got.lease);
+        } else {
+          lease = got;
+          startRenewing();
+        }
+        settleTaking(closed ? null : got);
       },
       // One download paused holds the lease paused only once none under it runs.
       pause: async (_leaseUrl, taken, run) => {
@@ -13160,6 +13188,7 @@ var DropgateClient = class {
           return;
         }
         active--;
+        if (!taken) return settleTaking(null);
         if (active === 0 && paused.size > 0 && lease === taken && !closed) await pauseLease(taken, null);
       }
     };
@@ -13205,8 +13234,8 @@ var DropgateClient = class {
    * been checked. A connection that drops, or stalls, is asked again under the
    * same lease for the rest, from the next whole chunk; and if the server sends
    * anything but the rest of the same upload, none of it is written. A lease of
-   * its own is released as soon as the download ends, however it ends, so it
-   * counts at once.
+   * its own, taken by its first request for the bytes, is released as soon as
+   * the download ends, however it ends, so it counts at once.
    */
   async _downloadObject(ctx, o) {
     const progress = ctx.update;
@@ -13214,6 +13243,7 @@ var DropgateClient = class {
     const { sink, zipped, timeoutMs } = o;
     let baseUrl = this.baseUrl;
     let taken = null;
+    let takesLease = false;
     let leaseRun = null;
     let paused = false;
     let open = null;
@@ -13240,10 +13270,7 @@ var DropgateClient = class {
         throw new DropgateError({ code: "INVALID_ARGUMENT", message: "Several files downloaded apart need a function giving a sink for each file." });
       }
       progress({ status: "downloading", totalBytes: totalSize, ...several ? { totalFiles: indexes.length } : {} });
-      taken = await o.how.lease.take(baseUrl, { timeoutMs, signal: downloadSignal, progress });
-      const lease = taken;
       const window = new RetryWindow();
-      window.heard(lease.deadline);
       const pausing = ctx.pausing;
       const pauseMs = pauseLength(compat.serverInfo);
       const run = {
@@ -13253,21 +13280,31 @@ var DropgateClient = class {
         progress,
         deadline: (deadline) => pausing.extend(deadline === null ? null : pausedUntil(deadline, pauseMs))
       };
-      leaseRun = run;
       const hooks = {
         pause: async () => {
-          const deadline = await o.how.lease.pause(baseUrl, lease, run);
+          const deadline = await o.how.lease.pause(baseUrl, taken, run);
           paused = true;
           return deadline === null ? null : pausedUntil(deadline, pauseMs);
         },
         resume: async () => {
-          await o.how.lease.resume(baseUrl, lease, run);
+          await o.how.lease.resume(baseUrl, taken, run);
           paused = false;
         },
         expired: () => droppedDownload(true)
       };
-      if (pauseMs > 0) pausing.allow(hooks);
-      else pausing.turnedOff();
+      if (pauseMs === 0) pausing.turnedOff();
+      const leaseIs = (got, patch = {}) => {
+        taken = got;
+        leaseRun = run;
+        window.heard(got.deadline);
+        if (pauseMs > 0) pausing.allow(hooks);
+        if (pauseMs > 0 || Object.keys(patch).length > 0) progress(patch);
+      };
+      const held = await o.how.lease.take(baseUrl, { signal: downloadSignal });
+      takesLease = held === null;
+      if (held) leaseIs(held);
+      let busyFor = null;
+      let waited = false;
       const zipOut = zipped ? await SinkWriter.open(sink, { name: "", size: totalSize, index: 0 }) : null;
       open = zipOut;
       const zip2 = zipOut ? new StreamingZipWriter((chunk) => zipOut.write(chunk)) : null;
@@ -13286,6 +13323,7 @@ var DropgateClient = class {
       let finished = 0;
       let current = null;
       let started = -1;
+      const downloadingText = () => several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : "Downloading...";
       const startFile = async (index) => {
         started = index;
         const file = files[index];
@@ -13367,17 +13405,28 @@ var DropgateClient = class {
             try {
               res = await waiting(() => this.fetchFn(`${baseUrl}/api/v4/objects/${id}/content`, {
                 method: "GET",
-                // Only these bytes, and only if it's still the same upload: anything else is sent whole, and refused.
+                // Only these bytes, and once there's a lease, only if it's still the same upload: anything else is sent whole, and refused.
                 headers: {
-                  "Dropgate-Lease": lease.lease,
-                  ...ranged ? { Range: to === size - 1 ? `bytes=${from}-` : `bytes=${from}-${to}`, "If-Range": lease.etag } : {}
+                  ...taken ? { "Dropgate-Lease": taken.lease } : {},
+                  ...ranged ? { Range: to === size - 1 ? `bytes=${from}-` : `bytes=${from}-${to}`, ...taken ? { "If-Range": taken.etag } : {} } : {}
                 },
                 signal: waitSignal
               }));
             } catch (err) {
               throw failed(err, "SERVER_UNREACHABLE");
             }
+            if (!taken && res.status === 423) {
+              busyFor = retryAfterMs(res, 5e3);
+              window.heard();
+              await res.body?.cancel().catch(() => {
+              });
+              throw new DropgateError({ code: "REQUEST_REJECTED", status: 423 });
+            }
             if (!res.ok) throw withRetryAfter(errorFromStatus(res.status, await res.json().catch(() => null), "Download failed."), res);
+            if (!taken) {
+              leaseIs(leaseFrom(res, this.base64), waited ? { text: downloadingText() } : {});
+              o.how.lease.took(taken);
+            }
             window.heard();
             if (reconnecting) {
               reconnecting = false;
@@ -13442,7 +13491,7 @@ var DropgateClient = class {
         };
         for (; ; ) {
           if (await pausing.checkpoint()) {
-            progress({ text: several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : "Downloading..." });
+            progress({ text: downloadingText() });
           }
           try {
             await retrying(fetchRest, {
@@ -13460,6 +13509,14 @@ var DropgateClient = class {
             break;
           } catch (err) {
             if (pausing.interrupted) continue;
+            if (busyFor !== null) {
+              const wait = busyFor;
+              busyFor = null;
+              waited = true;
+              progress({ text: "Someone is downloading this right now." });
+              await sleep(wait, downloadSignal);
+              continue;
+            }
             throw err;
           }
         }
@@ -13485,34 +13542,7 @@ var DropgateClient = class {
       await open?.abort(downloadSignal.aborted ? downloadSignal.reason : err);
       throw toDropgateError(err, "CONNECTION_LOST");
     } finally {
-      if (taken) await o.how.lease.done(baseUrl, taken, leaseRun, paused);
-    }
-  }
-  /**
-   * Takes a lease for one download of an upload. While other downloads hold
-   * every place its download limit allows, the server says to wait: it asks
-   * again when the server says to, until a place frees, the upload goes, or
-   * the download is cancelled.
-   */
-  async _takeLease(baseUrl, id, { timeoutMs, signal, progress }) {
-    for (; ; ) {
-      const { res, json } = await fetchJson(this.fetchFn, `${baseUrl}/api/v4/objects/${id}/leases`, {
-        method: "POST",
-        timeoutMs,
-        signal,
-        headers: { Accept: "application/json" }
-      });
-      if (res.status === 423) {
-        progress({ text: "Someone is downloading this right now." });
-        await sleep(retryAfterMs(res, 5e3), signal);
-        continue;
-      }
-      if (!res.ok) throw errorFromStatus(res.status, json, "The download couldn't start.");
-      const { lease, etag, deadline } = json ?? {};
-      if (typeof lease !== "string" || !base64urlToBytes(lease, 32, this.base64) || typeof etag !== "string" || !/^"[^"]+"$/.test(etag)) {
-        throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server's answer to starting the download wasn't understood." });
-      }
-      return { lease, etag, deadline };
+      if (taken || takesLease) await o.how.lease.done(baseUrl, taken, leaseRun, paused);
     }
   }
   /**

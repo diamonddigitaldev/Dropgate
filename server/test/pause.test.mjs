@@ -6,9 +6,10 @@
 // and it's 404 from then. A restart ends every upload, paused or not.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
-import { startServer } from './helpers/harness.mjs';
+import { startServer, waitFor } from './helpers/harness.mjs';
 import {
     MINUTE_MS, QUIET_MS, SMALL_CHUNKS, answer, contentDigest, fileBytes, manageToken, plainObject, sendChunks, startBody, startUpload, uploads,
 } from './helpers/dgup4.mjs';
@@ -274,6 +275,46 @@ test('with UPLOAD_MAX_PAUSE_MINUTES=0, a pause is 409 PAUSE_DISABLED and the upl
     assert.equal((await answer(await uploads.status(server, uploadId))).body.paused, false);
     await sendChunks(server, uploadId, object);
     assert.equal((await uploads.complete(server, uploadId)).status, 201);
+});
+
+/** Chunk `index`'s first `sent` bytes, once the server has them, and no more: its request stays open until destroyed. */
+async function chunkLeftOpen(server, uploadId, index, bytes, sent) {
+    const req = http.request(`${server.baseUrl}/api/v4/upload/chunks/${index}`, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length,
+            'Content-Digest': contentDigest(bytes), 'Dropgate-Upload': uploadId,
+        },
+    });
+    req.on('error', () => { });
+    req.write(bytes.subarray(0, sent));
+    await waitFor(() => server.requests().some((r) => r.url.endsWith(`/chunks/${index}`) && r.headers['dropgate-upload'] === uploadId && r.body.length >= sent),
+        { what: 'the server to have the chunk\'s first bytes' });
+    return req;
+}
+
+test('a paused upload ends when its pause runs out, even with a chunk the pause stopped still open; an unpaused one with a chunk arriving is kept', async (t) => {
+    const server = await startServer({ env: { ...BASE, UPLOAD_MAX_PAUSE_MINUTES: '1', UPLOAD_MAX_STORAGE_GB: ONE_AT_A_TIME }, clock: true, requests: true });
+    t.after(server.stop);
+    const object = threeChunks();
+
+    const paused = await startUpload(server, object);
+    await sendChunks(server, paused, object, 0, 1);
+    const stopped = await chunkLeftOpen(server, paused, 1, object.chunks[1], 1000);
+    assert.equal((await uploads.pause(server, paused)).status, 200);
+    await server.advanceClock(MINUTE_MS + SLACK);
+    assert.deepEqual(server.tempFiles(), [], 'its temp file went as its pause ran out');
+    assert.deepEqual(await answer(await uploads.status(server, paused)), NOT_FOUND);
+    assert.equal(await hasRoomFor(server, object), true, 'and its reservation');
+    stopped.destroy();
+
+    // Not paused, a chunk still arriving at its 5 minutes keeps it 5 more.
+    const going = await startUpload(server, object);
+    await sendChunks(server, going, object, 0, 1);
+    const arriving = await chunkLeftOpen(server, going, 1, object.chunks[1], 1000);
+    await server.advanceClock(QUIET_MS + SLACK);
+    assert.deepEqual(server.tempFiles(), [going], 'kept while a chunk arrives');
+    arriving.destroy();
 });
 
 test('a restart ends a paused upload, in persistent mode too: it\'s 404, its temp file is gone, and no database holds it', async (t) => {

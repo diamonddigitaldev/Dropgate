@@ -71,7 +71,16 @@ function fakeServer({ chunkSize = CHUNK_SIZE, maxSizeMB = 0, maxPauseMinutes = 6
   const json = (status: number, value: unknown): Response =>
     new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 
+  // The leases the server named in its answers, as a request for the bytes with none takes one.
+  const given: string[] = [];
   const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+    const res = await answerFor(input, init);
+    const lease = res.headers.get('Dropgate-Lease');
+    if (lease) given.push(lease);
+    return res;
+  };
+
+  const answerFor = async (input: RequestInfo | URL, init: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init.method ?? 'GET';
     const headers = (init.headers ?? {}) as Record<string, string>;
@@ -100,6 +109,17 @@ function fakeServer({ chunkSize = CHUNK_SIZE, maxSizeMB = 0, maxPauseMinutes = 6
     }
 
     const answer = answers.get(route);
+    if (answer && route === CONTENT && !headers['Dropgate-Lease']) {
+      // The bytes asked for with no lease, answered with bytes: the server took one, and names it.
+      const res = await answer(init);
+      const lease = res.ok && !res.headers.has('Dropgate-Lease') ? v4.takeLease(FILE_ID) : null;
+      if (typeof lease === 'string') {
+        v4.leases.get(lease)!.served = true;
+        res.headers.set('Dropgate-Lease', lease);
+        if (!res.headers.has('ETag')) res.headers.set('ETag', `"${FILE_ID}"`);
+      }
+      return res;
+    }
     if (answer) return answer(init);
 
     switch (route) {
@@ -125,6 +145,10 @@ function fakeServer({ chunkSize = CHUNK_SIZE, maxSizeMB = 0, maxPauseMinutes = 6
     chunkBodies,
     v4,
     paths: () => requests.map((r) => `${r.method} ${new URL(r.url).pathname}`),
+    /** The requests for the bytes sent with no lease, each taking one. */
+    takes: () => requests.filter((r) => `${r.method} ${new URL(r.url).pathname}` === CONTENT && !(JSON.parse(r.headers) as Record<string, string>)['Dropgate-Lease']).length,
+    /** The leases the server named in its answers. */
+    given,
     /** The Range header of each content request, or `whole` for one with none. */
     ranges: () => requests
       .filter((r) => `${r.method} ${new URL(r.url).pathname}` === CONTENT)
@@ -335,7 +359,7 @@ describe('DropgateClient', () => {
     const paths = new Set(server.paths());
     for (const path of [
       'GET /api/info', META, START, 'PUT /api/v4/upload/chunks/0', 'PUT /api/v4/upload/chunks/1',
-      FINISH, LEASE, CONTENT, RELEASE, CANCEL,
+      FINISH, CONTENT, RELEASE, CANCEL,
     ]) {
       expect(paths.has(path), `the test should make ${path}`).toBe(true);
     }
@@ -457,7 +481,7 @@ describe('Outcomes', () => {
       empty: await run(() => {}, upload(new File([], 'empty.txt'))),
       unsupported: await run((s) => s.answer('GET /api/info', () => s.json(200, { version: '2.0.0', capabilities: {} })), upload()),
       notFound: await run(refused(META, 404, 'NOT_FOUND'), download()),
-      leaseGone: await run(refused(LEASE, 404, 'NOT_FOUND'), download()),
+      goneAtBytes: await run(refused(CONTENT, 404, 'NOT_FOUND'), download()),
       writeFailed: await run(() => {}, download({ sink: { write: () => { throw new Error('Disk full.'); }, close: () => {} } })),
       keyRequired: await run(encrypted, download()),
       wrongKey: await run(encrypted, download({ secret: LINK_SECRET })),
@@ -468,7 +492,7 @@ describe('Outcomes', () => {
       e2eeDisabled: 'CAPABILITY_UNSUPPORTED', unsupportedObject: 'VERSION_UNSUPPORTED', lifetime: 'LIFETIME_NOT_ALLOWED',
       chunkServerError: 'SERVER_ERROR', chunkConflict: 'INTEGRITY_FAILED', digestMismatch: 'INTEGRITY_FAILED',
       unreachable: 'SERVER_UNREACHABLE', noId: 'INVALID_RESPONSE', empty: 'FILE_EMPTY', unsupported: 'VERSION_UNSUPPORTED',
-      notFound: 'NOT_FOUND', leaseGone: 'NOT_FOUND', writeFailed: 'OUTPUT_WRITE_FAILED',
+      notFound: 'NOT_FOUND', goneAtBytes: 'NOT_FOUND', writeFailed: 'OUTPUT_WRITE_FAILED',
       keyRequired: 'KEY_REQUIRED', wrongKey: 'DECRYPT_FAILED', v3Key: 'DECRYPT_FAILED',
     });
   });
@@ -902,10 +926,10 @@ describe('Hosted download into a sink', () => {
     expect(await download.result).toEqual({ status: 'completed', value: { filename: 'notes.txt', receivedBytes: 8, wasEncrypted: false, transport }, transport });
     expect(writes.map((w) => w.chunk)).toEqual([[1, 2, 3, 4], [5, 6, 7, 8]]);
     expect(download.snapshot).toMatchObject({ status: 'completed', phase: 'done', percent: 100, processedBytes: 8, totalBytes: 8 });
-    expect(server.paths().filter((path) => path.includes('/api/v4/'))).toEqual([META, LEASE, CONTENT, RELEASE]);
+    expect(server.paths().filter((path) => path.includes('/api/v4/'))).toEqual([META, CONTENT, RELEASE]);
   });
 
-  it('takes one lease for a download, sends it only in Dropgate-Lease, and releases it however the download ends', async () => {
+  it('takes one lease for a download with its first request for the bytes, sends it only in Dropgate-Lease, and releases it however the download ends', async () => {
     const run = async (setUp: (server: ReturnType<typeof fakeServer>) => void, sink: DownloadSink = nullSink(), cancel = false) => {
       const server = fakeServer();
       setUp(server);
@@ -915,14 +939,14 @@ describe('Hosted download into a sink', () => {
         download.cancel();
       }
       const status = (await download.result).status;
-      await expect.poll(() => server.paths()).toContain(RELEASE);
-      const [lease] = [...server.v4.leases.keys()];
+      await expect.poll(() => server.v4.leases.size, { message: 'leases still open' }).toBe(0);
       return {
         status,
-        leases: server.paths().filter((path) => path === LEASE).length,
-        headers: [...server.headerOf(CONTENT, 'Dropgate-Lease'), ...server.headerOf(RELEASE, 'Dropgate-Lease')],
-        inUrls: server.requests.filter((r) => lease && r.url.includes(lease)).length,
-        released: server.v4.leases.size,
+        posts: server.paths().filter((path) => path === LEASE).length,
+        takes: server.takes(),
+        given: server.given,
+        released: server.headerOf(RELEASE, 'Dropgate-Lease'),
+        inUrls: server.requests.filter((r) => server.given.some((lease) => r.url.includes(lease))).length,
       };
     };
     const results = [
@@ -932,10 +956,11 @@ describe('Hosted download into a sink', () => {
     ];
     expect(results.map((r) => r.status)).toEqual(['completed', 'failed', 'cancelled']);
     for (const result of results) {
-      expect(result.leases, 'one lease each').toBe(1);
-      expect(result.headers, 'the lease, in its header').toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), result.headers[0]]);
+      expect(result.posts, 'leases taken first').toBe(0);
+      expect(result.takes, 'one lease each').toBe(1);
+      expect(result.given, 'the lease, named in the answer').toEqual([expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)]);
+      expect(result.released, 'released, in its header').toEqual(result.given);
       expect(result.inUrls, 'the lease in a URL').toBe(0);
-      expect(result.released, 'leases still open').toBe(0);
     }
 
     // Metadata takes none.
@@ -947,17 +972,70 @@ describe('Hosted download into a sink', () => {
   it('waits while the server says someone else is downloading, asking again when it says to, then downloads', async () => {
     const server = fakeServer();
     let busy = 2;
-    server.answer(LEASE, async (init) => (busy-- > 0
+    server.answer(CONTENT, async (init) => (busy-- > 0
       ? new Response(JSON.stringify({ code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' }), {
         status: 423, headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
       })
-      : (await server.v4.handle('POST', `/api/v4/objects/${FILE_ID}/leases`, init))!));
-    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink() });
+      : (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!));
+    const { sink, log } = recordingSink();
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink });
     const seen: DownloadSnapshot[] = [];
     download.subscribe((snapshot) => seen.push(snapshot));
     expect((await download.result).status).toBe('completed');
-    expect(server.paths().filter((path) => path === LEASE)).toHaveLength(3);
+    expect(server.takes(), 'each asks with no lease').toBe(3);
+    expect(server.given, 'one lease, taken by the third').toHaveLength(1);
+    expect(log, 'written once').toEqual([`sink write ${CHUNK_SIZE}`, 'sink close']);
     expect(seen.filter((s) => s.text === 'Someone is downloading this right now.').map((s) => s.status)).toEqual(['downloading', 'downloading']);
+    expect(seen.filter((s) => s.text === 'Someone is downloading this right now.').map((s) => s.canPause), "it can't pause while it has no lease").toEqual([false, false]);
+  });
+
+  it('after waiting longer than 5 minutes for a place, it still reconnects: each 423 is the server answering', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const server = fakeServer();
+      let busy = 7;
+      let dropped = false;
+      server.answer(CONTENT, async (init) => {
+        if (busy-- > 0) {
+          return new Response(JSON.stringify({ code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' }), {
+            status: 423, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
+          });
+        }
+        if (!dropped) {
+          dropped = true;
+          throw new TypeError('fetch failed');
+        }
+        return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+      });
+      const outcome = await settled(createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink(), retry: { backoffMs: 10 } }).result);
+      expect(codeOf(outcome)).toBe('completed');
+      expect(server.takes(), 'seven waits, the drop, then the bytes').toBe(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('can pause as soon as the answer that took its lease comes, before any of its bytes, and says so in its snapshot', async () => {
+    const server = fakeServer();
+    // The answer comes, and then none of its bytes.
+    server.answer(CONTENT, () => new Response(new ReadableStream({})));
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink() });
+    expect(download.snapshot.canPause, 'before its lease').toBe(false);
+    await expect.poll(() => server.given.length).toBe(1);
+    await expect.poll(() => download.snapshot.canPause, { message: 'once the server has given its lease' }).toBe(true);
+    expect(download.snapshot.processedBytes).toBe(0);
+    download.cancel();
+    expect(codeOf(await download.result)).toBe('cancelled');
+  });
+
+  it('resolves without waiting for the release of its lease, which is sent as the sink closes, kept alive', async () => {
+    const server = fakeServer();
+    server.answer(RELEASE, noAnswer);
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink() });
+    expect((await download.result).status).toBe('completed');
+    expect(server.paths().at(-1), 'sent before it resolved').toBe(RELEASE);
+    expect(server.requests.at(-1)!.keepalive, 'kept alive').toBe(true);
+    expect(server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
   });
 
   it('a write or a close that fails fails the download as OUTPUT_WRITE_FAILED, so it never completes', async () => {
@@ -1082,7 +1160,7 @@ describe('Hosted download into a sink', () => {
     const archive = recordingSink();
     expect((await client.hosted.download({ id: FILE_ID, asZip: true, sink: archive.sink }).result).status).toBe('completed');
     expect(zipMemberNames(archive.bytes())).toEqual(['a.txt', 'b.txt']);
-    expect(server.paths().filter((path) => path === LEASE)).toHaveLength(2);
+    expect(server.takes()).toBe(2);
     // Several files apart need a sink each.
     expect(codeOf(await client.hosted.download({ id: FILE_ID, sink: nullSink() }).result)).toBe('INVALID_ARGUMENT');
   });
@@ -1095,7 +1173,7 @@ describe('Hosted download into a sink', () => {
     const outcome = await createClient(server.fetchFn).hosted.download({ id: FILE_ID, asZip: true, sink: archive.sink }).result;
     expect(codeOf(outcome)).toBe('OUTPUT_WRITE_FAILED');
     expect(server.paths()).toContain(RELEASE);
-    expect(server.v4.leases.size).toBe(0);
+    await expect.poll(() => server.v4.leases.size).toBe(0);
   });
 
   it("a ZIP whose bytes don't come to the sizes the server gave fails INTEGRITY_FAILED, and the archive is never finished", async () => {
@@ -1669,7 +1747,7 @@ describe('Retries', () => {
     }
   });
 
-  it('a download that keeps failing to reconnect stops once the server stops holding its lease, and releases it', async () => {
+  it('a download whose server keeps failing to answer stops after the 5 minutes a server holds a lease with no request, with no lease to release', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const server = fakeServer();
@@ -1681,7 +1759,7 @@ describe('Retries', () => {
       expect(tries.at(-1)! - tries[0]).toBeGreaterThan(5 * 60_000 - 31_000);
       expect(tries.at(-1)! - tries[0]).toBeLessThanOrEqual(5 * 60_000 + 200);
       expect(log).toEqual(['sink abort SERVER_UNREACHABLE']);
-      expect(server.paths().filter((path) => path === RELEASE)).toHaveLength(1);
+      expect(server.paths()).not.toContain(RELEASE);
     } finally {
       vi.useRealTimers();
     }
@@ -1748,8 +1826,9 @@ describe('A download cut off part-way', () => {
 
       const { ranges, ifRanges, leases } = asked(server);
       expect(ranges, what).toHaveLength(cuts.length + 1);
-      expect(server.paths().filter((path) => path === LEASE), `${what}: one lease`).toHaveLength(1);
-      expect(new Set(leases).size, `${what}: the same lease every time`).toBe(1);
+      expect(server.takes(), `${what}: one lease`).toBe(1);
+      expect(leases[0], `${what}: the first takes it`).toBe(undefined);
+      expect(new Set(leases.slice(1)), `${what}: the same lease every time`).toEqual(new Set(server.given));
       expect(server.paths().filter((path) => path === RELEASE), `${what}: released once`).toHaveLength(1);
       // Asked from where it got to: the start until something was written, then the rest, as the same upload.
       const starts = ranges.map((range) => (range === undefined ? 0 : Number(/^bytes=(\d+)-$/.exec(range)![1])));
@@ -1788,7 +1867,7 @@ describe('A download cut off part-way', () => {
       cutting(server, [60 + stored + 1, stored * 2 - 3]);
       await run(createClient(server.fetchFn));
       expect(server.headerOf(CONTENT, 'Range'), what).toEqual(ranges);
-      expect(server.paths().filter((path) => path === LEASE), `${what}: one lease`).toHaveLength(1);
+      expect(server.takes(), `${what}: one lease`).toBe(1);
     }
   });
 
@@ -1801,7 +1880,10 @@ describe('A download cut off part-way', () => {
       let answers = 0;
       server.answer(CONTENT, async (init) => {
         // The first is cut off in its second chunk; the second ignores the Range, as a changed upload's answer would.
-        const whole = (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, { ...init, headers: { 'Dropgate-Lease': new Headers(init.headers).get('Dropgate-Lease')! } }))!;
+        const headers = new Headers(init.headers);
+        headers.delete('Range');
+        headers.delete('If-Range');
+        const whole = (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, { ...init, headers }))!;
         return answers++ === 0 ? new Response(cutAfter(whole.body!, 60 + CHUNK_SIZE + 16 + 10), { headers: whole.headers }) : whole;
       });
       const { sink, log, bytes } = recordingSink();
@@ -1918,7 +2000,7 @@ describe('client.hosted.open()', () => {
         kind: 'bundle', id: FILE_ID, encrypted, files: contents.map((bytes, i) => ({ name: `${'abc'[i]}.txt`, size: bytes.length })),
         totalSize: CHUNK_SIZE + 33, transport,
       });
-      expect(server.paths().filter((path) => path === LEASE), 'opening takes no lease').toEqual([]);
+      expect(server.takes(), 'opening takes no lease').toBe(0);
 
       // Each file on its own, then all of them as a ZIP.
       for (let index = 0; index < 3; index++) {
@@ -1930,9 +2012,10 @@ describe('client.hosted.open()', () => {
       expect(codeOf(await opened.download({ asZip: true, sink: archive.sink }).result)).toBe('completed');
       expect(readZip([{ bytes: archive.bytes() }]).entries.map((entry) => entry.name)).toEqual(['a.txt', 'b.txt', 'c.txt']);
 
-      const lease = server.headerOf(CONTENT, 'Dropgate-Lease');
-      expect(server.paths().filter((path) => path === LEASE), 'one lease for them all').toHaveLength(1);
-      expect(new Set(lease).size, 'every request under it').toBe(1);
+      const lease = server.given;
+      expect(server.takes(), 'one lease for them all, taken by the first request').toBe(1);
+      expect(server.headerOf(CONTENT, 'Dropgate-Lease').slice(1), 'every request after under it').toEqual(server.headerOf(CONTENT, 'Dropgate-Lease').slice(1).map(() => lease[0]));
+      expect(lease).toHaveLength(1);
       expect(server.paths(), 'nothing released while it is open').not.toContain(RELEASE);
       expect(server.v4.objects.get(FILE_ID)?.downloadCount ?? 0, 'nothing counted while it is open').toBe(0);
 
@@ -1965,7 +2048,7 @@ describe('client.hosted.open()', () => {
       const { contents } = await threeFiles(server, false);
       const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
       expect(codeOf(await opened.download({ files: [0], sink: recordingSink().sink }).result)).toBe('completed');
-      const [lease] = server.headerOf(CONTENT, 'Dropgate-Lease');
+      const [lease] = server.given;
 
       for (let minute = 0; minute < 30; minute += 2) await vi.advanceTimersByTimeAsync(2 * 60_000);
       await expect.poll(() => server.v4.renewals.length).toBe(15);
@@ -1974,7 +2057,7 @@ describe('client.hosted.open()', () => {
       const last = recordingSink();
       expect(codeOf(await opened.download({ files: [2], sink: last.sink }).result)).toBe('completed');
       expect(Buffer.from(last.bytes()).equals(Buffer.from(contents[2]))).toBe(true);
-      expect(server.paths().filter((path) => path === LEASE), 'the same lease, 30 minutes on').toHaveLength(1);
+      expect(server.takes(), 'the same lease, 30 minutes on').toBe(1);
 
       await opened.close();
       // Closed, it renews nothing more.
@@ -1999,7 +2082,7 @@ describe('client.hosted.open()', () => {
       // Its answer, a 404, comes on a later turn, as the fake server's answers do.
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(codeOf(await opened.download({ files: [1], sink: recordingSink().sink }).result)).toBe('completed');
-      expect(server.paths().filter((path) => path === LEASE)).toHaveLength(2);
+      expect(server.takes()).toBe(2);
       await opened.close();
     } finally {
       vi.useRealTimers();
@@ -2012,8 +2095,31 @@ describe('client.hosted.open()', () => {
     const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID, secret });
     const outcomes = await Promise.all([0, 1, 2].map((index) => opened.download({ files: [index], sink: recordingSink().sink }).result));
     expect(outcomes.map(codeOf)).toEqual(['completed', 'completed', 'completed']);
-    expect(server.paths().filter((path) => path === LEASE)).toHaveLength(1);
+    expect(server.takes()).toBe(1);
+    expect(server.headerOf(CONTENT, 'Dropgate-Lease').filter(Boolean), 'the others wait for its answer, then go under it').toEqual([server.given[0], server.given[0]]);
     await opened.close();
+  });
+
+  it('a download started while another is taking the lease waits; if that one ends without it, the next takes it', async () => {
+    const server = fakeServer();
+    await threeFiles(server, false);
+    let answers = 0;
+    // The first request for the bytes gets no answer.
+    server.answer(CONTENT, async (init) => (answers++ === 0 ? noAnswer(init) : (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!));
+    const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
+    const taking = opened.download({ files: [0], sink: recordingSink().sink });
+    await expect.poll(() => server.takes()).toBe(1);
+    const waiting = opened.download({ files: [1], sink: recordingSink().sink });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(server.takes(), 'the second waits for the first').toBe(1);
+
+    taking.cancel();
+    expect(codeOf(await taking.result)).toBe('cancelled');
+    expect(codeOf(await waiting.result)).toBe('completed');
+    expect(server.takes(), 'the second took it').toBe(2);
+    expect(server.given).toHaveLength(1);
+    await opened.close();
+    expect(server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
   });
 
   it('close() cancels its downloads still running, then releases the lease; after it, a download is refused', async () => {
@@ -2467,11 +2573,11 @@ describe('Pausing and resuming a download', () => {
 
       // One lease: paused, renewed on resuming, which ends the pause, then the rest asked for under it.
       expect(server.paths().filter((path) => [LEASE, LEASE_PAUSE, RENEW, CONTENT, RELEASE].includes(path)), what)
-        .toEqual([LEASE, CONTENT, LEASE_PAUSE, RENEW, CONTENT, RELEASE]);
+        .toEqual([CONTENT, LEASE_PAUSE, RENEW, CONTENT, RELEASE]);
       expect(server.ranges(), what).toEqual(['whole', `bytes=${resumeFrom}-`]);
-      expect(new Set(server.headerOf(CONTENT, 'Dropgate-Lease')).size, what).toBe(1);
+      expect(server.headerOf(CONTENT, 'Dropgate-Lease'), `${what}: the first takes it, the rest go under it`).toEqual([undefined, server.given[0]]);
       expect(server.headerOf(CONTENT, 'If-Range')[1], what).toBe(`"${FILE_ID}"`);
-      expect(server.v4.objects.get(FILE_ID)?.downloadCount, `${what}: counted once`).toBe(1);
+      await expect.poll(() => server.v4.objects.get(FILE_ID)?.downloadCount, { message: `${what}: counted once` }).toBe(1);
     }
   });
 
@@ -2509,7 +2615,7 @@ describe('Pausing and resuming a download', () => {
       } else {
         expect(Buffer.from(one.bytes()).equals(Buffer.from(contents[1]))).toBe(true);
       }
-      expect(server.paths().filter((path) => path === LEASE)).toHaveLength(1);
+      expect(server.takes()).toBe(1);
     }
   });
 
@@ -2519,10 +2625,11 @@ describe('Pausing and resuming a download', () => {
       const server = fakeServer({ maxPauseMinutes: 10 });
       const asked = gate();
       let answers = 0;
+      // The first answer takes its lease, then its bytes never come.
       server.answer(CONTENT, async (init) => {
         if (answers++ > 0) return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
         asked.open();
-        return noAnswer(init);
+        return new Response(new ReadableStream({}));
       });
       const { sink, log } = recordingSink();
       const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink });
@@ -2564,7 +2671,7 @@ describe('Pausing and resuming a download', () => {
     expect(outcome.status === 'cancelled' && outcome.cancellation.by).toBe('self');
     expect(held.log.at(-1)).toBe('sink abort OPERATION_CANCELLED');
     expect(server.paths().at(-1)).toBe(RELEASE);
-    expect(server.v4.objects.get(FILE_ID)?.downloadCount, 'it sent bytes, so it counts').toBe(1);
+    await expect.poll(() => server.v4.objects.get(FILE_ID)?.downloadCount, { message: 'it sent bytes, so it counts' }).toBe(1);
   });
 
   it('while reconnecting, the snapshot gives when the server stops holding its lease, and none once it answers again', async () => {
@@ -2632,8 +2739,8 @@ describe('Pausing a download of an opened upload', () => {
       await expect.poll(() => server.v4.renewals.length).toBe(2);
 
       await opened.close();
-      expect(server.paths().filter((path) => path === LEASE)).toHaveLength(1);
-      expect(new Set(server.headerOf(CONTENT, 'Dropgate-Lease')).size).toBe(1);
+      expect(server.takes()).toBe(1);
+      expect(new Set(server.headerOf(CONTENT, 'Dropgate-Lease').slice(1))).toEqual(new Set(server.given));
       expect(server.v4.objects.get(FILE_ID)?.downloadCount, 'one download').toBe(1);
     } finally {
       vi.useRealTimers();
@@ -2680,7 +2787,7 @@ describe('Pausing a download of an opened upload', () => {
     release[0]();
     expect((await first.result).status).toBe('completed');
     await opened.close();
-    expect(server.paths().filter((path) => path === LEASE)).toHaveLength(1);
+    expect(server.takes()).toBe(1);
     expect(server.v4.objects.get(FILE_ID)?.downloadCount).toBe(1);
   });
 });

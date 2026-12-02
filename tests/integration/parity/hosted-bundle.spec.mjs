@@ -45,9 +45,11 @@ async function downloadEachThenZip(page, files) {
  */
 async function expectOneLease(page, server, id, from) {
     const sent = routes(server, from);
-    expect(sent.filter((r) => r.route === `POST /api/v4/objects/${id}/leases`), 'leases taken').toHaveLength(1);
+    expect(sent.filter((r) => r.route === `POST /api/v4/objects/${id}/leases`), 'leases taken first').toHaveLength(0);
     const content = sent.filter((r) => r.route === `GET /api/v4/objects/${id}/content`);
-    expect(new Set(content.map((r) => r.headers['dropgate-lease'])).size, 'leases the downloads were under').toBe(1);
+    expect(content[0].headers['dropgate-lease'], 'the first request takes it').toBeUndefined();
+    expect(content.slice(1).map((r) => r.headers['dropgate-lease']), 'leases the others were under').toEqual(Array(3).fill(expect.stringMatching(/^[A-Za-z0-9_-]{43}$/)));
+    expect(new Set(content.slice(1).map((r) => r.headers['dropgate-lease'])).size, 'one lease').toBe(1);
     expect(content.map((r) => r.headers.range ?? 'whole'), 'what each download asked for').toEqual([
         expect.stringMatching(/^bytes=/), expect.stringMatching(/^bytes=/), expect.stringMatching(/^bytes=/), 'whole',
     ]);

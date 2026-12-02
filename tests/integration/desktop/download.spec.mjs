@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { addLink, cardButton, downloadCard, downloadCards, downloadStatus, expect, pickFolder, test } from '../helpers/desktop.mjs';
-import { uploadWithCore } from '../helpers/hosted.mjs';
+import { leaseTakers, uploadWithCore } from '../helpers/hosted.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 
 /** The server's requests as `METHOD /path`. */
@@ -55,7 +55,7 @@ test('a pasted link reads its list of files with no lease and waits; Download sa
     await expect(downloadStatus(window)).toHaveText('Saved to Downloads', { timeout: 30_000 });
     expect(fs.readdirSync(desktop.downloads), 'the Downloads folder').toEqual([file.name]);
     expect(summary(fs.readFileSync(path.join(desktop.downloads, file.name)))).toEqual(summary(file.buffer));
-    expect(routes(server).filter((r) => r === `POST /api/v4/objects/${id}/leases`), 'one lease: one download').toHaveLength(1);
+    expect(leaseTakers(server, id), 'one lease: one download, taken by its first request for the bytes').toEqual([`GET /api/v4/objects/${id}/content`]);
     expect(app.eventsOf('download-finished').map(({ status }) => status)).toEqual(['success']);
 
     await cardButton(card, 'Show in Folder').click();

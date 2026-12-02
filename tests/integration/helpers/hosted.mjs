@@ -29,3 +29,29 @@ export async function uploadWithCore(server, files, { encrypt = true, maxDownloa
     if (outcome.status !== 'completed') throw new Error(`The test's upload didn't complete: ${outcome.status} ${outcome.error?.code ?? ''} ${outcome.error?.message ?? ''}`);
     return { link: outcome.value.downloadUrl, id: outcome.value.id };
 }
+
+/**
+ * The requests that took a lease on the upload `id`, as `METHOD /path`: a
+ * request for its bytes sent with none takes one, as the POST does.
+ */
+export function leaseTakers(server, id) {
+    return server.requests()
+        .filter((r) => (r.method === 'POST' && r.url === `/api/v4/objects/${id}/leases`)
+            || (r.method === 'GET' && r.url === `/api/v4/objects/${id}/content` && !r.headers['dropgate-lease']))
+        .map((r) => `${r.method} ${r.url}`);
+}
+
+/**
+ * Slows a page's downloads to a trickle, so a download is under way, holding
+ * its lease, for as long as a test needs. Gives a function that lifts it.
+ */
+export async function trickle(page, bytesPerSecond = 2048) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.enable');
+    const limit = (down) => cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: down, uploadThroughput: -1 });
+    await limit(bytesPerSecond);
+    return async () => {
+        await limit(-1).catch(() => { });
+        await cdp.detach().catch(() => { });
+    };
+}

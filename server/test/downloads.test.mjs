@@ -211,7 +211,7 @@ test('with E2EE turned off, an encrypted upload is 404 to downloads while an une
     assert.equal(fs.existsSync(objectFile(server, encrypted.id)), false);
 });
 
-test('metadata, leases and requests under a lease skip the rate limit for an upload that\'s there; anything else, and the delete, don\'t', async (t) => {
+test('metadata, leases, the bytes and requests under a lease skip the rate limit for an upload that\'s there; anything else, and the delete, don\'t', async (t) => {
     const server = await startServer({ env: { ...BASE, RATE_LIMIT_MAX_REQUESTS: '3' } });
     t.after(server.stop);
     // The start is the first of the three.
@@ -223,11 +223,13 @@ test('metadata, leases and requests under a lease skip the rate limit for an upl
         assert.equal((await downloads.renew(server, leases[0])).status, 200);
         await bytesOf(await downloads.content(server, stored.id, leases[1], { Range: 'bytes=0-9' }));
         await bytesOf(await downloads.browser(server, leases[2], 0, { Range: 'bytes=0-9' }));
+        assert.equal((await bytesOf(await downloads.content(server, stored.id, undefined, { Range: 'bytes=0-9' }))).status, 206);
     }
 
     assert.equal((await downloads.metadata(server, crypto.randomUUID())).status, 404);
     assert.equal((await downloads.renew(server, manageToken().token)).status, 404);
     assert.equal((await downloads.take(server, crypto.randomUUID())).status, 429, 'the limit is reached');
+    assert.equal((await downloads.content(server, crypto.randomUUID())).status, 429, 'and the bytes of one that isn\'t there');
     assert.equal((await downloads.delete(server, stored.id, stored.manageToken)).status, 429, 'the delete is limited');
     assert.equal((await downloads.renew(server, leases[0])).status, 200, 'a live lease still isn\'t');
 });
@@ -287,13 +289,42 @@ describe('leases', () => {
         }
     });
 
-    test('the bytes with no lease are 400 LEASE_REQUIRED; with another upload\'s lease, 404', async () => {
+    test('the bytes asked for with no lease take one, named in Dropgate-Lease, which the next requests send and the lease routes know', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object);
+        const asked = Date.now();
+        const first = await bytesOf(await downloads.content(server, id, undefined, { Range: 'bytes=0-999' }), 'dropgate-lease');
+        assert.equal(first.status, 206);
+        assert.deepEqual(first.bytes, object.bytes.subarray(0, 1000));
+        const lease = first['dropgate-lease'];
+        assert.match(lease, /^[A-Za-z0-9_-]{43}$/);
+        assert.equal(Buffer.from(lease, 'base64url').length, 32);
+
+        const rest = await bytesOf(await downloads.content(server, id, lease, { Range: 'bytes=1000-' }), 'dropgate-lease');
+        assert.equal(rest.status, 206);
+        assert.deepEqual(rest.bytes, object.bytes.subarray(1000));
+        assert.equal(rest['dropgate-lease'], null, 'a request under a lease is given none');
+        const renewed = await answer(await downloads.renew(server, lease));
+        assert.equal(renewed.status, 200);
+        assert.ok(renewed.body.deadline >= asked + QUIET_MS - SLACK);
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        assert.deepEqual(await answer(await downloads.renew(server, lease)), NOT_FOUND);
+
+        const another = await bytesOf(await downloads.content(server, id), 'dropgate-lease');
+        assert.equal(another.status, 200);
+        assert.notEqual(another['dropgate-lease'], lease, 'each is new');
+    });
+
+    test('the bytes with an empty Dropgate-Lease take one too; with another upload\'s lease, or one the server never gave, 404', async () => {
         const { id } = await uploadObject(server, oneFile());
         const other = await uploadObject(server, oneFile());
-        assert.deepEqual(await answer(await downloads.content(server, id)), {
-            status: 400, body: { code: 'LEASE_REQUIRED', error: 'A download needs a lease, in the Dropgate-Lease header.' },
-        });
+        const empty = await downloads.content(server, id, '');
+        assert.equal(empty.status, 200);
+        assert.match(empty.headers.get('dropgate-lease'), /^[A-Za-z0-9_-]{43}$/);
+        await empty.arrayBuffer();
         assert.deepEqual(await answer(await downloads.content(server, id, await takeLease(server, other.id))), NOT_FOUND);
+        assert.deepEqual(await answer(await downloads.content(server, id, manageToken().token)), NOT_FOUND);
+        assert.deepEqual(await answer(await downloads.content(server, crypto.randomUUID())), NOT_FOUND);
     });
 });
 
@@ -439,6 +470,30 @@ describe('the download limit', () => {
         assert.equal(fs.existsSync(objectFile(server, id)), false, 'its bytes');
         assert.equal(recordOf(server, id), undefined, 'its record');
         assert.equal(await hasRoomFor(server, object), true, 'its storage');
+    });
+
+    test('at a limit of 1, the bytes asked for with no lease wait as a lease does: 423 DOWNLOADS_BUSY with Retry-After while one is open, and the lease they take counts once', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object, { maxDownloads: 1 });
+        const held = await takeLease(server, id);
+        const busy = await downloads.content(server, id);
+        assert.equal(busy.headers.get('retry-after'), '5');
+        assert.equal(busy.headers.get('dropgate-lease'), null, 'no lease taken');
+        assert.deepEqual(await answer(busy), {
+            status: 423, body: { code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' },
+        });
+        await downloads.release(server, held);
+
+        const first = await bytesOf(await downloads.content(server, id, undefined, { Range: 'bytes=0-99' }), 'dropgate-lease');
+        assert.equal(first.status, 206);
+        const lease = first['dropgate-lease'];
+        assert.equal((await downloads.content(server, id)).status, 423, 'the lease it took holds the place');
+        assert.equal((await downloads.take(server, id)).status, 423);
+        assert.deepEqual((await bytesOf(await downloads.content(server, id, lease, { Range: 'bytes=100-' }))).bytes, object.bytes.subarray(100));
+        assert.equal(recordOf(server, id).downloadCount ?? 0, 0, 'not while it\'s open');
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+        assert.equal(fs.existsSync(objectFile(server, id)), false);
     });
 
     test('at a limit of 1, a lease that ends having served nothing leaves the place for the next', async () => {

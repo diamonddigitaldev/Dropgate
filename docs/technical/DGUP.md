@@ -339,7 +339,7 @@ Responds `204`, with no body: the temporary file, the reservation and the upload
 
 ## 6. Downloads
 
-An upload's metadata takes and counts nothing. Its bytes are sent under a **lease**: a client takes one for each download, names it in the `Dropgate-Lease` header of every request for the bytes, and releases it when the download ends. One lease is one download, however many requests it makes.
+An upload's metadata takes and counts nothing. Its bytes are sent under a **lease**: a download's first request for the bytes takes one, and the answer names it in the `Dropgate-Lease` header. The client sends it back in that header with every later request, and releases it when the download ends. One lease is one download, however many requests it makes.
 
 - **Every answer about a lease carries its `deadline`,** in milliseconds since 1970, as an upload's does.
 - **Every error is JSON** with a `code` ([§11](#11-errors)). An upload that's unknown, expired, deleted or at its limit, and a lease that's unknown or ended, are all `404`, `NOT_FOUND`: one answer, so nothing says which.
@@ -365,29 +365,32 @@ Unencrypted:
 
 `size` is the stored object's bytes. An encrypted upload's `header` is its object's first 60 bytes ([§4.2](#42-the-header)), so a client can check it and learn the chunk size before asking for anything else, and `meta` is its sealed file list. It never gives when the upload expires, how many times it has been downloaded, or its limit. **Asking takes no lease and counts nothing,** so a link preview or a download page can look before anyone downloads.
 
-**A link with a secret is for an encrypted upload.** A link only carries a secret after its `#` when its upload was end-to-end encrypted, so a client that has one takes metadata saying `"encrypted": false` as the server's, not the sender's: core refuses it with `INTEGRITY_FAILED` ("This link is for an encrypted upload, but the server has an unencrypted one in its place. Nothing was downloaded.") before it takes a lease or asks for a byte, in `metadata()`, `open()` and `download()`. A server, or anyone who changed its records, can't put an unencrypted upload of its own under an encrypted upload's link.
+**A link with a secret is for an encrypted upload.** A link only carries a secret after its `#` when its upload was end-to-end encrypted, so a client that has one takes metadata saying `"encrypted": false` as the server's, not the sender's: core refuses it with `INTEGRITY_FAILED` ("This link is for an encrypted upload, but the server has an unencrypted one in its place. Nothing was downloaded.") before it asks for a byte, in `metadata()`, `open()` and `download()`. A server, or anyone who changed its records, can't put an unencrypted upload of its own under an encrypted upload's link.
 
 ### 6.2 Leases
 
 | Route | Does |
 |-------|------|
-| `POST /api/v4/objects/{id}/leases` | Takes a lease. `201`: `{ "lease": "<base64url>", "deadline": …, "etag": "\"<id>\"" }`. |
+| `POST /api/v4/objects/{id}/leases` | Takes a lease before any request for the bytes, for a page that hands the download to the browser ([§6.5](#65-a-browsers-own-downloads)). `201`: `{ "lease": "<base64url>", "deadline": …, "etag": "\"<id>\"" }`. |
 | `POST /api/v4/lease/renew` | Keeps it 5 more minutes. `200`: `{ "deadline": … }`. |
 | `POST /api/v4/lease/pause` | Keeps it for `UPLOAD_MAX_PAUSE_MINUTES` (`capabilities.upload.maxPauseMinutes`) from now. `200`: `{ "paused": true, "deadline": … }`. With pausing off (`0`), `409`, `PAUSE_DISABLED`, and the lease goes on. |
 | `DELETE /api/v4/lease` | Releases it. `204`, with no body. |
 
 The lease is 32 random bytes, base64url with no padding (43 characters). The last three routes name it in `Dropgate-Lease`, with no body. `etag` is the upload's `ETag` ([§6.4](#64-the-bytes)).
 
+- **A request for the bytes with no `Dropgate-Lease` takes a lease too,** with the same checks as the `POST`, and its answer names it in `Dropgate-Lease` ([§6.4](#64-the-bytes)). The core library takes its leases this way, so nothing is asked between the metadata and the bytes.
+
 - **A lease ends 5 minutes after its last request,** unless it's paused: any request under it renews it, and while its bytes are being sent it isn't quiet. **Paused, it ends when the pause runs out.** A request for its bytes, or a renew, ends a pause.
 - **Leases are in the server's memory only:** each holds the upload's ID, its own, whether it has sent any bytes, whether it's paused, and its deadline. Nothing about who took it. **None survives a restart.**
 - **The core library's pause** (`pause()` on a download's handle, [Core API](../core/api-reference.md#pausing)) closes the request for the bytes and holds what it has written, then pauses the lease; its `resume()` renews the lease, which ends the pause, and asks for the rest under it from the next whole chunk ([§8.4](#84-reconnecting-downloads)), so it's still one download. A lease the server no longer has, or one still paused at its deadline, fails the download: "The server dropped this paused download." A page's one lease ([§9.2](#92-the-download-page)) is paused only once none of its downloads runs, and isn't renewed meanwhile, since a renew ends a pause.
+- **The core library releases a download's lease once its sink has closed,** and the download completes without waiting for the answer. The request is kept alive, so it's sent even as a page closes.
 
 ### 6.3 Leases and Counting
 
 - **A lease counts as one download once, when it ends, if it sent any byte:** released, or run out. So a finished download counts, and so does one cancelled or abandoned part-way, when its lease ends; a lease that sent nothing counts nothing.
 - **Under one lease, everything is one download:** retries, ranges, a download resumed after a pause, and every file of a bundle. The download page holds one lease while it's open, for a bundle's files one by one and its ZIP ([§9.2](#92-the-download-page)).
 - **At the limit, the upload goes at once:** when a lease's count reaches `maxDownloads`, the object, its record and its storage are removed. A bundle is one object, so nothing of it is left.
-- **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.
+- **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease, by the `POST` or by a request for the bytes with none, is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.
 - **An upload with no limit** (`maxDownloads` `0`) keeps no count, and downloads never remove it.
 - A lease that had sent bytes when the server stopped never counts, since no lease survives a restart.
 
@@ -400,15 +403,17 @@ Range: bytes=<first>-<last>
 If-Range: "<id>"
 ```
 
-`Range` and `If-Range` are optional. The whole object comes as stored: for an encrypted upload, the header, then every chunk to the one marked last, padding included.
+`Dropgate-Lease`, `Range` and `If-Range` are optional. The whole object comes as stored: for an encrypted upload, the header, then every chunk to the one marked last, padding included.
+
+**With no `Dropgate-Lease`, the request takes a lease** ([§6.2](#62-leases)), and the answer names it in `Dropgate-Lease`. Every later request of the download sends it: a range, a retry, a bundle's other files. An answer under a lease the request named carries none.
 
 | Status | Code | When |
 |--------|------|------|
 | `200` | — | The whole object: no `Range`, or an `If-Range` that isn't the upload's `ETag`. |
 | `206` | — | The one range asked for, with `Content-Range: bytes <first>-<last>/<size>`. |
-| `400` | `LEASE_REQUIRED` | No `Dropgate-Lease`. |
 | `404` | `NOT_FOUND` | A lease that's unknown, ended, or another upload's; or the upload's gone. |
 | `416` | `RANGE_NOT_SATISFIABLE` | A range starting past the end, more than one range, or anything that isn't one byte range. `Content-Range: bytes */<size>` gives the size. |
+| `423` | `DOWNLOADS_BUSY` | No `Dropgate-Lease`, while others hold the limit's places ([§6.3](#63-leases-and-counting)), with `Retry-After`. No lease is taken. |
 
 - **Every answer with bytes has** `Accept-Ranges: bytes`, `ETag: "<id>"`, `Content-Length`, `Content-Type: application/octet-stream`, `Cache-Control: no-store`, and `Content-Disposition: attachment`, which names the file ([RFC 6266](https://www.rfc-editor.org/rfc/rfc6266)) only for an unencrypted single file.
 - **A range** is `bytes=<first>-<last>`, `bytes=<first>-` (to the end) or `bytes=-<n>` (the last `n` bytes); a last byte past the end means the end.
@@ -432,7 +437,7 @@ A page with no secure context (plain HTTP to a LAN address) hands an unencrypted
 
 ### 6.6 Rate Limits
 
-- **Metadata and taking a lease skip the rate limit for an upload that's there** ([§12.1](#121-rate-limits)); asking about one that isn't is limited.
+- **Metadata and taking a lease, by the `POST` or by a request for the bytes, skip the rate limit for an upload that's there** ([§12.1](#121-rate-limits)); asking about one that isn't is limited.
 - **Every request under a lease skips it while the lease is open,** its bytes and the browser's own downloads included; one naming a lease the server doesn't have is limited.
 - **The delete is always rate-limited.**
 
@@ -475,7 +480,7 @@ A client retries only what can recover, and only while the server is still waiti
 | Per-chunk timeout | 60,000 ms |
 
 - **`Retry-After` is waited instead of the back-off,** up to a minute, wherever the server sends it.
-- **What's retried:** a chunk, and the finish, which gives the same answer when it's asked again ([§5.5](#55-finish)); and a download's bytes, which continue where they stopped ([§8.4](#84-reconnecting-downloads)). A chunk is sent again as the same bytes: an encrypted one is sealed once ([§4.4](#44-the-chunks)). A pause or resume, of an upload or a lease, is retried the same way ([§5.4](#54-pause-and-resume), [§6.2](#62-leases)). The start, metadata, taking a lease and the delete aren't retried.
+- **What's retried:** a chunk, and the finish, which gives the same answer when it's asked again ([§5.5](#55-finish)); and a download's bytes, which continue where they stopped ([§8.4](#84-reconnecting-downloads)). A chunk is sent again as the same bytes: an encrypted one is sealed once ([§4.4](#44-the-chunks)). A pause or resume, of an upload or a lease, is retried the same way ([§5.4](#54-pause-and-resume), [§6.2](#62-leases)). A download's first request for the bytes, which takes its lease, is retried as the rest are; a `423` there is waited out as `Retry-After` says. The start, metadata, `POST …/leases` and the delete aren't retried.
 
 ### 8.2 What's Retried, and What Isn't
 
@@ -491,7 +496,7 @@ Until the server stops waiting: an upload is dropped 5 minutes after its last ne
 
 A download whose connection drops, or stalls past its timeout, is continued under the same lease, so it counts once ([§6.3](#63-leases-and-counting)):
 
-- **It asks for the rest,** with `Range: bytes=<from>-` and `If-Range` set to the upload's `ETag` from the lease ([§6.4](#64-the-bytes)). An encrypted upload's rest starts at the next whole chunk after the last one opened and written; an unencrypted one's at the next byte. Until something has been written, it asks for the whole upload again.
+- **It asks for the rest,** with `Range: bytes=<from>-` and `If-Range` set to the upload's `ETag`, as the answer that took the lease gave it ([§6.4](#64-the-bytes)). An encrypted upload's rest starts at the next whole chunk after the last one opened and written; an unencrypted one's at the next byte. Until something has been written, it asks for the whole upload again.
 - **It must get `206`, for exactly that range,** with `Content-Range: bytes <from>-<size − 1>/<size>`. A `200` in answer to a range means the `If-Range` didn't match, so the upload isn't the one the download started: the client adds none of it to what it has, and fails as `INTEGRITY_FAILED`. Any other range is `INVALID_RESPONSE`.
 - **Nothing is written twice:** an encrypted chunk is written only once it has opened whole, so a chunk cut off part-way is asked for again from its start.
 - **A paused download continues the same way** once it's resumed ([§6.2](#62-leases)).
@@ -529,8 +534,8 @@ GET /{id}
   None of them ever shows a file as saved that isn't the whole file. To finish one, download it again from its link, while the upload's download limit allows.
 - **Saving a file.** In a secure context the page streams each file to disk through StreamSaver, whose service worker answers the download's address inside the browser. The address is random, and holds no file name: the name reaches the browser only in the download's `Content-Disposition` header. A browser can still send that address to the server, as Firefox's own Resume does, so any other request under `/vendor/streamsaver/` is answered by dropping the connection, and the browser marks that download failed: a page in its place would be saved as the file, marked complete.
 - **Loading the page takes no lease and counts nothing.** The page holds no file name or size: a link preview, which fetches the page without the `#` part, sees only the server's name and Dropgate's description. The page reads the upload's metadata ([§6.1](#61-metadata)) and opens its file list with the secret, in the browser. A link with a secret whose upload the server says is unencrypted is refused there: the page says so ("Not the Encrypted Upload", in core's words) and shows no file.
-- **Downloading one file** is core's: one lease ([§6.2](#62-leases)), released as soon as the download ends, so at its limit the upload is gone once the file is saved. A download that finds every allowed place held waits as `Retry-After` says, and starts when one frees.
-- **Several files** are opened with core's `client.hosted.open()`: the page's downloads, each file on its own and **Download All as ZIP**, share one lease, taken at the first, renewed every 2 minutes (`POST /api/v4/lease/renew`) and released as the page goes (`pagehide`), so they count as one download. Each file asks only for its own part of the upload ([§4.7](#47-where-the-bytes-are)).
+- **Downloading one file** is core's: one lease ([§6.2](#62-leases)), taken by its request for the bytes and released as soon as the download ends, so at its limit the upload is gone once the file is saved. A download that finds every allowed place held waits as `Retry-After` says, and starts when one frees.
+- **Several files** are opened with core's `client.hosted.open()`: the page's downloads, each file on its own and **Download All as ZIP**, share one lease, taken by the first one's request for the bytes, renewed every 2 minutes (`POST /api/v4/lease/renew`) and released as the page goes (`pagehide`), so they count as one download. Each file asks only for its own part of the upload ([§4.7](#47-where-the-bytes-are)).
 - **A dropped connection** is continued under the same lease, from where it got to ([§8.4](#84-reconnecting-downloads)).
 - **Without a secure context,** an unencrypted upload is handed to the browser: the page takes the lease with `fetch()` and sends the browser to `/api/v4/leases/{lease}` ([§6.5](#65-a-browsers-own-downloads)), or, for several files, `/api/v4/leases/{lease}/files/{index}` in a hidden frame for each, one by one or all of them, under one lease the page renews while it's open. That lease isn't released as the page goes, since the browser's downloads go on after it: it runs out 5 minutes after their last bytes. An encrypted upload can't be downloaded there, and the page says why.
 
@@ -615,7 +620,6 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `400` | `DOWNLOADS_NOT_ALLOWED` | An upload's download limit over the server's, or none where it has one. |
 | `400` | `INVALID_CHUNK` | A chunk index out of range, or a chunk of the wrong length ([§5.2](#52-chunks)). |
 | `400` | `DIGEST_MISMATCH` | A chunk with no SHA-256 `Content-Digest`, or one that doesn't match it. |
-| `400` | `LEASE_REQUIRED` | An upload's bytes asked for with no `Dropgate-Lease` ([§6.4](#64-the-bytes)). |
 | `403` | `MANAGE_DENIED` | The uploader's delete with a manage token that isn't the upload's ([§7](#7-the-uploaders-delete)). |
 | `404` | `NOT_FOUND` | Anything under `/api/` that isn't a route; an upload that's unknown, ended, dropped, expired, deleted or at its limit; and a download lease that's unknown or ended: one answer, so nothing says which. |
 | `409` | `CHUNK_CONFLICT` | Different bytes for a chunk the server already holds. |
@@ -624,7 +628,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `410` | `VERSION_UNSUPPORTED` | A Dropgate 3 API path ([§13](#13-dropgate-3-clients-and-links)): "This server runs Dropgate 4. Update the app to use it." |
 | `413` | `TOO_LARGE` | A JSON request body over its limit (1 MiB, or 2 MiB for an upload's start), or an upload over the maximum upload size. |
 | `416` | `RANGE_NOT_SATISFIABLE` | A `Range` the server can't send, with `Content-Range: bytes */<size>` ([§6.4](#64-the-bytes)). |
-| `423` | `DOWNLOADS_BUSY` | A new download while open leases and counted downloads make the upload's limit, with `Retry-After` ([§6.3](#63-leases-and-counting)). |
+| `423` | `DOWNLOADS_BUSY` | A new lease, or the bytes asked for with none, while open leases and counted downloads make the upload's limit, with `Retry-After` ([§6.3](#63-leases-and-counting)). |
 | `429` | `RATE_LIMITED` | Too many requests ([§12.1](#121-rate-limits)), too many of an upload's chunks at once ([§5.2](#52-chunks)), or a start from an address with as many uploads in progress as the server allows ([§5.1](#51-start)). |
 | `500` | `SERVER_ERROR` | Anything unexpected while answering. The server logs the error's kind and the route's pattern, never its message, which can hold a path or part of the request ([PRIVACY.md](../PRIVACY.md)). |
 | `507` | `SERVER_FULL` | Not enough storage for an upload. |
@@ -637,7 +641,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `201` | An upload started, or finished; a download lease taken. |
 | `204` | An upload cancelled, or deleted by its uploader; a download lease released. |
 | `206` | One range of an upload's bytes. |
-| `400` | A malformed request or invalid field, or a download with no lease. |
+| `400` | A malformed request or invalid field. |
 | `403` | The uploader's delete with the wrong manage token. |
 | `404` | An upload, upload in progress or download lease not found, or no such route under `/api/`. |
 | `409` | A chunk conflict, a finish too soon, or pausing off. |
@@ -681,7 +685,7 @@ Dropgate 4 works with no Dropgate 3 client, link or upload. Each gets a clear "u
 | `POST /upload/complete`, `/upload/complete-bundle` | `POST /api/v4/upload/complete` |
 | `POST /upload/cancel` | `DELETE /api/v4/upload` |
 | `GET /api/file/<fileId>/meta`, `GET /api/bundle/<bundleId>/meta` | `GET /api/v4/objects/{id}` |
-| `GET /api/file/<fileId>` | `POST /api/v4/objects/{id}/leases`, then `GET /api/v4/objects/{id}/content` |
+| `GET /api/file/<fileId>` | `GET /api/v4/objects/{id}/content`, which takes the lease |
 | `POST /api/bundle/<bundleId>/downloaded` | Nothing: a lease counts ([§6.3](#63-leases-and-counting)) |
 | Resolving a sharing code on the server | Nothing: `client.links.resolve()` reads the input on the device ([§9.1](#91-links)) |
 | `GET /b/<bundleId>` | The older-version page, below |
@@ -787,18 +791,20 @@ Downloader                                          Server
   │◄──────────────────────────────────────────────────│
   │  { encrypted, size, header, meta }                │
   │                                                   │
-  │  POST /api/v4/objects/{id}/leases                 │
-  │──────────────────────────────────────────────────►│
-  │◄──────────────────────────────────────────────────│
-  │  201 { lease, deadline, etag }                    │
-  │                                                   │
   │  GET /api/v4/objects/{id}/content                 │
-  │  Dropgate-Lease [ | Range | If-Range ]            │
+  │  [ Range ]                                        │
   │──────────────────────────────────────────────────►│
   │◄──────────────────────────────────────────────────│
   │  200 or 206 <bytes>                               │
+  │  Dropgate-Lease | ETag                            │
   │                                                   │
-  │  DELETE /api/v4/lease                             │
+  │  GET /api/v4/objects/{id}/content   [if it drops] │
+  │  Dropgate-Lease | Range | If-Range                │
+  │──────────────────────────────────────────────────►│
+  │◄──────────────────────────────────────────────────│
+  │  206 <the rest>                                   │
+  │                                                   │
+  │  DELETE /api/v4/lease        [not waited for]     │
   │  Dropgate-Lease                                   │
   │──────────────────────────────────────────────────►│
   │◄──────────────────────────────────────────────────│

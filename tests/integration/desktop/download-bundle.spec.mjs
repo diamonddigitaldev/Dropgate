@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { addLink, cardButton, downloadCard, downloadCards, downloadStatus, expect, test } from '../helpers/desktop.mjs';
-import { uploadWithCore } from '../helpers/hosted.mjs';
+import { leaseTakers, uploadWithCore } from '../helpers/hosted.mjs';
 
 /** The partial folder in the app's profile: where a download is written until it's whole. */
 const partialsOf = (desktop) => path.join(desktop.profile, 'Partial Downloads');
@@ -123,7 +123,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     expect(summary(fs.readFileSync(path.join(bundle, 'a_b (1)')))).toEqual(summary(files[2].buffer));
     for (const name of taken) expect(listing(path.join(desktop.downloads, name)), 'the folders there already, untouched').toEqual([]);
     expect(listing(partialsOf(desktop)), 'the partial folder, once it\'s saved').toEqual([]);
-    expect(routes(server).filter((r) => r === `POST /api/v4/objects/${id}/leases`), 'one lease: one download').toHaveLength(1);
+    expect(leaseTakers(server, id), 'one lease: one download, taken by its first request for the bytes').toEqual([`GET /api/v4/objects/${id}/content`]);
 
     // Open Folder opens the bundle's own folder: never a file in it.
     await cardButton(card, 'Open Folder').click();

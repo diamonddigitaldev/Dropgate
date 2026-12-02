@@ -99,6 +99,7 @@ const rangeOf = (header: string, size: number): [number, number] | null => {
  * Every finished upload is stored under `id`, when it's given. A content
  * request with `Range` gets that range (206), unless its `If-Range` isn't the
  * upload's ETag, which gets the whole upload (200), as the server answers.
+ * A content request with no lease takes one and names it in Dropgate-Lease.
  * A lease counts as one download when it's released, if it sent anything; at
  * its limit, with no other lease open, the upload goes. A new lease waits
  * (423) while open leases and counted downloads make the limit. An upload or
@@ -127,6 +128,21 @@ export function fakeV4({ chunkSize = CHUNK_SIZE, id: fixedId, maxPauseMinutes = 
       if (stored.maxDownloads > 0 && stored.downloadCount >= stored.maxDownloads && openLeases(lease.id) === 0) objects.delete(lease.id);
     }
     return true;
+  };
+  /**
+   * A new lease on the upload `id`, as a request for its bytes with none, or
+   * the POST, takes one: its key; or the answer when the upload isn't there,
+   * or 423 while open leases and counted downloads make its limit.
+   */
+  const takeLease = (id: string): string | Response => {
+    const stored = objects.get(id);
+    if (!stored) return notFound();
+    if (stored.maxDownloads > 0 && openLeases(id) + (stored.downloadCount ?? 0) >= stored.maxDownloads) {
+      return json(423, { code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' }, { 'Retry-After': '5' });
+    }
+    const lease = randomBytes(32).toString('base64url');
+    leases.set(lease, { id, served: false, paused: false });
+    return lease;
   };
   /** The ID the next finished upload gets, if one is set. */
   const next: { id?: string } = {};
@@ -243,18 +259,23 @@ export function fakeV4({ chunkSize = CHUNK_SIZE, id: fixedId, maxPauseMinutes = 
           : json(200, { encrypted: false, size: stored.size, files: stored.files });
       }
       if (method === 'POST' && rest === '/leases') {
-        if (!stored) return notFound();
-        if (stored.maxDownloads > 0 && openLeases(id) + (stored.downloadCount ?? 0) >= stored.maxDownloads) {
-          return json(423, { code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' }, { 'Retry-After': '5' });
-        }
-        const lease = randomBytes(32).toString('base64url');
-        leases.set(lease, { id, served: false, paused: false });
+        const lease = takeLease(id);
+        if (lease instanceof Response) return lease;
         return json(201, { lease, deadline: Date.now() + QUIET_MS, etag: `"${id}"` });
       }
       if (method === 'GET' && rest === '/content') {
-        const lease = leases.get(headerOf(init, 'Dropgate-Lease') ?? '');
-        if (!headerOf(init, 'Dropgate-Lease')) return json(400, { code: 'LEASE_REQUIRED', error: 'A download needs a lease, in the Dropgate-Lease header.' });
-        if (!stored || !lease || lease.id !== id) return notFound();
+        if (!stored) return notFound();
+        // With no lease, it takes one, and names it in the answer.
+        let key = headerOf(init, 'Dropgate-Lease');
+        const taken: Record<string, string> = {};
+        if (!key) {
+          const got = takeLease(id);
+          if (got instanceof Response) return got;
+          key = got;
+          taken['Dropgate-Lease'] = got;
+        }
+        const lease = leases.get(key);
+        if (!lease || lease.id !== id) return notFound();
         lease.served = true;
         lease.paused = false;
         const etag = `"${id}"`;
@@ -262,14 +283,14 @@ export function fakeV4({ chunkSize = CHUNK_SIZE, id: fixedId, maxPauseMinutes = 
         const ifRange = headerOf(init, 'If-Range');
         if (range !== undefined && (ifRange === undefined || ifRange === etag)) {
           const asked = rangeOf(range, stored.size);
-          if (!asked) return json(416, { code: 'RANGE_NOT_SATISFIABLE', error: "The server can't send that range of bytes." }, { 'Content-Range': `bytes */${stored.size}` });
+          if (!asked) return json(416, { code: 'RANGE_NOT_SATISFIABLE', error: "The server can't send that range of bytes." }, { 'Content-Range': `bytes */${stored.size}`, ...taken });
           const [first, last] = asked;
           return new Response(stored.bytes.slice(first, last + 1) as Uint8Array<ArrayBuffer>, {
             status: 206,
-            headers: { 'Content-Length': String(last - first + 1), 'Content-Range': `bytes ${first}-${last}/${stored.size}`, ETag: etag },
+            headers: { 'Content-Length': String(last - first + 1), 'Content-Range': `bytes ${first}-${last}/${stored.size}`, ETag: etag, ...taken },
           });
         }
-        return new Response(stored.bytes as Uint8Array<ArrayBuffer>, { status: 200, headers: { 'Content-Length': String(stored.size), ETag: etag } });
+        return new Response(stored.bytes as Uint8Array<ArrayBuffer>, { status: 200, headers: { 'Content-Length': String(stored.size), ETag: etag, ...taken } });
       }
       if (method === 'DELETE' && !rest) {
         if (!stored) return notFound();
@@ -309,6 +330,7 @@ export function fakeV4({ chunkSize = CHUNK_SIZE, id: fixedId, maxPauseMinutes = 
     uploads,
     objects,
     leases,
+    takeLease,
     renewals,
     pauses,
     /** Gives the next finished upload this ID. */

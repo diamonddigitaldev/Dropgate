@@ -12,7 +12,7 @@ import { downloads, encryptedObject, fileBytes, uploadObject } from './helpers/d
 
 const ORIGIN = 'https://integrator.example';
 const ALLOWED = ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token'];
-const EXPOSED = ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length'];
+const EXPOSED = ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'];
 
 const headerList = (value) => (value ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean).sort();
 const lowerSorted = (names) => names.map((h) => h.toLowerCase()).sort();
@@ -125,7 +125,7 @@ describe('CORS', () => {
         }
     });
 
-    test('the API\'s answers let any origin read ETag, Content-Range, Accept-Ranges, Retry-After and Content-Length', async () => {
+    test('the API\'s answers let any origin read ETag, Content-Range, Accept-Ranges, Retry-After, Content-Length and Dropgate-Lease', async () => {
         for (const route of ['/api/info', '/api/v4/no-such-route']) {
             const res = await fetch(server.baseUrl + route, { headers: { Origin: ORIGIN } });
             await res.arrayBuffer();

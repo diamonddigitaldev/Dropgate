@@ -10,13 +10,14 @@
 // link, its key, the file's name or its folder.
 //
 // The download runs in the app's transfer window, so that's where its
-// request is held (until it's paused) and its clock moved.
+// bytes are slowed to a trickle (until it's resumed) and its clock moved. Its
+// first request for them takes its lease, so it can pause once that answer comes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { deadlineTimes, installClock } from '../helpers/clock.mjs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { addLink, cardButton, downloadCard, downloadStatus, expect, pickFolder, test } from '../helpers/desktop.mjs';
-import { uploadWithCore } from '../helpers/hosted.mjs';
+import { leaseTakers, trickle, uploadWithCore } from '../helpers/hosted.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 
 const MINUTE = 60_000;
@@ -25,12 +26,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const routes = (server) => server.requests().map((r) => `${r.method} ${new URL(r.url, server.baseUrl).pathname}`);
 const partialsOf = (desktop) => path.join(desktop.profile, 'Partial Downloads');
 const listing = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
+const contentRequests = (server, id) => routes(server).filter((r) => r === `GET /api/v4/objects/${id}/content`).length;
 const pauseNotifications = (app) => app.eventsOf('notification').filter(({ title }) => title === 'Download Still Paused');
 
 /**
  * Upload a made-up file with core, launch the app, paste its link and start
- * downloading it, with its content held in the transfer window, so it's
- * running with its lease and its file open, and can be paused.
+ * downloading it, its bytes slowed to a trickle in the transfer window, so
+ * it's running with its lease and its file open, and can be paused. `lift`
+ * lets the bytes come at full speed again.
  */
 async function startDownload(desktop, server, name, seed, { clock = false, folder = null } = {}) {
     const file = madeUpFile(name, 200_000, seed);
@@ -44,17 +47,14 @@ async function startDownload(desktop, server, name, seed, { clock = false, folde
     // Started for reading its list of files.
     const downloader = await app.transferWindow();
     await installClock(downloader, { moved: clock });
-    const held = [];
-    await downloader.route('**/api/v4/objects/*/content', (route) => {
-        held.push(route);
-    });
+    const lift = await trickle(downloader);
     if (folder) {
         await pickFolder(app, folder);
         await downloadCard(window).getByRole('combobox', { name: 'Save to' }).selectOption({ label: 'Choose Folder…' });
     }
     await cardButton(downloadCard(window), 'Download').click();
-    await expect.poll(() => held.length, { message: 'its content should be on its way' }).toBe(1);
-    return { app, window, downloader, file, link, id, held };
+    await expect.poll(() => contentRequests(server, id), { message: 'its content should be on its way' }).toBe(1);
+    return { app, window, downloader, file, link, id, lift };
 }
 
 const pauseButton = (window) => cardButton(downloadCard(window), 'Pause');
@@ -65,7 +65,7 @@ test.describe('on a server keeping a paused download 30 minutes', () => {
     test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '30' } });
 
     test('paused, its file is held open in the partial folder under a random name; it waits, resumes, and lands byte for byte, counted once', async ({ desktop, server }) => {
-        const { app, window, downloader, file, id } = await startDownload(desktop, server, 'Paused download é.bin', 91);
+        const { app, window, lift, file, id } = await startDownload(desktop, server, 'Paused download é.bin', 91);
         const [shortly, aMinuteLater] = await deadlineTimes(window, 30);
         await expect(pauseButton(window)).toBeEnabled();
         await pauseButton(window).click();
@@ -88,13 +88,13 @@ test.describe('on a server keeping a paused download 30 minutes', () => {
         expect(routes(server).filter((r) => r === 'POST /api/v4/lease/renew'), 'renewals while paused').toEqual([]);
         expect(pauseNotifications(app)).toEqual([]);
 
-        await downloader.unrouteAll({ behavior: 'ignoreErrors' });
+        await lift();
         await resumeButton(window).click();
         await expect(downloadStatus(window)).toHaveText('Saved to Downloads', { timeout: 30_000 });
         expect(summary(fs.readFileSync(path.join(desktop.downloads, file.name)))).toEqual(summary(file.buffer));
         expect(listing(partialsOf(desktop)), 'the partial folder, once it\'s saved').toEqual([]);
         const all = routes(server);
-        expect(all.filter((r) => r === `POST /api/v4/objects/${id}/leases`), 'one lease: one download').toHaveLength(1);
+        expect(leaseTakers(server, id), 'one lease: one download, taken by its first request for the bytes').toEqual([`GET /api/v4/objects/${id}/content`]);
         expect(all.filter((r) => r === 'POST /api/v4/lease/pause'), 'pauses').toHaveLength(1);
         expect(all.filter((r) => r === 'POST /api/v4/lease/renew'), 'resumes').toHaveLength(1);
     });
@@ -122,7 +122,7 @@ test.describe('on a server keeping a paused download 6 minutes', () => {
     test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '6' } });
 
     test('a notification comes 5 minutes before the deadline, naming no file, and the download stays paused', async ({ desktop, server }) => {
-        const { app, window, downloader, held } = await startDownload(desktop, server, 'Warned about é.bin', 93, { clock: true });
+        const { app, window, downloader, lift, id } = await startDownload(desktop, server, 'Warned about é.bin', 93, { clock: true });
         const [deadline] = await deadlineTimes(window, 6, { timeOnly: true });
         await pauseButton(window).click();
         await expect(downloadStatus(window)).toHaveText(/^Paused\. Kept until .+\.$/);
@@ -138,12 +138,12 @@ test.describe('on a server keeping a paused download 6 minutes', () => {
         expect(body, 'the notification names no file').not.toMatch(/Warned about|\.bin/);
 
         await expect(resumeButton(window), 'still paused: nothing resumed it').toBeEnabled();
-        expect(held, 'requests for its content').toHaveLength(1);
+        expect(contentRequests(server, id), 'requests for its content').toBe(1);
         await cancelButton(window).click();
         await expect(downloadStatus(window)).toHaveText('Cancelled');
         expect(listing(partialsOf(desktop)), 'the partial folder, once it\'s cancelled').toEqual([]);
         expect(listing(desktop.downloads)).toEqual([]);
-        await downloader.unrouteAll({ behavior: 'ignoreErrors' });
+        await lift();
     });
 });
 
@@ -151,7 +151,7 @@ test.describe('on a server keeping a paused download 1 minute', () => {
     test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '1' }, serverClock: true });
 
     test('the notification comes as it pauses, and at the deadline the download ends, saying the server dropped it', async ({ desktop, server }) => {
-        const { app, window, downloader } = await startDownload(desktop, server, 'Paused too long é.bin', 94, { clock: true });
+        const { app, window, downloader, lift } = await startDownload(desktop, server, 'Paused too long é.bin', 94, { clock: true });
         await pauseButton(window).click();
         await expect(downloadStatus(window)).toHaveText(/^Paused\. Kept until .+\.$/);
         await expect.poll(() => pauseNotifications(app).length, { message: 'the notification, as it pauses' }).toBe(1);
@@ -165,6 +165,6 @@ test.describe('on a server keeping a paused download 1 minute', () => {
             .toEqual([{ status: 'error', error: 'The server dropped this paused download.' }]);
         expect(listing(partialsOf(desktop)), 'the partial folder').toEqual([]);
         expect(listing(desktop.downloads)).toEqual([]);
-        await downloader.unrouteAll({ behavior: 'ignoreErrors' });
+        await lift();
     });
 });
