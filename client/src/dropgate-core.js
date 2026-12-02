@@ -12290,7 +12290,7 @@ var DropgateClient = class {
     __publicField(this, "server");
     /** What's running on the client, by each operation's ID. */
     __publicField(this, "operations");
-    /** The server's base URL (e.g. 'https://dropgate.link'). */
+    /** The server's base URL (e.g. 'https://drop.example.com'). */
     __publicField(this, "baseUrl");
     /** How the server is reached: on every snapshot, result and error the client gives. */
     __publicField(this, "transport");

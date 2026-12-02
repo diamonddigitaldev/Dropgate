@@ -83,7 +83,7 @@ describe('P2P utilities', () => {
     });
 
     it('rejects non-localhost hostnames', () => {
-      expect(isLocalhostHostname('dropgate.link')).toBe(false);
+      expect(isLocalhostHostname('drop.example.com')).toBe(false);
       expect(isLocalhostHostname('192.168.1.1')).toBe(false);
       expect(isLocalhostHostname('')).toBe(false);
     });
@@ -91,7 +91,7 @@ describe('P2P utilities', () => {
 
   describe('hosts.isSecureForDirect', () => {
     it('returns true for secure context', () => {
-      expect(isSecureContextForP2P('dropgate.link', true)).toBe(true);
+      expect(isSecureContextForP2P('drop.example.com', true)).toBe(true);
     });
 
     it('returns true for localhost even without secure context', () => {
@@ -100,7 +100,7 @@ describe('P2P utilities', () => {
     });
 
     it('returns false for non-localhost without secure context', () => {
-      expect(isSecureContextForP2P('dropgate.link', false)).toBe(false);
+      expect(isSecureContextForP2P('drop.example.com', false)).toBe(false);
     });
   });
 
@@ -129,8 +129,8 @@ describe('P2P utilities', () => {
 
 describe('parseServerUrl', () => {
   it('parses HTTPS URLs correctly', () => {
-    const result = parseServerUrl('https://dropgate.link');
-    expect(result.host).toBe('dropgate.link');
+    const result = parseServerUrl('https://drop.example.com');
+    expect(result.host).toBe('drop.example.com');
     expect(result.secure).toBe(true);
     expect(result.port).toBeUndefined();
   });
@@ -143,8 +143,8 @@ describe('parseServerUrl', () => {
   });
 
   it('defaults to HTTPS when no protocol specified', () => {
-    const result = parseServerUrl('dropgate.link');
-    expect(result.host).toBe('dropgate.link');
+    const result = parseServerUrl('drop.example.com');
+    expect(result.host).toBe('drop.example.com');
     expect(result.secure).toBe(true);
   });
 
@@ -156,15 +156,15 @@ describe('parseServerUrl', () => {
   });
 
   it('handles URLs with whitespace', () => {
-    const result = parseServerUrl('  https://dropgate.link  ');
-    expect(result.host).toBe('dropgate.link');
+    const result = parseServerUrl('  https://drop.example.com  ');
+    expect(result.host).toBe('drop.example.com');
   });
 });
 
 describe('buildBaseUrl', () => {
   it('builds HTTPS URLs correctly', () => {
-    const url = buildBaseUrl({ host: 'dropgate.link', secure: true });
-    expect(url).toBe('https://dropgate.link');
+    const url = buildBaseUrl({ host: 'drop.example.com', secure: true });
+    expect(url).toBe('https://drop.example.com');
   });
 
   it('builds HTTP URLs correctly', () => {
@@ -178,8 +178,8 @@ describe('buildBaseUrl', () => {
   });
 
   it('defaults to HTTPS when secure is not specified', () => {
-    const url = buildBaseUrl({ host: 'dropgate.link' });
-    expect(url).toBe('https://dropgate.link');
+    const url = buildBaseUrl({ host: 'drop.example.com' });
+    expect(url).toBe('https://drop.example.com');
   });
 
   it('throws error for missing host', () => {

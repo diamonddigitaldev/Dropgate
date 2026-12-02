@@ -492,7 +492,7 @@ export class DropgateClient {
   /** What's running on the client, by each operation's ID. */
   readonly operations: Operations;
 
-  /** The server's base URL (e.g. 'https://dropgate.link'). */
+  /** The server's base URL (e.g. 'https://drop.example.com'). */
   private readonly baseUrl: string;
   /** How the server is reached: on every snapshot, result and error the client gives. */
   private readonly transport: Transport;

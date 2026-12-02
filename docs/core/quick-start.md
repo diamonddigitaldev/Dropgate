@@ -8,7 +8,7 @@ Everything goes through one `DropgateClient` for a server, given its address onc
 import { DropgateClient } from '@dropgate/core';
 
 const client = new DropgateClient({
-  server: 'https://dropgate.link', // URL string or { host, port?, secure? }
+  server: 'https://drop.example.com', // URL string or { host, port?, secure? }
   appInfo: { name: 'My App', version: '1.2.0' }, // optional: for your own display and logs, never sent
 });
 ```

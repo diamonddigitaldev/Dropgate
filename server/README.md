@@ -27,12 +27,6 @@ Install **Dropgate Server** on your favourite home server platform:
 | **TrueNAS** | [Apps Market →](https://apps.truenas.com/catalog/dropgate-server) | [Announcement](https://diamonddigital.dev/blog/announcing-dropgate-for-truenas) |
 | **umbrelOS** | [App Store →](https://apps.umbrel.com/app/dropgate-server) | [Announcement](https://diamonddigital.dev/blog/announcing-dropgate-for-umbrelos) |
 
-## Public Demo
-
-See **Dropgate** in action here: **[dropgate.link](https://dropgate.link)**
-
-To prevent and monitor for abuse, `DEBUG`-level logging and strict rate limits are enforced.
-
 ## Overview
 
 **Dropgate Server** is the official backend and reference implementation for secure, privacy-focused file sharing using the Dropgate protocols: [DGUP (Dropgate Upload Protocol)](../docs/technical/DGUP.md) and [DGDTP (Dropgate Direct Transfer Protocol)](../docs/technical/DGDTP.md).

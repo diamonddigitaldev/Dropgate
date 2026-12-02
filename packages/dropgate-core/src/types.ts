@@ -282,7 +282,7 @@ export interface Base64Adapter {
  */
 export interface DropgateClientOptions {
   /**
-   * Server URL string (e.g. 'https://dropgate.link') or ServerTarget object.
+   * Server URL string (e.g. 'https://drop.example.com') or ServerTarget object.
    * Required. An address without a scheme is `https://`. A plain `http://`
    * one is only used as it is: it's never tried over HTTPS, and an
    * `https://` one is never retried over HTTP.
@@ -387,7 +387,7 @@ export interface AppInfo {
  * Common server target options specifying the server to connect to.
  */
 export interface ServerTarget {
-  /** Server hostname (e.g., 'dropgate.link'). */
+  /** Server hostname (e.g., 'drop.example.com'). */
   host: string;
   /** Server port number (omit for default 80/443). */
   port?: number;
