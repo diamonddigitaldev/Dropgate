@@ -4,6 +4,7 @@ import {
   type RTCDataChannel as WeriftDataChannel,
 } from 'werift';
 import type { RtcPeerConnectionClass } from '../../src/dgdtp/webrtc.js';
+import { relayCandidates, type UdpRelay } from './udp-relay.js';
 
 // werift's RTCPeerConnection for core's suite, Node to Node on one machine.
 //
@@ -14,6 +15,10 @@ import type { RtcPeerConnectionClass } from '../../src/dgdtp/webrtc.js';
 // connection in a process the same DTLS certificate, so each one here gets its
 // own, as two devices would have. No candidate names a .local host: werift
 // would look one up with an mDNS query on the LAN.
+//
+// loopbackThrough() gives one whose remote candidates all point at a UDP relay
+// (tests/helpers/udp-relay.ts), so a test can cut the network between two of
+// them while the rendezvous stays up.
 
 /** A new self-signed DTLS certificate, as werift makes its own. */
 export async function newCertificate(): Promise<RTCCertificate> {
@@ -54,6 +59,22 @@ export class LoopbackPeerConnection extends WeriftPeerConnection {
 
 /** The loopback peer connection, as the adapter takes an RTCPeerConnection class. */
 export const Loopback = LoopbackPeerConnection as unknown as RtcPeerConnectionClass;
+
+/** A loopback peer connection whose remote candidates all point at a UDP relay. */
+export type RelayedLoopbackPeerConnection = LoopbackPeerConnection & { readonly relayedCandidates: string[] };
+
+/**
+ * The loopback peer connection with every candidate it's given pointed at
+ * `relay` (tests/helpers/udp-relay.ts), so every packet between two of them goes
+ * through it and `relay.drop()` can cut the network between them while the
+ * rendezvous stays up. `asAdapterClass` gives it as the adapter takes it.
+ */
+export function loopbackThrough(relay: UdpRelay): new (config?: ConstructorParameters<typeof WeriftPeerConnection>[0]) => RelayedLoopbackPeerConnection {
+  return relayCandidates(LoopbackPeerConnection, relay) as never;
+}
+
+/** The same, as the adapter takes an RTCPeerConnection class. */
+export const asAdapterClass = (relayed: ReturnType<typeof loopbackThrough>) => relayed as unknown as RtcPeerConnectionClass;
 
 /** Makes `perTest` certificates before each test, and closes every peer connection it made after. */
 export function useLoopback(perTest: number): void {
