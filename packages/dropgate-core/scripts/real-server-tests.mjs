@@ -1,0 +1,12 @@
+// The test files that run against the real Dropgate Server, started by the
+// server suite's own harness (server/test/helpers/harness.mjs). They run only
+// in the repository: core's source archive, unpacked on its own, has no server
+// beside it, so vitest.config.ts leaves them out there. tests/copies.test.ts
+// checks that every test file importing the harness is listed here.
+export const REAL_SERVER_TESTS = [
+  'tests/direct-handles.test.ts',
+  'tests/direct-node-datachannel.test.ts',
+  'tests/direct.test.ts',
+  'tests/hosted.test.ts',
+  'tests/rendezvous.test.ts',
+];

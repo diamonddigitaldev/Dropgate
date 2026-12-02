@@ -28,6 +28,22 @@
   margin-top: 0.5rem;
 }
 
+/* Nothing empty or hidden keeps room at the bottom of the status card, so its
+   space below matches its space above. The direct page's #meta keeps its line
+   only while Pause, Resume or Cancel is under it, so "Stalled" moves nothing. */
+#progress-file-name:empty,
+#meta:empty {
+  display: none;
+}
+
+#meta:empty:has(+ #transfer-actions > :not([hidden])) {
+  display: block;
+}
+
+#transfer-actions:not(:has(> :not([hidden]))) {
+  display: none !important;
+}
+
 /* Info statements (trust, encryption, how-it-works) */
 #trust-statement,
 #encryption-statement,

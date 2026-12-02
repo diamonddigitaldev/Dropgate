@@ -1,4 +1,4 @@
-import type { Base64Adapter, CryptoAdapter, FetchFn } from '../types.js';
+import type { Base64Adapter, FetchFn } from '../types.js';
 
 /**
  * Get the default Base64 adapter for the current environment.
@@ -44,17 +44,9 @@ export function getDefaultBase64(): Base64Adapter {
 }
 
 /**
- * Get the default crypto object for the current environment.
- * Returns globalThis.crypto if available.
- */
-export function getDefaultCrypto(): CryptoAdapter | undefined {
-  return globalThis.crypto as CryptoAdapter | undefined;
-}
-
-/**
  * Get the default fetch function for the current environment.
  * Returns globalThis.fetch if available.
  */
 export function getDefaultFetch(): FetchFn | undefined {
-  return globalThis.fetch?.bind(globalThis) as FetchFn | undefined;
+  return globalThis.fetch?.bind(globalThis);
 }
