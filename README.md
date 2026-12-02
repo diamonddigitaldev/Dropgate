@@ -30,12 +30,6 @@ Install **Dropgate Server** on your favourite home server platform:
 | **TrueNAS** | [Apps Market →](https://apps.truenas.com/catalog/dropgate-server) | [Announcement](https://diamonddigital.dev/blog/announcing-dropgate-for-truenas) |
 | **umbrelOS** | [App Store →](https://apps.umbrel.com/app/dropgate-server) | [Announcement](https://diamonddigital.dev/blog/announcing-dropgate-for-umbrelos) |
 
-## Public Demo
-
-See **Dropgate** in action here: **[dropgate.link](https://dropgate.link)**
-
-To prevent and monitor for abuse, `DEBUG`-level logging and strict rate limits are enforced.
-
 ## Overview
 
 **Dropgate** is a modern, privacy-respecting file sharing system designed to be easy to self-host and easy to use.

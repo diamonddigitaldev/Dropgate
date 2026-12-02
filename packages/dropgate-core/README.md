@@ -57,7 +57,7 @@ import { DropgateClient } from '@dropgate/core';
 
 const client = new DropgateClient({
   clientVersion: '3.0.13',
-  server: 'https://dropgate.link', // URL string or { host, port?, secure? }
+  server: 'https://drop.example.com', // URL string or { host, port?, secure? }
   fallbackToHttp: true,             // retry over plain HTTP if HTTPS fails (optional; see Constructor Options)
 });
 ```
@@ -248,7 +248,7 @@ For one-off checks before constructing a client:
 import { getServerInfo } from '@dropgate/core';
 
 const { serverInfo } = await getServerInfo({
-  server: 'https://dropgate.link',
+  server: 'https://drop.example.com',
   timeoutMs: 5000,
 });
 
