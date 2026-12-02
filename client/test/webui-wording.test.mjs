@@ -102,8 +102,8 @@ const PAIRS = [
     { what: 'a server without end-to-end encryption', text: `Not encrypted: ${X} doesn't support end-to-end encryption, so the server can read your files.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server on plain HTTP', text: `Not encrypted: ${X} is plain HTTP, so the server can read your files.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: "the Upload Security Warning's title", text: 'Upload Security Warning', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: 'the Upload Security Warning', text: 'This server does not support end-to-end encryption. Your file will be uploaded without encryption.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: "the Upload Security Warning's detail", text: 'The server administrator may be able to access your file contents.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
+    { what: 'the Upload Security Warning', text: "This server doesn't support end-to-end encryption.", desktop: 'renderer.js', web: 'views/pages/index.ejs' },
+    { what: "the Upload Security Warning's detail", text: 'Its administrator could read your files.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "the Upload Security Warning's yes", text: 'Upload Anyway', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "a prompt's no", text: 'Cancel', desktop: 'kit', web: 'views/pages/index.ejs' },
     // An upload under way.

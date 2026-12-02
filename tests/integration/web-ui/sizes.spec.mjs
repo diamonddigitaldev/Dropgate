@@ -23,7 +23,7 @@ test.describe('a server whose limit is 1536 MB', () => {
 test('the home page gives its limit, and the files chosen, in 1024s', async ({ page }) => {
     await page.goto('/');
     // The server's default limit, 100 MB, and direct transfer for anything over.
-    await expect(page.locator('#maxUploadHint')).toHaveText('Max upload size: 100 MB. Anything over will use direct transfer (P2P).');
+    await expect(page.locator('#maxUploadHint')).toHaveText('Max upload size: 100 MB. Larger files go by direct transfer.');
 
     const files = [madeUpFile('Half a KB more é.bin', 1_536, 101), madeUpFile('One and a half MB é.bin', 1.5 * MiB, 102)];
     secretsOf(page).addFiles(files);

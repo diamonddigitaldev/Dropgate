@@ -136,7 +136,7 @@ test.describe('the toasts', () => {
             await expectContrast(page, 'an info toast', async () => {
                 await page.locator('#modeStandard').click();
                 await page.locator('#fileInput').setInputFiles([madeUpFile('Too big é.bin', 2_000_000, 66)]);
-                await expect(page.locator('#toast-host .toast-info').last()).toHaveText(/using direct transfer/i);
+                await expect(page.locator('#toast-host .toast-info .toast-body').last()).toHaveText('Over the upload limit. Switched to direct transfer.');
                 await page.locator('#btnClearAll').click();
             });
         });
@@ -149,7 +149,7 @@ test.describe('the toasts', () => {
             await openHome(page);
             await expectContrast(page, 'a danger toast', async () => {
                 await page.locator('#fileInput').setInputFiles([madeUpFile('Too big é.bin', 2_000_000, 67)]);
-                await expect(page.locator('#toast-host .toast-danger').last()).toHaveText(/cannot be uploaded/i);
+                await expect(page.locator('#toast-host .toast-danger .toast-body').last()).toHaveText("Over this server's upload limit.");
                 await page.locator('#btnClearAll').click();
             });
         });

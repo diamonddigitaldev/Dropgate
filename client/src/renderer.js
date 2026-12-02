@@ -2035,8 +2035,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         function askUploadAnyway() {
             return kit.ui.confirm({
                 title: 'Upload Security Warning',
-                body: 'This server does not support end-to-end encryption. Your file will be uploaded without encryption.',
-                detail: 'The server administrator may be able to access your file contents.',
+                body: "This server doesn't support end-to-end encryption.",
+                detail: 'Its administrator could read your files.',
                 confirmLabel: 'Upload Anyway',
                 variant: 'warning',
                 icon: 'warning',

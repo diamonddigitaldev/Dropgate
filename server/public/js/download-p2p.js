@@ -231,7 +231,7 @@ function showOffer(transfer, offer) {
   const several = offer.files.length > 1;
   hideSteps();
   clearStatusBorder(card);
-  showStatus({ icon: Icons.DOWNLOAD, title: 'Ready to Download', message: 'Review the details below, then click Download.' });
+  showStatus({ icon: Icons.DOWNLOAD, title: 'Ready to Download', message: 'The sender is waiting.' });
   // Shown and saved under its safe name: the one file name rule.
   setText(elFileNameLabel, several ? 'Files' : 'File name');
   setText(elFileName, several ? countOf(offer.files.length, 'file') : filenames.sanitize(offer.files[0].name));
@@ -416,7 +416,7 @@ function start() {
   const why = whyNotHere();
   if (arrived.kind === 'invalid') {
     askForCode();
-    setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Invalid Link', message: "This link isn't complete, or isn't a Dropgate link. Check that the whole link was copied." });
+    setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Invalid Link', message: "This isn't a complete Dropgate link. Check that the whole link was copied." });
     return;
   }
   if (why && arrived.kind !== 'none') {

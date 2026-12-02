@@ -373,9 +373,9 @@ function handleFileSelection(files) {
     state.fileTooLargeForStandard = true;
     if (state.p2pEnabled && state.p2pSecureOk) {
       setMode('p2p');
-      showToast('Files exceed the server upload limit — using direct transfer.');
+      showToast('Over the upload limit. Switched to direct transfer.');
     } else {
-      showToast('Files exceed the server upload limit and cannot be uploaded.', 'danger');
+      showToast("Over this server's upload limit.", 'danger');
     }
   }
 
@@ -403,12 +403,12 @@ function setMode(mode) {
   state.fileTooLargeForStandard = Boolean(state.files.length && areFilesTooLargeForStandard(state.files));
   if (state.fileTooLargeForStandard && isStandard) {
     if (state.p2pEnabled && state.p2pSecureOk) {
-      showToast('File exceeds the server upload limit — using direct transfer.');
+      showToast('Over the upload limit. Switched to direct transfer.');
       state.fileTooLargeForStandard = false;
       setMode('p2p');
       return;
     }
-    showToast('File exceeds the server upload limit and cannot be uploaded.', 'danger');
+    showToast("Over this server's upload limit.", 'danger');
   }
 
   updateStartEnabled();
@@ -542,18 +542,18 @@ function updateCapabilitiesUI() {
   // Upload
   if (state.uploadEnabled) {
     const maxText = (state.maxSizeMB === 0)
-      ? 'You can upload files of any size.'
+      ? 'No size limit.'
       // The server's limit counts in 1024s, as every size the page shows does.
       : `Max upload size: ${formatBytes(state.maxSizeMB * 1024 * 1024)}.`;
 
     const p2pAvailable = state.p2pEnabled && state.p2pSecureOk;
     els.maxUploadHint.textContent = p2pAvailable && state.maxSizeMB > 0
-      ? `${maxText} Anything over will use direct transfer (P2P).`
+      ? `${maxText} Larger files go by direct transfer.`
       : maxText;
   } else {
     const p2pAvailable = state.p2pEnabled && state.p2pSecureOk;
     els.maxUploadHint.textContent = p2pAvailable
-      ? 'Standard uploads are disabled on this server. Direct transfer (P2P) is available.'
+      ? 'This server takes direct transfers only.'
       : 'File uploads are disabled on this server.';
   }
 
@@ -784,7 +784,7 @@ function showProgress({ title, sub, percent, doneBytes, totalBytes, icon, iconCo
   }
 }
 
-function showShare({ link = '', title = 'Upload Complete', sub = 'Share this link with your recipient:', showLinkGroup = true } = {}) {
+function showShare({ link = '', title = 'Upload Complete', sub = 'Share this link:', showLinkGroup = true } = {}) {
   showPanels('share');
   setShareIcon('check_circle', 'text-success');
   if (els.shareTitle) els.shareTitle.textContent = title;
@@ -871,7 +871,7 @@ function showQRModal(url, opener) {
 
   const QRCodeStylingCtor = globalThis.QRCodeStyling;
   if (!QRCodeStylingCtor) {
-    showToast?.('QR generator not loaded.', 'warning');
+    showToast?.("The QR code couldn't be shown.", 'warning');
     return;
   }
 
@@ -923,7 +923,7 @@ async function startStandardUpload() {
 
   const files = state.files;
   if (!files.length) {
-    showToast('Select at least one file first.', 'warning');
+    showToast('Select a file first.', 'warning');
     return;
   }
 
@@ -950,10 +950,10 @@ async function startStandardUpload() {
     if (totalEstimated > maxBytes) {
       if (state.p2pEnabled && state.p2pSecureOk) {
         setMode('p2p');
-        showToast('Files exceed the server upload limit — using direct transfer.');
+        showToast('Over the upload limit. Switched to direct transfer.');
         return startP2PSendFlow();
       }
-      showToast('Files exceed the server upload limit and cannot be uploaded.', 'danger');
+      showToast("Over this server's upload limit.", 'danger');
       return;
     }
   }
@@ -1126,8 +1126,8 @@ function showDirectWaiting(send, snapshot, shown) {
     els.p2pWaitTitle.textContent = 'Connecting…';
     els.p2pWaitSub.textContent = tidy(text);
   } else {
-    els.p2pWaitTitle.textContent = 'Awaiting connection…';
-    els.p2pWaitSub.textContent = code ? 'Provide your recipient with the code below:' : 'Share this link with your recipient:';
+    els.p2pWaitTitle.textContent = 'Waiting for the Recipient…';
+    els.p2pWaitSub.textContent = code ? 'Share this code:' : 'Share this link:';
   }
 
   // A code once tried, right or wrong, is spent, and never shown again; core
@@ -1148,7 +1148,7 @@ function showDirectWaiting(send, snapshot, shown) {
   } else if (code && !shown.code) {
     shown.code = code;
   } else if (!code && codeState === 'unavailable' && !shown.code) {
-    shown.note = 'No short code is free right now. The link works, and a code will show here when one frees.';
+    shown.note = 'No code is free yet. Share the link, or wait for a code.';
   }
   const note = waiting ? shown.note : '';
 
@@ -1236,11 +1236,11 @@ async function startP2PSendFlow() {
     return;
   }
   if (!state.p2pSecureOk) {
-    showToast('Direct transfer requires HTTPS (or localhost).', 'warning');
+    showToast('Direct transfers need this page to be opened over HTTPS.', 'warning');
     return;
   }
   if (!state.files.length) {
-    showToast('Select at least one file first.', 'warning');
+    showToast('Select a file first.', 'warning');
     return;
   }
 
@@ -1478,7 +1478,7 @@ async function init() {
   updateStartEnabled();
 
   if (state.p2pEnabled && !state.p2pSecureOk) {
-    showToast('Direct transfer requires HTTPS (or localhost).', 'warning');
+    showToast('Direct transfers need this page to be opened over HTTPS.', 'warning');
   }
 }
 

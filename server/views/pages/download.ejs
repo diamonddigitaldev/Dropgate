@@ -16,14 +16,14 @@
   <main>
     <div class="container-main text-center">
       <%- include('../partials/header') %>
-      <p class="lead mb-4" id="page-lead">Verify your file details before starting the download.</p>
+      <p class="lead mb-4" id="page-lead">Check the details before you download.</p>
 
       <div id="status-card" class="card shadow-sm">
         <div class="card-body p-4">
           <div id="icon-container" class="mb-3 text-primary"><span class="material-icons-round">download</span>
           </div>
-          <h5 class="card-title mb-2" id="status-title">Preparing your download…</h5>
-          <p class="card-text text-body-secondary" id="status-message">Fetching file information securely.</p>
+          <h5 class="card-title mb-2" id="status-title">Loading…</h5>
+          <p class="card-text text-body-secondary" id="status-message">Getting the file's details.</p>
 
           <div id="file-details" class="mt-4" style="display: none;">
             <div class="row g-3 justify-content-center">
@@ -91,13 +91,11 @@
       </div>
       <div id="trust-statement" class="text-body-secondary mt-4" style="display: none;">
         <strong>Why the manual download?</strong><br>
-        <p class="mb-0">This page makes it clear who is serving the file and lets you confirm the details before
-          starting the download.</p>
+        <p class="mb-0">So you can see which server it's from and check it first.</p>
       </div>
       <div id="encryption-statement" class="text-body-secondary mt-3" style="display: none;">
-        <strong id="encryption-statement-title">End-to-End Encryption enabled for this file!</strong><br>
-        <p class="mb-0" id="encryption-statement-text">Your file will be decrypted locally in your browser using the
-          key in the URL. The server never sees the decrypted data.</p>
+        <strong id="encryption-statement-title">End-to-end encrypted</strong><br>
+        <p class="mb-0" id="encryption-statement-text">Your browser decrypts it with the key in the link. The server can't read it.</p>
       </div>
     </div>
   </main>

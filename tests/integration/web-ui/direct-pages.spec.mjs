@@ -129,7 +129,7 @@ test.describe("a link's page", () => {
         const text = await receiver.locator('body').innerText();
         expect(text).not.toContain(file.name);
         expect(text).not.toContain('195');
-        await expect(page.locator('#p2pWaitTitle')).toHaveText('Awaiting connection…');
+        await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
 
         await receiver.locator('#connect-button').click();
         // The secret is out of the address once it's been handed to core.
@@ -241,7 +241,7 @@ test.describe('a code after the #', () => {
 
         const fresh = await nextCode(page, sent.code);
         await expect(page.locator('#p2pCodeNote')).toHaveText("Someone entered the wrong code. Here's a new one.");
-        await expect(page.locator('#p2pWaitTitle')).toHaveText('Awaiting connection…');
+        await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
 
         await typeIntoCodeBoxes(receiver, fresh.toLowerCase());
         await expect(receiver.locator('#download-button')).toBeVisible({ timeout: 30_000 });
@@ -333,7 +333,7 @@ test("a receiver with the right code who leaves before accepting spends the code
     await receiver.close();
 
     // Nobody accepted, so the send waits again, with a new code: the old one was spent.
-    await expect(page.locator('#p2pWaitTitle')).toHaveText('Awaiting connection…', { timeout: 30_000 });
+    await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…', { timeout: 30_000 });
     const fresh = await nextCode(page, sent.code);
     await expect(page.locator('#p2pCodeNote')).toBeHidden();
 
@@ -379,7 +379,7 @@ test.describe('with no usable sink', () => {
 
         expect(sockets, 'WebSockets opened').toEqual([]);
         await expect(page.locator('#p2pCode')).toHaveText(sent.code);
-        await expect(page.locator('#p2pWaitTitle')).toHaveText('Awaiting connection…');
+        await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
     });
 
     test("a sink that can't be made at Download: nothing is accepted, the page says so, and the sender waits for another receiver, its link still good", async ({ page, otherContext }) => {
@@ -395,7 +395,7 @@ test.describe('with no usable sink', () => {
         await receiver.locator('#download-button').click();
         await receiverSays(receiver, "Can't Save Here", "This browser can't save the download here.");
         // Nothing was accepted, so the send isn't over: anyone else with the link can still take it.
-        await expect(page.locator('#p2pWaitTitle')).toHaveText('Awaiting connection…');
+        await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
         await expect(page.locator('#p2pLink')).toHaveValue(sent.link);
     });
 });
@@ -456,8 +456,8 @@ test.describe('with every code held', () => {
 
             const file = madeUpFile('no code free.bin', 300_000, 54);
             const sent = await sendDirectFromHomePage(page, [file], { code: false });
-            await expect(page.locator('#p2pCodeNote')).toHaveText('No short code is free right now. The link works, and a code will show here when one frees.');
-            await expect(page.locator('#p2pWaitSub')).toHaveText('Share this link with your recipient:');
+            await expect(page.locator('#p2pCodeNote')).toHaveText('No code is free yet. Share the link, or wait for a code.');
+            await expect(page.locator('#p2pWaitSub')).toHaveText('Share this link:');
 
             const receiver = await otherContext.newPage();
             await openDirectLink(receiver, sent.link);

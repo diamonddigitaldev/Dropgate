@@ -44,7 +44,7 @@ describe('errors', () => {
             const unreadable = await fetch(server.baseUrl + route, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"files": zq7BODY',
             });
-            assert.deepEqual(await jsonAnswer(unreadable), { status: 400, body: { code: 'INVALID_REQUEST', error: 'The request could not be read.' } }, route);
+            assert.deepEqual(await jsonAnswer(unreadable), { status: 400, body: { code: 'INVALID_REQUEST', error: "The request couldn't be read." } }, route);
         }
 
         const tooLarge = await fetch(`${server.baseUrl}/api/v4/upload/complete`, {
@@ -80,7 +80,7 @@ test('the rate limit answers 429 RATE_LIMITED, with Retry-After', async (t) => {
     assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
     const res = await fetch(`${server.baseUrl}/api/info`);
     assert.ok(Number(res.headers.get('retry-after')) > 0, 'Retry-After gives a number of seconds');
-    assert.deepEqual(await jsonAnswer(res), { status: 429, body: { code: 'RATE_LIMITED', error: 'Too many requests, please try again later.' } });
+    assert.deepEqual(await jsonAnswer(res), { status: 429, body: { code: 'RATE_LIMITED', error: 'Too many requests. Try again later.' } });
 });
 
 test('a client address the rate limiter can\'t read is logged by its code alone, and not at all at NONE', async () => {

@@ -47,7 +47,7 @@ const bundleState = {
 
 let fileListVisible = false;
 let formatBytes = (bytes) => `${bytes} bytes`;
-let takeLease = async () => { throw new Error('The download could not start.'); };
+let takeLease = async () => { throw new Error("The download couldn't start."); };
 
 /** Whether this page can stream a download through core: a secure context, with StreamSaver. */
 const canStream = () => window.isSecureContext && Boolean(window.streamSaver?.createWriteStream);
@@ -190,10 +190,10 @@ async function downloadSingleFile(index, dlBtn) {
     try {
       browserDownload(await pageLease(), index);
       if (fileProgressBar) fileProgressBar.style.width = '100%';
-      if (fileProgressText) fileProgressText.textContent = 'Download started. Check your browser downloads.';
+      if (fileProgressText) fileProgressText.textContent = "Download started. Check your browser's downloads.";
     } catch (error) {
       console.error(error);
-      failed(error.message || 'The download could not start.');
+      failed(error.message || "The download couldn't start.");
     } finally {
       if (dlBtn) dlBtn.disabled = false;
     }
@@ -215,13 +215,13 @@ async function downloadSingleFile(index, dlBtn) {
     if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
     if (fileProgressBar) fileProgressBar.style.width = '100%';
     if (fileProgressText) {
-      fileProgressText.textContent = 'Download complete!';
+      fileProgressText.textContent = 'Download complete.';
       fileProgressText.classList.remove('text-danger-emphasis');
       fileProgressText.classList.add('text-success-emphasis');
     }
   } catch (error) {
     console.error('Single file download failed:', error);
-    failed(error.message || `Failed to download "${name}".`);
+    failed(error.message || `Couldn't download "${name}".`);
   } finally {
     if (dlBtn) dlBtn.disabled = false;
   }
@@ -244,7 +244,7 @@ async function downloadAllAsZip() {
   if (!canStream()) {
     progressContainer.style.display = 'none';
     statusTitle.textContent = 'Downloading Files…';
-    statusMessage.textContent = 'Your browser will download each file individually.';
+    statusMessage.textContent = 'Your browser downloads them one by one.';
     try {
       const lease = await pageLease();
       for (let i = 0; i < bundleState.files.length; i++) {
@@ -254,7 +254,7 @@ async function downloadAllAsZip() {
       }
     } catch (error) {
       console.error(error);
-      showError('Download Failed', error.message || 'The download could not start.');
+      showError('Download Failed', error.message || "The download couldn't start.");
       return;
     }
 
@@ -264,7 +264,7 @@ async function downloadAllAsZip() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Downloads Started',
-      message: `${countOf(bundleState.files.length, 'file')} should be downloading. Check your browser's download bar.`,
+      message: "Check your browser's downloads.",
     });
     return;
   }
@@ -297,10 +297,8 @@ async function downloadAllAsZip() {
       iconContainer,
       titleEl: statusTitle,
       messageEl: statusMessage,
-      title: 'Download Complete!',
-      message: bundleState.isEncrypted
-        ? `All ${countOf(bundleState.files.length, 'file')} have been decrypted and saved as "${zipName}".`
-        : `All ${countOf(bundleState.files.length, 'file')} have been saved as "${zipName}".`,
+      title: 'Download Complete',
+      message: `All ${countOf(bundleState.files.length, 'file')} saved as "${zipName}".`,
     });
   } catch (error) {
     if (error) console.error(error);
@@ -316,7 +314,7 @@ async function downloadAllAsZip() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Download Failed',
-      message: error?.message || 'The upload may have expired, or the download failed.',
+      message: error?.message || 'The download failed. The upload may have expired.',
     });
   }
 }
@@ -349,10 +347,10 @@ export function showBundle({ id, opened, format, takeLease: take }) {
   // Back from the back-forward cache, it's closed: the page starts again.
   window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
 
-  pageLead.textContent = 'This link contains multiple files.';
+  pageLead.textContent = 'This link has several files.';
   iconContainer.innerHTML = '<span class="material-icons-round">folder_zip</span>';
-  encryptionStatementTitle.textContent = 'End-to-End Encryption enabled for these files!';
-  encryptionStatementText.textContent = 'Your files will be decrypted locally in your browser using the key in the URL. The server never sees the decrypted data.';
+  encryptionStatementTitle.textContent = 'End-to-end encrypted';
+  encryptionStatementText.textContent = "Your browser decrypts them with the key in the link. The server can't read them.";
 
   bundleFileCount.textContent = `${meta.files.length}`;
   bundleTotalSize.textContent = formatBytes(meta.totalSize);
@@ -376,5 +374,5 @@ export function showBundle({ id, opened, format, takeLease: take }) {
   downloadAllButton.addEventListener('click', downloadAllAsZip);
 
   statusTitle.textContent = 'Ready to Download';
-  statusMessage.textContent = `${countOf(meta.files.length, 'file')} available. Click "${downloadAllButton.textContent}" or expand the list to download individually.`;
+  statusMessage.textContent = `${countOf(meta.files.length, 'file')} ready.`;
 }

@@ -638,7 +638,7 @@ describe('the rendezvous upgrade', () => {
         assert.equal(await upgradeRefused(server, from('203.0.113.1')), null);
         assert.equal(await upgradeRefused(server, from('203.0.113.1')), null);
         assert.deepEqual(await upgradeRefused(server, from('203.0.113.1')), {
-            status: 429, body: JSON.stringify({ code: 'RATE_LIMITED', error: 'Too many requests, please try again later.' }),
+            status: 429, body: JSON.stringify({ code: 'RATE_LIMITED', error: 'Too many requests. Try again later.' }),
         });
         // The last address in X-Forwarded-For is the client's, behind one proxy: another has its own count.
         assert.equal(await upgradeRefused(server, from('203.0.113.2')), null);

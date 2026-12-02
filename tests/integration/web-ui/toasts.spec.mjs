@@ -51,7 +51,7 @@ test.describe('on a server with a 1 MB limit and no direct transfer', () => {
         const toasts = host.locator('.toast-note');
         await expect(toasts).toHaveCount(2);
         await expectToast(toasts.nth(0), 'warning', 'Skipped 1 empty file.');
-        await expectToast(toasts.nth(1), 'danger', /cannot be uploaded/i);
+        await expectToast(toasts.nth(1), 'danger', "Over this server's upload limit.");
 
         // Centred across the window, at its top.
         const box = await host.boundingBox();
@@ -111,7 +111,7 @@ test.describe('on a server with a 1 MB limit', () => {
         await page.goto('/');
         await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
         await page.locator('#fileInput').setInputFiles([madeUpFile('Too big é.bin', 2_000_000, 92)]);
-        await expectToast(page.locator('#toast-host .toast-note').last(), 'info', /using direct transfer/i);
+        await expectToast(page.locator('#toast-host .toast-note').last(), 'info', 'Over the upload limit. Switched to direct transfer.');
 
         await uploadFromHomePage(page, [madeUpFile('Copied é.bin', 3_000, 93)], { encrypted: true });
         await page.locator('#copyShare').click();

@@ -48,7 +48,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 **“Server out of capacity” / 507**
 - Increase `UPLOAD_MAX_STORAGE_GB` (or set `0` for unlimited), and/or free disk space.
 
-**"This address has as many uploads in progress as the server allows." / 429 at the start**
+**"Too many uploads in progress from this address." / 429 at the start**
 - One address can have `UPLOAD_MAX_IN_PROGRESS_PER_IP` uploads in progress at once (5 by default), paused ones included. Finish, cancel or wait for one, or raise the setting for a server many people use from one address. Behind a reverse proxy, check `TRUST_PROXY` is set, or every client shares the proxy's count.
 
 **"The chunk's Content-Digest is missing, or doesn't match its bytes." / "Received data didn't pass its integrity check."**
@@ -111,7 +111,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **The server stops at startup over `P2P_STUN_SERVERS`, `P2P_LOCATOR_LETTERS` or `P2P_MAX_CODES_PER_IP`:** its log says which, and what it takes. In 4.0, `P2P_STUN_SERVERS` set to nothing is an error, where 3.x quietly used Cloudflare's STUN server: remove it for Cloudflare's, or set it to `none` for no STUN server. A `turn:` address is refused too. An app template that passes the setting through empty needs the same change.
 - **`PEERJS_DEBUG` was removed in Dropgate 4:** the server warns that it's ignored, and starts. Remove it to quiet the warning.
 - **A reverse proxy has to pass WebSocket upgrades to `/api/v4/rendezvous`**, where the two devices find each other. Without that, a send fails as it starts and a receiver's Connect fails, both saying the server couldn't be reached.
-- **Senders often see "No short code is free right now…":** the server hands out at most 576 codes at once (2 letters), and each address holds at most 5 unused ones. On a busy server, set `P2P_LOCATOR_LETTERS=3` for 13,824, and `P2P_MAX_CODES_PER_IP` higher for many senders behind one address. The link works either way.
+- **Senders often see "No code is free yet…":** the server hands out at most 576 codes at once (2 letters), and each address holds at most 5 unused ones. On a busy server, set `P2P_LOCATOR_LETTERS=3` for 13,824, and `P2P_MAX_CODES_PER_IP` higher for many senders behind one address. The link works either way.
 - **Dropgate 3's direct transfers don't work with Dropgate 4,** in either direction: Dropgate 4 has no PeerJS, which they signalled through. A Dropgate 3 app's direct send or receive on a Dropgate 4 server is told to update (`/peerjs` answers 410 `VERSION_UNSUPPORTED`); a Dropgate 3 direct link (`/p2p/<code>`, its code in the path) opens the older-version page; a code from a Dropgate 3 sender reads "No transfer has that code or link." Update both apps, and send again.
 
 **Typing or pasting a code** (the home page's "Enter Sharing Code", and `/p2p` on its own)
@@ -127,7 +127,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **"Too many codes have been tried from this network. Wait a few minutes, then try again.":** the server allows each address 5 tries by code in 10 minutes that don't work out (a wrong code, or a receive left before it connected), so nobody can guess at codes quickly. Wait until the oldest of those tries is 10 minutes old, or open the sender's link, which isn't counted. A right code never counts. On a network many people share (an office, a school), behind a reverse proxy check `TRUST_PROXY` is set, or everyone counts as the proxy's one address.
 - **"This browser can't save the download here.":** the page couldn't load what saves the download (StreamSaver), or the browser refused it, such as in some private windows. Nothing was accepted: a link's page never connected, and a code wasn't spent. Try another browser, or a normal window. If it comes at Download, the sender's page waits for another receiver, and the link still works.
 - **"Secure Connection Required":** direct transfers need the page over HTTPS (or `localhost`).
-- **"Someone entered the wrong code. Here's a new one." on the sending page:** a code takes one try. The receiver who typed it wrong sees the transfer fail; give them the new code. **"No short code is free right now…":** every code the server can hand out is held by other senders. The link works; a code shows by itself once one frees.
+- **"Someone entered the wrong code. Here's a new one." on the sending page:** a code takes one try. The receiver who typed it wrong sees the transfer fail; give them the new code. **"No code is free yet…":** every code the server can hand out is held by other senders. The link works; a code shows by itself once one frees.
 
 **How a transfer ended**
 - **"The sender cancelled the transfer." / "The receiver cancelled the transfer." / "The receiver declined the transfer.":** the other person clicked Cancel or Decline.

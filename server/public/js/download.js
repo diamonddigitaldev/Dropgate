@@ -74,7 +74,7 @@ async function startDownload() {
   // For encrypted files, require secure context with streamSaver
   if (downloadState.isEncrypted) {
     if (!window.isSecureContext || !window.streamSaver?.createWriteStream) {
-      showError('Secure Context Required', 'Encrypted files must be downloaded and decrypted in a secure context (HTTPS).');
+      showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
       return;
     }
   }
@@ -88,7 +88,7 @@ async function startDownload() {
       lease = await takeLease(downloadState.id);
     } catch (error) {
       console.error(error);
-      showError('Download Failed', error.message || 'The download could not start.');
+      showError('Download Failed', error.message || "The download couldn't start.");
       return;
     }
     progressContainer.style.display = 'none';
@@ -99,15 +99,12 @@ async function startDownload() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Download Started',
-      message: `Your file "${downloadState.fileName}" should be downloading now. Check your browser\'s download bar.`,
+      message: `"${downloadState.fileName}" is downloading. Check your browser's downloads.`,
     });
     return;
   }
 
   try {
-    statusTitle.textContent = 'Starting Download…';
-    statusMessage.textContent = `Your browser will now ask you where to save "${downloadState.fileName}".`;
-
     statusTitle.textContent = downloadState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
     statusMessage.textContent = 'Streaming directly to file…';
 
@@ -137,10 +134,8 @@ async function startDownload() {
       iconContainer,
       titleEl: statusTitle,
       messageEl: statusMessage,
-      title: 'Download Complete!',
-      message: downloadState.isEncrypted
-        ? `Your file "${downloadState.fileName}" has been successfully decrypted and saved.`
-        : `Your file "${downloadState.fileName}" has been successfully saved.`,
+      title: 'Download Complete',
+      message: `Saved as "${downloadState.fileName}".`,
     });
   } catch (error) {
     if (error) console.error(error);
@@ -156,7 +151,7 @@ async function startDownload() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Download Failed',
-      message: error.message || 'The link may be incorrect, expired, or the download failed.',
+      message: error.message || 'The download failed. The link may be wrong or expired.',
     });
   }
 }
@@ -182,7 +177,7 @@ async function takeLease(id) {
       continue;
     }
     if (!res.ok || typeof body?.lease !== 'string') {
-      throw new Error(body?.error || 'The download could not start.');
+      throw new Error(body?.error || "The download couldn't start.");
     }
     return body.lease;
   }
@@ -215,7 +210,7 @@ async function loadMetadata() {
         if (!window.isSecureContext) {
           showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
         } else {
-          showError('Missing Decryption Key', 'The decryption key was not found in the URL.');
+          showError('Missing Decryption Key', 'This link has no key. Check that the whole link was copied.');
         }
         return;
       }
@@ -255,7 +250,7 @@ async function loadMetadata() {
     downloadButton.style.display = 'inline-block';
     downloadButton.addEventListener('click', startDownload);
     statusTitle.textContent = 'Ready to Download';
-    statusMessage.textContent = 'Review the file details below, then click Start Download.';
+    statusMessage.textContent = 'The file is ready.';
   } catch (error) {
     console.error(error);
     resetTitleProgress();
@@ -267,7 +262,7 @@ async function loadMetadata() {
     } else if (DropgateError.is(error, 'NOT_FOUND')) {
       showError('File Not Found', 'This file may have expired, been downloaded, or been deleted.');
     } else {
-      showError('Download Error', 'We could not load the file details. Please try again later.');
+      showError('Download Error', "The file's details couldn't be loaded. Try again later.");
     }
   }
 }

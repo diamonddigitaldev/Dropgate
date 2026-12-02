@@ -46,7 +46,7 @@ test('UPLOAD_BUNDLE_SIZE_MODE=per-file stops the server, saying the setting was 
         const { exitCode, output } = await refusedStart({ ...UPLOADS, UPLOAD_BUNDLE_SIZE_MODE: value });
         assert.equal(exitCode, 1, `with ${JSON.stringify(value)}`);
         assert.match(output, /\[ERROR\] UPLOAD_BUNDLE_SIZE_MODE was removed in Dropgate 4/);
-        assert.match(output, /applies to the whole upload/);
+        assert.match(output, /UPLOAD_MAX_FILE_SIZE_MB now limits the whole upload\./);
     }
 });
 
@@ -107,7 +107,7 @@ test('UPLOAD_MAX_IN_PROGRESS_PER_IP is 5 unset and takes a whole number, said at
         await withServer({ ...UPLOADS, ...(value === undefined ? {} : { UPLOAD_MAX_IN_PROGRESS_PER_IP: value }) }, async (server) => {
             const lines = linesNaming(server, 'UPLOAD_MAX_IN_PROGRESS_PER_IP');
             assert.match(lines[0], new RegExp(`\\[INFO\\] UPLOAD_MAX_IN_PROGRESS_PER_IP: ${expected}$`), `with ${JSON.stringify(value)}`);
-            if (value === '0') assert.match(lines[1], /\[WARN\] UPLOAD_MAX_IN_PROGRESS_PER_IP is set to 0! One address can start as many uploads at once as the storage limit allows\./);
+            if (value === '0') assert.match(lines[1], /\[WARN\] UPLOAD_MAX_IN_PROGRESS_PER_IP is set to 0! One address can start any number of uploads\./);
             else assert.equal(lines.length, 1);
         });
     }
@@ -117,7 +117,7 @@ test('any other UPLOAD_MAX_IN_PROGRESS_PER_IP stops the server with a clear erro
     for (const value of ['-1', '1.5', 'abc', '', '1e3', '0x10', '1234567']) {
         const { exitCode, output } = await refusedStart({ ...UPLOADS, UPLOAD_MAX_IN_PROGRESS_PER_IP: value });
         assert.equal(exitCode, 1, `with ${JSON.stringify(value)}`);
-        assert.match(output, /\[ERROR\] Invalid UPLOAD_MAX_IN_PROGRESS_PER_IP environment variable\. It must be a whole number: the most uploads in progress one address can have at once, or 0 for no limit\./);
+        assert.match(output, /\[ERROR\] Invalid UPLOAD_MAX_IN_PROGRESS_PER_IP environment variable\. It must be a whole number, or 0 for no limit\./);
     }
     await withServer({ UPLOAD_MAX_IN_PROGRESS_PER_IP: 'abc' }, async (server) => {
         assert.deepEqual(linesNaming(server, 'UPLOAD_MAX_IN_PROGRESS_PER_IP'), []);
@@ -207,7 +207,7 @@ test('P2P_STUN_SERVERS unset offers Cloudflare\'s STUN server; none offers no IC
     for (const value of ['none', ' NONE ', 'None']) {
         await withServer({ P2P_STUN_SERVERS: value }, async (server) => {
             assert.deepEqual((await p2pInfo(server)).iceServers, [], `with ${JSON.stringify(value)}`);
-            assert.match(linesNaming(server, 'P2P_STUN_SERVERS')[0], /\[INFO\] P2P_STUN_SERVERS: none \(no STUN server is offered\)$/);
+            assert.match(linesNaming(server, 'P2P_STUN_SERVERS')[0], /\[INFO\] P2P_STUN_SERVERS: none$/);
         });
     }
     const list = ['stun:stun.example.com:3478', 'stuns:stun.example.net', 'stun:127.0.0.1:19302', 'stun:[::1]:3478', 'STUN:Upper.Example', 'stun:localhost'];
@@ -218,16 +218,16 @@ test('P2P_STUN_SERVERS unset offers Cloudflare\'s STUN server; none offers no IC
 
 test('P2P_STUN_SERVERS set to nothing, a TURN server, or anything but STUN addresses stops the server with a clear error', async () => {
     const cases = {
-        '': /\[ERROR\] P2P_STUN_SERVERS is set, but to nothing\. Set it to none to offer browsers no STUN server/,
-        '   ': /\[ERROR\] P2P_STUN_SERVERS is set, but to nothing\./,
-        ',': /\[ERROR\] P2P_STUN_SERVERS is set, but to nothing\./,
-        'turn:turn.example.com:3478': /\[ERROR\] P2P_STUN_SERVERS lists a TURN server \(turn:turn\.example\.com:3478\)\. Dropgate doesn't relay direct transfers through TURN/,
+        '': /\[ERROR\] P2P_STUN_SERVERS is empty\. Set it to none for no STUN server, or remove it to use Cloudflare's\.$/m,
+        '   ': /\[ERROR\] P2P_STUN_SERVERS is empty\./,
+        ',': /\[ERROR\] P2P_STUN_SERVERS is empty\./,
+        'turn:turn.example.com:3478': /\[ERROR\] P2P_STUN_SERVERS lists a TURN server \(turn:turn\.example\.com:3478\)\. List only STUN servers\.$/m,
         'stun:stun.example.com turns:turn.example.com': /\[ERROR\] P2P_STUN_SERVERS lists a TURN server \(turns:turn\.example\.com\)/,
     };
     for (const bad of ['stun:', 'stun://stun.example.com', 'http://stun.example.com', 'stun.example.com:3478', 'stun:stun.example.com:0',
         'stun:stun.example.com:65536', 'stun:stun.example.com:port', 'stun:[not-ipv6]', 'stun:::1', 'stun:under_score.example',
         'stun:-dash.example', 'stun:stun.example.com?transport=udp', 'stun:user@stun.example.com', 'none,stun:stun.example.com']) {
-        cases[bad] = new RegExp(String.raw`\[ERROR\] P2P_STUN_SERVERS lists "[^"]*", which isn't a STUN server's address\. Each must be stun: or stuns:, a host and an optional port`);
+        cases[bad] = new RegExp(String.raw`\[ERROR\] P2P_STUN_SERVERS lists "[^"]*", which isn't a STUN address such as stun:stun\.example\.com:3478\.$`, 'm');
     }
     for (const [value, expected] of Object.entries(cases)) {
         const { exitCode, output } = await refusedStart({ P2P_STUN_SERVERS: value });
@@ -251,7 +251,7 @@ test('P2P_LOCATOR_LETTERS is 2 unset, takes 2 or 3, and /api/info gives it as co
 });
 
 test('P2P_MAX_CODES_PER_IP is 5 unset and takes a whole number; 0 turns codes off, and /api/info gives codeLetters 0; anything else stops the server', async () => {
-    for (const [value, logged] of [[undefined, '5'], ['7', '7'], [' 1 ', '1'], ['0', '0 \\(codes are off: direct transfers go by link only\\)']]) {
+    for (const [value, logged] of [[undefined, '5'], ['7', '7'], [' 1 ', '1'], ['0', '0 \\(codes off\\)']]) {
         await withServer(value === undefined ? {} : { P2P_MAX_CODES_PER_IP: value, P2P_LOCATOR_LETTERS: '3' }, async (server) => {
             assert.equal((await p2pInfo(server)).codeLetters, value === '0' ? 0 : (value === undefined ? 2 : 3), `with ${JSON.stringify(value)}`);
             assert.match(linesNaming(server, 'P2P_MAX_CODES_PER_IP')[0], new RegExp(String.raw`\[INFO\] P2P_MAX_CODES_PER_IP: ${logged}$`));
@@ -260,7 +260,7 @@ test('P2P_MAX_CODES_PER_IP is 5 unset and takes a whole number; 0 turns codes of
     for (const value of ['', '-1', '1.5', 'abc', '1e3', '0x10', '99999999999999999999']) {
         const { exitCode, output } = await refusedStart({ P2P_MAX_CODES_PER_IP: value });
         assert.equal(exitCode, 1, `with ${JSON.stringify(value)}`);
-        assert.match(output, /\[ERROR\] Invalid P2P_MAX_CODES_PER_IP environment variable\. It must be a whole number: the most unused codes one address can hold at once, or 0 to turn codes off\./);
+        assert.match(output, /\[ERROR\] Invalid P2P_MAX_CODES_PER_IP environment variable\. It must be a whole number, or 0 to turn codes off\./);
     }
 });
 

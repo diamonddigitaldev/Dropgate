@@ -114,8 +114,8 @@ export function setStatusSuccess({
   titleEl,
   messageEl,
   icon = Icons.SUCCESS,
-  title = 'Success!',
-  message = 'Operation completed successfully.',
+  title = 'Complete',
+  message = 'Done.',
 }) {
   updateStatusCard({
     card,
@@ -139,7 +139,7 @@ export function setStatusError({
   messageEl,
   icon = Icons.ERROR,
   title = 'Error',
-  message = 'An error occurred.',
+  message = 'Something went wrong.',
 }) {
   updateStatusCard({
     card,

@@ -81,7 +81,7 @@ const enableWebUI = process.env.ENABLE_WEB_UI !== 'false';
 const enableP2P = process.env.ENABLE_P2P !== 'false';
 const enableUpload = process.env.ENABLE_UPLOAD === 'true';
 if (!enableUpload && !enableP2P) {
-    log('error', 'Both UPLOAD and P2P are disabled. At least one protocol must be enabled for the server to function.');
+    log('error', 'Both UPLOAD and P2P are disabled. Enable at least one.');
     process.exit(1);
 };
 
@@ -172,14 +172,14 @@ const parseStunServers = (raw) => {
     if (raw.trim().toLowerCase() === 'none') return [];
     const urls = parseList(raw);
     if (urls.length === 0) {
-        refuseSetting('P2P_STUN_SERVERS is set, but to nothing. Set it to none to offer browsers no STUN server, list the STUN servers to offer, or remove it to offer Cloudflare\'s (stun:stun.cloudflare.com:3478).');
+        refuseSetting('P2P_STUN_SERVERS is empty. Set it to none for no STUN server, or remove it to use Cloudflare\'s.');
     }
     for (const url of urls) {
         if (/^turns?:/i.test(url)) {
-            refuseSetting(`P2P_STUN_SERVERS lists a TURN server (${url}). Dropgate doesn't relay direct transfers through TURN: list only STUN servers, or set it to none.`);
+            refuseSetting(`P2P_STUN_SERVERS lists a TURN server (${url}). List only STUN servers.`);
         }
         if (!isStunUrl(url)) {
-            refuseSetting(`P2P_STUN_SERVERS lists ${JSON.stringify(url)}, which isn't a STUN server's address. Each must be stun: or stuns:, a host and an optional port, such as stun:stun.example.com:3478; or set it to none.`);
+            refuseSetting(`P2P_STUN_SERVERS lists ${JSON.stringify(url)}, which isn't a STUN address such as stun:stun.example.com:3478.`);
         }
     }
     return urls;
@@ -205,7 +205,7 @@ if (enableP2P && process.env.P2P_MAX_CODES_PER_IP !== undefined) {
     const raw = process.env.P2P_MAX_CODES_PER_IP.trim();
     p2pMaxCodesPerIp = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(p2pMaxCodesPerIp)) {
-        refuseSetting('Invalid P2P_MAX_CODES_PER_IP environment variable. It must be a whole number: the most unused codes one address can hold at once, or 0 to turn codes off.');
+        refuseSetting('Invalid P2P_MAX_CODES_PER_IP environment variable. It must be a whole number, or 0 to turn codes off.');
     }
 }
 
@@ -219,16 +219,14 @@ const uploadEnableE2EE = process.env.UPLOAD_ENABLE_E2EE !== 'false';
 if (enableUpload) log('info', `Upload End-to-End Encryption (E2EE) Enabled: ${uploadEnableE2EE}`);
 
 if (enableUpload && uploadEnableE2EE) {
-    log('warn', 'Upload E2EE is enabled. The server MUST be running behind a reverse proxy that provides a secure HTTPS connection.');
-    log('warn', 'Failure to provide a secure context will cause client-side decryption to fail in the browser.');
+    log('warn', 'Upload E2EE is enabled. Serve it over HTTPS, or browsers can\'t encrypt or decrypt.');
 }
 
 if (enableP2P) {
-    log('warn', 'P2P is enabled. The server MUST be running behind a reverse proxy that provides HTTPS.');
-    log('warn', 'Failure to provide a secure context will prevent P2P transfers from working in browsers.');
-    log('info', `P2P_STUN_SERVERS: ${p2pStunUrls.length ? p2pStunUrls.join(', ') : 'none (no STUN server is offered)'}`);
+    log('warn', 'P2P is enabled. Serve it over HTTPS, or browsers can\'t make direct transfers.');
+    log('info', `P2P_STUN_SERVERS: ${p2pStunUrls.length ? p2pStunUrls.join(', ') : 'none'}`);
     log('info', `P2P_LOCATOR_LETTERS: ${p2pLocatorLetters} (${(24 ** p2pLocatorLetters).toLocaleString('en-US')} codes at once)`);
-    log('info', `P2P_MAX_CODES_PER_IP: ${p2pMaxCodesPerIp === 0 ? '0 (codes are off: direct transfers go by link only)' : p2pMaxCodesPerIp}`);
+    log('info', `P2P_MAX_CODES_PER_IP: ${p2pMaxCodesPerIp === 0 ? '0 (codes off)' : p2pMaxCodesPerIp}`);
 }
 
 const app = express();
@@ -393,21 +391,21 @@ if (enableUpload) {
     const bundleSizeModeRaw = process.env.UPLOAD_BUNDLE_SIZE_MODE;
     if (bundleSizeModeRaw !== undefined) {
         if (bundleSizeModeRaw.trim().toLowerCase() === 'per-file') {
-            log('error', 'UPLOAD_BUNDLE_SIZE_MODE was removed in Dropgate 4, and per-file size limits with it: UPLOAD_MAX_FILE_SIZE_MB now applies to the whole upload, all its files together. Remove UPLOAD_BUNDLE_SIZE_MODE to start the server.');
+            log('error', 'UPLOAD_BUNDLE_SIZE_MODE was removed in Dropgate 4. UPLOAD_MAX_FILE_SIZE_MB now limits the whole upload. Remove UPLOAD_BUNDLE_SIZE_MODE to start the server.');
             process.exit(1);
         }
-        log('warn', 'UPLOAD_BUNDLE_SIZE_MODE was removed in Dropgate 4 and is ignored: UPLOAD_MAX_FILE_SIZE_MB applies to the whole upload, all its files together.');
+        log('warn', 'UPLOAD_BUNDLE_SIZE_MODE was removed in Dropgate 4 and is ignored. UPLOAD_MAX_FILE_SIZE_MB limits the whole upload.');
     }
 
     maxStorageGB = parseEnvNumber('UPLOAD_MAX_STORAGE_GB', process.env.UPLOAD_MAX_STORAGE_GB, 10);
     MAX_STORAGE_BYTES = maxStorageGB === 0 ? Infinity : maxStorageGB * GIB;
     log('info', `UPLOAD_MAX_STORAGE_GB: ${maxStorageGB} GB`);
     if (maxStorageGB === 0) {
-        log('warn', 'UPLOAD_MAX_STORAGE_GB is set to 0! Consider setting a limit on total storage used by uploaded files to prevent disk exhaustion.');
+        log('warn', 'UPLOAD_MAX_STORAGE_GB is set to 0! Uploads can fill the disk.');
     }
 
     if (maxFileSizeMB > (maxStorageGB * 1024) && maxStorageGB !== 0) {
-        log('warn', 'UPLOAD_MAX_FILE_SIZE_MB is larger than UPLOAD_MAX_STORAGE_GB! Any uploads larger than the allocated storage quota will be rejected.');
+        log('warn', 'UPLOAD_MAX_FILE_SIZE_MB is larger than UPLOAD_MAX_STORAGE_GB! Uploads over the storage limit are refused.');
     }
 
     maxFileLifetimeHours = parseEnvNumber('UPLOAD_MAX_FILE_LIFETIME_HOURS', process.env.UPLOAD_MAX_FILE_LIFETIME_HOURS, 24);
@@ -425,7 +423,7 @@ if (enableUpload) {
 
     uploadChunkSizeBytes = parseEnvInt('UPLOAD_CHUNK_SIZE_BYTES', process.env.UPLOAD_CHUNK_SIZE_BYTES, 5 * 1024 * 1024);
     if (uploadChunkSizeBytes < 65536) {
-        log('error', 'UPLOAD_CHUNK_SIZE_BYTES must be at least 65536 (64KB). Smaller values cause extreme fragmentation and per-chunk overhead.');
+        log('error', 'UPLOAD_CHUNK_SIZE_BYTES must be at least 65536 (64 KB).');
         process.exit(1);
     }
     // The most an upload's object can say it uses.
@@ -452,14 +450,14 @@ if (enableUpload) {
     if (maxInProgressRaw !== undefined) {
         const text = maxInProgressRaw.trim();
         if (!/^\d{1,6}$/.test(text)) {
-            log('error', 'Invalid UPLOAD_MAX_IN_PROGRESS_PER_IP environment variable. It must be a whole number: the most uploads in progress one address can have at once, or 0 for no limit.');
+            log('error', 'Invalid UPLOAD_MAX_IN_PROGRESS_PER_IP environment variable. It must be a whole number, or 0 for no limit.');
             process.exit(1);
         }
         maxUploadsPerAddress = Number(text);
     }
     log('info', `UPLOAD_MAX_IN_PROGRESS_PER_IP: ${maxUploadsPerAddress === 0 ? '0 (no limit)' : maxUploadsPerAddress}`);
     if (maxUploadsPerAddress === 0) {
-        log('warn', 'UPLOAD_MAX_IN_PROGRESS_PER_IP is set to 0! One address can start as many uploads at once as the storage limit allows.');
+        log('warn', 'UPLOAD_MAX_IN_PROGRESS_PER_IP is set to 0! One address can start any number of uploads.');
     }
 
     if (!preserveUploads) {
@@ -520,12 +518,12 @@ const parseTrustProxy = (raw) => {
     if (text === '' || text === 'false' || text === '0') return 0;
     if (text === 'true') return 1;
     if (/^\d{1,3}$/.test(text)) return Number(text);
-    return refuseSetting('Invalid TRUST_PROXY environment variable. It must be how many reverse proxies are in front of the server: 1 behind one, a whole number for more, true for 1, or 0, false or nothing for none (the client\'s address is then the connection\'s).');
+    return refuseSetting('Invalid TRUST_PROXY environment variable. It must be the number of reverse proxies in front of the server, true for 1, or false for none.');
 };
 const trustProxyHops = parseTrustProxy(process.env.TRUST_PROXY);
 log('info', `TRUST_PROXY: ${trustProxyHops === 0
-    ? '0 (no reverse proxy: each client\'s address is its connection\'s)'
-    : `${trustProxyHops} (the client's address is the one ${trustProxyHops === 1 ? 'the reverse proxy' : `the first of ${trustProxyHops} reverse proxies`} adds to X-Forwarded-For)`}`);
+    ? '0 (no reverse proxy)'
+    : `${trustProxyHops} (behind ${trustProxyHops === 1 ? 'one reverse proxy' : `${trustProxyHops} reverse proxies`})`}`);
 app.set('trust proxy', trustProxyHops === 0 ? false : trustProxyHops);
 app.disable('x-powered-by');
 
@@ -673,12 +671,12 @@ if (Number(rateLimitMaxRequests) > 0 && Number(rateLimitWindowMs) > 0) {
             // The first request came with X-Forwarded-For, which TRUST_PROXY=0 doesn't believe: most likely a
             // reverse proxy the operator hasn't set it for.
             error: (err) => (err?.code === 'ERR_ERL_UNEXPECTED_X_FORWARDED_FOR'
-                ? log('warn', 'A request came with X-Forwarded-For, which isn\'t believed while TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares the proxy\'s address for the rate limiter and the limits by address.')
+                ? log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.')
                 : log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`)),
         },
         handler: (_req, res) => {
             log('warn', 'Rate limit triggered. Request blocked.');
-            res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests, please try again later.' });
+            res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many requests. Try again later.' });
         },
     });
 }
@@ -914,7 +912,7 @@ if (enableUpload) {
 
         if (MAX_FILE_LIFETIME_MS !== Infinity) {
             if (lifetimeMs === 0) {
-                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server doesn't keep uploads without a limit: at most ${maxFileLifetimeHours} hours.` });
+                return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps uploads for at most ${maxFileLifetimeHours} hours.` });
             }
             if (lifetimeMs > MAX_FILE_LIFETIME_MS) {
                 return res.status(400).json({ code: 'LIFETIME_NOT_ALLOWED', error: `This server keeps uploads for at most ${maxFileLifetimeHours} hours.` });
@@ -926,7 +924,7 @@ if (enableUpload) {
         let effectiveMaxDownloads = maxFileDownloads;
         if (maxDownloads !== undefined && maxFileDownloads !== 1) {
             if (maxFileDownloads !== 0 && maxDownloads === 0) {
-                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server doesn't allow unlimited downloads: at most ${maxFileDownloads}.` });
+                return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows at most ${maxFileDownloads} downloads.` });
             }
             if (maxFileDownloads !== 0 && maxDownloads > maxFileDownloads) {
                 return res.status(400).json({ code: 'DOWNLOADS_NOT_ALLOWED', error: `This server allows at most ${maxFileDownloads} downloads.` });
@@ -941,7 +939,7 @@ if (enableUpload) {
         try {
             if (maxUploadsPerAddress !== 0 && (uploadsByAddress.get(counted) ?? 0) >= maxUploadsPerAddress) {
                 log('debug', 'Upload rejected: its address has as many uploads in progress as it may.');
-                return res.status(429).json({ code: 'RATE_LIMITED', error: 'This address has as many uploads in progress as the server allows. Finish or cancel one, then try again.' });
+                return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many uploads in progress from this address. Finish or cancel one first.' });
             }
             const reserved = reservedBytes();
             if (currentDiskUsage + reserved + size > MAX_STORAGE_BYTES) {
@@ -1010,7 +1008,7 @@ if (enableUpload) {
         // At most a few of an upload's chunks arrive at once, and each index one at a time: another waits a second.
         if (upload.busy >= MAX_CHUNKS_AT_ONCE || upload.writing.has(index)) {
             res.set('Retry-After', String(CHUNKS_BUSY_RETRY_SECONDS));
-            return res.status(429).json({ code: 'RATE_LIMITED', error: 'This upload has as many chunks on their way as the server takes at once. Try again shortly.' });
+            return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many chunks at once. Try again shortly.' });
         }
         res.removeHeader('Connection');
 
@@ -1717,7 +1715,7 @@ app.use((err, req, res, _next) => {
     // A request body that couldn't be read is the client's: body-parser's errors say so.
     const clientError = err?.expose === true && err.status >= 400 && err.status < 500;
     if (clientError) {
-        log('debug', 'Refused a request whose body could not be read.');
+        log('debug', "Refused a request whose body couldn't be read.");
     } else {
         const route = res.locals.failedRoute ?? (req.route?.path ? `${req.method} ${req.route.path}` : null);
         log('error', `Unexpected error while answering a request${route ? ` to ${route}` : ''}${describeError(err)}.`);
@@ -1728,7 +1726,7 @@ app.use((err, req, res, _next) => {
         return res.status(413).json({ code: 'TOO_LARGE', error: 'The request is too large.' });
     }
     if (clientError) {
-        return res.status(400).json({ code: 'INVALID_REQUEST', error: 'The request could not be read.' });
+        return res.status(400).json({ code: 'INVALID_REQUEST', error: "The request couldn't be read." });
     }
     return res.status(500).json({ code: 'SERVER_ERROR', error: 'Something went wrong on the server.' });
 });

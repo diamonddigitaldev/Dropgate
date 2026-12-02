@@ -14,7 +14,7 @@ import { SMALL_CHUNKS, answer, fileBytes, plainObject, sendChunks, startBody, up
 const BASE = { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: SMALL_CHUNKS, RATE_LIMIT_MAX_REQUESTS: '0', TRUST_PROXY: '1' };
 const BUSY = {
     status: 429,
-    body: { code: 'RATE_LIMITED', error: 'This address has as many uploads in progress as the server allows. Finish or cancel one, then try again.' },
+    body: { code: 'RATE_LIMITED', error: 'Too many uploads in progress from this address. Finish or cancel one first.' },
 };
 
 const twoChunks = () => plainObject({ files: [{ name: 'counted.bin', bytes: fileBytes(65536 + 1000) }] });
