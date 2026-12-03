@@ -192,9 +192,10 @@ interface Direct {
  * room and transfer room each on a socket of its own, the receiver's attempt
  * by link, then its path in the transfer room, through the same rendezvous.
  * Offered, not yet accepted; the receiver's second write is held until
- * `release()`, so the transfer stops mid-way with nothing held by either side.
+ * `release()`, so the transfer stops mid-way with nothing held by either side:
+ * the file is bigger than the credit, so the sender waits for it too.
  */
-async function direct(server: Server, sockets: Sockets, size = 3 * 1048576): Promise<Direct> {
+async function direct(server: Server, sockets: Sockets, size = 8 * 1048576): Promise<Direct> {
   const url = rendezvousUrl(server.baseUrl);
   const file = patterned(size, 7);
   const sender = await sendDirect(provider, {
@@ -512,13 +513,16 @@ describe("the path's own rules, through the real server", () => {
       rendezvous: receiverRendezvous({ url: urlOf(server), codeLetters: 2, WebSocket: sockets.cls('receiver') }), resumeSecret: R, channel: pair.receiver,
       timers: GLOBAL_TIMERS,
     });
+    // The room open first, so the receiver's first JOIN finds it: its first socket is the path's.
     room.start();
+    await until(() => room.state === 'open', 'the room open');
     path.start();
     expect(text(await pair.sender.closeReceived)).toBe('the receiver closed');
     // The sender's, on the path.
     pair.sender.sendClose(ascii('the sender closed'));
     expect(text(await pair.receiver.closeReceived)).toBe('the sender closed');
     // Each close a frame of 550 bytes, kind 0x11, on the path: the receiver's went after its PATH.
+    expect(sockets.of('receiver')).toHaveLength(1);
     const sent = sockets.of('receiver')[0].sent;
     expect(sent.slice(1).map((m) => `${m[0]} ${m[1]} ${m.byteLength}`)).toEqual([`${RENDEZVOUS_TYPE.RECEIVER_SEND} 16 551`, `${RENDEZVOUS_TYPE.RECEIVER_SEND} 17 551`]);
     // A new path (the receiver's socket dropped): the receiver's close goes again on it, under that path's keys.
@@ -548,8 +552,10 @@ describe("the path's own rules, through the real server", () => {
       timers: GLOBAL_TIMERS,
     });
     room.start();
+    await until(() => room.state === 'open', 'the room open');
     path.start();
     await until(() => path.pathUp && room.pathUp, 'the path up');
+    expect(sockets.of('receiver')).toHaveLength(1);
     // PATH was the first; 4,094 more leave it one short.
     for (let i = 0; i < 4094; i++) expect(await path.signal({ type: 'end-of-candidates' })).toBe(true);
     expect(path.joins).toBe(1);
