@@ -95,8 +95,13 @@ ${story(p)}`;
   }, 120_000);
 });
 
+// When node-datachannel's sending side gives up differs by platform: measured
+// at 12.7 s on Linux (Node 24, every run) and 19.5 s on Windows. The receiving
+// side's is 27.8 s on both.
+const SENDER_CLOSES_MS = process.platform === 'linux' ? [10_000, 16_000] : [15_000, 24_000];
+
 describe('node-datachannel with the network gone', () => {
-  it("loses the association with no ICE state to warn of it: the sender's data channel closes at about 19.5 s, the receiver's at 25–30 s, and ICE can't be restarted", async () => {
+  it("loses the association with no ICE state to warn of it: the sender's data channel closes at about 19.5 s (12.7 s on Linux), the receiver's at about 28 s, and ICE can't be restarted", async () => {
     relay = new UdpRelay();
     pair = await survivalPair(relayCandidates(NodeDataChannelPeerConnection, relay) as unknown as new () => unknown, relay);
     const p = pair;
@@ -117,9 +122,12 @@ describe('node-datachannel with the network gone', () => {
 
     const says = `\n${story(p)}`;
     expect(atRestore - before, `bytes the receiver had while the relay dropped everything${says}`).toBeLessThan(MiB / 4);
-    // Its states only ever say "closed", as the association goes: nothing before that warns of it.
-    expect(p.events.filter((e) => e.t >= 0 && e.value !== 'closed'), `ICE and connection states before the end${says}`).toEqual([]);
-    expectWithin(p.first('sender', 'channel', 'closed'), 15_000, 24_000, "the sender's data channel closed", p);
+    // Nothing warns of the end: a side's ICE and connection states change only
+    // as its data channel closes (now and then "disconnected" or "failed" in the
+    // same moment as "closed").
+    const warnings = p.events.filter((e) => e.t >= 0 && e.name !== 'channel' && e.t < (p.first(e.side, 'channel', 'closed') ?? Infinity) - 100);
+    expect(warnings, `ICE and connection states before a side's end${says}`).toEqual([]);
+    expectWithin(p.first('sender', 'channel', 'closed'), SENDER_CLOSES_MS[0], SENDER_CLOSES_MS[1], "the sender's data channel closed", p);
     expectWithin(p.first('receiver', 'channel', 'closed'), 19_000, 36_000, "the receiver's data channel closed", p);
     expect(String((restart as Error)?.message ?? restart), 'restartIce()').toMatch(/not implemented/i);
   }, 90_000);
