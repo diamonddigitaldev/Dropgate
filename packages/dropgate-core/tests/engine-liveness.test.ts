@@ -20,19 +20,27 @@ const provider = tracked(webCryptoProvider(globalThis.crypto));
 const PING_INTERVAL_MS = 5000;
 const MIN_NO_ANSWER_MS = 15_000;
 
-/** A Link on the sender's channel, on `clock`, with the receiver's channel left for the test: how it ended, if it has. */
-async function linkAndOther(clock: FakeClock) {
+/**
+ * A Link on the sender's channel, on `clock`, with the receiver's channel left
+ * for the test: how it ended, if it has. With `recovering`, a silence is
+ * recovery's (as once a transfer is accepted): each is counted, as is each
+ * record heard.
+ */
+async function linkAndOther(clock: FakeClock, recovering = false) {
   const pair = channels(await transfer(provider));
   const ended: string[] = [];
+  const silences: number[] = [];
+  let heard = 0;
   const link = new Link(pair.sender, {
     record: async () => undefined,
     ended: (err) => { ended.push(err.code); },
     close: () => undefined,
     status: () => ({ state: 0, held: false, consumed: 0 }),
     overrun: () => undefined,
+    ...(recovering ? { silent: () => { silences.push(clock.now()); return true; }, heard: () => { heard += 1; } } : {}),
   }, clock);
   link.start();
-  return { link, other: pair.receiver as SecureChannel, ended };
+  return { link, other: pair.receiver as SecureChannel, ended, silences, heard: () => heard };
 }
 
 const send = (channel: SecureChannel, message: Message) => channel.send(encodeMessage(message));
@@ -81,6 +89,39 @@ describe("the engine's liveness (fake clock)", () => {
     expect(ended).toEqual([]);
     await clock.advance(1000);
     expect(ended).toEqual(['CONNECTION_LOST']);
+  });
+
+  it("once recovery takes a silence (an accepted transfer), nothing heard for 15 s ends nothing: it's told once, PINGs go on, and the window runs again from the next record heard", async () => {
+    const clock = new FakeClock();
+    const { link, other, ended, silences, heard } = await linkAndOther(clock, true);
+    const start = clock.now();
+    await clock.advance(MIN_NO_ANSWER_MS - 1000, 1000);
+    expect(silences).toEqual([]);
+    await clock.advance(1000, 500);
+    expect(silences).toEqual([start + MIN_NO_ANSWER_MS]);
+    // A minute more of silence: told once, never ended, and a PING still goes every 5 s.
+    await clock.advance(60_000, 1000);
+    expect(silences).toHaveLength(1);
+    expect(ended).toEqual([]);
+    expect(link.closed).toBe(false);
+    const pings: Message[] = [];
+    for (let m = await anythingWithin(other, 50); m && m !== 'closed'; m = await anythingWithin(other, 50)) pings.push(m);
+    expect(pings.length).toBeGreaterThanOrEqual(12);
+    expect(pings.every((m) => m.type === 'ping')).toBe(true);
+    // A record heard: told as heard, and 15 s of silence after it is a new silence.
+    const before = heard();
+    await send(other, { type: 'hold', held: false, reason: 'person' });
+    for (let i = 0; i < 200 && heard() === before; i++) await sleep(2);
+    expect(heard()).toBe(before + 1);
+    const back = clock.now();
+    await clock.advance(MIN_NO_ANSWER_MS - 1000, 1000);
+    expect(silences).toHaveLength(1);
+    await clock.advance(1000, 500);
+    expect(silences).toEqual([start + MIN_NO_ANSWER_MS, back + MIN_NO_ANSWER_MS]);
+    // probe(): a PING at once, outside its 5 s.
+    link.probe();
+    expect((await anythingWithin(other, 200)) as Message).toMatchObject({ type: 'ping' });
+    expect(ended).toEqual([]);
   });
 
   it('no PING while this side is sending anything else; one 5 s after it last sent', async () => {

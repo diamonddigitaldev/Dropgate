@@ -112,8 +112,10 @@ export function patterned(size: number, seed = 1): Uint8Array {
   return out;
 }
 
-/** A file held in memory, read as core reads sources; `fail` makes a read throw. */
-export function memoryFile(name: string, bytes: Uint8Array, options: { type?: string; fail?: (start: number) => boolean } = {}): FileSource & { reads: Array<[number, number]> } {
+/** A file held in memory, read as core reads sources; `fail` makes a read throw, and a read waits for what `hold` gives. */
+export function memoryFile(
+  name: string, bytes: Uint8Array, options: { type?: string; fail?: (start: number) => boolean; hold?: (start: number) => Promise<void> | undefined } = {},
+): FileSource & { reads: Array<[number, number]> } {
   const reads: Array<[number, number]> = [];
   return {
     name,
@@ -123,6 +125,7 @@ export function memoryFile(name: string, bytes: Uint8Array, options: { type?: st
     async read(start: number, end: number) {
       reads.push([start, end]);
       if (options.fail?.(start)) throw new Error('The disk went away.');
+      await options.hold?.(start);
       return bytes.slice(start, end);
     },
   };

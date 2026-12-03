@@ -640,9 +640,9 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     const next = pipe.receive();
     channel.emit('message', { data: Uint8Array.of(4) });
     expect([...await next]).toEqual([4]);
-    // The connection fails: what came first is still taken, nothing after it, then CONNECTION_LOST.
+    // The peer connection closes: what came first is still taken, nothing after it, then CONNECTION_LOST.
     channel.emit('message', { data: Uint8Array.of(5) });
-    pc.state('failed');
+    pc.state('closed');
     channel.emit('message', { data: Uint8Array.of(6) });
     expect([...await pipe.receive()]).toEqual([5]);
     await expect(pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
@@ -716,14 +716,13 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
 
   it('writable() fails with CONNECTION_LOST when the channel ends while it waits, or after; and stops looking', async () => {
     vi.useFakeTimers();
-    for (const end of ['the channel closing', 'ICE failing', 'ICE closed', 'the connection failing', 'this side closing'] as const) {
+    for (const end of ['the channel closing', 'ICE closed', 'the connection closing', 'this side closing'] as const) {
       const { peer, pc, channel, pipe } = await openPipe();
       channel.bufferedAmount = LOW_WATER_BYTES + 1;
       const waiting = pipe.writable();
       if (end === 'the channel closing') channel.emit('close');
-      else if (end === 'ICE failing') pc.state('failed');
       else if (end === 'ICE closed') pc.state('closed');
-      else if (end === 'the connection failing') pc.state('new', 'failed');
+      else if (end === 'the connection closing') pc.state('new', 'closed');
       else peer.close();
       await expect(waiting, end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
       await expect(pipe.writable(), end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
@@ -748,6 +747,84 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect([...await still.pipe.receive()]).toEqual([1]);
     still.pipe.send(Uint8Array.of(2));
     expect(still.channel.sent).toHaveLength(1);
+  });
+
+  it("once the data channel is open, ICE or the connection failing doesn't end it: the pipe carries on, and the state is told", async () => {
+    vi.useFakeTimers();
+    for (const [ice, connection, heard] of [['failed', 'failed', 'failed'], ['disconnected', 'failed', 'disconnected failed'], ['failed', 'new', 'failed']]) {
+      const { peer, pc, channel, pipe } = await openPipe();
+      const told: string[] = [];
+      peer.onStateChange?.((state) => told.push(state));
+      channel.bufferedAmount = LOW_WATER_BYTES + 1;
+      let drained = false;
+      const waiting = pipe.writable().then(() => { drained = true; });
+      pc.state(ice, connection);
+      // Chromium's ICE never says failed, its connection does: failed either way.
+      expect(told.join(' ')).toBe(heard);
+      channel.emit('message', { data: Uint8Array.of(7) });
+      expect([...await pipe.receive()]).toEqual([7]);
+      pipe.send(Uint8Array.of(8));
+      expect(channel.sent).toHaveLength(1);
+      channel.bufferedAmount = 0;
+      await vi.advanceTimersByTimeAsync(WRITABLE_POLL_MS);
+      await waiting;
+      expect(drained).toBe(true);
+      // Then it closes: the end.
+      pc.state('closed', 'closed');
+      await expect(pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+    }
+  });
+
+  it('the state as it changes: disconnected, failed and connected each told once per change, nothing once closed, and only after a listener is set', async () => {
+    const { peer, pc } = await openPipe();
+    const told: string[] = [];
+    pc.state('checking', 'connecting');
+    peer.onStateChange?.((state) => told.push(state));
+    pc.state('connected', 'connecting');
+    pc.state('completed', 'connected');
+    pc.state('disconnected', 'connected');
+    pc.state('disconnected', 'disconnected');
+    pc.state('checking', 'disconnected');
+    pc.state('failed', 'disconnected');
+    pc.state('failed', 'failed');
+    pc.state('connected', 'connected');
+    // An ICE restart under a live connection, as werift says it: checking and connecting, then connected again, told again.
+    pc.state('checking', 'connecting');
+    pc.state('connected', 'connected');
+    expect(told).toEqual(['connected', 'disconnected', 'failed', 'connected', 'connected']);
+    // A listener's error is its own.
+    peer.onStateChange?.(() => { throw new Error('a listener'); });
+    pc.state('disconnected', 'disconnected');
+    peer.close();
+    const after: string[] = [];
+    peer.onStateChange?.((state) => after.push(state));
+    pc.state('failed', 'failed');
+    expect(after).toEqual([]);
+  });
+
+  it("restartIce(): the peer connection's own, called; CAPABILITY_UNSUPPORTED where there's none or it throws, and never tried again after it threw", async () => {
+    const restarting = await openPipe();
+    const calls: string[] = [];
+    (restarting.pc as unknown as { restartIce(): void }).restartIce = () => { calls.push('restartIce'); };
+    expect(restarting.peer.canRestartIce).toBe(true);
+    restarting.peer.restartIce?.();
+    restarting.peer.restartIce?.();
+    expect(calls).toEqual(['restartIce', 'restartIce']);
+    restarting.peer.close();
+    expect(() => restarting.peer.restartIce?.()).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
+    // None at all.
+    const none = await openPipe();
+    expect(none.peer.canRestartIce).toBe(false);
+    expect(() => none.peer.restartIce?.()).toThrow(expect.objectContaining({ code: 'CAPABILITY_UNSUPPORTED' }));
+    // One that throws, as node-datachannel's does ("Not implemented").
+    const refusing = await openPipe();
+    let tries = 0;
+    (refusing.pc as unknown as { restartIce(): void }).restartIce = () => { tries++; throw new Error('Not implemented'); };
+    expect(refusing.peer.canRestartIce).toBe(true);
+    expect(() => refusing.peer.restartIce?.()).toThrow(expect.objectContaining({ code: 'CAPABILITY_UNSUPPORTED' }));
+    expect(refusing.peer.canRestartIce).toBe(false);
+    expect(() => refusing.peer.restartIce?.()).toThrow(expect.objectContaining({ code: 'CAPABILITY_UNSUPPORTED' }));
+    expect(tries).toBe(1);
   });
 
   it('close(): the data channel and the peer connection closed, once; dataChannel() and the pipe end; nothing opens after', async () => {

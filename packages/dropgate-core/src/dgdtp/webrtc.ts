@@ -1,5 +1,5 @@
 import { DropgateError } from '../errors.js';
-import type { DataChannelPipe, IceCandidate, PeerConnection, SessionDescription } from './channel.js';
+import type { DataChannelPipe, IceCandidate, PeerConnection, PeerState, SessionDescription } from './channel.js';
 
 // A W3C RTCPeerConnection as the secure channel's peer connection (channel.ts):
 // the global one in browsers and Electron, or one passed in for Node (werift's
@@ -18,8 +18,16 @@ import type { DataChannelPipe, IceCandidate, PeerConnection, SessionDescription 
 //   - writable() resolves once the channel's buffer is at or under 256 KiB:
 //     on bufferedamountlow, and by looking every 10 ms while it waits, since
 //     some implementations (werift) never fire the event.
-//   - ICE failing, the connection failing or closing, or the data channel
-//     closing ends the pipe: CONNECTION_LOST. Recovery isn't built yet.
+//   - Only the data channel or the peer connection closing ends the pipe:
+//     CONNECTION_LOST. ICE or the connection saying `failed` doesn't, once the
+//     data channel is open: most stacks keep the association through it, and
+//     an ICE restart brings it back (recovery's tier 1). Before the channel
+//     opens, `failed` fails the set-up as before.
+//   - The connection's state is told as it changes: `disconnected` (ICE
+//     lost its path), `failed` (ICE or the connection gave up), `connected`
+//     (a path again). restartIce() makes the next offer an ICE restart's;
+//     a runtime that can't (node-datachannel: no restartIce(), or one that
+//     throws) says so, CAPABILITY_UNSUPPORTED.
 //
 // Nothing here logs, and no error carries anything from the SDP or a candidate.
 
@@ -36,6 +44,7 @@ export const WRITABLE_POLL_MS = 10;
 const DEFAULT_MAX_MESSAGE_SIZE = 65536;
 
 const lost = () => new DropgateError({ code: 'CONNECTION_LOST' });
+const cantRestart = () => new DropgateError({ code: 'CAPABILITY_UNSUPPORTED', message: "This WebRTC can't restart ICE." });
 
 /** An ICE server, as RTCConfiguration takes it. */
 export interface RtcIceServer {
@@ -65,7 +74,9 @@ export interface RtcDataChannelLike extends RtcEventTarget {
 export interface RtcPeerConnectionLike extends RtcEventTarget {
   readonly iceConnectionState: string;
   readonly connectionState?: string;
+  readonly signalingState?: string;
   readonly sctp?: { readonly maxMessageSize: number } | null;
+  restartIce?(): void;
   createDataChannel(label: string, options: { ordered: boolean }): RtcDataChannelLike;
   createOffer(): Promise<{ sdp?: string | null }>;
   createAnswer(): Promise<{ sdp?: string | null }>;
@@ -210,6 +221,11 @@ class WebRtcPeer implements PeerConnection {
   #listener: ((candidate: IceCandidate | null) => void) | undefined;
   readonly #early: Array<IceCandidate | null> = [];
   #ended = false;
+  #stateListener: ((state: PeerState) => void) | undefined;
+  /** The state last told: only a change is told. */
+  #told: PeerState | undefined;
+  /** restartIce() threw: this runtime can't restart ICE. */
+  #cantRestart = false;
 
   constructor(options: WebRtcPeerOptions) {
     const { RTCPeerConnection: PeerConnectionClass, role } = options;
@@ -274,6 +290,26 @@ class WebRtcPeer implements PeerConnection {
     return this.#opened.promise;
   }
 
+  onStateChange(listener: (state: PeerState) => void): void {
+    this.#stateListener = listener;
+  }
+
+  get canRestartIce(): boolean {
+    return !this.#cantRestart && typeof this.#pc.restartIce === 'function';
+  }
+
+  restartIce(): void {
+    if (this.#ended) throw lost();
+    if (!this.canRestartIce) throw cantRestart();
+    try {
+      (this.#pc.restartIce as () => void)();
+    } catch {
+      // node-datachannel's W3C layer: "Not implemented".
+      this.#cantRestart = true;
+      throw cantRestart();
+    }
+  }
+
   close(): void {
     if (this.#ended) return;
     this.#ended = true;
@@ -331,11 +367,36 @@ class WebRtcPeer implements PeerConnection {
     return typeof size === 'number' ? size : DEFAULT_MAX_MESSAGE_SIZE;
   }
 
-  /** ICE or the connection failed or closed: the data channel, open or not, is lost. */
+  /**
+   * The peer connection closed: the data channel, open or not, is lost. ICE or
+   * the connection failed: lost only if the data channel isn't open yet (the
+   * set-up failed); once it is, the association may well outlive it. Either
+   * way the state is told, if it changed.
+   */
   #state(): void {
     const ice = this.#pc.iceConnectionState;
     const connection = this.#pc.connectionState;
-    if (ice === 'failed' || ice === 'closed' || connection === 'failed' || connection === 'closed') this.#lost();
+    if (ice === 'closed' || connection === 'closed') {
+      this.#lost();
+      return;
+    }
+    const failed = ice === 'failed' || connection === 'failed';
+    if (failed && !this.#pipe) this.#opened.reject(lost());
+    const state: PeerState | undefined = failed ? 'failed'
+      : ice === 'disconnected' || connection === 'disconnected' ? 'disconnected'
+        : ice === 'connected' || ice === 'completed' || connection === 'connected' ? 'connected' : undefined;
+    if (state === undefined) {
+      // Checking its paths again (an ICE restart): the next `connected` is news.
+      if (ice === 'checking' || ice === 'new') this.#told = undefined;
+      return;
+    }
+    if (state === this.#told || this.#ended) return;
+    this.#told = state;
+    try {
+      this.#stateListener?.(state);
+    } catch {
+      // A listener's error is its own.
+    }
   }
 
   #lost(): void {

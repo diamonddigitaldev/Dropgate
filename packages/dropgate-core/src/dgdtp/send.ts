@@ -13,8 +13,9 @@ import {
   BLOCK_BYTES, blockCount, chainBlock, chainFileEnd, chainStart, dataBytes, encodeManifest, manifestHash, manifestRecords,
   type Message, type ResultBody,
 } from './messages.js';
+import { NO_PATH, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, LATE_CLOSE_WAIT_MS, OFFER_TIMEOUT_MS } from './timers.js';
-import { SenderTransferRoom, type TransferRendezvous } from './transfer-room.js';
+import { SenderTransferRoom, randomUnit, type TransferRendezvous } from './transfer-room.js';
 
 // The sender's side of one direct transfer.
 //
@@ -31,8 +32,10 @@ import { SenderTransferRoom, type TransferRendezvous } from './transfer-room.js'
 // opened on a socket of its own under an ID from the resume secret R; once the
 // server has answered its CREATE, the link's room is closed, so nobody holding
 // the link reaches the sender again. The receiver's path there carries the
-// out-of-band close, and either socket dropping is opened or joined again on
-// the backoff without touching the data channel.
+// out-of-band close and recovery's ICE restarts (recovery.ts), and either
+// socket dropping is opened or joined again on the backoff without touching
+// the data channel. From that ACCEPT a drop makes the transfer reconnecting
+// rather than ending it: nothing more of the stream goes until it's back.
 //
 // The chosen receiver's transfer: each file read from its source a 1 MiB
 // block at a time, at most 2 blocks ahead of what's sent; each block hashed
@@ -68,6 +71,8 @@ export interface DirectSendOptions {
   hello?: HelloOptions;
   /** A new rendezvous client, with a socket of its own, for the transfer room a receiver's ACCEPT opens. None: no transfer room. */
   transferRendezvous?: () => TransferRendezvous;
+  /** Where this device's network changes are heard: the browser's `online` event by default. */
+  network?: NetworkWatch;
   timers?: EngineTimers;
 }
 
@@ -82,6 +87,8 @@ export interface SessionHost {
   readonly timers: EngineTimers;
   /** A new rendezvous client for the chosen receiver's transfer room, if there is to be one. */
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
+  /** Where this device's network changes are heard. */
+  readonly network: NetworkWatch | undefined;
   /** The transfer room has been answered (open or not): the link's room closes. */
   linkRoomDone(): void;
   /** A receiver accepted: true if it's the one chosen, false if another was. */
@@ -111,6 +118,8 @@ export class SenderSession {
   readonly #link: Link;
   /** From ACCEPT, the transfer room. */
   #transferRoom: SenderTransferRoom | undefined;
+  /** From ACCEPT, recovery's tier 1. */
+  #tier1: Tier1 | undefined;
   readonly #generation: bigint;
   readonly #maxData: number;
   readonly #holds: Holds;
@@ -163,6 +172,8 @@ export class SenderSession {
       status: () => this.#status(),
       statusHeard: (answer, generation) => this.#statusHeard(answer, generation),
       overrun: (err) => this.#fail(err, g),
+      silent: () => this.#silent(),
+      heard: () => this.#tier1?.heard(),
     }, timers);
     this.#maxData = dataBytes(this.#link.recordBytes);
   }
@@ -195,6 +206,15 @@ export class SenderSession {
 
   /** The transfer room, from this receiver's ACCEPT. */
   get transferRoom(): SenderTransferRoom | undefined { return this.#transferRoom; }
+
+  /** Recovery's tier 1, from this receiver's ACCEPT. */
+  get tier1(): Tier1 | undefined { return this.#tier1; }
+
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting(): boolean { return this.#phase !== 'ended' && (this.#tier1?.reconnecting ?? false); }
+
+  /** Whether the receiver's socket to the rendezvous has gone (GONE), until its next path: a hint for the screens. */
+  get peerAway(): boolean { return this.#transferRoom?.peerAway ?? false; }
 
   /** Sends the list of files, in records the size both hellos allow, and starts reading the receiver's. The offer has 10 minutes. */
   start(): void {
@@ -286,7 +306,7 @@ export class SenderSession {
       return;
     }
     this.#resumeSecret = new Uint8Array(m.resumeSecret);
-    this.#openTransferRoom();
+    this.#startRecovery();
     this.#assurance = m.sink;
     this.#limit = m.creditLimit;
     this.#phase = 'transferring';
@@ -295,16 +315,49 @@ export class SenderSession {
     void this.#produce(g);
   }
 
-  /** The transfer room, opened on its own socket; the link's room closes once the server has answered it. */
-  #openTransferRoom(): void {
+  /**
+   * From ACCEPT: recovery's tier 1, and the transfer room, opened on its own
+   * socket (the link's room closes once the server has answered it), whose
+   * path carries this side's signalling from now on.
+   */
+  #startRecovery(): void {
+    const { provider, timers } = this.#host;
     const make = this.#host.transferRendezvous;
-    if (!make || !this.#resumeSecret) return;
-    const room = new SenderTransferRoom(this.#host.provider, {
-      rendezvous: make(), resumeSecret: this.#resumeSecret, channel: this.#channel, timers: this.#host.timers,
+    // Its events come once it has started, below: by then tier 1 is there.
+    const room = make && this.#resumeSecret ? new SenderTransferRoom(provider, {
+      rendezvous: make(), resumeSecret: this.#resumeSecret, channel: this.#channel, timers,
       answered: () => this.#host.linkRoomDone(),
+      events: {
+        network: () => this.#tier1?.networkChanged(),
+        path: () => this.#tier1?.pathUp(),
+        signal: (message) => this.#tier1?.signal(message),
+        presence: () => { if (this.reconnecting) this.#host.moved(this); },
+      },
+    }) : undefined;
+    const path: RecoveryPath = room ? { get up() { return room.pathUp; }, signal: (message) => room.signal(message) } : NO_PATH;
+    this.#tier1 = new Tier1({
+      role: 'sender', connection: this.#channel.connection, path, timers, random: () => randomUnit(provider),
+      changed: () => this.#recoveryChanged(), probe: () => this.#link.probe(), network: this.#host.network,
     });
+    if (!room) return;
     this.#transferRoom = room;
+    this.#channel.connection.route((message) => room.signal(message));
     room.start();
+  }
+
+  /** Nothing heard for the liveness window: from ACCEPT, recovery's to handle (the link carries on); before it, the end. */
+  #silent(): boolean {
+    if (!this.#tier1 || this.#phase === 'ended') return false;
+    this.#tier1.silent();
+    return true;
+  }
+
+  /** The transfer turned reconnecting, or came back: no stream and no stall while it's away; on again once it's back. */
+  #recoveryChanged(): void {
+    if (this.#phase === 'ended') return;
+    this.#stall.hold(this.#holds.held || this.reconnecting);
+    if (!this.reconnecting) this.#link.wake();
+    this.#host.moved(this);
   }
 
   /** The channel closed, and the transfer room with it. */
@@ -350,7 +403,7 @@ export class SenderSession {
 
   /** A hold began or ended: reads stop counting as stalled while held; when it runs again, the stream goes on. */
   #holdChanged(): void {
-    this.#stall.hold(this.#holds.held);
+    this.#stall.hold(this.#holds.held || this.reconnecting);
     if (!this.#holds.held) this.#link.wake();
     this.#host.moved(this);
   }
@@ -419,9 +472,9 @@ export class SenderSession {
     }
   }
 
-  /** The stream's next record, if one is ready and may go now: nothing while either side holds the transfer. */
+  /** The stream's next record, if one is ready and may go now: nothing while either side holds the transfer, or while it's reconnecting. */
   #next(): Message | undefined {
-    if (this.#phase !== 'transferring' || this.#holds.held) return undefined;
+    if (this.#phase !== 'transferring' || this.#holds.held || this.reconnecting) return undefined;
     const step = this.#queue[0];
     if (!step) return undefined;
     switch (step.kind) {
@@ -521,6 +574,7 @@ export class SenderSession {
     this.#clearOfferTimer();
     this.#stall.stop();
     this.#holds.clear();
+    this.#tier1?.stop();
   }
 
   /**
@@ -595,6 +649,7 @@ export class DirectSender implements SessionHost {
   readonly manifestHash: Uint8Array;
   readonly timers: EngineTimers;
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
+  readonly network: NetworkWatch | undefined;
   /** The room: its link's secret and its code. */
   readonly room: SenderRoom;
   readonly #options: DirectSendOptions;
@@ -624,6 +679,7 @@ export class DirectSender implements SessionHost {
     this.manifestHash = made.manifestHash;
     this.timers = options.timers ?? GLOBAL_TIMERS;
     this.transferRendezvous = options.transferRendezvous;
+    this.network = options.network;
     this.room = room;
     void this.#takeAttempts();
   }
@@ -655,14 +711,23 @@ export class DirectSender implements SessionHost {
   /** The chosen receiver's transfer room, from its ACCEPT. */
   get transferRoom(): SenderTransferRoom | undefined { return this.#chosen?.transferRoom; }
 
+  /** Recovery's tier 1 for the chosen receiver, from its ACCEPT. */
+  get tier1(): Tier1 | undefined { return this.#chosen?.tier1; }
+
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting(): boolean { return !this.#ended && (this.#chosen?.reconnecting ?? false); }
+
+  /** Whether the receiver's socket to the rendezvous has gone, until it's back: a hint for the screens. */
+  get peerAway(): boolean { return !this.#ended && (this.#chosen?.peerAway ?? false); }
+
   /** How far the chosen receiver is: the bytes it has written, and the files it has finished (both 0 until one is chosen). */
   get progress(): { consumed: number; filesDone: number } {
     return { consumed: this.#chosen?.consumed ?? 0, filesDone: this.#chosen?.filesDone ?? 0 };
   }
 
   /**
-   * Calls `listener` whenever `state`, `pausedBy`, `deadline`, `stalled`, `peerStatus` or `progress` changes. Returns a
-   * function that stops it.
+   * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
+   * `peerStatus` or `progress` changes. Returns a function that stops it.
    */
   onChange(listener: () => void): () => void { return this.#listeners.add(listener); }
 

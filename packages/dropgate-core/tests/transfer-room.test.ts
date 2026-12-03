@@ -5,9 +5,7 @@ import { webCryptoProvider } from '../src/crypto/index.js';
 import { connectByLink, type SecureChannel } from '../src/dgdtp/channel.js';
 import { deriveAttemptKeys, deriveTransferRoomId } from '../src/dgdtp/keys.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
-import {
-  RENDEZVOUS_TYPE, receiverRendezvous, rendezvousUrl, senderRendezvous, type WebSocketClass, type WebSocketLike,
-} from '../src/dgdtp/rendezvous.js';
+import { RENDEZVOUS_TYPE, receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
 import { signalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
 import { sendDirect, type DirectSender } from '../src/dgdtp/send.js';
 import { GLOBAL_TIMERS, NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from '../src/dgdtp/timers.js';
@@ -16,6 +14,7 @@ import { webRtcPeer } from '../src/dgdtp/webrtc.js';
 import { channels, transfer } from './helpers/channel-checks.js';
 import { hex } from './helpers/cpace-vectors.js';
 import { FakeClock, MemorySink, memoryFile, patterned, sameAs } from './helpers/direct.js';
+import { Sockets, type TestSocket } from './helpers/test-sockets.js';
 import { Loopback, made, useLoopback } from './helpers/werift-loopback.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
 import { startServer } from '../../../server/test/helpers/harness.mjs';
@@ -43,92 +42,6 @@ interface Server {
   baseUrl: string;
   rendezvousHeld(): Promise<Record<string, number>>;
   stop(): Promise<void>;
-}
-
-/**
- * A rendezvous socket a test can drop (closed for real: the server hears it)
- * or make stale (this side hears it close, and sends and hears nothing more,
- * while the server still holds it, as after a network change it hasn't
- * noticed). What it sent is kept.
- */
-class TestSocket implements WebSocketLike {
-  readonly label: string;
-  readonly ws: WebSocket;
-  readonly sent: Uint8Array[] = [];
-  /** The real socket has closed: by either side, or by the server. */
-  closed = false;
-  readonly #listeners = new Map<string, Set<(event: unknown) => void>>();
-  #stale = false;
-
-  constructor(label: string, url: string) {
-    this.label = label;
-    this.ws = new WebSocket(url);
-    this.ws.binaryType = 'arraybuffer';
-    for (const type of ['open', 'message', 'close', 'error']) {
-      this.ws.addEventListener(type, (event) => {
-        if (type === 'close') this.closed = true;
-        if (!this.#stale) this.#emit(type, event);
-      });
-    }
-  }
-
-  get binaryType(): string { return this.ws.binaryType; }
-  set binaryType(value: string) { this.ws.binaryType = value as BinaryType; }
-  get readyState(): number { return this.ws.readyState; }
-
-  send(data: Uint8Array): void {
-    if (this.#stale) return;
-    this.sent.push(new Uint8Array(data));
-    this.ws.send(data);
-  }
-
-  close(code?: number): void {
-    if (!this.#stale) this.ws.close(code);
-  }
-
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    let set = this.#listeners.get(type);
-    if (!set) this.#listeners.set(type, (set = new Set()));
-    set.add(listener);
-  }
-
-  /** Closed for real, from this side: the server hears it. */
-  drop(): void {
-    this.ws.close();
-  }
-
-  /** This side hears it close; the server still holds it, and its pings are still answered. */
-  goStale(): void {
-    this.#stale = true;
-    this.#emit('close', { code: 1006 });
-  }
-
-  #emit(type: string, event: unknown): void {
-    for (const listener of [...(this.#listeners.get(type) ?? [])]) listener(event);
-  }
-}
-
-/** Every socket a test's clients opened, by label, and labels whose new sockets can't reach the server for now. */
-class Sockets {
-  readonly all: TestSocket[] = [];
-  readonly blocked = new Set<string>();
-
-  of(label: string): TestSocket[] {
-    return this.all.filter((s) => s.label === label);
-  }
-
-  /** The WebSocket class for `label`'s client. */
-  cls(label: string): WebSocketClass {
-    const sockets = this;
-    return class {
-      constructor(url: string) {
-        if (sockets.blocked.has(label)) throw new Error('The network is down.');
-        const socket = new TestSocket(label, url);
-        sockets.all.push(socket);
-        return socket;
-      }
-    } as unknown as WebSocketClass;
-  }
 }
 
 /** `check` true within `ms`, polled. */
@@ -223,6 +136,21 @@ function dataChannelsOpen(): string {
   return made.map((pc) => `${pc.connectionState} ${pc.channel?.readyState}`).join(', ');
 }
 
+/**
+ * A socket closing may mean its device's network changed, so it starts an ICE
+ * restart: the connection checks its paths again (werift says `connecting`
+ * meanwhile) with the data channel open throughout, then says `connected`.
+ */
+async function connectedAgain(): Promise<void> {
+  const want = 'connected open, connected open';
+  const end = Date.now() + 10_000;
+  while (dataChannelsOpen() !== want && Date.now() < end) {
+    expect(made.map((pc) => pc.channel?.readyState)).toEqual(['open', 'open']);
+    await sleep(10);
+  }
+  expect(dataChannelsOpen()).toBe(want);
+}
+
 describe('the transfer room, end to end over werift through the real server', () => {
   let server: Server;
 
@@ -291,8 +219,11 @@ describe('the transfer room, end to end over werift through the real server', ()
     expect(hex(b.subarray(35, 51))).toBe(hex(a.subarray(35, 51)));
     expect(hex(b.subarray(19, 35))).not.toBe(hex(a.subarray(19, 35)));
     await heldBecomes(server, { rooms: 1, attempts: 1, sockets: 2 });
+    // Its network may have changed: it asked for an ICE restart on the new path, and the receiver made one.
+    await until(() => (t.receiver.tier1?.restarts ?? 0) >= 1, 'the restart');
+    expect(t.sender.tier1?.restartsAsked).toBe(1);
     // The data channel never noticed: the first connection each side, open.
-    expect(dataChannelsOpen()).toBe('connected open, connected open');
+    await connectedAgain();
     expect(`${t.sender.state} / ${t.receiver.state}`).toBe('transferring / transferring');
     t.release();
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
@@ -314,7 +245,10 @@ describe('the transfer room, end to end over werift through the real server', ()
     const [one, two] = [before, sockets.of('receiver').at(-1) as TestSocket].map((s) => s.sent[1]);
     expect(hex(two.subarray(3, 19))).not.toBe(hex(one.subarray(3, 19)));
     await heldBecomes(server, { rooms: 1, attempts: 1, sockets: 2 });
-    expect(dataChannelsOpen()).toBe('connected open, connected open');
+    // Its network may have changed: one ICE restart on the new path, the data channel open throughout.
+    await until(() => t.receiver.tier1?.restarts === 1, 'the restart');
+    await connectedAgain();
+    expect(t.sender.tier1?.restartsAsked).toBe(0);
     t.release();
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
@@ -334,7 +268,7 @@ describe('the transfer room, end to end over werift through the real server', ()
     await until(() => stale.closed, 'the stale socket closed by the server');
     expect(Date.now() - started).toBeLessThan(5000);
     await heldBecomes(server, { rooms: 1, attempts: 1, sockets: 2 });
-    expect(dataChannelsOpen()).toBe('connected open, connected open');
+    await connectedAgain();
     t.release();
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
@@ -362,7 +296,9 @@ describe('the transfer room, end to end over werift through the real server', ()
     await until(() => t.sender.transferRoom?.peerAway === true, 'the sender told the receiver has gone');
     sockets.blocked.delete('receiver');
     await until(() => bothUp(t) && t.sender.transferRoom?.peerAway === false, 'the receiver back, and the sender told');
-    expect(dataChannelsOpen()).toBe('connected open, connected open');
+    await connectedAgain();
+    // The sender's RESTART made the receiver reconnecting; it's back once ICE says connected and its PING is answered.
+    await until(() => !t.sender.reconnecting && !t.receiver.reconnecting, 'neither side reconnecting', 3000);
     t.release();
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');

@@ -247,15 +247,24 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** The engine's state while it runs, as a handle shows it: `paused` while either side holds it. */
-function runningStatus(state: DirectState, pausedBy: PausedBy): DirectState | 'paused' {
+/** A handle's status while it runs. */
+export type RunningStatus = DirectState | 'paused' | 'reconnecting';
+
+/**
+ * The engine's state while it runs, as a handle shows it: `reconnecting`
+ * while a drop is being recovered (whoever holds it), else `paused` while
+ * either side holds it.
+ * @internal
+ */
+export function runningStatus(state: DirectState, pausedBy: PausedBy, reconnecting: boolean): RunningStatus {
+  if (reconnecting && (state === 'transferring' || state === 'finalising')) return 'reconnecting';
   return state === 'transferring' && pausedBy !== null ? 'paused' : state;
 }
 
 const ENDED: ReadonlySet<DirectState> = new Set(['completed', 'cancelled', 'failed']);
 
-/** The words for where a transfer is, on `side`. Never a link, a code or a name. */
-function runningText(side: 'sender' | 'receiver', status: DirectState | 'paused', pausedBy: PausedBy): string {
+/** The words for where a transfer is, on `side`. Never a link, a code or a name. @internal */
+export function runningText(side: 'sender' | 'receiver', status: RunningStatus, pausedBy: PausedBy, peerAway = false): string {
   const other = side === 'sender' ? 'receiver' : 'sender';
   switch (status) {
     case 'waiting': return 'Waiting for the receiver to connect.';
@@ -265,6 +274,7 @@ function runningText(side: 'sender' | 'receiver', status: DirectState | 'paused'
     case 'paused':
       return pausedBy === 'both' ? 'Paused by both of you.' : pausedBy === 'self' ? 'You paused the transfer.' : `The ${other} paused the transfer.`;
     case 'finalising': return side === 'sender' ? 'Waiting for the receiver to finish saving...' : 'Saving the files...';
+    case 'reconnecting': return peerAway ? `Waiting for the ${other} to come back.` : 'Reconnecting...';
     default: return '';
   }
 }
@@ -399,10 +409,10 @@ function sendHandle(host: DirectHost, scope: CancelScope, sender: DirectSender, 
   const fields = (): Omit<DirectSendSnapshot, 'canPause' | 'transport'> => {
     const { consumed, filesDone } = sender.progress;
     const pausedBy = sender.pausedBy;
-    const status = runningStatus(sender.state, pausedBy);
+    const status = runningStatus(sender.state, pausedBy, sender.reconnecting);
     return {
       status,
-      text: runningText('sender', status, pausedBy),
+      text: runningText('sender', status, pausedBy, sender.peerAway),
       code: sender.room.codeState,
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
@@ -536,10 +546,10 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
   const fields = (r: DirectReceiver): Partial<DirectReceiveSnapshot> => {
     const { consumed, fileIndex } = r.progress;
     const pausedBy = r.pausedBy;
-    const status = runningStatus(r.state, pausedBy);
+    const status = runningStatus(r.state, pausedBy, r.reconnecting);
     return {
       status: status as DirectReceiveSnapshot['status'],
-      text: runningText('receiver', status, pausedBy),
+      text: runningText('receiver', status, pausedBy, r.peerAway),
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
       totalBytes,

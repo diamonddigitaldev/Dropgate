@@ -135,6 +135,52 @@ export interface PeerConnection {
   /** The data channel, once it's open. */
   dataChannel(): Promise<DataChannelPipe>;
   close(): void;
+  /** Calls `listener` as the connection's state changes: ICE `disconnected`, ICE or the connection `failed`, `connected` again. */
+  onStateChange?(listener: (state: PeerState) => void): void;
+  /** Whether `restartIce()` can work here: false where the runtime has none, or has refused. */
+  readonly canRestartIce?: boolean;
+  /** Makes the next offer an ICE restart's. CAPABILITY_UNSUPPORTED where the runtime can't. */
+  restartIce?(): void;
+}
+
+/** A peer connection's state, as recovery hears it: a path, ICE's path lost, or ICE or the connection given up. */
+export type PeerState = 'connected' | 'disconnected' | 'failed';
+
+/**
+ * The connection under a secure channel, for recovery's tier 1: its state,
+ * and an ICE restart signalled through the transfer room's path. The same
+ * data channel, SCTP association and Noise session carry on through it.
+ */
+export interface ChannelConnection {
+  /** The last state the peer connection told, if it has told one. */
+  readonly state: PeerState | undefined;
+  /** Calls `listener` with each state the peer connection tells from now on. Returns a function that stops it. */
+  onState(listener: (state: PeerState) => void): () => void;
+  /** Whether this side can restart ICE: false where the runtime can't, or once it has refused. */
+  readonly canRestart: boolean;
+  /**
+   * From now on, this side's signalling (its candidates, and a restart's offer
+   * or answer) goes through `send`, the transfer room's path, in order, rather
+   * than the attempt's own pipe. `send` gives false when there's no path: that
+   * message is dropped.
+   */
+  route(send: (message: SignalMessage) => Promise<boolean>): void;
+  /**
+   * The receiver's ICE restart: restartIce(), then a new offer sealed on the
+   * route, its candidates after it. Resolves true once the sender's answer
+   * has been set, false if a later restart or the channel's end comes first,
+   * or the offer couldn't go. CAPABILITY_UNSUPPORTED where the runtime can't.
+   */
+  restart(): Promise<boolean>;
+  /** Whether a restart's answer is still to come. */
+  readonly restarting: boolean;
+  /**
+   * One signalling message from the other side on the path, applied in order:
+   * an offer (taken by the sender, which answers on the route), an answer to
+   * this side's restart, a candidate or the end of them. A message the peer
+   * connection refuses is passed over.
+   */
+  take(message: SignalMessage): Promise<void>;
 }
 
 /** The receiver's side of the rendezvous: joining a room by link mode's room ID, or by a code's locator. */
@@ -218,6 +264,8 @@ export interface SecureChannel {
    * once it has ended.
    */
   closePath(path: ClosePath): Promise<(frame: Uint8Array) => void>;
+  /** The connection under the channel: its state, and tier 1's ICE restart. */
+  readonly connection: ChannelConnection;
   /** Ends the channel: every key let go, the data channel, the pipe and the peer connection closed. */
   close(): void;
 }
@@ -366,6 +414,12 @@ class Attempt {
   #sentClose: Uint8Array<ArrayBuffer> | undefined;
   /** The transfer room's path now, and its close keys. */
   #pathClose: { close: CloseChannel; send: (frame: Uint8Array) => void } | undefined;
+  /** Where this side's signalling goes once the transfer room's path carries it (tier 1). */
+  #route: ((message: SignalMessage) => Promise<boolean>) | undefined;
+  #peerState: PeerState | undefined;
+  readonly #stateListeners = new Set<(state: PeerState) => void>();
+  /** The receiver's restart still waiting for its answer: told how it went. */
+  #restart: ((answered: boolean) => void) | undefined;
   readonly closeReceived: Promise<Uint8Array<ArrayBuffer>>;
 
   constructor(
@@ -382,6 +436,17 @@ class Attempt {
     this.#failed = new Promise<never>((_, reject) => { this.#fail = reject; });
     this.#failed.catch(() => undefined);
     this.closeReceived = new Promise((resolve) => { this.#closeBody = resolve; });
+    peer.onStateChange?.((state) => {
+      if (this.#ended) return;
+      this.#peerState = state;
+      for (const listener of [...this.#stateListeners]) {
+        try {
+          listener(state);
+        } catch {
+          // A listener's error is its own.
+        }
+      }
+    });
   }
 
   /** `promise`, or the attempt's failure if that comes first. */
@@ -402,17 +467,35 @@ class Attempt {
     return message;
   }
 
-  /** Seals `message` now, so its counter is the next, and sends it once every earlier frame has gone. */
-  #sendSignal(message: SignalMessage): void {
+  /**
+   * Seals `message` now, so its counter is the next, and sends it once every
+   * earlier frame has gone. Once the transfer room's path carries this side's
+   * signalling, it goes there instead, in the same order; whether it went.
+   */
+  #sendSignal(message: SignalMessage): Promise<boolean> {
+    if (this.#ended) return Promise.resolve(false);
+    const route = this.#route;
+    if (route) {
+      const routed = this.#outgoing.then(() => (this.#ended ? false : route(message))).catch(() => false);
+      this.#outgoing = routed;
+      return routed;
+    }
     const signal = this.#signal;
-    if (!signal || this.#ended) return;
+    if (!signal) return Promise.resolve(false);
     const sealed = signal.seal(message);
-    this.#outgoing = this.#outgoing
+    const sent = this.#outgoing
       .then(() => sealed)
       .then((frame) => {
-        if (!this.#ended) this.#pipe.send(frame);
+        if (this.#ended) return false;
+        this.#pipe.send(frame);
+        return true;
       })
-      .catch((err) => this.end(err));
+      .catch((err) => {
+        this.end(err);
+        return false;
+      });
+    this.#outgoing = sent;
+    return sent;
   }
 
   /** `ms` from now the attempt ends TIMED_OUT, unless the next step has re-armed or cleared the timer. */
@@ -435,14 +518,14 @@ class Attempt {
   async offer(): Promise<void> {
     const sdp = await this.#race(this.#peer.createOffer());
     this.#offer = sdp;
-    this.#sendSignal({ type: 'offer', sdp });
+    void this.#sendSignal({ type: 'offer', sdp });
     this.#described();
     await this.#race(this.#peer.setLocalDescription({ type: 'offer', sdp }));
   }
 
   /** One of this side's candidates, or the end of them, sealed and sent. */
   #sendCandidate(candidate: IceCandidate | null): void {
-    this.#sendSignal(candidate === null ? { type: 'end-of-candidates' } : { type: 'candidate', ...candidateOf(candidate) });
+    void this.#sendSignal(candidate === null ? { type: 'end-of-candidates' } : { type: 'candidate', ...candidateOf(candidate) });
   }
 
   /** This side's offer or answer has gone: the candidates found before it follow, in order, and the rest as they come. */
@@ -532,7 +615,7 @@ class Attempt {
     await this.#peer.setRemoteDescription({ type: 'offer', sdp: offer });
     const sdp = await this.#peer.createAnswer();
     this.#answer = sdp;
-    this.#sendSignal({ type: 'answer', sdp });
+    void this.#sendSignal({ type: 'answer', sdp });
     this.#described();
     await this.#peer.setLocalDescription({ type: 'answer', sdp });
   }
@@ -709,6 +792,20 @@ class Attempt {
       },
       closeReceived: this.closeReceived,
       closePath: (path: ClosePath) => this.#takePath(path),
+      connection: Object.freeze({
+        get state() { return attempt.#peerState; },
+        onState(listener: (state: PeerState) => void) {
+          attempt.#stateListeners.add(listener);
+          return () => { attempt.#stateListeners.delete(listener); };
+        },
+        get canRestart() { return typeof attempt.#peer.restartIce === 'function' && attempt.#peer.canRestartIce !== false; },
+        route(send: (message: SignalMessage) => Promise<boolean>) {
+          if (typeof send === 'function') attempt.#route = send;
+        },
+        restart: () => this.#restartIce(),
+        get restarting() { return attempt.#restart !== undefined; },
+        take: (message: SignalMessage) => this.#takeSignal(message),
+      }),
       close: () => {
         attempt.end();
         attempt.#release();
@@ -760,6 +857,82 @@ class Attempt {
     }
   }
 
+  /**
+   * Tier 1, the receiver's ICE restart: a new offer on the route (the
+   * transfer room's path), its candidates held until it has gone. The same
+   * data channel, association and Noise session carry on; the prologue isn't
+   * made again (an ICE restart doesn't renegotiate DTLS: the fingerprints stay).
+   */
+  async #restartIce(): Promise<boolean> {
+    if (this.#role !== 'receiver') throw invalid('Only the receiver restarts ICE: it makes the offers.');
+    if (this.#ended || !this.#handedOver) throw this.#error ?? lost();
+    const peer = this.#peer;
+    if (typeof peer.restartIce !== 'function' || peer.canRestartIce === false) {
+      throw new DropgateError({ code: 'CAPABILITY_UNSUPPORTED', message: "This WebRTC can't restart ICE." });
+    }
+    peer.restartIce();
+    // A restart before this one's answer came is over: this one takes its place.
+    this.#settleRestart(false);
+    let answered!: (value: boolean) => void;
+    const done = new Promise<boolean>((resolve) => { answered = resolve; });
+    this.#restart = answered;
+    try {
+      this.#earlyCandidates ??= [];
+      const sdp = await peer.createOffer();
+      if (this.#restart !== answered) return done;
+      const sent = await this.#sendSignal({ type: 'offer', sdp });
+      this.#described();
+      await peer.setLocalDescription({ type: 'offer', sdp });
+      if (!sent && this.#restart === answered) this.#settleRestart(false);
+    } catch {
+      if (this.#restart === answered) this.#settleRestart(false);
+      this.#described();
+    }
+    return done;
+  }
+
+  #settleRestart(answered: boolean): void {
+    const restart = this.#restart;
+    this.#restart = undefined;
+    restart?.(answered);
+  }
+
+  /** A signalling message from the path: an ICE restart's offer (the sender answers it), its answer, or a candidate. */
+  async #takeSignal(message: SignalMessage): Promise<void> {
+    if (this.#ended || !this.#handedOver) return;
+    const peer = this.#peer;
+    try {
+      switch (message?.type) {
+        case 'offer': {
+          if (this.#role !== 'sender') return;
+          await peer.setRemoteDescription({ type: 'offer', sdp: message.sdp });
+          this.#earlyCandidates ??= [];
+          const sdp = await peer.createAnswer();
+          void this.#sendSignal({ type: 'answer', sdp });
+          this.#described();
+          await peer.setLocalDescription({ type: 'answer', sdp });
+          return;
+        }
+        case 'answer':
+          // An answer to no restart of this side's is passed over.
+          if (this.#role !== 'receiver' || !this.#restart) return;
+          await peer.setRemoteDescription({ type: 'answer', sdp: message.sdp });
+          this.#settleRestart(true);
+          return;
+        case 'candidate':
+        case 'end-of-candidates':
+          await peer.addIceCandidate(message.type === 'candidate' ? candidateOf(message) : null);
+          return;
+        default:
+          return;
+      }
+    } catch {
+      // Refused by the peer connection: passed over. A restart whose answer wasn't taken is over; the next one goes on.
+      if (message?.type === 'answer') this.#settleRestart(false);
+      if (message?.type === 'offer') this.#described();
+    }
+  }
+
   /** What the out-of-band close keeps once nothing more can be sent or heard: the close secret, the path's keys. */
   #forgetCloses(): void {
     this.#close?.forget();
@@ -797,6 +970,9 @@ class Attempt {
     this.#keys = undefined;
     this.#signal?.close();
     this.#signal = undefined;
+    this.#route = undefined;
+    this.#stateListeners.clear();
+    this.#settleRestart(false);
     if (!this.#lingering) this.#forgetCloses();
     this.#transport?.close();
     this.#transport = undefined;

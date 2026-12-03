@@ -58,6 +58,8 @@ async function soon<T>(promise: Promise<T>, ms = 50): Promise<T | 'pending'> {
 
 // A CREDIT's size on the data channel, sealed: its plaintext and Noise's 16-byte tag.
 const SEALED_CREDIT = 41 + 16;
+/** A STATUS ask on the data channel: its 10 bytes and Noise's tag (a PING is 9 and the tag). */
+const SEALED_STATUS_ASK = 10 + 16;
 
 /**
  * The CLOSEs each side sent: each goes through the rendezvous too, sealed, one
@@ -76,8 +78,13 @@ interface Run {
   clock: FakeClock | undefined;
   /** Each data-channel message's size, by the side that sent it, from the receiver's handshake on. */
   sent: Record<Side, number[]>;
-  /** While true, the data channel carries nothing either way: both sides go quiet. */
-  cut: { quiet: boolean };
+  /**
+   * While `quiet`, the data channel carries nothing either way: both sides go
+   * quiet. What's sent meanwhile is held, in order, and arrives once it's
+   * lifted, as SCTP's retransmissions would bring it. With `from`, only what
+   * that side sends is held.
+   */
+  cut: { quiet: boolean; from?: Side; lift(): void };
 }
 
 /** A whole send, and receivers by its link (or a code), over the in-memory channel, every timer on `clock` if one is given. */
@@ -88,15 +95,31 @@ async function direct(
   const rendezvous = new MockRendezvous();
   const waiting: FakePeer[] = [];
   const sent: Record<Side, number[]> = { receiver: [], sender: [] };
-  const cut = { quiet: false };
+  let lifted: () => void = () => undefined;
+  let back = Promise.resolve();
+  const cut = {
+    get quiet() { return !!cut.held; },
+    set quiet(value: boolean) {
+      if (value === cut.quiet) return;
+      if (value) back = new Promise<void>((resolve) => { lifted = resolve; });
+      cut.held = value;
+      if (!value) lifted();
+    },
+    held: false,
+    from: undefined as Side | undefined,
+    lift() {
+      cut.quiet = false;
+      cut.from = undefined;
+    },
+  };
   const timers = options.clock ? { timers: options.clock } : {};
   const sender = await sendDirect(options.senderProvider ?? provider, {
     files, rendezvous: rendezvous.sender, peer: () => waiting.shift() as FakePeer, hello: options.senderHello, code: options.code, ...timers,
   });
   const receive: Run['receive'] = async ({ hello, byCode } = {}) => {
     const pair = new PeerPair({
-      dataRelay: (from, message) => {
-        if (cut.quiet) return [];
+      dataRelay: async (from, message) => {
+        while (cut.quiet && (cut.from === undefined || cut.from === from)) await back;
         sent[from].push(message.byteLength);
         return [message];
       },
@@ -254,21 +277,135 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     expect(sameAs(sink.bytes, bytes)).toBe('the same');
   }, 120_000);
 
-  it("a peer that stops answering during a pause: CONNECTION_LOST on both sides after 15 s and the 2 s for a late CLOSE, never cancelled", async () => {
+  it("a peer that stops answering during a pause, once accepted: both sides reconnecting after 15 s, never ended by it, the hold kept; back once records come again, and then it completes", async () => {
     const clock = new FakeClock();
-    const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 46))], { clock });
+    const bytes = patterned(6 * MiB, 46);
+    const run = await direct([memoryFile('a.bin', bytes)], { clock });
     const { receiver } = await run.receive();
-    await receiver.accept({ sink: new MemorySink() });
+    const sink = new MemorySink();
+    await receiver.accept({ sink });
     await until(() => run.sender.canPause, 'transferring');
     run.sender.pause();
     await until(() => receiver.pausedBy === 'peer', 'the hold heard');
+    const changes: string[] = [];
+    receiver.onChange(() => { if (changes.at(-1) !== String(receiver.reconnecting)) changes.push(String(receiver.reconnecting)); });
+    run.cut.quiet = true;
+    await clock.advance(MIN_NO_ANSWER_MS - 1000, 1000);
+    expect([receiver.reconnecting, run.sender.reconnecting]).toEqual([false, false]);
+    await clock.advance(1000 + 1000, 500);
+    expect([receiver.reconnecting, run.sender.reconnecting]).toEqual([true, true]);
+    // Long past the old 15 s and 2 s: still going, still held by the one who paused.
+    await clock.advance(60_000, 1000);
+    expect(await soon(receiver.done)).toBe('pending');
+    expect(await soon(run.sender.done)).toBe('pending');
+    expect([receiver.state, run.sender.state]).toEqual(['transferring', 'transferring']);
+    expect([receiver.pausedBy, run.sender.pausedBy]).toEqual(['peer', 'self']);
+    expect([receiver.stalled, run.sender.stalled]).toEqual([false, false]);
+    // The network back: what was held arrives, and each side is back on the first record it hears.
+    run.cut.lift();
+    await clock.advance(5000, 500);
+    expect([receiver.reconnecting, run.sender.reconnecting]).toEqual([false, false]);
+    expect(changes).toEqual(['true', 'false']);
+    run.sender.resume();
+    const done = Promise.all([receiver.done, run.sender.done]);
+    for (let i = 0; i < 400 && (await soon(done, 5)) === 'pending'; i++) await clock.advance(1000);
+    expect((await done).map(said)).toEqual(['completed, saved', 'completed, saved']);
+    expect(sameAs(sink.bytes, bytes)).toBe('the same');
+  }, 60_000);
+
+  it("reconnecting with nothing held: the sender sends no more of the stream, a read that takes minutes doesn't count as stalled, and the receiver asks no STATUS though its credit is left; back, it carries on, byte for byte", async () => {
+    const clock = new FakeClock();
+    const bytes = patterned(6 * MiB, 48);
+    let openRead!: () => void;
+    const reading = new Promise<void>((resolve) => { openRead = resolve; });
+    const file = memoryFile('a.bin', bytes, { hold: (start) => (start === 2 * MiB ? reading : undefined) });
+    const run = await direct([file], { clock });
+    const { receiver, pair } = await run.receive();
+    const sink = new MemorySink();
+    let openWrite!: () => void;
+    const writing = new Promise<void>((resolve) => { openWrite = resolve; });
+    sink.holdWrite = (n) => (n === 2 ? writing : undefined);
+    await receiver.accept({ sink });
+    // Two blocks in, the second's write and the third's read held: credit is left, so only the read stops the sender.
+    await until(() => sink.writes === 2 && file.reads.length >= 3, 'the second block being written, the third being read');
+    run.cut.quiet = true;
+    pair.sender.tell('disconnected');
+    pair.receiver.tell('disconnected');
+    expect([run.sender.reconnecting, receiver.reconnecting]).toEqual([true, true]);
+    const sent = pair.data as NonNullable<typeof pair.data>;
+    const big = () => sent.sent.sender.filter((m) => m.byteLength > 1000).length;
+    const before = big();
+    const receiverSent = sent.sent.receiver.length;
+    await clock.advance(60_000, 1000);
+    // The receiver's write finishes while it's reconnecting: its CREDIT goes, and still no STATUS is asked.
+    openWrite();
+    await sleep(50);
+    await clock.advance(70_000, 1000);
+    expect([run.sender.stalled, receiver.stalled]).toEqual([false, false]);
+    expect(await soon(run.sender.done)).toBe('pending');
+    // The receiver, its credit left and no data coming: PINGs and its CREDIT, no STATUS ask.
+    const meanwhile = sent.sent.receiver.slice(receiverSent).map((m) => m.byteLength);
+    expect(meanwhile).toContain(SEALED_CREDIT);
+    expect(meanwhile.filter((n) => n === SEALED_STATUS_ASK)).toEqual([]);
+    // The read finishes while it's reconnecting: nothing of it goes.
+    openRead();
+    await sleep(50);
+    await clock.advance(2000, 100);
+    expect(big()).toBe(before);
+    expect(run.sender.reconnecting).toBe(true);
+    run.cut.lift();
+    await clock.advance(1000, 100);
+    expect(run.sender.reconnecting).toBe(false);
+    const done = Promise.all([receiver.done, run.sender.done]);
+    for (let i = 0; i < 400 && (await soon(done, 5)) === 'pending'; i++) await clock.advance(1000);
+    expect((await done).map(said)).toEqual(['completed, saved', 'completed, saved']);
+    expect(sameAs(sink.bytes, bytes)).toBe('the same');
+  }, 60_000);
+
+  it("reconnecting with nothing held: a write that takes minutes doesn't count as stalled; back, the count starts afresh", async () => {
+    const clock = new FakeClock();
+    const bytes = patterned(6 * MiB, 49);
+    const run = await direct([memoryFile('a.bin', bytes)], { clock });
+    const { receiver, pair } = await run.receive();
+    const sink = new MemorySink();
+    let openWrite!: () => void;
+    const writing = new Promise<void>((resolve) => { openWrite = resolve; });
+    sink.holdWrite = (n) => (n === 2 ? writing : undefined);
+    await receiver.accept({ sink });
+    await until(() => sink.writes === 2, 'the second write waiting');
+    run.cut.from = 'sender';
+    run.cut.quiet = true;
+    pair.receiver.tell('disconnected');
+    expect(receiver.reconnecting).toBe(true);
+    await clock.advance(200_000, 1000);
+    expect(receiver.stalled).toBe(false);
+    expect(await soon(receiver.done)).toBe('pending');
+    run.cut.lift();
+    await clock.advance(1000, 100);
+    expect(receiver.reconnecting).toBe(false);
+    // Counted afresh: shown as stalled 30 s after it's back, not at once.
+    await clock.advance(29_000, 1000);
+    expect(receiver.stalled).toBe(false);
+    await clock.advance(2000, 1000);
+    expect(receiver.stalled).toBe(true);
+    openWrite();
+    const done = Promise.all([receiver.done, run.sender.done]);
+    for (let i = 0; i < 400 && (await soon(done, 5)) === 'pending'; i++) await clock.advance(1000);
+    expect((await done).map(said)).toEqual(['completed, saved', 'completed, saved']);
+    expect(sameAs(sink.bytes, bytes)).toBe('the same');
+  }, 60_000);
+
+  it("before acceptance, nothing heard for 15 s still ends the connection: CONNECTION_LOST on both sides once the 2 s for a late CLOSE are up", async () => {
+    const clock = new FakeClock();
+    const run = await direct([memoryFile('a.bin', patterned(1 * MiB, 47))], { clock });
+    const { receiver } = await run.receive();
+    await receiver.offer();
     run.cut.quiet = true;
     await clock.advance(MIN_NO_ANSWER_MS - 1000, 1000);
     expect(await soon(receiver.done)).toBe('pending');
     await clock.advance(1000 + 2000 + 1000, 500);
-    const outcomes = [await receiver.done, await run.sender.done];
-    expect(outcomes.map(said)).toEqual(['failed CONNECTION_LOST', 'failed CONNECTION_LOST']);
-    for (const o of outcomes) expect(o).toMatchObject({ error: { message: 'The connection was lost.' } });
+    expect(said(await receiver.done)).toBe('failed CONNECTION_LOST');
+    expect([receiver.reconnecting, run.sender.reconnecting]).toEqual([false, false]);
   });
 });
 

@@ -5432,9 +5432,9 @@ async function sessionKeys(provider, scalar, peerShare, sid, transcript) {
   }
 }
 var versionOf = (ad) => Object.freeze({ major: ad[1], minor: ad[2] });
-async function handIskOn(isk, handOn) {
+async function handIskOn(isk, handOn2) {
   try {
-    return await handOn(isk);
+    return await handOn2(isk);
   } finally {
     isk.fill(0);
   }
@@ -5457,8 +5457,8 @@ function settingsOf(options, role) {
     ad: associatedData(role, version)
   };
 }
-function checkHandOn(handOn) {
-  if (typeof handOn !== "function") throw invalid3("The ISK is handed on to a function.");
+function checkHandOn(handOn2) {
+  if (typeof handOn2 !== "function") throw invalid3("The ISK is handed on to a function.");
 }
 function stepper(cleanUp, outOfTurn) {
   let step = "ready";
@@ -5499,8 +5499,8 @@ function cpaceInitiator(provider, options) {
         return concat(attemptId, own2.share, settings.ad);
       });
     },
-    async readMessage2(message, handOn) {
-      checkHandOn(handOn);
+    async readMessage2(message, handOn2) {
+      checkHandOn(handOn2);
       return turn.run("sent", "done", async () => {
         const { scalar, share: ya } = own2;
         own2 = void 0;
@@ -5514,7 +5514,7 @@ function cpaceInitiator(provider, options) {
           if (!await confirms(provider, macKey, yb, adB, tb)) throw mismatch();
           const message3 = await confirmation(provider, macKey, ya, settings.ad);
           macKey.fill(0);
-          return { message3, peerVersion: versionOf(adB), result: await handIskOn(isk, handOn) };
+          return { message3, peerVersion: versionOf(adB), result: await handIskOn(isk, handOn2) };
         } finally {
           macKey.fill(0);
           isk.fill(0);
@@ -5552,14 +5552,14 @@ function cpaceResponder(provider, options) {
         return { message2: concat(yb, settings.ad, tb), attemptId: new Uint8Array(attemptId), peerVersion: versionOf(adA) };
       });
     },
-    async readMessage3(message, handOn) {
-      checkHandOn(handOn);
+    async readMessage3(message, handOn2) {
+      checkHandOn(handOn2);
       return turn.run("responded", "done", async () => {
         const { isk, macKey, ya, adA } = held;
         try {
           if (!isBytes4(message, CPACE_MESSAGE3_BYTES) || !await confirms(provider, macKey, ya, adA, message)) throw mismatch();
           macKey.fill(0);
-          return { result: await handIskOn(isk, handOn) };
+          return { result: await handIskOn(isk, handOn2) };
         } finally {
           forget();
         }
@@ -7325,7 +7325,7 @@ function nextGeneration(previous) {
   if (typeof previous !== "bigint" || previous < 0n || previous >= MAX_GENERATION) throw invalid8("A previous generation is 0 to 2^64 - 2.");
   return previous + 1n;
 }
-var _provider5, _role, _pipe, _peer, _generation, _timers2, _keys, _signal, _close, _transport, _data, _maxRecord, _error, _ended, _handedOver, _lingering, _timer2, _outgoing, _offer, _answer, _earlyCandidates, _fail2, _failed, _closeBody, _closeSecret, _sentClose, _pathClose, _Attempt_instances, race_fn, next_fn2, sendSignal_fn, within_fn, sendCandidate_fn, described_fn, readPipe_fn, take_fn, answerOffer_fn, prologue_fn, openData_fn, closeKeys_fn, opened_fn, takePath_fn, sendOnPath_fn, forgetCloses_fn, release_fn;
+var _provider5, _role, _pipe, _peer, _generation, _timers2, _keys, _signal, _close, _transport, _data, _maxRecord, _error, _ended, _handedOver, _lingering, _timer2, _outgoing, _offer, _answer, _earlyCandidates, _fail2, _failed, _closeBody, _closeSecret, _sentClose, _pathClose, _route, _peerState, _stateListeners, _restart, _Attempt_instances, race_fn, next_fn2, sendSignal_fn, within_fn, sendCandidate_fn, described_fn, readPipe_fn, take_fn, answerOffer_fn, prologue_fn, openData_fn, closeKeys_fn, opened_fn, takePath_fn, sendOnPath_fn, restartIce_fn, settleRestart_fn, takeSignal_fn, forgetCloses_fn, release_fn;
 var Attempt = class {
   constructor(provider, role, keys, pipe, peer, generation, timers) {
     __privateAdd(this, _Attempt_instances);
@@ -7368,6 +7368,12 @@ var Attempt = class {
     __privateAdd(this, _sentClose);
     /** The transfer room's path now, and its close keys. */
     __privateAdd(this, _pathClose);
+    /** Where this side's signalling goes once the transfer room's path carries it (tier 1). */
+    __privateAdd(this, _route);
+    __privateAdd(this, _peerState);
+    __privateAdd(this, _stateListeners, /* @__PURE__ */ new Set());
+    /** The receiver's restart still waiting for its answer: told how it went. */
+    __privateAdd(this, _restart);
     __publicField(this, "closeReceived");
     __privateSet(this, _provider5, provider);
     __privateSet(this, _role, role);
@@ -7384,6 +7390,16 @@ var Attempt = class {
     this.closeReceived = new Promise((resolve) => {
       __privateSet(this, _closeBody, resolve);
     });
+    peer.onStateChange?.((state) => {
+      if (__privateGet(this, _ended)) return;
+      __privateSet(this, _peerState, state);
+      for (const listener of [...__privateGet(this, _stateListeners)]) {
+        try {
+          listener(state);
+        } catch {
+        }
+      }
+    });
   }
   /** Starts the attempt's signalling: local candidates as they come, and the pipe's frames as they arrive. ICE has 30 s. */
   start(first) {
@@ -7398,7 +7414,7 @@ var Attempt = class {
   async offer() {
     const sdp = await __privateMethod(this, _Attempt_instances, race_fn).call(this, __privateGet(this, _peer).createOffer());
     __privateSet(this, _offer, sdp);
-    __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "offer", sdp });
+    void __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "offer", sdp });
     __privateMethod(this, _Attempt_instances, described_fn).call(this);
     await __privateMethod(this, _Attempt_instances, race_fn).call(this, __privateGet(this, _peer).setLocalDescription({ type: "offer", sdp }));
   }
@@ -7489,6 +7505,9 @@ var Attempt = class {
     __privateSet(this, _keys, void 0);
     __privateGet(this, _signal)?.close();
     __privateSet(this, _signal, void 0);
+    __privateSet(this, _route, void 0);
+    __privateGet(this, _stateListeners).clear();
+    __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, false);
     if (!__privateGet(this, _lingering)) __privateMethod(this, _Attempt_instances, forgetCloses_fn).call(this);
     __privateGet(this, _transport)?.close();
     __privateSet(this, _transport, void 0);
@@ -7530,6 +7549,10 @@ _closeBody = new WeakMap();
 _closeSecret = new WeakMap();
 _sentClose = new WeakMap();
 _pathClose = new WeakMap();
+_route = new WeakMap();
+_peerState = new WeakMap();
+_stateListeners = new WeakMap();
+_restart = new WeakMap();
 _Attempt_instances = new WeakSet();
 /** `promise`, or the attempt's failure if that comes first. */
 race_fn = function(promise) {
@@ -7546,14 +7569,32 @@ next_fn2 = async function(pipe) {
   if (!(message instanceof Uint8Array)) throw insecure4();
   return message;
 };
-/** Seals `message` now, so its counter is the next, and sends it once every earlier frame has gone. */
+/**
+ * Seals `message` now, so its counter is the next, and sends it once every
+ * earlier frame has gone. Once the transfer room's path carries this side's
+ * signalling, it goes there instead, in the same order; whether it went.
+ */
 sendSignal_fn = function(message) {
+  if (__privateGet(this, _ended)) return Promise.resolve(false);
+  const route = __privateGet(this, _route);
+  if (route) {
+    const routed = __privateGet(this, _outgoing).then(() => __privateGet(this, _ended) ? false : route(message)).catch(() => false);
+    __privateSet(this, _outgoing, routed);
+    return routed;
+  }
   const signal = __privateGet(this, _signal);
-  if (!signal || __privateGet(this, _ended)) return;
+  if (!signal) return Promise.resolve(false);
   const sealed = signal.seal(message);
-  __privateSet(this, _outgoing, __privateGet(this, _outgoing).then(() => sealed).then((frame) => {
-    if (!__privateGet(this, _ended)) __privateGet(this, _pipe).send(frame);
-  }).catch((err) => this.end(err)));
+  const sent = __privateGet(this, _outgoing).then(() => sealed).then((frame) => {
+    if (__privateGet(this, _ended)) return false;
+    __privateGet(this, _pipe).send(frame);
+    return true;
+  }).catch((err) => {
+    this.end(err);
+    return false;
+  });
+  __privateSet(this, _outgoing, sent);
+  return sent;
 };
 /** `ms` from now the attempt ends TIMED_OUT, unless the next step has re-armed or cleared the timer. */
 within_fn = function(ms) {
@@ -7564,7 +7605,7 @@ within_fn = function(ms) {
 };
 /** One of this side's candidates, or the end of them, sealed and sent. */
 sendCandidate_fn = function(candidate) {
-  __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, candidate === null ? { type: "end-of-candidates" } : { type: "candidate", ...candidateOf(candidate) });
+  void __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, candidate === null ? { type: "end-of-candidates" } : { type: "candidate", ...candidateOf(candidate) });
 };
 /** This side's offer or answer has gone: the candidates found before it follow, in order, and the rest as they come. */
 described_fn = function() {
@@ -7641,7 +7682,7 @@ answerOffer_fn = async function(offer) {
   await __privateGet(this, _peer).setRemoteDescription({ type: "offer", sdp: offer });
   const sdp = await __privateGet(this, _peer).createAnswer();
   __privateSet(this, _answer, sdp);
-  __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "answer", sdp });
+  void __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "answer", sdp });
   __privateMethod(this, _Attempt_instances, described_fn).call(this);
   await __privateGet(this, _peer).setLocalDescription({ type: "answer", sdp });
 };
@@ -7749,6 +7790,28 @@ opened_fn = function(hello, own2) {
     },
     closeReceived: this.closeReceived,
     closePath: (path) => __privateMethod(this, _Attempt_instances, takePath_fn).call(this, path),
+    connection: Object.freeze({
+      get state() {
+        return __privateGet(attempt, _peerState);
+      },
+      onState(listener) {
+        __privateGet(attempt, _stateListeners).add(listener);
+        return () => {
+          __privateGet(attempt, _stateListeners).delete(listener);
+        };
+      },
+      get canRestart() {
+        return typeof __privateGet(attempt, _peer).restartIce === "function" && __privateGet(attempt, _peer).canRestartIce !== false;
+      },
+      route(send) {
+        if (typeof send === "function") __privateSet(attempt, _route, send);
+      },
+      restart: () => __privateMethod(this, _Attempt_instances, restartIce_fn).call(this),
+      get restarting() {
+        return __privateGet(attempt, _restart) !== void 0;
+      },
+      take: (message) => __privateMethod(this, _Attempt_instances, takeSignal_fn).call(this, message)
+    }),
     close: () => {
       var _a;
       attempt.end();
@@ -7792,6 +7855,71 @@ sendOnPath_fn = function() {
   try {
     route.send(route.close.seal(body));
   } catch {
+  }
+};
+restartIce_fn = async function() {
+  if (__privateGet(this, _role) !== "receiver") throw invalid8("Only the receiver restarts ICE: it makes the offers.");
+  if (__privateGet(this, _ended) || !__privateGet(this, _handedOver)) throw __privateGet(this, _error) ?? lost();
+  const peer = __privateGet(this, _peer);
+  if (typeof peer.restartIce !== "function" || peer.canRestartIce === false) {
+    throw new DropgateError({ code: "CAPABILITY_UNSUPPORTED", message: "This WebRTC can't restart ICE." });
+  }
+  peer.restartIce();
+  __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, false);
+  let answered;
+  const done = new Promise((resolve) => {
+    answered = resolve;
+  });
+  __privateSet(this, _restart, answered);
+  try {
+    __privateGet(this, _earlyCandidates) ?? __privateSet(this, _earlyCandidates, []);
+    const sdp = await peer.createOffer();
+    if (__privateGet(this, _restart) !== answered) return done;
+    const sent = await __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "offer", sdp });
+    __privateMethod(this, _Attempt_instances, described_fn).call(this);
+    await peer.setLocalDescription({ type: "offer", sdp });
+    if (!sent && __privateGet(this, _restart) === answered) __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, false);
+  } catch {
+    if (__privateGet(this, _restart) === answered) __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, false);
+    __privateMethod(this, _Attempt_instances, described_fn).call(this);
+  }
+  return done;
+};
+settleRestart_fn = function(answered) {
+  const restart = __privateGet(this, _restart);
+  __privateSet(this, _restart, void 0);
+  restart?.(answered);
+};
+takeSignal_fn = async function(message) {
+  if (__privateGet(this, _ended) || !__privateGet(this, _handedOver)) return;
+  const peer = __privateGet(this, _peer);
+  try {
+    switch (message?.type) {
+      case "offer": {
+        if (__privateGet(this, _role) !== "sender") return;
+        await peer.setRemoteDescription({ type: "offer", sdp: message.sdp });
+        __privateGet(this, _earlyCandidates) ?? __privateSet(this, _earlyCandidates, []);
+        const sdp = await peer.createAnswer();
+        void __privateMethod(this, _Attempt_instances, sendSignal_fn).call(this, { type: "answer", sdp });
+        __privateMethod(this, _Attempt_instances, described_fn).call(this);
+        await peer.setLocalDescription({ type: "answer", sdp });
+        return;
+      }
+      case "answer":
+        if (__privateGet(this, _role) !== "receiver" || !__privateGet(this, _restart)) return;
+        await peer.setRemoteDescription({ type: "answer", sdp: message.sdp });
+        __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, true);
+        return;
+      case "candidate":
+      case "end-of-candidates":
+        await peer.addIceCandidate(message.type === "candidate" ? candidateOf(message) : null);
+        return;
+      default:
+        return;
+    }
+  } catch {
+    if (message?.type === "answer") __privateMethod(this, _Attempt_instances, settleRestart_fn).call(this, false);
+    if (message?.type === "offer") __privateMethod(this, _Attempt_instances, described_fn).call(this);
   }
 };
 /** What the out-of-band close keeps once nothing more can be sent or heard: the close secret, the path's keys. */
@@ -8223,11 +8351,11 @@ newCode_fn = function(locator) {
   __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
 };
 /** Lets the shown code go, its password overwritten; listeners told unless `tell` is false. */
-forgetCode_fn = function(tell = true) {
+forgetCode_fn = function(tell2 = true) {
   const had = __privateGet(this, _code) !== void 0;
   __privateGet(this, _code)?.password.forget();
   __privateSet(this, _code, void 0);
-  if (had && tell) __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
+  if (had && tell2) __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
 };
 end_fn = function(err) {
   if (__privateGet(this, _ended2)) return;
@@ -8293,6 +8421,7 @@ var LOW_WATER_BYTES = 256 * 1024;
 var WRITABLE_POLL_MS = 10;
 var DEFAULT_MAX_MESSAGE_SIZE = 65536;
 var lost2 = () => new DropgateError({ code: "CONNECTION_LOST" });
+var cantRestart = () => new DropgateError({ code: "CAPABILITY_UNSUPPORTED", message: "This WebRTC can't restart ICE." });
 function deferred() {
   let resolve;
   let reject;
@@ -8406,7 +8535,7 @@ stop_fn = function() {
   for (const writer of __privateGet(this, _writers).splice(0)) writer.reject(lost2());
   __privateGet(this, _channel).removeEventListener("message", __privateGet(this, _onMessage));
 };
-var _pc, _opened, _channel2, _pipe2, _listener, _early2, _ended3, _WebRtcPeer_instances, candidate_fn, take_fn2, maxMessageBytes_fn, state_fn, lost_fn;
+var _pc, _opened, _channel2, _pipe2, _listener, _early2, _ended3, _stateListener, _told, _cantRestart, _WebRtcPeer_instances, candidate_fn, take_fn2, maxMessageBytes_fn, state_fn, lost_fn;
 var WebRtcPeer = class {
   constructor(options) {
     __privateAdd(this, _WebRtcPeer_instances);
@@ -8417,6 +8546,11 @@ var WebRtcPeer = class {
     __privateAdd(this, _listener);
     __privateAdd(this, _early2, []);
     __privateAdd(this, _ended3, false);
+    __privateAdd(this, _stateListener);
+    /** The state last told: only a change is told. */
+    __privateAdd(this, _told);
+    /** restartIce() threw: this runtime can't restart ICE. */
+    __privateAdd(this, _cantRestart, false);
     const { RTCPeerConnection: PeerConnectionClass, role } = options;
     const iceServers = (options.iceServers ?? []).map((server) => ({ ...server }));
     const pc = new PeerConnectionClass({ iceServers });
@@ -8468,6 +8602,22 @@ var WebRtcPeer = class {
   dataChannel() {
     return __privateGet(this, _opened).promise;
   }
+  onStateChange(listener) {
+    __privateSet(this, _stateListener, listener);
+  }
+  get canRestartIce() {
+    return !__privateGet(this, _cantRestart) && typeof __privateGet(this, _pc).restartIce === "function";
+  }
+  restartIce() {
+    if (__privateGet(this, _ended3)) throw lost2();
+    if (!this.canRestartIce) throw cantRestart();
+    try {
+      __privateGet(this, _pc).restartIce();
+    } catch {
+      __privateSet(this, _cantRestart, true);
+      throw cantRestart();
+    }
+  }
   close() {
     if (__privateGet(this, _ended3)) return;
     __privateSet(this, _ended3, true);
@@ -8493,6 +8643,9 @@ _pipe2 = new WeakMap();
 _listener = new WeakMap();
 _early2 = new WeakMap();
 _ended3 = new WeakMap();
+_stateListener = new WeakMap();
+_told = new WeakMap();
+_cantRestart = new WeakMap();
 _WebRtcPeer_instances = new WeakSet();
 /** A local candidate as ICE finds it: the end of them is null (or undefined); an empty one, a section's end, is skipped. */
 candidate_fn = function(value) {
@@ -8530,11 +8683,33 @@ maxMessageBytes_fn = function() {
   const size = __privateGet(this, _pc).sctp?.maxMessageSize;
   return typeof size === "number" ? size : DEFAULT_MAX_MESSAGE_SIZE;
 };
-/** ICE or the connection failed or closed: the data channel, open or not, is lost. */
+/**
+ * The peer connection closed: the data channel, open or not, is lost. ICE or
+ * the connection failed: lost only if the data channel isn't open yet (the
+ * set-up failed); once it is, the association may well outlive it. Either
+ * way the state is told, if it changed.
+ */
 state_fn = function() {
+  var _a;
   const ice = __privateGet(this, _pc).iceConnectionState;
   const connection = __privateGet(this, _pc).connectionState;
-  if (ice === "failed" || ice === "closed" || connection === "failed" || connection === "closed") __privateMethod(this, _WebRtcPeer_instances, lost_fn).call(this);
+  if (ice === "closed" || connection === "closed") {
+    __privateMethod(this, _WebRtcPeer_instances, lost_fn).call(this);
+    return;
+  }
+  const failed = ice === "failed" || connection === "failed";
+  if (failed && !__privateGet(this, _pipe2)) __privateGet(this, _opened).reject(lost2());
+  const state = failed ? "failed" : ice === "disconnected" || connection === "disconnected" ? "disconnected" : ice === "connected" || ice === "completed" || connection === "connected" ? "connected" : void 0;
+  if (state === void 0) {
+    if (ice === "checking" || ice === "new") __privateSet(this, _told, void 0);
+    return;
+  }
+  if (state === __privateGet(this, _told) || __privateGet(this, _ended3)) return;
+  __privateSet(this, _told, state);
+  try {
+    (_a = __privateGet(this, _stateListener)) == null ? void 0 : _a.call(this, state);
+  } catch {
+  }
 };
 lost_fn = function() {
   __privateGet(this, _opened).reject(lost2());
@@ -8567,7 +8742,7 @@ var MAX_PINGS_WAITING = 16;
 var MAX_INBOX_RECORDS = 4096;
 var MAX_INBOX_BYTES = 8388608;
 var STATUS_STATE = Object.freeze({ OFFERED: 1, TRANSFERRING: 2, FINALISING: 3, FINISHED: 4 });
-var _channel3, _handlers, _timers3, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
+var _channel3, _handlers, _timers3, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _silent, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
 var Link = class {
   constructor(channel, handlers, timers = GLOBAL_TIMERS) {
     __privateAdd(this, _Link_instances);
@@ -8611,6 +8786,8 @@ var Link = class {
     __privateAdd(this, _nextId, 1n);
     __privateAdd(this, _pingTimer);
     __privateAdd(this, _answerTimer);
+    /** Recovery took a silence: the window runs again once a record is heard. */
+    __privateAdd(this, _silent, false);
     __privateAdd(this, _acks, /* @__PURE__ */ new Map());
     __privateSet(this, _channel3, channel);
     __privateSet(this, _handlers, handlers);
@@ -8620,7 +8797,11 @@ var Link = class {
     __privateSet(this, _lastSent, timers.now());
     __privateSet(this, _lastHeard, __privateGet(this, _lastSent));
     __privateSet(this, _pingTimer, new Deadline(timers, () => __privateGet(this, _closed3) ? void 0 : __privateGet(this, _lastSent) + PING_INTERVAL_MS, () => __privateMethod(this, _Link_instances, ping_fn).call(this)));
-    __privateSet(this, _answerTimer, new Deadline(timers, () => __privateGet(this, _closed3) ? void 0 : __privateGet(this, _lastHeard) + this.noAnswerMs, () => {
+    __privateSet(this, _answerTimer, new Deadline(timers, () => __privateGet(this, _closed3) || __privateGet(this, _silent) ? void 0 : __privateGet(this, _lastHeard) + this.noAnswerMs, () => {
+      if (__privateGet(this, _handlers).silent?.()) {
+        __privateSet(this, _silent, true);
+        return;
+      }
       __privateMethod(this, _Link_instances, end_fn2).call(this, new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." }));
     }));
   }
@@ -8724,6 +8905,10 @@ var Link = class {
   get closed() {
     return __privateGet(this, _closed3);
   }
+  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. */
+  probe() {
+    if (!__privateGet(this, _closed3)) __privateMethod(this, _Link_instances, ping_fn).call(this);
+  }
   /** Asks the other side where it stands (STATUS): its answer comes to `statusHeard`. */
   askStatus() {
     this.send({ type: "status", kind: "ask", id: __privateMethod(this, _Link_instances, takeId_fn).call(this) });
@@ -8756,6 +8941,7 @@ _pings = new WeakMap();
 _nextId = new WeakMap();
 _pingTimer = new WeakMap();
 _answerTimer = new WeakMap();
+_silent = new WeakMap();
 _acks = new WeakMap();
 _Link_instances = new WeakSet();
 /**
@@ -8824,6 +9010,11 @@ read_fn = async function() {
     }
     if (__privateGet(this, _closed3)) return;
     __privateSet(this, _lastHeard, __privateGet(this, _timers3).now());
+    if (__privateGet(this, _silent)) {
+      __privateSet(this, _silent, false);
+      __privateGet(this, _answerTimer).arm();
+    }
+    __privateGet(this, _handlers).heard?.();
     if (__privateMethod(this, _Link_instances, answered_fn).call(this, record)) continue;
     __privateGet(this, _handlers).arrived?.(record);
     __privateGet(this, _inbox).push(record);
@@ -9245,29 +9436,288 @@ var Listeners = class {
 };
 _listeners2 = new WeakMap();
 
+// src/dgdtp/recovery.ts
+var BROWSER_NETWORK = (changed) => {
+  const target = globalThis;
+  if (typeof target.addEventListener !== "function") return () => void 0;
+  const listener = () => changed();
+  target.addEventListener("online", listener);
+  return () => target.removeEventListener?.("online", listener);
+};
+var NO_PATH = Object.freeze({ up: false, signal: async () => false });
+var _role2, _connection, _path, _timers6, _random, _changed2, _probe, _unwatch, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer4, _waitingForPath, _pending2, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _Tier1_instances, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, askRestart_fn, sendRestart_fn, clearTimer_fn;
+var Tier1 = class {
+  constructor(options) {
+    __privateAdd(this, _Tier1_instances);
+    __privateAdd(this, _role2);
+    __privateAdd(this, _connection);
+    __privateAdd(this, _path);
+    __privateAdd(this, _timers6);
+    __privateAdd(this, _random);
+    __privateAdd(this, _changed2);
+    __privateAdd(this, _probe);
+    __privateAdd(this, _unwatch, []);
+    __privateAdd(this, _stopped3, false);
+    __privateAdd(this, _reconnecting, false);
+    /** Paths seen up: each new one counts. */
+    __privateAdd(this, _pathCount, 0);
+    // The receiver's restarts.
+    __privateAdd(this, _looping, false);
+    __privateAdd(this, _tries, 0);
+    __privateAdd(this, _timer4);
+    __privateAdd(this, _waitingForPath, false);
+    /** The restart whose answer hasn't come, and the path it went on. */
+    __privateAdd(this, _pending2);
+    __privateAdd(this, _restarts, 0);
+    // The sender's RESTART.
+    __privateAdd(this, _restartWanted, false);
+    /** The path RESTART last went on. */
+    __privateAdd(this, _restartSentOn);
+    __privateAdd(this, _restartsAsked, 0);
+    __privateSet(this, _role2, options.role);
+    __privateSet(this, _connection, options.connection);
+    __privateSet(this, _path, options.path);
+    __privateSet(this, _timers6, options.timers);
+    __privateSet(this, _random, options.random);
+    __privateSet(this, _changed2, options.changed);
+    __privateSet(this, _probe, options.probe);
+    __privateGet(this, _unwatch).push(__privateGet(this, _connection).onState((state) => __privateMethod(this, _Tier1_instances, state_fn2).call(this, state)));
+    __privateGet(this, _unwatch).push((options.network ?? BROWSER_NETWORK)(() => this.networkChanged()));
+  }
+  /** Whether the side is reconnecting now. */
+  get reconnecting() {
+    return __privateGet(this, _reconnecting);
+  }
+  /** The ICE restarts this side has made (the receiver). */
+  get restarts() {
+    return __privateGet(this, _restarts);
+  }
+  /** The RESTARTs this side has sent (the sender). */
+  get restartsAsked() {
+    return __privateGet(this, _restartsAsked);
+  }
+  /** Nothing heard for the liveness window. */
+  silent() {
+    __privateMethod(this, _Tier1_instances, turn_fn).call(this);
+  }
+  /** A record heard on the link: if it was reconnecting, it's back. */
+  heard() {
+    if (!__privateGet(this, _reconnecting) || __privateGet(this, _stopped3)) return;
+    __privateSet(this, _reconnecting, false);
+    __privateSet(this, _looping, false);
+    __privateSet(this, _waitingForPath, false);
+    __privateSet(this, _restartWanted, false);
+    __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
+    __privateGet(this, _changed2).call(this);
+  }
+  /** This side's network changed (its own socket closed, or the browser came online): a restart at once. */
+  networkChanged() {
+    if (__privateGet(this, _stopped3)) return;
+    if (__privateGet(this, _role2) === "receiver") __privateMethod(this, _Tier1_instances, startRestarts_fn).call(this, true);
+    else __privateMethod(this, _Tier1_instances, askRestart_fn).call(this);
+  }
+  /** A path is up: a restart, or a RESTART, that waited for one goes now. */
+  pathUp() {
+    if (__privateGet(this, _stopped3)) return;
+    __privateSet(this, _pathCount, __privateGet(this, _pathCount) + 1);
+    if (__privateGet(this, _role2) === "receiver") {
+      if (__privateGet(this, _waitingForPath)) {
+        __privateSet(this, _waitingForPath, false);
+        __privateMethod(this, _Tier1_instances, tick_fn).call(this);
+      }
+    } else if (__privateGet(this, _restartWanted)) {
+      __privateMethod(this, _Tier1_instances, sendRestart_fn).call(this);
+    }
+  }
+  /** A signalling message on the path, in order. */
+  async signal(message) {
+    if (__privateGet(this, _stopped3)) return;
+    switch (message.type) {
+      case "restart":
+        if (__privateGet(this, _role2) !== "receiver") return;
+        __privateMethod(this, _Tier1_instances, turn_fn).call(this);
+        __privateMethod(this, _Tier1_instances, startRestarts_fn).call(this, false);
+        return;
+      case "resume-ask":
+        if (__privateGet(this, _role2) === "receiver") __privateMethod(this, _Tier1_instances, turn_fn).call(this);
+        return;
+      case "offer":
+      case "answer":
+      case "candidate":
+      case "end-of-candidates":
+        await __privateGet(this, _connection).take(message);
+        return;
+      default:
+        return;
+    }
+  }
+  /** The transfer has ended: no more restarts, nothing more told. */
+  stop() {
+    if (__privateGet(this, _stopped3)) return;
+    __privateSet(this, _stopped3, true);
+    __privateSet(this, _looping, false);
+    __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
+    for (const unwatch of __privateGet(this, _unwatch).splice(0)) {
+      try {
+        unwatch();
+      } catch {
+      }
+    }
+  }
+};
+_role2 = new WeakMap();
+_connection = new WeakMap();
+_path = new WeakMap();
+_timers6 = new WeakMap();
+_random = new WeakMap();
+_changed2 = new WeakMap();
+_probe = new WeakMap();
+_unwatch = new WeakMap();
+_stopped3 = new WeakMap();
+_reconnecting = new WeakMap();
+_pathCount = new WeakMap();
+_looping = new WeakMap();
+_tries = new WeakMap();
+_timer4 = new WeakMap();
+_waitingForPath = new WeakMap();
+_pending2 = new WeakMap();
+_restarts = new WeakMap();
+_restartWanted = new WeakMap();
+_restartSentOn = new WeakMap();
+_restartsAsked = new WeakMap();
+_Tier1_instances = new WeakSet();
+state_fn2 = function(state) {
+  var _a;
+  if (__privateGet(this, _stopped3)) return;
+  if (state === "connected") {
+    if (__privateGet(this, _reconnecting)) (_a = __privateGet(this, _probe)) == null ? void 0 : _a.call(this);
+    return;
+  }
+  __privateMethod(this, _Tier1_instances, turn_fn).call(this);
+  if (state !== "failed") return;
+  if (__privateGet(this, _role2) === "receiver") __privateMethod(this, _Tier1_instances, startRestarts_fn).call(this, false);
+  else __privateMethod(this, _Tier1_instances, askRestart_fn).call(this);
+};
+turn_fn = function() {
+  if (__privateGet(this, _reconnecting) || __privateGet(this, _stopped3)) return;
+  __privateSet(this, _reconnecting, true);
+  __privateGet(this, _changed2).call(this);
+};
+// The receiver.
+/** Restarts from now on the backoff, until it's back; `afresh` starts the backoff again even if it's running. */
+startRestarts_fn = function(afresh) {
+  if (__privateGet(this, _looping) && !afresh) return;
+  __privateSet(this, _looping, true);
+  __privateSet(this, _tries, 0);
+  __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
+  __privateMethod(this, _Tier1_instances, tick_fn).call(this);
+};
+tick_fn = function() {
+  __privateSet(this, _timer4, void 0);
+  if (!__privateGet(this, _looping) || __privateGet(this, _stopped3)) return;
+  if (__privateGet(this, _tries) > 0 && !__privateGet(this, _reconnecting)) {
+    __privateSet(this, _looping, false);
+    return;
+  }
+  if (!__privateGet(this, _connection).canRestart) {
+    __privateSet(this, _looping, false);
+    return;
+  }
+  if (!__privateGet(this, _path).up) {
+    __privateSet(this, _waitingForPath, true);
+    return;
+  }
+  if (!__privateGet(this, _pending2) || __privateGet(this, _pending2).path !== __privateGet(this, _pathCount)) __privateMethod(this, _Tier1_instances, restartOnce_fn).call(this);
+  __privateMethod(this, _Tier1_instances, schedule_fn).call(this);
+};
+schedule_fn = function() {
+  __privateSet(this, _tries, __privateGet(this, _tries) + 1);
+  const delay = backoffDelay(RECONNECT_BACKOFF_MS, __privateGet(this, _tries), __privateGet(this, _random).call(this));
+  __privateSet(this, _timer4, __privateGet(this, _timers6).setTimeout(() => __privateMethod(this, _Tier1_instances, tick_fn).call(this), delay));
+};
+restartOnce_fn = function() {
+  __privateSet(this, _restarts, __privateGet(this, _restarts) + 1);
+  let done;
+  try {
+    done = __privateGet(this, _connection).restart();
+  } catch (err) {
+    done = Promise.reject(err);
+  }
+  const pending = { done, path: __privateGet(this, _pathCount) };
+  __privateSet(this, _pending2, pending);
+  done.then(() => {
+    if (__privateGet(this, _pending2) === pending) __privateSet(this, _pending2, void 0);
+  }, (err) => {
+    if (__privateGet(this, _pending2) === pending) __privateSet(this, _pending2, void 0);
+    if (DropgateError.is(err, "CAPABILITY_UNSUPPORTED")) {
+      __privateSet(this, _looping, false);
+      __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
+    }
+  });
+};
+// The sender.
+askRestart_fn = function() {
+  __privateSet(this, _restartWanted, true);
+  __privateSet(this, _restartSentOn, void 0);
+  __privateMethod(this, _Tier1_instances, sendRestart_fn).call(this);
+};
+/** RESTART on the path, once per path while it's wanted. */
+sendRestart_fn = function() {
+  if (!__privateGet(this, _path).up || __privateGet(this, _restartSentOn) === __privateGet(this, _pathCount)) return;
+  const on = __privateGet(this, _pathCount);
+  __privateSet(this, _restartSentOn, on);
+  __privateSet(this, _restartsAsked, __privateGet(this, _restartsAsked) + 1);
+  __privateGet(this, _path).signal({ type: "restart" }).then((sent) => {
+    if (!sent) {
+      if (__privateGet(this, _restartSentOn) === on) __privateSet(this, _restartSentOn, void 0);
+      return;
+    }
+    if (!__privateGet(this, _reconnecting)) __privateSet(this, _restartWanted, false);
+  }, () => {
+    if (__privateGet(this, _restartSentOn) === on) __privateSet(this, _restartSentOn, void 0);
+  });
+};
+clearTimer_fn = function() {
+  if (__privateGet(this, _timer4) !== void 0) __privateGet(this, _timers6).clearTimeout(__privateGet(this, _timer4));
+  __privateSet(this, _timer4, void 0);
+};
+
 // src/dgdtp/transfer-room.ts
 var isGone = (err) => DropgateError.is(err, "CONNECTION_LOST") && err.details?.gone === true;
 var randomUnit = (provider) => {
   const bytes = provider.randomBytes(4);
   return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false) / 4294967296;
 };
-var _provider7, _rendezvous2, _channel4, _timers6, _answered, _resumeSecret, _roomId, _roomNonce4, _state2, _tries, _timer4, _path, _peerAway, _attemptIds2, _taking, _opens, _SenderTransferRoom_instances, isClosed_fn, begin_fn, open_fn, tellAnswered_fn, retry_fn, dropped_fn, attempt_fn2, take_fn3, read_fn2, losePath_fn;
+async function handOn(events, message) {
+  try {
+    await events?.signal?.(message);
+  } catch {
+  }
+}
+function tell(run) {
+  try {
+    run();
+  } catch {
+  }
+}
+var _provider7, _rendezvous2, _channel4, _timers7, _events, _answered, _resumeSecret, _roomId, _roomNonce4, _state2, _tries2, _timer5, _path2, _peerAway, _attemptIds2, _taking, _opens, _SenderTransferRoom_instances, isClosed_fn, setPeerAway_fn, begin_fn, open_fn, tellAnswered_fn, retry_fn, dropped_fn, attempt_fn2, take_fn3, read_fn2, losePath_fn;
 var SenderTransferRoom = class {
   constructor(provider, options) {
     __privateAdd(this, _SenderTransferRoom_instances);
     __privateAdd(this, _provider7);
     __privateAdd(this, _rendezvous2);
     __privateAdd(this, _channel4);
-    __privateAdd(this, _timers6);
+    __privateAdd(this, _timers7);
+    __privateAdd(this, _events);
     __privateAdd(this, _answered);
     __privateAdd(this, _resumeSecret);
     __privateAdd(this, _roomId);
     /** The room's nonce on its socket now: a path attempt's keys are made under it. */
     __privateAdd(this, _roomNonce4);
     __privateAdd(this, _state2, "opening");
-    __privateAdd(this, _tries, 0);
-    __privateAdd(this, _timer4);
-    __privateAdd(this, _path);
+    __privateAdd(this, _tries2, 0);
+    __privateAdd(this, _timer5);
+    __privateAdd(this, _path2);
     __privateAdd(this, _peerAway, false);
     /** Every attempt ID the room has taken: one seen again is refused. */
     __privateAdd(this, _attemptIds2, /* @__PURE__ */ new Set());
@@ -9282,8 +9732,9 @@ var SenderTransferRoom = class {
     __privateSet(this, _provider7, provider);
     __privateSet(this, _rendezvous2, rendezvous);
     __privateSet(this, _channel4, channel);
-    __privateSet(this, _timers6, timers);
+    __privateSet(this, _timers7, timers);
     __privateSet(this, _answered, options.answered);
+    __privateSet(this, _events, options.events);
     __privateSet(this, _resumeSecret, new Uint8Array(resumeSecret));
   }
   /** Where the room stands. */
@@ -9292,7 +9743,7 @@ var SenderTransferRoom = class {
   }
   /** Whether the receiver's path is up. */
   get pathUp() {
-    return __privateGet(this, _path) !== void 0;
+    return __privateGet(this, _path2) !== void 0;
   }
   /** Whether the receiver's socket has closed (GONE on its path), until its next path comes. A hint only. */
   get peerAway() {
@@ -9306,13 +9757,32 @@ var SenderTransferRoom = class {
   start() {
     void __privateMethod(this, _SenderTransferRoom_instances, begin_fn).call(this);
   }
+  /**
+   * One signalling message on the path (tier 1's answer and candidates, or a
+   * RESTART). False if there's no path now.
+   * @internal
+   */
+  async signal(message) {
+    const path = __privateGet(this, _path2);
+    if (!path) return false;
+    let frame;
+    try {
+      frame = await path.signal.seal(message);
+    } catch (err) {
+      if (DropgateError.is(err, "INVALID_ARGUMENT")) throw err;
+      return false;
+    }
+    if (__privateGet(this, _path2) !== path) return false;
+    path.pipe.send(frame);
+    return true;
+  }
   /** Closes the room: its socket, the path, every key it holds. */
   close() {
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) return;
     __privateSet(this, _state2, "closed");
     __privateSet(this, _answered, void 0);
-    __privateGet(this, _timers6).clearTimeout(__privateGet(this, _timer4));
-    __privateSet(this, _timer4, void 0);
+    __privateGet(this, _timers7).clearTimeout(__privateGet(this, _timer5));
+    __privateSet(this, _timer5, void 0);
     try {
       __privateGet(this, _rendezvous2).close();
     } catch {
@@ -9337,15 +9807,16 @@ var SenderTransferRoom = class {
 _provider7 = new WeakMap();
 _rendezvous2 = new WeakMap();
 _channel4 = new WeakMap();
-_timers6 = new WeakMap();
+_timers7 = new WeakMap();
+_events = new WeakMap();
 _answered = new WeakMap();
 _resumeSecret = new WeakMap();
 _roomId = new WeakMap();
 _roomNonce4 = new WeakMap();
 _state2 = new WeakMap();
-_tries = new WeakMap();
-_timer4 = new WeakMap();
-_path = new WeakMap();
+_tries2 = new WeakMap();
+_timer5 = new WeakMap();
+_path2 = new WeakMap();
 _peerAway = new WeakMap();
 _attemptIds2 = new WeakMap();
 _taking = new WeakMap();
@@ -9353,6 +9824,11 @@ _opens = new WeakMap();
 _SenderTransferRoom_instances = new WeakSet();
 isClosed_fn = function() {
   return __privateGet(this, _state2) === "closed";
+};
+setPeerAway_fn = function(away) {
+  if (__privateGet(this, _peerAway) === away) return;
+  __privateSet(this, _peerAway, away);
+  tell(() => __privateGet(this, _events)?.presence?.());
 };
 begin_fn = async function() {
   const secret = __privateGet(this, _resumeSecret);
@@ -9370,7 +9846,7 @@ begin_fn = async function() {
   await __privateMethod(this, _SenderTransferRoom_instances, open_fn).call(this);
 };
 open_fn = async function() {
-  __privateSet(this, _timer4, void 0);
+  __privateSet(this, _timer5, void 0);
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || !__privateGet(this, _roomId)) return;
   const roomNonce = __privateGet(this, _provider7).randomBytes(CPACE_ROOM_NONCE_BYTES);
   __privateSet(this, _roomNonce4, roomNonce);
@@ -9394,7 +9870,7 @@ open_fn = async function() {
   }
   __privateMethod(this, _SenderTransferRoom_instances, tellAnswered_fn).call(this);
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) return;
-  __privateSet(this, _tries, 0);
+  __privateSet(this, _tries2, 0);
   __privateSet(this, _state2, "open");
 };
 tellAnswered_fn = function() {
@@ -9406,10 +9882,10 @@ tellAnswered_fn = function() {
 retry_fn = function() {
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) return;
   __privateSet(this, _state2, __privateGet(this, _opens) === 0 ? "opening" : "reopening");
-  const delay = backoffDelay(RECONNECT_BACKOFF_MS, __privateGet(this, _tries), randomUnit(__privateGet(this, _provider7)));
-  __privateSet(this, _tries, __privateGet(this, _tries) + 1);
-  __privateGet(this, _timers6).clearTimeout(__privateGet(this, _timer4));
-  __privateSet(this, _timer4, __privateGet(this, _timers6).setTimeout(() => {
+  const delay = backoffDelay(RECONNECT_BACKOFF_MS, __privateGet(this, _tries2), randomUnit(__privateGet(this, _provider7)));
+  __privateSet(this, _tries2, __privateGet(this, _tries2) + 1);
+  __privateGet(this, _timers7).clearTimeout(__privateGet(this, _timer5));
+  __privateSet(this, _timer5, __privateGet(this, _timers7).setTimeout(() => {
     void __privateMethod(this, _SenderTransferRoom_instances, open_fn).call(this);
   }, delay));
 };
@@ -9417,8 +9893,9 @@ retry_fn = function() {
 dropped_fn = function() {
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) return;
   __privateMethod(this, _SenderTransferRoom_instances, losePath_fn).call(this);
-  __privateSet(this, _tries, 0);
+  __privateSet(this, _tries2, 0);
   __privateMethod(this, _SenderTransferRoom_instances, retry_fn).call(this);
+  tell(() => __privateGet(this, _events)?.network?.());
 };
 attempt_fn2 = async function(attempt, roomNonce) {
   const { pipe } = attempt;
@@ -9453,11 +9930,12 @@ take_fn3 = function(path, roomNonce, attemptId) {
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) throw insecure5();
     const take = await __privateGet(this, _channel4).closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) throw insecure5();
-    const old = __privateGet(this, _path);
-    __privateSet(this, _path, path);
-    __privateSet(this, _peerAway, false);
+    const old = __privateGet(this, _path2);
+    __privateSet(this, _path2, path);
+    __privateMethod(this, _SenderTransferRoom_instances, setPeerAway_fn).call(this, false);
     if (old) dropPath(old);
     void __privateMethod(this, _SenderTransferRoom_instances, read_fn2).call(this, path, take);
+    tell(() => __privateGet(this, _events)?.path?.());
   });
   __privateSet(this, _taking, taking.catch(() => void 0));
   return taking;
@@ -9468,47 +9946,50 @@ read_fn2 = async function(path, take) {
     try {
       frame = await path.pipe.receive();
     } catch (err) {
-      if (__privateGet(this, _path) === path) {
-        __privateSet(this, _path, void 0);
-        if (isGone(err)) __privateSet(this, _peerAway, true);
+      if (__privateGet(this, _path2) === path) {
+        __privateSet(this, _path2, void 0);
+        if (isGone(err)) __privateMethod(this, _SenderTransferRoom_instances, setPeerAway_fn).call(this, true);
       }
       dropPath(path);
       return;
     }
-    if (__privateGet(this, _path) !== path) return;
+    if (__privateGet(this, _path2) !== path) return;
     if (frame[0] === CLOSE_KIND) {
       take(frame);
       continue;
     }
+    let message;
     try {
-      await path.signal.open(frame);
+      message = await path.signal.open(frame);
     } catch {
-      if (__privateGet(this, _path) === path) __privateSet(this, _path, void 0);
+      if (__privateGet(this, _path2) === path) __privateSet(this, _path2, void 0);
       dropPath(path);
       return;
     }
+    if (__privateGet(this, _path2) === path) await handOn(__privateGet(this, _events), message);
   }
 };
 losePath_fn = function() {
-  const path = __privateGet(this, _path);
-  __privateSet(this, _path, void 0);
+  const path = __privateGet(this, _path2);
+  __privateSet(this, _path2, void 0);
   if (path) dropPath(path);
 };
-var _provider8, _rendezvous3, _channel5, _timers7, _resumeSecret2, _roomId2, _closed4, _joining, _tries2, _timer5, _path2, _peerAway2, _joins, _ReceiverTransferPath_instances, begin_fn2, join_fn, retry_fn2, read_fn3, spent_fn;
+var _provider8, _rendezvous3, _channel5, _timers8, _events2, _resumeSecret2, _roomId2, _closed4, _joining, _tries3, _timer6, _path3, _peerAway2, _joins, _ReceiverTransferPath_instances, setPeerAway_fn2, begin_fn2, join_fn, retry_fn2, read_fn3, spent_fn;
 var ReceiverTransferPath = class {
   constructor(provider, options) {
     __privateAdd(this, _ReceiverTransferPath_instances);
     __privateAdd(this, _provider8);
     __privateAdd(this, _rendezvous3);
     __privateAdd(this, _channel5);
-    __privateAdd(this, _timers7);
+    __privateAdd(this, _timers8);
+    __privateAdd(this, _events2);
     __privateAdd(this, _resumeSecret2);
     __privateAdd(this, _roomId2);
     __privateAdd(this, _closed4, false);
     __privateAdd(this, _joining, false);
-    __privateAdd(this, _tries2, 0);
-    __privateAdd(this, _timer5);
-    __privateAdd(this, _path2);
+    __privateAdd(this, _tries3, 0);
+    __privateAdd(this, _timer6);
+    __privateAdd(this, _path3);
     __privateAdd(this, _peerAway2, false);
     __privateAdd(this, _joins, 0);
     const { rendezvous, resumeSecret, channel, timers } = options;
@@ -9518,12 +9999,13 @@ var ReceiverTransferPath = class {
     __privateSet(this, _provider8, provider);
     __privateSet(this, _rendezvous3, rendezvous);
     __privateSet(this, _channel5, channel);
-    __privateSet(this, _timers7, timers);
+    __privateSet(this, _timers8, timers);
+    __privateSet(this, _events2, options.events);
     __privateSet(this, _resumeSecret2, new Uint8Array(resumeSecret));
   }
   /** Whether the path is up: joined, and its PATH sent. */
   get pathUp() {
-    return __privateGet(this, _path2) !== void 0;
+    return __privateGet(this, _path3) !== void 0;
   }
   /** Whether the sender's socket has gone (GONE, or no room found), until the next JOIN finds it. A hint only. */
   get peerAway() {
@@ -9543,7 +10025,7 @@ var ReceiverTransferPath = class {
    * @internal
    */
   async signal(message) {
-    const path = __privateGet(this, _path2);
+    const path = __privateGet(this, _path3);
     if (!path) return false;
     let frame;
     try {
@@ -9552,6 +10034,7 @@ var ReceiverTransferPath = class {
       if (DropgateError.is(err, "INVALID_ARGUMENT")) throw err;
       return false;
     }
+    if (__privateGet(this, _path3) !== path) return false;
     path.pipe.send(frame);
     __privateMethod(this, _ReceiverTransferPath_instances, spent_fn).call(this, path);
     return true;
@@ -9560,10 +10043,10 @@ var ReceiverTransferPath = class {
   close() {
     if (__privateGet(this, _closed4)) return;
     __privateSet(this, _closed4, true);
-    __privateGet(this, _timers7).clearTimeout(__privateGet(this, _timer5));
-    __privateSet(this, _timer5, void 0);
-    const path = __privateGet(this, _path2);
-    __privateSet(this, _path2, void 0);
+    __privateGet(this, _timers8).clearTimeout(__privateGet(this, _timer6));
+    __privateSet(this, _timer6, void 0);
+    const path = __privateGet(this, _path3);
+    __privateSet(this, _path3, void 0);
     if (path) dropPath(path);
     __privateGet(this, _resumeSecret2)?.fill(0);
     __privateSet(this, _resumeSecret2, void 0);
@@ -9583,17 +10066,23 @@ var ReceiverTransferPath = class {
 _provider8 = new WeakMap();
 _rendezvous3 = new WeakMap();
 _channel5 = new WeakMap();
-_timers7 = new WeakMap();
+_timers8 = new WeakMap();
+_events2 = new WeakMap();
 _resumeSecret2 = new WeakMap();
 _roomId2 = new WeakMap();
 _closed4 = new WeakMap();
 _joining = new WeakMap();
-_tries2 = new WeakMap();
-_timer5 = new WeakMap();
-_path2 = new WeakMap();
+_tries3 = new WeakMap();
+_timer6 = new WeakMap();
+_path3 = new WeakMap();
 _peerAway2 = new WeakMap();
 _joins = new WeakMap();
 _ReceiverTransferPath_instances = new WeakSet();
+setPeerAway_fn2 = function(away) {
+  if (__privateGet(this, _peerAway2) === away) return;
+  __privateSet(this, _peerAway2, away);
+  tell(() => __privateGet(this, _events2)?.presence?.());
+};
 begin_fn2 = async function() {
   const secret = __privateGet(this, _resumeSecret2);
   if (!secret || __privateGet(this, _roomId2)) return;
@@ -9609,7 +10098,7 @@ begin_fn2 = async function() {
   await __privateMethod(this, _ReceiverTransferPath_instances, join_fn).call(this);
 };
 join_fn = async function() {
-  __privateSet(this, _timer5, void 0);
+  __privateSet(this, _timer6, void 0);
   if (__privateGet(this, _closed4) || __privateGet(this, _joining) || !__privateGet(this, _roomId2)) return;
   __privateSet(this, _joining, true);
   let pipe;
@@ -9619,7 +10108,7 @@ join_fn = async function() {
     try {
       joined = await __privateGet(this, _rendezvous3).join({ roomId: new Uint8Array(__privateGet(this, _roomId2)) });
     } catch (err) {
-      if (DropgateError.is(err, "NOT_FOUND")) __privateSet(this, _peerAway2, true);
+      if (DropgateError.is(err, "NOT_FOUND")) __privateMethod(this, _ReceiverTransferPath_instances, setPeerAway_fn2).call(this, true);
       __privateMethod(this, _ReceiverTransferPath_instances, retry_fn2).call(this, DropgateError.is(err, "NOT_FOUND") ? NOT_FOUND_BACKOFF_MS : RECONNECT_BACKOFF_MS);
       return;
     }
@@ -9638,13 +10127,14 @@ join_fn = async function() {
     pipe.send(await signal.seal({ type: "path" }));
     const take = await __privateGet(this, _channel5).closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
     if (__privateGet(this, _closed4)) throw insecure5();
-    const old = __privateGet(this, _path2);
-    __privateSet(this, _path2, path);
-    __privateSet(this, _peerAway2, false);
-    __privateSet(this, _tries2, 0);
+    const old = __privateGet(this, _path3);
+    __privateSet(this, _path3, path);
+    __privateMethod(this, _ReceiverTransferPath_instances, setPeerAway_fn2).call(this, false);
+    __privateSet(this, _tries3, 0);
     __privateSet(this, _joins, __privateGet(this, _joins) + 1);
     if (old) dropPath(old);
     void __privateMethod(this, _ReceiverTransferPath_instances, read_fn3).call(this, path, take);
+    tell(() => __privateGet(this, _events2)?.path?.());
   } catch {
     signal?.close();
     if (pipe) close(pipe);
@@ -9655,10 +10145,10 @@ join_fn = async function() {
 };
 /** The next JOIN, on `schedule`. */
 retry_fn2 = function(schedule) {
-  if (__privateGet(this, _closed4) || __privateGet(this, _timer5) !== void 0) return;
-  const delay = backoffDelay(schedule, __privateGet(this, _tries2), randomUnit(__privateGet(this, _provider8)));
-  __privateSet(this, _tries2, __privateGet(this, _tries2) + 1);
-  __privateSet(this, _timer5, __privateGet(this, _timers7).setTimeout(() => {
+  if (__privateGet(this, _closed4) || __privateGet(this, _timer6) !== void 0) return;
+  const delay = backoffDelay(schedule, __privateGet(this, _tries3), randomUnit(__privateGet(this, _provider8)));
+  __privateSet(this, _tries3, __privateGet(this, _tries3) + 1);
+  __privateSet(this, _timer6, __privateGet(this, _timers8).setTimeout(() => {
     void __privateMethod(this, _ReceiverTransferPath_instances, join_fn).call(this);
   }, delay));
 };
@@ -9668,36 +10158,40 @@ read_fn3 = async function(path, take) {
     try {
       frame = await path.pipe.receive();
     } catch (err) {
-      if (__privateGet(this, _path2) === path) {
-        __privateSet(this, _path2, void 0);
-        if (isGone(err)) __privateSet(this, _peerAway2, true);
+      const current = __privateGet(this, _path3) === path;
+      if (current) {
+        __privateSet(this, _path3, void 0);
+        if (isGone(err)) __privateMethod(this, _ReceiverTransferPath_instances, setPeerAway_fn2).call(this, true);
         __privateMethod(this, _ReceiverTransferPath_instances, retry_fn2).call(this, RECONNECT_BACKOFF_MS);
       }
       dropPath(path);
+      if (current && !__privateGet(this, _closed4) && DropgateError.is(err, "CONNECTION_LOST") && !isGone(err)) tell(() => __privateGet(this, _events2)?.network?.());
       return;
     }
-    if (__privateGet(this, _path2) !== path) return;
+    if (__privateGet(this, _path3) !== path) return;
     if (frame[0] === CLOSE_KIND) {
       take(frame);
       continue;
     }
+    let message;
     try {
-      await path.signal.open(frame);
+      message = await path.signal.open(frame);
     } catch {
-      if (__privateGet(this, _path2) === path) {
-        __privateSet(this, _path2, void 0);
+      if (__privateGet(this, _path3) === path) {
+        __privateSet(this, _path3, void 0);
         __privateMethod(this, _ReceiverTransferPath_instances, retry_fn2).call(this, RECONNECT_BACKOFF_MS);
       }
       dropPath(path);
       return;
     }
+    if (__privateGet(this, _path3) === path) await handOn(__privateGet(this, _events2), message);
     __privateMethod(this, _ReceiverTransferPath_instances, spent_fn).call(this, path);
   }
 };
 /** A path that has carried 4,096 frames either way: a new JOIN replaces it, and it goes once the new one is up. */
 spent_fn = function(path) {
-  if (__privateGet(this, _path2) !== path || path.signal.sent < MAX_FRAMES_EACH_WAY && path.signal.received < MAX_FRAMES_EACH_WAY) return;
-  __privateSet(this, _tries2, 0);
+  if (__privateGet(this, _path3) !== path || path.signal.sent < MAX_FRAMES_EACH_WAY && path.signal.received < MAX_FRAMES_EACH_WAY) return;
+  __privateSet(this, _tries3, 0);
   void __privateMethod(this, _ReceiverTransferPath_instances, join_fn).call(this);
 };
 var insecure5 = () => new DropgateError({ code: "SECURITY_POLICY_MISMATCH" });
@@ -9716,17 +10210,20 @@ function dropPath(path) {
 var noLongerOffered = () => new DropgateError({ code: "INVALID_ARGUMENT", message: "There is no offer waiting to be accepted or declined." });
 var cantPause = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has arrived." });
 var connectionLost = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." });
-var _provider9, _channel6, _rendezvous4, _link, _timers8, _path3, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, joinTransferRoom_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3;
+var _provider9, _channel6, _rendezvous4, _network, _link, _timers9, _path4, _tier1, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, startRecovery_fn, silent_fn, recoveryChanged_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3;
 var DirectReceiver = class {
   constructor(provider, channel, options = {}) {
     __privateAdd(this, _DirectReceiver_instances);
     __privateAdd(this, _provider9);
     __privateAdd(this, _channel6);
     __privateAdd(this, _rendezvous4);
+    __privateAdd(this, _network);
     __privateAdd(this, _link);
-    __privateAdd(this, _timers8);
+    __privateAdd(this, _timers9);
     /** From ACCEPT, the path in the transfer room. */
-    __privateAdd(this, _path3);
+    __privateAdd(this, _path4);
+    /** From ACCEPT, recovery's tier 1. */
+    __privateAdd(this, _tier1);
     __privateAdd(this, _generation2);
     __privateAdd(this, _listeners3, new Listeners());
     __privateAdd(this, _offer2, deferred2());
@@ -9781,18 +10278,19 @@ var DirectReceiver = class {
     __privateSet(this, _provider9, provider);
     __privateSet(this, _channel6, channel);
     __privateSet(this, _rendezvous4, options.rendezvous);
-    __privateSet(this, _timers8, options.timers ?? GLOBAL_TIMERS);
+    __privateSet(this, _network, options.network);
+    __privateSet(this, _timers9, options.timers ?? GLOBAL_TIMERS);
     __privateSet(this, _generation2, channel.generation);
     const g = __privateGet(this, _generation2);
     __privateSet(this, _peerPauseLimit, channel.peerHello.pauseLimitSeconds);
-    __privateSet(this, _holds, new Holds(__privateGet(this, _timers8), channel.hello?.pauseLimitSeconds ?? 0, __privateGet(this, _peerPauseLimit), () => {
+    __privateSet(this, _holds, new Holds(__privateGet(this, _timers9), channel.hello?.pauseLimitSeconds ?? 0, __privateGet(this, _peerPauseLimit), () => {
       __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, pauseLimitReached("receiver", "self", channel.hello.pauseLimitSeconds), g);
     }));
-    __privateSet(this, _stall, new StallWatch(__privateGet(this, _timers8), () => __privateGet(this, _listeners3).notify(), () => {
+    __privateSet(this, _stall, new StallWatch(__privateGet(this, _timers9), () => __privateGet(this, _listeners3).notify(), () => {
       __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, new DropgateError({ code: "OUTPUT_STALLED" }), g);
     }));
-    __privateSet(this, _noProgress, new Deadline(__privateGet(this, _timers8), () => __privateMethod(this, _DirectReceiver_instances, noProgressDue_fn).call(this), () => {
-      __privateSet(this, _lastDataAt, __privateGet(this, _timers8).now());
+    __privateSet(this, _noProgress, new Deadline(__privateGet(this, _timers9), () => __privateMethod(this, _DirectReceiver_instances, noProgressDue_fn).call(this), () => {
+      __privateSet(this, _lastDataAt, __privateGet(this, _timers9).now());
       __privateGet(this, _link).askStatus();
       __privateGet(this, _noProgress).arm();
     }));
@@ -9803,8 +10301,10 @@ var DirectReceiver = class {
       close: (message, generation) => __privateMethod(this, _DirectReceiver_instances, closeHeard_fn).call(this, message, generation),
       status: () => __privateMethod(this, _DirectReceiver_instances, status_fn).call(this),
       statusHeard: (answer, generation) => __privateMethod(this, _DirectReceiver_instances, statusHeard_fn).call(this, answer, generation),
-      overrun: (err) => __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, err, g)
-    }, __privateGet(this, _timers8)));
+      overrun: (err) => __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, err, g),
+      silent: () => __privateMethod(this, _DirectReceiver_instances, silent_fn).call(this),
+      heard: () => __privateGet(this, _tier1)?.heard()
+    }, __privateGet(this, _timers9)));
     __privateSet(this, _assembler, new ManifestAssembler(__privateGet(this, _link).recordBytes));
     __privateSet(this, _maxData, dataBytes(__privateGet(this, _link).recordBytes));
     __privateGet(this, _link).start();
@@ -9839,15 +10339,27 @@ var DirectReceiver = class {
   }
   /** The path in the transfer room, from ACCEPT. */
   get transferPath() {
-    return __privateGet(this, _path3);
+    return __privateGet(this, _path4);
+  }
+  /** Recovery's tier 1, from ACCEPT. */
+  get tier1() {
+    return __privateGet(this, _tier1);
+  }
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting() {
+    return __privateGet(this, _phase) !== "ended" && (__privateGet(this, _tier1)?.reconnecting ?? false);
+  }
+  /** Whether the sender's socket to the rendezvous has gone (GONE, or no room found), until it's back: a hint for the screens. */
+  get peerAway() {
+    return __privateGet(this, _phase) !== "ended" && (__privateGet(this, _path4)?.peerAway ?? false);
   }
   /** How far it is: the bytes written to the sink, and the file being received (0-based; the count once all are in). */
   get progress() {
     return { consumed: __privateGet(this, _consumed), fileIndex: __privateGet(this, _fileIndex) };
   }
   /**
-   * Calls `listener` whenever `state`, `pausedBy`, `deadline`, `stalled`, `peerStatus` or `progress` changes. Returns a
-   * function that stops it.
+   * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
+   * `peerStatus` or `progress` changes. Returns a function that stops it.
    */
   onChange(listener) {
     return __privateGet(this, _listeners3).add(listener);
@@ -9902,8 +10414,8 @@ var DirectReceiver = class {
       sink: __privateGet(this, _assurance)
     });
     __privateSet(this, _phase, "receiving");
-    __privateMethod(this, _DirectReceiver_instances, joinTransferRoom_fn).call(this, resumeSecret);
-    __privateSet(this, _lastDataAt, __privateGet(this, _timers8).now());
+    __privateMethod(this, _DirectReceiver_instances, startRecovery_fn).call(this, resumeSecret);
+    __privateSet(this, _lastDataAt, __privateGet(this, _timers9).now());
     __privateGet(this, _noProgress).arm();
     __privateMethod(this, _DirectReceiver_instances, setState_fn).call(this, "transferring");
   }
@@ -9968,9 +10480,11 @@ var DirectReceiver = class {
 _provider9 = new WeakMap();
 _channel6 = new WeakMap();
 _rendezvous4 = new WeakMap();
+_network = new WeakMap();
 _link = new WeakMap();
-_timers8 = new WeakMap();
-_path3 = new WeakMap();
+_timers9 = new WeakMap();
+_path4 = new WeakMap();
+_tier1 = new WeakMap();
 _generation2 = new WeakMap();
 _listeners3 = new WeakMap();
 _offer2 = new WeakMap();
@@ -10016,17 +10530,60 @@ _peerStatus = new WeakMap();
 _peerClosed = new WeakMap();
 _pendingClose = new WeakMap();
 _DirectReceiver_instances = new WeakSet();
-/** The transfer room's path, joined once ACCEPT has gone. */
-joinTransferRoom_fn = function(resumeSecret) {
-  if (!__privateGet(this, _rendezvous4)) return;
-  const path = new ReceiverTransferPath(__privateGet(this, _provider9), {
+/**
+ * From ACCEPT: recovery's tier 1, and the transfer room's path, joined once
+ * ACCEPT has gone, which carries this side's signalling from now on.
+ */
+startRecovery_fn = function(resumeSecret) {
+  const room = __privateGet(this, _rendezvous4) ? new ReceiverTransferPath(__privateGet(this, _provider9), {
     rendezvous: __privateGet(this, _rendezvous4),
     resumeSecret,
     channel: __privateGet(this, _channel6),
-    timers: __privateGet(this, _timers8)
-  });
-  __privateSet(this, _path3, path);
-  void __privateGet(this, _link).flush().then(() => path.start());
+    timers: __privateGet(this, _timers9),
+    events: {
+      network: () => __privateGet(this, _tier1)?.networkChanged(),
+      path: () => __privateGet(this, _tier1)?.pathUp(),
+      signal: (message) => __privateGet(this, _tier1)?.signal(message),
+      presence: () => {
+        if (this.reconnecting) __privateGet(this, _listeners3).notify();
+      }
+    }
+  }) : void 0;
+  const path = room ? { get up() {
+    return room.pathUp;
+  }, signal: (message) => room.signal(message) } : NO_PATH;
+  __privateSet(this, _tier1, new Tier1({
+    role: "receiver",
+    connection: __privateGet(this, _channel6).connection,
+    path,
+    timers: __privateGet(this, _timers9),
+    random: () => randomUnit(__privateGet(this, _provider9)),
+    changed: () => __privateMethod(this, _DirectReceiver_instances, recoveryChanged_fn).call(this),
+    probe: () => __privateGet(this, _link).probe(),
+    network: __privateGet(this, _network)
+  }));
+  if (!room) return;
+  __privateSet(this, _path4, room);
+  __privateGet(this, _channel6).connection.route((message) => room.signal(message));
+  void __privateGet(this, _link).flush().then(() => room.start());
+};
+/** Nothing heard for the liveness window: from ACCEPT, recovery's to handle (the link carries on); before it, the end. */
+silent_fn = function() {
+  if (!__privateGet(this, _tier1) || __privateGet(this, _phase) === "ended") return false;
+  __privateGet(this, _tier1).silent();
+  return true;
+};
+/** The transfer turned reconnecting, or came back: stalls and the STATUS ask stop while it's away, and count afresh once it's back. */
+recoveryChanged_fn = function() {
+  if (__privateGet(this, _phase) === "ended") return;
+  __privateGet(this, _stall).hold(__privateGet(this, _holds).held || this.reconnecting);
+  if (this.reconnecting) {
+    __privateGet(this, _noProgress).stop();
+  } else {
+    __privateSet(this, _lastDataAt, __privateGet(this, _timers9).now());
+    __privateGet(this, _noProgress).arm();
+  }
+  __privateGet(this, _listeners3).notify();
 };
 /**
  * Each record as it arrives, while earlier ones may still be waiting on the
@@ -10036,7 +10593,7 @@ joinTransferRoom_fn = function(resumeSecret) {
 arrived_fn = function(record) {
   if (record[0] !== MESSAGE_TYPE.DATA || record.byteLength <= DATA_HEADER_BYTES) return;
   __privateSet(this, _received2, __privateGet(this, _received2) + (record.byteLength - DATA_HEADER_BYTES));
-  __privateSet(this, _lastDataAt, __privateGet(this, _timers8).now());
+  __privateSet(this, _lastDataAt, __privateGet(this, _timers9).now());
   if (__privateGet(this, _received2) > __privateGet(this, _limit)) __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, invalidMessage2(), __privateGet(this, _generation2));
 };
 /** Whether an effect of generation `g` may still touch anything. */
@@ -10073,7 +10630,7 @@ manifest_fn = async function(m, g) {
   __privateSet(this, _totalSize, manifest.totalSize);
   __privateSet(this, _manifestHash, hash);
   __privateSet(this, _phase, "offered");
-  __privateSet(this, _offerTimer, __privateGet(this, _timers8).setTimeout(() => __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, offerTimedOut(), g), OFFER_TIMEOUT_MS));
+  __privateSet(this, _offerTimer, __privateGet(this, _timers9).setTimeout(() => __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, offerTimedOut(), g), OFFER_TIMEOUT_MS));
   __privateMethod(this, _DirectReceiver_instances, setState_fn).call(this, "offered");
   __privateGet(this, _offer2).resolve(Object.freeze({
     files: Object.freeze(manifest.files.map((file) => Object.freeze({ ...file }))),
@@ -10179,7 +10736,7 @@ finish_fn = async function(m, g) {
     __privateMethod(this, _DirectReceiver_instances, answerClose_fn).call(this, __privateGet(this, _pendingClose));
     return;
   }
-  __privateSet(this, _ackTimer, __privateGet(this, _timers8).setTimeout(() => {
+  __privateSet(this, _ackTimer, __privateGet(this, _timers9).setTimeout(() => {
     if (__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) __privateMethod(this, _DirectReceiver_instances, complete_fn).call(this);
   }, RESULT_ACK_WAIT_MS));
 };
@@ -10195,17 +10752,17 @@ hold_fn = function(m) {
 /** A hold began or ended: stalls stop counting while held; when it runs again, any CREDIT held back goes. */
 holdChanged_fn = function() {
   const held = __privateGet(this, _holds).held;
-  __privateGet(this, _stall).hold(held);
+  __privateGet(this, _stall).hold(held || this.reconnecting);
   if (!held) {
-    __privateSet(this, _lastDataAt, __privateGet(this, _timers8).now());
+    __privateSet(this, _lastDataAt, __privateGet(this, _timers9).now());
     if (__privateGet(this, _creditOwed)) __privateMethod(this, _DirectReceiver_instances, sendCredit_fn).call(this);
     __privateGet(this, _noProgress).arm();
   }
   __privateGet(this, _listeners3).notify();
 };
-/** When to ask the sender where it stands: credit given, nothing held, and no data for 30 s. */
+/** When to ask the sender where it stands: credit given, nothing held, not reconnecting, and no data for 30 s. */
 noProgressDue_fn = function() {
-  if (__privateGet(this, _phase) !== "receiving" || __privateGet(this, _holds).held || __privateGet(this, _received2) >= __privateGet(this, _limit)) return void 0;
+  if (__privateGet(this, _phase) !== "receiving" || __privateGet(this, _holds).held || this.reconnecting || __privateGet(this, _received2) >= __privateGet(this, _limit)) return void 0;
   return __privateGet(this, _lastDataAt) + NO_PROGRESS_MS;
 };
 status_fn = function() {
@@ -10347,7 +10904,7 @@ lost_fn2 = function(err) {
   }
   __privateMethod(this, _DirectReceiver_instances, quiet_fn).call(this);
   const g = __privateGet(this, _generation2);
-  __privateSet(this, _lostTimer, __privateGet(this, _timers8).setTimeout(() => {
+  __privateSet(this, _lostTimer, __privateGet(this, _timers9).setTimeout(() => {
     if (__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) void __privateMethod(this, _DirectReceiver_instances, end_fn3).call(this, { state: "failed", error: connectionLost() });
   }, LATE_CLOSE_WAIT_MS));
 };
@@ -10358,17 +10915,18 @@ fail_fn = function(err, g) {
   void __privateMethod(this, _DirectReceiver_instances, end_fn3).call(this, { state: "failed", error }, closeFor(error));
 };
 clearOfferTimer_fn = function() {
-  if (__privateGet(this, _offerTimer) !== void 0) __privateGet(this, _timers8).clearTimeout(__privateGet(this, _offerTimer));
+  if (__privateGet(this, _offerTimer) !== void 0) __privateGet(this, _timers9).clearTimeout(__privateGet(this, _offerTimer));
   __privateSet(this, _offerTimer, void 0);
 };
 /** Every timer of the transfer stopped: it's ending, or waiting to hear why its connection went. */
 quiet_fn = function() {
   __privateMethod(this, _DirectReceiver_instances, clearOfferTimer_fn).call(this);
-  if (__privateGet(this, _ackTimer) !== void 0) __privateGet(this, _timers8).clearTimeout(__privateGet(this, _ackTimer));
+  if (__privateGet(this, _ackTimer) !== void 0) __privateGet(this, _timers9).clearTimeout(__privateGet(this, _ackTimer));
   __privateSet(this, _ackTimer, void 0);
   __privateGet(this, _noProgress).stop();
   __privateGet(this, _stall).stop();
   __privateGet(this, _holds).clear();
+  __privateGet(this, _tier1)?.stop();
 };
 end_fn3 = async function(outcome, close2) {
   if (__privateGet(this, _phase) === "ended") return;
@@ -10376,7 +10934,7 @@ end_fn3 = async function(outcome, close2) {
   const telling = close2 && !__privateGet(this, _peerClosed) ? __privateGet(this, _link).closeWith({ type: "close", operationId: __privateGet(this, _provider9).randomBytes(16), ...close2 }) : void 0;
   __privateSet(this, _outcome, outcome);
   __privateMethod(this, _DirectReceiver_instances, quiet_fn).call(this);
-  if (__privateGet(this, _lostTimer) !== void 0) __privateGet(this, _timers8).clearTimeout(__privateGet(this, _lostTimer));
+  if (__privateGet(this, _lostTimer) !== void 0) __privateGet(this, _timers9).clearTimeout(__privateGet(this, _lostTimer));
   __privateGet(this, _resumeSecret3)?.fill(0);
   __privateSet(this, _resumeSecret3, void 0);
   __privateSet(this, _block, void 0);
@@ -10400,10 +10958,10 @@ end_fn3 = async function(outcome, close2) {
   if (telling) {
     await telling;
   } else {
-    await within(__privateGet(this, _link).flush(), CLOSE_ACK_WAIT_MS, __privateGet(this, _timers8));
+    await within(__privateGet(this, _link).flush(), CLOSE_ACK_WAIT_MS, __privateGet(this, _timers9));
   }
   __privateGet(this, _link).close();
-  __privateGet(this, _path3)?.close();
+  __privateGet(this, _path4)?.close();
 };
 function zipError(err) {
   if (DropgateError.is(err, "INVALID_ARGUMENT")) return integrityFailed("A file's bytes didn't match its size.");
@@ -10769,15 +11327,15 @@ _ended5 = new WeakMap();
 function checkCodeLetters(codeLetters) {
   if (codeLetters !== 0 && codeLetters !== 2 && codeLetters !== 3) throw invalid9("A server's code letters are 0, 2 or 3.");
 }
-var _options, _version, _codeLetters, _timers9, _random, _socket, _room, _news, _created, _attempts, _wantCode, _locked, _ended6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, open_fn2, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn3, frame_fn, gone_fn, dropped_fn2, settleCode_fn, end_fn4;
+var _options, _version, _codeLetters, _timers10, _random2, _socket, _room, _news, _created, _attempts, _wantCode, _locked, _ended6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, open_fn2, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn3, frame_fn, gone_fn, dropped_fn2, settleCode_fn, end_fn4;
 var SenderRendezvousClient = class {
   constructor(options) {
     __privateAdd(this, _SenderRendezvousClient_instances);
     __privateAdd(this, _options);
     __privateAdd(this, _version);
     __privateAdd(this, _codeLetters);
-    __privateAdd(this, _timers9);
-    __privateAdd(this, _random);
+    __privateAdd(this, _timers10);
+    __privateAdd(this, _random2);
     __privateAdd(this, _socket);
     /** The room: its ID and owner key, kept in memory only, for as long as the room may be opened again. */
     __privateAdd(this, _room);
@@ -10798,8 +11356,8 @@ var SenderRendezvousClient = class {
     checkVersion(__privateGet(this, _version));
     __privateSet(this, _codeLetters, options.codeLetters);
     this.givesCodes = options.codeLetters !== 0;
-    __privateSet(this, _timers9, options.timers ?? GLOBAL_TIMERS2);
-    __privateSet(this, _random, options.random ?? runtimeRandom);
+    __privateSet(this, _timers10, options.timers ?? GLOBAL_TIMERS2);
+    __privateSet(this, _random2, options.random ?? runtimeRandom);
     if (options.credential !== void 0) checkCredential(options.credential);
   }
   /**
@@ -10809,7 +11367,7 @@ var SenderRendezvousClient = class {
   async create(room, news) {
     if (__privateGet(this, _room)) throw invalid9("A rendezvous opens one room.");
     const wantCode = room?.code === true && __privateGet(this, _codeLetters) !== 0;
-    const ownerKey = new Uint8Array(__privateGet(this, _random).call(this, OWNER_KEY_BYTES));
+    const ownerKey = new Uint8Array(__privateGet(this, _random2).call(this, OWNER_KEY_BYTES));
     rendezvousMessage.create({ version: __privateGet(this, _version), roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: __privateGet(this, _options).credential });
     __privateSet(this, _room, { roomId: new Uint8Array(room.roomId), ownerKey });
     __privateSet(this, _news, news);
@@ -10868,8 +11426,8 @@ var SenderRendezvousClient = class {
 _options = new WeakMap();
 _version = new WeakMap();
 _codeLetters = new WeakMap();
-_timers9 = new WeakMap();
-_random = new WeakMap();
+_timers10 = new WeakMap();
+_random2 = new WeakMap();
 _socket = new WeakMap();
 _room = new WeakMap();
 _news = new WeakMap();
@@ -10958,7 +11516,7 @@ takeLocator_fn = function(locator) {
   if (!__privateGet(this, _wantCode) || locator.length !== __privateGet(this, _codeLetters)) return false;
   __privateMethod(this, _SenderRendezvousClient_instances, stopTimers_fn).call(this);
   const renew = () => {
-    __privateSet(this, _renewTimer, __privateGet(this, _timers9).setTimeout(() => {
+    __privateSet(this, _renewTimer, __privateGet(this, _timers10).setTimeout(() => {
       __privateGet(this, _socket)?.send(rendezvousMessage.renew());
       renew();
     }, RENEW_INTERVAL_MS));
@@ -10970,7 +11528,7 @@ takeLocator_fn = function(locator) {
 noCode_fn = function() {
   __privateMethod(this, _SenderRendezvousClient_instances, stopTimers_fn).call(this);
   if (!__privateGet(this, _wantCode)) return;
-  __privateSet(this, _askTimer, __privateGet(this, _timers9).setTimeout(() => __privateMethod(this, _SenderRendezvousClient_instances, askForCode_fn).call(this), CODE_RETRY_MS));
+  __privateSet(this, _askTimer, __privateGet(this, _timers10).setTimeout(() => __privateMethod(this, _SenderRendezvousClient_instances, askForCode_fn).call(this), CODE_RETRY_MS));
 };
 /** Asks for a code now, unless a receiver has been accepted. Only a room that wants codes is given one, or attempts by one. */
 askForCode_fn = function() {
@@ -10979,8 +11537,8 @@ askForCode_fn = function() {
   __privateGet(this, _socket)?.send(rendezvousMessage.code());
 };
 stopTimers_fn = function() {
-  if (__privateGet(this, _renewTimer) !== void 0) __privateGet(this, _timers9).clearTimeout(__privateGet(this, _renewTimer));
-  if (__privateGet(this, _askTimer) !== void 0) __privateGet(this, _timers9).clearTimeout(__privateGet(this, _askTimer));
+  if (__privateGet(this, _renewTimer) !== void 0) __privateGet(this, _timers10).clearTimeout(__privateGet(this, _renewTimer));
+  if (__privateGet(this, _askTimer) !== void 0) __privateGet(this, _timers10).clearTimeout(__privateGet(this, _askTimer));
   __privateSet(this, _renewTimer, void 0);
   __privateSet(this, _askTimer, void 0);
 };
@@ -11116,7 +11674,7 @@ function receiverRendezvous(options) {
 // src/dgdtp/send.ts
 var cantPause2 = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has been sent." });
 var connectionLost2 = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." });
-var _host, _channel7, _link2, _transferRoom, _generation3, _maxData2, _holds2, _stall2, _peerPauseLimit2, _phase2, _resumeSecret4, _assurance2, _queue3, _producerWake, _finalChain, _submitted, _limit2, _revision2, _consumed2, _filesDone2, _fileEndsSent, _offerTimer2, _lostTimer2, _linger, _peerStatus2, _peerClosed2, _settled, _SenderSession_instances, live_fn2, take_fn5, accept_fn, openTransferRoom_fn, closeLink_fn, credit_fn, resultMatches_fn, result_fn, hold_fn2, holdChanged_fn2, status_fn2, statusHeard_fn2, closeHeard_fn2, produce_fn, next_fn3, wakeProducer_fn, cancelWhileFinalising_fn, lost_fn3, fail_fn2, clearOfferTimer_fn2, quiet_fn2, end_fn5, ending_fn2;
+var _host, _channel7, _link2, _transferRoom, _tier12, _generation3, _maxData2, _holds2, _stall2, _peerPauseLimit2, _phase2, _resumeSecret4, _assurance2, _queue3, _producerWake, _finalChain, _submitted, _limit2, _revision2, _consumed2, _filesDone2, _fileEndsSent, _offerTimer2, _lostTimer2, _linger, _peerStatus2, _peerClosed2, _settled, _SenderSession_instances, live_fn2, take_fn5, accept_fn, startRecovery_fn2, silent_fn2, recoveryChanged_fn2, closeLink_fn, credit_fn, resultMatches_fn, result_fn, hold_fn2, holdChanged_fn2, status_fn2, statusHeard_fn2, closeHeard_fn2, produce_fn, next_fn3, wakeProducer_fn, cancelWhileFinalising_fn, lost_fn3, fail_fn2, clearOfferTimer_fn2, quiet_fn2, end_fn5, ending_fn2;
 var SenderSession = class {
   constructor(host, channel, attempt) {
     __privateAdd(this, _SenderSession_instances);
@@ -11126,6 +11684,8 @@ var SenderSession = class {
     __privateAdd(this, _link2);
     /** From ACCEPT, the transfer room. */
     __privateAdd(this, _transferRoom);
+    /** From ACCEPT, recovery's tier 1. */
+    __privateAdd(this, _tier12);
     __privateAdd(this, _generation3);
     __privateAdd(this, _maxData2);
     __privateAdd(this, _holds2);
@@ -11173,7 +11733,9 @@ var SenderSession = class {
       close: (message, generation) => __privateMethod(this, _SenderSession_instances, closeHeard_fn2).call(this, message, generation),
       status: () => __privateMethod(this, _SenderSession_instances, status_fn2).call(this),
       statusHeard: (answer, generation) => __privateMethod(this, _SenderSession_instances, statusHeard_fn2).call(this, answer, generation),
-      overrun: (err) => __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, err, g)
+      overrun: (err) => __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, err, g),
+      silent: () => __privateMethod(this, _SenderSession_instances, silent_fn2).call(this),
+      heard: () => __privateGet(this, _tier12)?.heard()
     }, timers));
     __privateSet(this, _maxData2, dataBytes(__privateGet(this, _link2).recordBytes));
   }
@@ -11215,6 +11777,18 @@ var SenderSession = class {
   /** The transfer room, from this receiver's ACCEPT. */
   get transferRoom() {
     return __privateGet(this, _transferRoom);
+  }
+  /** Recovery's tier 1, from this receiver's ACCEPT. */
+  get tier1() {
+    return __privateGet(this, _tier12);
+  }
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting() {
+    return __privateGet(this, _phase2) !== "ended" && (__privateGet(this, _tier12)?.reconnecting ?? false);
+  }
+  /** Whether the receiver's socket to the rendezvous has gone (GONE), until its next path: a hint for the screens. */
+  get peerAway() {
+    return __privateGet(this, _transferRoom)?.peerAway ?? false;
   }
   /** Sends the list of files, in records the size both hellos allow, and starts reading the receiver's. The offer has 10 minutes. */
   start() {
@@ -11277,6 +11851,7 @@ _host = new WeakMap();
 _channel7 = new WeakMap();
 _link2 = new WeakMap();
 _transferRoom = new WeakMap();
+_tier12 = new WeakMap();
 _generation3 = new WeakMap();
 _maxData2 = new WeakMap();
 _holds2 = new WeakMap();
@@ -11327,7 +11902,7 @@ accept_fn = async function(m, g) {
     return;
   }
   __privateSet(this, _resumeSecret4, new Uint8Array(m.resumeSecret));
-  __privateMethod(this, _SenderSession_instances, openTransferRoom_fn).call(this);
+  __privateMethod(this, _SenderSession_instances, startRecovery_fn2).call(this);
   __privateSet(this, _assurance2, m.sink);
   __privateSet(this, _limit2, m.creditLimit);
   __privateSet(this, _phase2, "transferring");
@@ -11335,19 +11910,59 @@ accept_fn = async function(m, g) {
   __privateGet(this, _link2).stream({ next: () => __privateMethod(this, _SenderSession_instances, next_fn3).call(this) });
   void __privateMethod(this, _SenderSession_instances, produce_fn).call(this, g);
 };
-/** The transfer room, opened on its own socket; the link's room closes once the server has answered it. */
-openTransferRoom_fn = function() {
+/**
+ * From ACCEPT: recovery's tier 1, and the transfer room, opened on its own
+ * socket (the link's room closes once the server has answered it), whose
+ * path carries this side's signalling from now on.
+ */
+startRecovery_fn2 = function() {
+  const { provider, timers } = __privateGet(this, _host);
   const make = __privateGet(this, _host).transferRendezvous;
-  if (!make || !__privateGet(this, _resumeSecret4)) return;
-  const room = new SenderTransferRoom(__privateGet(this, _host).provider, {
+  const room = make && __privateGet(this, _resumeSecret4) ? new SenderTransferRoom(provider, {
     rendezvous: make(),
     resumeSecret: __privateGet(this, _resumeSecret4),
     channel: __privateGet(this, _channel7),
-    timers: __privateGet(this, _host).timers,
-    answered: () => __privateGet(this, _host).linkRoomDone()
-  });
+    timers,
+    answered: () => __privateGet(this, _host).linkRoomDone(),
+    events: {
+      network: () => __privateGet(this, _tier12)?.networkChanged(),
+      path: () => __privateGet(this, _tier12)?.pathUp(),
+      signal: (message) => __privateGet(this, _tier12)?.signal(message),
+      presence: () => {
+        if (this.reconnecting) __privateGet(this, _host).moved(this);
+      }
+    }
+  }) : void 0;
+  const path = room ? { get up() {
+    return room.pathUp;
+  }, signal: (message) => room.signal(message) } : NO_PATH;
+  __privateSet(this, _tier12, new Tier1({
+    role: "sender",
+    connection: __privateGet(this, _channel7).connection,
+    path,
+    timers,
+    random: () => randomUnit(provider),
+    changed: () => __privateMethod(this, _SenderSession_instances, recoveryChanged_fn2).call(this),
+    probe: () => __privateGet(this, _link2).probe(),
+    network: __privateGet(this, _host).network
+  }));
+  if (!room) return;
   __privateSet(this, _transferRoom, room);
+  __privateGet(this, _channel7).connection.route((message) => room.signal(message));
   room.start();
+};
+/** Nothing heard for the liveness window: from ACCEPT, recovery's to handle (the link carries on); before it, the end. */
+silent_fn2 = function() {
+  if (!__privateGet(this, _tier12) || __privateGet(this, _phase2) === "ended") return false;
+  __privateGet(this, _tier12).silent();
+  return true;
+};
+/** The transfer turned reconnecting, or came back: no stream and no stall while it's away; on again once it's back. */
+recoveryChanged_fn2 = function() {
+  if (__privateGet(this, _phase2) === "ended") return;
+  __privateGet(this, _stall2).hold(__privateGet(this, _holds2).held || this.reconnecting);
+  if (!this.reconnecting) __privateGet(this, _link2).wake();
+  __privateGet(this, _host).moved(this);
 };
 /** The channel closed, and the transfer room with it. */
 closeLink_fn = function() {
@@ -11383,7 +11998,7 @@ hold_fn2 = function(m) {
 };
 /** A hold began or ended: reads stop counting as stalled while held; when it runs again, the stream goes on. */
 holdChanged_fn2 = function() {
-  __privateGet(this, _stall2).hold(__privateGet(this, _holds2).held);
+  __privateGet(this, _stall2).hold(__privateGet(this, _holds2).held || this.reconnecting);
   if (!__privateGet(this, _holds2).held) __privateGet(this, _link2).wake();
   __privateGet(this, _host).moved(this);
 };
@@ -11445,9 +12060,9 @@ produce_fn = async function(g) {
     __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, err, g);
   }
 };
-/** The stream's next record, if one is ready and may go now: nothing while either side holds the transfer. */
+/** The stream's next record, if one is ready and may go now: nothing while either side holds the transfer, or while it's reconnecting. */
 next_fn3 = function() {
-  if (__privateGet(this, _phase2) !== "transferring" || __privateGet(this, _holds2).held) return void 0;
+  if (__privateGet(this, _phase2) !== "transferring" || __privateGet(this, _holds2).held || this.reconnecting) return void 0;
   const step = __privateGet(this, _queue3)[0];
   if (!step) return void 0;
   switch (step.kind) {
@@ -11541,6 +12156,7 @@ quiet_fn2 = function() {
   __privateMethod(this, _SenderSession_instances, clearOfferTimer_fn2).call(this);
   __privateGet(this, _stall2).stop();
   __privateGet(this, _holds2).clear();
+  __privateGet(this, _tier12)?.stop();
 };
 end_fn5 = async function(outcome, close2) {
   if (__privateGet(this, _phase2) === "ended") return;
@@ -11593,6 +12209,7 @@ var DirectSender = class {
     __publicField(this, "manifestHash");
     __publicField(this, "timers");
     __publicField(this, "transferRendezvous");
+    __publicField(this, "network");
     /** The room: its link's secret and its code. */
     __publicField(this, "room");
     __privateAdd(this, _options2);
@@ -11616,6 +12233,7 @@ var DirectSender = class {
     this.manifestHash = made.manifestHash;
     this.timers = options.timers ?? GLOBAL_TIMERS;
     this.transferRendezvous = options.transferRendezvous;
+    this.network = options.network;
     this.room = room;
     void __privateMethod(this, _DirectSender_instances, takeAttempts_fn).call(this);
   }
@@ -11655,13 +12273,25 @@ var DirectSender = class {
   get transferRoom() {
     return __privateGet(this, _chosen)?.transferRoom;
   }
+  /** Recovery's tier 1 for the chosen receiver, from its ACCEPT. */
+  get tier1() {
+    return __privateGet(this, _chosen)?.tier1;
+  }
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting() {
+    return !__privateGet(this, _ended7) && (__privateGet(this, _chosen)?.reconnecting ?? false);
+  }
+  /** Whether the receiver's socket to the rendezvous has gone, until it's back: a hint for the screens. */
+  get peerAway() {
+    return !__privateGet(this, _ended7) && (__privateGet(this, _chosen)?.peerAway ?? false);
+  }
   /** How far the chosen receiver is: the bytes it has written, and the files it has finished (both 0 until one is chosen). */
   get progress() {
     return { consumed: __privateGet(this, _chosen)?.consumed ?? 0, filesDone: __privateGet(this, _chosen)?.filesDone ?? 0 };
   }
   /**
-   * Calls `listener` whenever `state`, `pausedBy`, `deadline`, `stalled`, `peerStatus` or `progress` changes. Returns a
-   * function that stops it.
+   * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
+   * `peerStatus` or `progress` changes. Returns a function that stops it.
    */
   onChange(listener) {
     return __privateGet(this, _listeners4).add(listener);
@@ -11962,11 +12592,12 @@ function untilAborted(promise, signal) {
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
 }
-function runningStatus(state, pausedBy) {
+function runningStatus(state, pausedBy, reconnecting) {
+  if (reconnecting && (state === "transferring" || state === "finalising")) return "reconnecting";
   return state === "transferring" && pausedBy !== null ? "paused" : state;
 }
 var ENDED = /* @__PURE__ */ new Set(["completed", "cancelled", "failed"]);
-function runningText(side, status, pausedBy) {
+function runningText(side, status, pausedBy, peerAway = false) {
   const other = side === "sender" ? "receiver" : "sender";
   switch (status) {
     case "waiting":
@@ -11981,6 +12612,8 @@ function runningText(side, status, pausedBy) {
       return pausedBy === "both" ? "Paused by both of you." : pausedBy === "self" ? "You paused the transfer." : `The ${other} paused the transfer.`;
     case "finalising":
       return side === "sender" ? "Waiting for the receiver to finish saving..." : "Saving the files...";
+    case "reconnecting":
+      return peerAway ? `Waiting for the ${other} to come back.` : "Reconnecting...";
     default:
       return "";
   }
@@ -12090,10 +12723,10 @@ function sendHandle(host, scope, sender, count, closeForApp) {
   const fields = () => {
     const { consumed, filesDone } = sender.progress;
     const pausedBy = sender.pausedBy;
-    const status = runningStatus(sender.state, pausedBy);
+    const status = runningStatus(sender.state, pausedBy, sender.reconnecting);
     return {
       status,
-      text: runningText("sender", status, pausedBy),
+      text: runningText("sender", status, pausedBy, sender.peerAway),
       code: sender.room.codeState,
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
@@ -12207,10 +12840,10 @@ async function startDirectReceive(host, opts) {
   const fields = (r) => {
     const { consumed, fileIndex } = r.progress;
     const pausedBy = r.pausedBy;
-    const status = runningStatus(r.state, pausedBy);
+    const status = runningStatus(r.state, pausedBy, r.reconnecting);
     return {
       status,
-      text: runningText("receiver", status, pausedBy),
+      text: runningText("receiver", status, pausedBy, r.peerAway),
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
       totalBytes,

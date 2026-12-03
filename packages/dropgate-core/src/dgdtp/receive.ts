@@ -16,8 +16,9 @@ import {
   BLOCK_BYTES, DATA_HEADER_BYTES, MESSAGE_TYPE, ManifestAssembler, blockCount, chainBlock, chainFileEnd, chainStart, dataBytes, decodeManifest,
   manifestHash, type Assurance, type ManifestFile, type Message, type ResultBody,
 } from './messages.js';
+import { NO_PATH, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, Deadline, LATE_CLOSE_WAIT_MS, NO_PROGRESS_MS, OFFER_TIMEOUT_MS } from './timers.js';
-import { ReceiverTransferPath } from './transfer-room.js';
+import { ReceiverTransferPath, randomUnit } from './transfer-room.js';
 
 // The receiver's side of one direct transfer, once its secure channel is up.
 //
@@ -30,8 +31,10 @@ import { ReceiverTransferPath } from './transfer-room.js';
 //      hash, the resume secret R (32 random bytes, kept in memory for a later
 //      resume) and the first credit, 4 MiB. Once it has gone, this side joins
 //      the transfer room whose ID comes from R (transfer-room.ts): its path
-//      there carries the out-of-band close from now on, and is joined again
-//      whenever its socket drops, without touching the data channel.
+//      there carries the out-of-band close and recovery's ICE restarts
+//      (recovery.ts) from now on, and is joined again whenever its socket
+//      drops, without touching the data channel. From then on a drop makes
+//      the transfer reconnecting rather than ending it.
 //   3. The files: DATA in order, each record exactly the size the two hellos
 //      allow (or what's left of its 1 MiB block), never past the credit given;
 //      each block checked against its BLOCK_END's hash and written to the sink
@@ -77,6 +80,8 @@ export interface AcceptOptions {
 export interface DirectReceiveOptions {
   /** The rendezvous, for the transfer room's path from ACCEPT on. None: no transfer room. */
   rendezvous?: ReceiverRendezvous;
+  /** Where this device's network changes are heard: the browser's `online` event by default. */
+  network?: NetworkWatch;
   timers?: EngineTimers;
 }
 
@@ -91,10 +96,13 @@ export class DirectReceiver {
   readonly #provider: CryptoProvider;
   readonly #channel: SecureChannel;
   readonly #rendezvous: ReceiverRendezvous | undefined;
+  readonly #network: NetworkWatch | undefined;
   readonly #link: Link;
   readonly #timers: EngineTimers;
   /** From ACCEPT, the path in the transfer room. */
   #path: ReceiverTransferPath | undefined;
+  /** From ACCEPT, recovery's tier 1. */
+  #tier1: Tier1 | undefined;
   readonly #generation: bigint;
   readonly #listeners = new Listeners();
   readonly #offer = deferred<DirectOffer>();
@@ -154,6 +162,7 @@ export class DirectReceiver {
     this.#provider = provider;
     this.#channel = channel;
     this.#rendezvous = options.rendezvous;
+    this.#network = options.network;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
     this.#generation = channel.generation;
     const g = this.#generation;
@@ -177,6 +186,8 @@ export class DirectReceiver {
       status: () => this.#status(),
       statusHeard: (answer, generation) => this.#statusHeard(answer, generation),
       overrun: (err) => this.#fail(err, g),
+      silent: () => this.#silent(),
+      heard: () => this.#tier1?.heard(),
     }, this.#timers);
     this.#assembler = new ManifestAssembler(this.#link.recordBytes);
     this.#maxData = dataBytes(this.#link.recordBytes);
@@ -207,14 +218,23 @@ export class DirectReceiver {
   /** The path in the transfer room, from ACCEPT. */
   get transferPath(): ReceiverTransferPath | undefined { return this.#path; }
 
+  /** Recovery's tier 1, from ACCEPT. */
+  get tier1(): Tier1 | undefined { return this.#tier1; }
+
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
+  get reconnecting(): boolean { return this.#phase !== 'ended' && (this.#tier1?.reconnecting ?? false); }
+
+  /** Whether the sender's socket to the rendezvous has gone (GONE, or no room found), until it's back: a hint for the screens. */
+  get peerAway(): boolean { return this.#phase !== 'ended' && (this.#path?.peerAway ?? false); }
+
   /** How far it is: the bytes written to the sink, and the file being received (0-based; the count once all are in). */
   get progress(): { consumed: number; fileIndex: number } {
     return { consumed: this.#consumed, fileIndex: this.#fileIndex };
   }
 
   /**
-   * Calls `listener` whenever `state`, `pausedBy`, `deadline`, `stalled`, `peerStatus` or `progress` changes. Returns a
-   * function that stops it.
+   * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
+   * `peerStatus` or `progress` changes. Returns a function that stops it.
    */
   onChange(listener: () => void): () => void { return this.#listeners.add(listener); }
 
@@ -264,20 +284,56 @@ export class DirectReceiver {
       type: 'accept', manifestHash: this.#manifestHash as Uint8Array, resumeSecret, creditLimit: this.#limit, sink: this.#assurance,
     });
     this.#phase = 'receiving';
-    this.#joinTransferRoom(resumeSecret);
+    this.#startRecovery(resumeSecret);
     this.#lastDataAt = this.#timers.now();
     this.#noProgress.arm();
     this.#setState('transferring');
   }
 
-  /** The transfer room's path, joined once ACCEPT has gone. */
-  #joinTransferRoom(resumeSecret: Uint8Array): void {
-    if (!this.#rendezvous) return;
-    const path = new ReceiverTransferPath(this.#provider, {
+  /**
+   * From ACCEPT: recovery's tier 1, and the transfer room's path, joined once
+   * ACCEPT has gone, which carries this side's signalling from now on.
+   */
+  #startRecovery(resumeSecret: Uint8Array): void {
+    // Its events come once it has started, below: by then tier 1 is there.
+    const room = this.#rendezvous ? new ReceiverTransferPath(this.#provider, {
       rendezvous: this.#rendezvous, resumeSecret, channel: this.#channel, timers: this.#timers,
+      events: {
+        network: () => this.#tier1?.networkChanged(),
+        path: () => this.#tier1?.pathUp(),
+        signal: (message) => this.#tier1?.signal(message),
+        presence: () => { if (this.reconnecting) this.#listeners.notify(); },
+      },
+    }) : undefined;
+    const path: RecoveryPath = room ? { get up() { return room.pathUp; }, signal: (message) => room.signal(message) } : NO_PATH;
+    this.#tier1 = new Tier1({
+      role: 'receiver', connection: this.#channel.connection, path, timers: this.#timers, random: () => randomUnit(this.#provider),
+      changed: () => this.#recoveryChanged(), probe: () => this.#link.probe(), network: this.#network,
     });
-    this.#path = path;
-    void this.#link.flush().then(() => path.start());
+    if (!room) return;
+    this.#path = room;
+    this.#channel.connection.route((message) => room.signal(message));
+    void this.#link.flush().then(() => room.start());
+  }
+
+  /** Nothing heard for the liveness window: from ACCEPT, recovery's to handle (the link carries on); before it, the end. */
+  #silent(): boolean {
+    if (!this.#tier1 || this.#phase === 'ended') return false;
+    this.#tier1.silent();
+    return true;
+  }
+
+  /** The transfer turned reconnecting, or came back: stalls and the STATUS ask stop while it's away, and count afresh once it's back. */
+  #recoveryChanged(): void {
+    if (this.#phase === 'ended') return;
+    this.#stall.hold(this.#holds.held || this.reconnecting);
+    if (this.reconnecting) {
+      this.#noProgress.stop();
+    } else {
+      this.#lastDataAt = this.#timers.now();
+      this.#noProgress.arm();
+    }
+    this.#listeners.notify();
   }
 
   /** Declines the offer: the sender is told (CLOSE, USER_DECLINED), and this side ends cancelled. */
@@ -524,7 +580,7 @@ export class DirectReceiver {
   /** A hold began or ended: stalls stop counting while held; when it runs again, any CREDIT held back goes. */
   #holdChanged(): void {
     const held = this.#holds.held;
-    this.#stall.hold(held);
+    this.#stall.hold(held || this.reconnecting);
     if (!held) {
       this.#lastDataAt = this.#timers.now();
       if (this.#creditOwed) this.#sendCredit();
@@ -533,9 +589,9 @@ export class DirectReceiver {
     this.#listeners.notify();
   }
 
-  /** When to ask the sender where it stands: credit given, nothing held, and no data for 30 s. */
+  /** When to ask the sender where it stands: credit given, nothing held, not reconnecting, and no data for 30 s. */
   #noProgressDue(): number | undefined {
-    if (this.#phase !== 'receiving' || this.#holds.held || this.#received >= this.#limit) return undefined;
+    if (this.#phase !== 'receiving' || this.#holds.held || this.reconnecting || this.#received >= this.#limit) return undefined;
     return this.#lastDataAt + NO_PROGRESS_MS;
   }
 
@@ -717,6 +773,7 @@ export class DirectReceiver {
     this.#noProgress.stop();
     this.#stall.stop();
     this.#holds.clear();
+    this.#tier1?.stop();
   }
 
   /**

@@ -232,14 +232,14 @@ A direct transfer's snapshot (`DirectSendSnapshot`, `DirectReceiveSnapshot`) nev
 
 | Field | Description |
 | --- | --- |
-| `status` | A send: `waiting` (for a receiver), `connecting` (one is being connected), `offered`, `transferring`, `paused` (either device holds it), `finalising` (all sent, the receiver finishing its files). A receive: `connecting`, `offered`, `transferring`, `paused`, `finalising`. Then the outcome's status |
-| `text` | Where it is, for people, such as `Connected. Waiting for them to accept.`, `The receiver paused the transfer.` or `Paused by both of you.` A failed one's is its error's message |
+| `status` | A send: `waiting` (for a receiver), `connecting` (one is being connected), `offered`, `transferring`, `paused` (either device holds it), `reconnecting` (its connection dropped, and core is bringing it back: [below](#a-dropped-connection)), `finalising` (all sent, the receiver finishing its files). A receive: `connecting`, `offered`, `transferring`, `paused`, `reconnecting`, `finalising`. Then the outcome's status |
+| `text` | Where it is, for people, such as `Connected. Waiting for them to accept.`, `The receiver paused the transfer.`, `Reconnecting...` or `Waiting for the sender to come back.` A failed one's is its error's message |
 | `code` | A send's only: `ready`, `unavailable` or `off` ([above](#direct-transfer-handles)) |
 | `percent`, `processedBytes`, `totalBytes` | The bytes the receiver has written to its sink, and of all the files (a receive's `totalBytes` is 0 until the offer is in) |
 | `fileIndex`, `totalFiles` | Which file it's on (from 0), and how many |
 | `stalled` | `true` once reading a file (sending) or saving one (receiving) has been stuck for 30 seconds. At 2 minutes the transfer fails, `SOURCE_UNAVAILABLE` or `OUTPUT_STALLED`; neither counts while it's paused |
 | `canPause` | Whether `pause()` can be called now |
-| `pausedBy` | `self`, `peer` or `both` while it's paused; `null` otherwise |
+| `pausedBy` | `self`, `peer` or `both` while it's paused, and still while it's `reconnecting`; `null` otherwise |
 | `deadline` | While paused with a pause limit on either device: when the transfer ends unless both resume, in milliseconds since 1970, the earlier of the two limits, so both devices show the same; `null` otherwise |
 | `transport` | `{ secure }`, as every snapshot's |
 
@@ -249,7 +249,13 @@ A completed transfer's value, on each side, is `{ assurance, files, totalBytes, 
 
 Either device can pause from the receiver's acceptance until all the data has been sent, and the transfer runs only while neither holds it. `pause()` resolves at once: the other device is told, no more data is sent, and what's already on its way is still received, checked and saved. Both snapshots say `paused` and who holds it. `resume()` lets this device's hold go, and rejects with `PAUSE_UNAVAILABLE` if this device hasn't paused it (the other device's hold is its own to let go). `pause()` rejects with `PAUSE_UNAVAILABLE` before acceptance and once all the data is sent.
 
-Nothing ends a pause but a pause limit: with one set on either device ([below](#the-direct-option)), the device whose limit runs out first ends the transfer, and both fail with `PAUSE_LIMIT`, worded by whose limit it was. A pause by either device counts against both limits, from the moment the transfer stopped. The connection is kept alive while paused, and a connection that drops ends the transfer (`CONNECTION_LOST`), paused or not.
+Nothing ends a pause but a pause limit: with one set on either device ([below](#the-direct-option)), the device whose limit runs out first ends the transfer, and both fail with `PAUSE_LIMIT`, worded by whose limit it was. A pause by either device counts against both limits, from the moment the transfer stopped. The connection is kept alive while paused, and a pause carries on through a dropped connection that comes back.
+
+#### A dropped connection
+
+From the receiver's acceptance, a direct transfer's connection can drop and come back. Its status is `reconnecting` from the moment either device notices (its ICE says `disconnected`, or nothing has been heard for 15 seconds) until a record is heard again, then what it was before (`transferring`, `paused` or `finalising`). Its `text` is `Reconnecting...`, or `Waiting for the receiver to come back.` (the sender) when the other device's connection to the server has gone too. No data is sent meanwhile, nothing counts as stalled, and `pause()`, `resume()` and `cancel()` still work.
+
+Short drops heal by themselves. Longer ones are brought back by an ICE restart, the same connection carrying on: browsers come back 1 to 4 seconds after the network does, werift up to about 18 seconds after. A drop before acceptance, or one that closes the data channel (Firefox's after 25 to 40 seconds, node-datachannel's after 13 to 30), ends the transfer `CONNECTION_LOST` for now; a later version resumes it in a new connection. The whole design is in [DGDTP §16](../technical/DGDTP.md#16-recovery).
 
 #### The direct option
 

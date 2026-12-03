@@ -5,7 +5,8 @@
 // No WebRTC and no server. Nothing here uses Node, so the browser check runs
 // the same code.
 import type {
-  DataChannelPipe, IceCandidate, IncomingAttempt, MessagePipe, PeerConnection, ReceiverRendezvous, RoomNews, SenderRendezvous, SessionDescription,
+  DataChannelPipe, IceCandidate, IncomingAttempt, MessagePipe, PeerConnection, PeerState, ReceiverRendezvous, RoomNews, SenderRendezvous,
+  SessionDescription,
 } from '../../src/dgdtp/channel.js';
 import { hex } from './cpace-vectors.js';
 
@@ -240,7 +241,12 @@ export class FakePeer implements PeerConnection {
    * does: it sets its local description itself as it makes one.
    */
   gathersWhileDescribing = false;
+  /** ICE restarts asked of it. */
+  restarts = 0;
+  /** Whether it has restartIce() at all: a test may take it away, as node-datachannel's throws. */
+  canRestartIce = true;
   #listener: ((candidate: IceCandidate | null) => void) | undefined;
+  #stateListener: ((state: PeerState) => void) | undefined;
   readonly #pair: PeerPair;
 
   constructor(role: Side, pair: PeerPair) {
@@ -300,6 +306,20 @@ export class FakePeer implements PeerConnection {
 
   onIceCandidate(listener: (candidate: IceCandidate | null) => void): void {
     this.#listener = listener;
+  }
+
+  onStateChange(listener: (state: PeerState) => void): void {
+    this.#stateListener = listener;
+  }
+
+  /** The connection's state, as a test says it changed. */
+  tell(state: PeerState): void {
+    this.#stateListener?.(state);
+  }
+
+  restartIce(): void {
+    if (!this.canRestartIce) throw new Error('Not implemented');
+    this.restarts += 1;
   }
 
   dataChannel(): Promise<DataChannelPipe> {

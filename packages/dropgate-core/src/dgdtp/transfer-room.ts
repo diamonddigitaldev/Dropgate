@@ -42,6 +42,12 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 //   The out-of-band CLOSE goes on the path, under close keys from BIND's
 //   closeSecret and the path's own context (channel.ts' closePath()).
 //
+//   The path also carries recovery's tier 1 (recovery.ts): an ICE restart's
+//   offer, answer, candidates and the end of them, and the sender's RESTART.
+//   Each message is handed on in order, the next frame waiting for it. Either
+//   side's own socket closing is told too: its network may have changed,
+//   which starts a restart.
+//
 //   GONE is a presence hint: the other device's socket has closed. It changes
 //   nothing here; the screens may say so while the transfer is reconnecting.
 //
@@ -52,7 +58,7 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 export const isGone = (err: unknown): boolean => DropgateError.is(err, 'CONNECTION_LOST') && err.details?.gone === true;
 
 /** A uniform random number from 0 to 1, from the provider. */
-const randomUnit = (provider: CryptoProvider): number => {
+export const randomUnit = (provider: CryptoProvider): number => {
   const bytes = provider.randomBytes(4);
   return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false) / 0x1_0000_0000;
 };
@@ -62,6 +68,36 @@ export interface TransferRendezvous {
   create(room: { roomId: Uint8Array; roomNonce: Uint8Array; code: boolean }, news?: RoomNews): Promise<{ locator?: string }>;
   reopen(roomNonce: Uint8Array): Promise<{ locator?: string }>;
   close(): void;
+}
+
+/** What a side's transfer room tells recovery (recovery.ts), each optional. */
+export interface TransferRoomEvents {
+  /** This side's own socket to the rendezvous closed: its network may have changed. */
+  network?(): void;
+  /** A path is up: the first, or a new one. */
+  path?(): void;
+  /** A signalling message on the path, in order: the next frame waits for it. */
+  signal?(message: SignalMessage): Promise<void> | void;
+  /** `peerAway` changed. */
+  presence?(): void;
+}
+
+/** One signalling message handed on to recovery: its errors are its own. */
+async function handOn(events: TransferRoomEvents | undefined, message: SignalMessage): Promise<void> {
+  try {
+    await events?.signal?.(message);
+  } catch {
+    // Recovery's own.
+  }
+}
+
+/** One event told: its errors are recovery's own. */
+function tell(run: () => void): void {
+  try {
+    run();
+  } catch {
+    // Recovery's own.
+  }
 }
 
 /** The transfer room's path, on one side: its attempt's pipe and signalling. */
@@ -81,6 +117,8 @@ export interface SenderTransferRoomOptions {
   timers: EngineTimers;
   /** Called once, when the server has answered the first CREATE, whether the room opened or not. */
   answered?: () => void;
+  /** Recovery's events. */
+  events?: TransferRoomEvents;
 }
 
 /** Where the sender's transfer room stands: opening it, open, opening it again after its socket went, or closed. */
@@ -92,6 +130,7 @@ export class SenderTransferRoom {
   readonly #rendezvous: TransferRendezvous;
   readonly #channel: SecureChannel;
   readonly #timers: EngineTimers;
+  readonly #events: TransferRoomEvents | undefined;
   #answered: (() => void) | undefined;
   #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
   #roomId: Uint8Array<ArrayBuffer> | undefined;
@@ -119,6 +158,7 @@ export class SenderTransferRoom {
     this.#channel = channel;
     this.#timers = timers;
     this.#answered = options.answered;
+    this.#events = options.events;
     this.#resumeSecret = new Uint8Array(resumeSecret);
   }
 
@@ -132,6 +172,12 @@ export class SenderTransferRoom {
 
   /** Whether the receiver's socket has closed (GONE on its path), until its next path comes. A hint only. */
   get peerAway(): boolean { return this.#peerAway; }
+
+  #setPeerAway(away: boolean): void {
+    if (this.#peerAway === away) return;
+    this.#peerAway = away;
+    tell(() => this.#events?.presence?.());
+  }
 
   /** How many times the room's socket has been opened: once, then once more for each reconnect. */
   get opens(): number { return this.#opens; }
@@ -209,6 +255,7 @@ export class SenderTransferRoom {
     this.#losePath();
     this.#tries = 0;
     this.#retry();
+    tell(() => this.#events?.network?.());
   }
 
   /** An attempt reached the room: the path if its first frame opens as PATH, else dropped. */
@@ -249,9 +296,10 @@ export class SenderTransferRoom {
       if (this.#isClosed() || this.#roomNonce !== roomNonce) throw insecure();
       const old = this.#path;
       this.#path = path;
-      this.#peerAway = false;
+      this.#setPeerAway(false);
       if (old) dropPath(old);
       void this.#read(path, take);
+      tell(() => this.#events?.path?.());
     });
     this.#taking = taking.catch(() => undefined);
     return taking;
@@ -266,7 +314,7 @@ export class SenderTransferRoom {
       } catch (err) {
         if (this.#path === path) {
           this.#path = undefined;
-          if (isGone(err)) this.#peerAway = true;
+          if (isGone(err)) this.#setPeerAway(true);
         }
         dropPath(path);
         return;
@@ -276,16 +324,38 @@ export class SenderTransferRoom {
         take(frame);
         continue;
       }
+      let message: SignalMessage;
       try {
-        // Nothing on the path asks anything of this side yet: each frame is checked, its order kept, and passed over.
-        await path.signal.open(frame);
+        message = await path.signal.open(frame);
       } catch {
         // A frame that doesn't open ends that attempt: the receiver joins again.
         if (this.#path === path) this.#path = undefined;
         dropPath(path);
         return;
       }
+      // Its order kept: an ICE restart's offer before its candidates.
+      if (this.#path === path) await handOn(this.#events, message);
     }
+  }
+
+  /**
+   * One signalling message on the path (tier 1's answer and candidates, or a
+   * RESTART). False if there's no path now.
+   * @internal
+   */
+  async signal(message: SignalMessage): Promise<boolean> {
+    const path = this.#path;
+    if (!path) return false;
+    let frame: Uint8Array;
+    try {
+      frame = await path.signal.seal(message);
+    } catch (err) {
+      if (DropgateError.is(err, 'INVALID_ARGUMENT')) throw err;
+      return false;
+    }
+    if (this.#path !== path) return false;
+    path.pipe.send(frame);
+    return true;
   }
 
   #losePath(): void {
@@ -329,6 +399,8 @@ export interface ReceiverTransferPathOptions {
   /** The transfer's secure channel: its out-of-band close moves to the path. */
   channel: SecureChannel;
   timers: EngineTimers;
+  /** Recovery's events. */
+  events?: TransferRoomEvents;
 }
 
 /** The receiver's side of the transfer room: its path, joined and joined again. */
@@ -337,6 +409,7 @@ export class ReceiverTransferPath {
   readonly #rendezvous: ReceiverRendezvous;
   readonly #channel: SecureChannel;
   readonly #timers: EngineTimers;
+  readonly #events: TransferRoomEvents | undefined;
   #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
   #roomId: Uint8Array<ArrayBuffer> | undefined;
   #closed = false;
@@ -356,6 +429,7 @@ export class ReceiverTransferPath {
     this.#rendezvous = rendezvous;
     this.#channel = channel;
     this.#timers = timers;
+    this.#events = options.events;
     this.#resumeSecret = new Uint8Array(resumeSecret);
   }
 
@@ -364,6 +438,12 @@ export class ReceiverTransferPath {
 
   /** Whether the sender's socket has gone (GONE, or no room found), until the next JOIN finds it. A hint only. */
   get peerAway(): boolean { return this.#peerAway; }
+
+  #setPeerAway(away: boolean): void {
+    if (this.#peerAway === away) return;
+    this.#peerAway = away;
+    tell(() => this.#events?.presence?.());
+  }
 
   /** How many paths this side has joined. */
   get joins(): number { return this.#joins; }
@@ -400,7 +480,7 @@ export class ReceiverTransferPath {
       try {
         joined = await this.#rendezvous.join({ roomId: new Uint8Array(this.#roomId) });
       } catch (err) {
-        if (DropgateError.is(err, 'NOT_FOUND')) this.#peerAway = true;
+        if (DropgateError.is(err, 'NOT_FOUND')) this.#setPeerAway(true);
         this.#retry(DropgateError.is(err, 'NOT_FOUND') ? NOT_FOUND_BACKOFF_MS : RECONNECT_BACKOFF_MS);
         return;
       }
@@ -421,12 +501,13 @@ export class ReceiverTransferPath {
       if (this.#closed) throw insecure();
       const old = this.#path;
       this.#path = path;
-      this.#peerAway = false;
+      this.#setPeerAway(false);
       this.#tries = 0;
       this.#joins += 1;
       // A path replaced while it was still up (its frames all used) goes once the new one is.
       if (old) dropPath(old);
       void this.#read(path, take);
+      tell(() => this.#events?.path?.());
     } catch {
       signal?.close();
       if (pipe) close(pipe);
@@ -451,12 +532,15 @@ export class ReceiverTransferPath {
       try {
         frame = await path.pipe.receive();
       } catch (err) {
-        if (this.#path === path) {
+        const current = this.#path === path;
+        if (current) {
           this.#path = undefined;
-          if (isGone(err)) this.#peerAway = true;
+          if (isGone(err)) this.#setPeerAway(true);
           this.#retry(RECONNECT_BACKOFF_MS);
         }
         dropPath(path);
+        // This side's own socket closed (not the sender's going): its network may have changed.
+        if (current && !this.#closed && DropgateError.is(err, 'CONNECTION_LOST') && !isGone(err)) tell(() => this.#events?.network?.());
         return;
       }
       if (this.#path !== path) return;
@@ -464,9 +548,9 @@ export class ReceiverTransferPath {
         take(frame);
         continue;
       }
+      let message: SignalMessage;
       try {
-        // Nothing on the path asks anything of this side yet: each frame is checked, its order kept, and passed over.
-        await path.signal.open(frame);
+        message = await path.signal.open(frame);
       } catch {
         if (this.#path === path) {
           this.#path = undefined;
@@ -475,6 +559,8 @@ export class ReceiverTransferPath {
         dropPath(path);
         return;
       }
+      // Its order kept: an ICE restart's answer before the sender's candidates.
+      if (this.#path === path) await handOn(this.#events, message);
       this.#spent(path);
     }
   }
@@ -494,6 +580,7 @@ export class ReceiverTransferPath {
       if (DropgateError.is(err, 'INVALID_ARGUMENT')) throw err;
       return false;
     }
+    if (this.#path !== path) return false;
     path.pipe.send(frame);
     this.#spent(path);
     return true;

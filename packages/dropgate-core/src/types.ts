@@ -688,11 +688,20 @@ export type DirectReceiveOptions = ({ link: string; code?: undefined } | { code:
 /** Whether a direct send has a code to show: one is `ready`, none is free yet (`unavailable`), or none was asked for (`off`). */
 export type DirectCodeState = 'ready' | 'unavailable' | 'off';
 
-/** Where a direct send is: one of the steps while it runs (or `paused`), then its outcome's status. */
-export type DirectSendStatus = 'waiting' | 'connecting' | 'offered' | 'transferring' | 'paused' | 'finalising' | Outcome<unknown>['status'];
+/**
+ * Where a direct send is: one of the steps while it runs (or `paused`, or
+ * `reconnecting` while a dropped connection is being recovered), then its
+ * outcome's status.
+ */
+export type DirectSendStatus =
+  | 'waiting' | 'connecting' | 'offered' | 'transferring' | 'paused' | 'reconnecting' | 'finalising' | Outcome<unknown>['status'];
 
-/** Where a direct receive is: one of the steps while it runs (or `paused`), then its outcome's status. */
-export type DirectReceiveStatus = 'connecting' | 'offered' | 'transferring' | 'paused' | 'finalising' | Outcome<unknown>['status'];
+/**
+ * Where a direct receive is: one of the steps while it runs (or `paused`,
+ * or `reconnecting` while a dropped connection is being recovered), then its
+ * outcome's status.
+ */
+export type DirectReceiveStatus = 'connecting' | 'offered' | 'transferring' | 'paused' | 'reconnecting' | 'finalising' | Outcome<unknown>['status'];
 
 /** What every direct transfer's snapshot has. Never the link, the code, a secret or a file name. */
 export interface DirectSnapshot {
@@ -712,7 +721,11 @@ export interface DirectSnapshot {
   stalled: boolean;
   /** Whether `pause()` can be called now: from the receiver's acceptance until all the data has been sent. */
   canPause: boolean;
-  /** Who holds it while it's paused: this device (`self`), the other (`peer`), or both. `null` while it isn't paused. */
+  /**
+   * Who holds it while it's paused: this device (`self`), the other
+   * (`peer`), or both. `null` while it isn't paused. While it's
+   * `reconnecting`, still who holds it.
+   */
   pausedBy: PausedBy | null;
   /**
    * While paused with a pause limit set on either device: when the transfer
@@ -726,7 +739,8 @@ export interface DirectSnapshot {
 
 /**
  * Where a direct send is: what `handle.snapshot` holds and `subscribe()`
- * gives. `paused` while either device holds it. Read `share()` again when
+ * gives. `paused` while either device holds it; `reconnecting` while a drop
+ * is being recovered (whoever holds it). Read `share()` again when
  * `code` changes.
  */
 export interface DirectSendSnapshot extends DirectSnapshot {
@@ -735,7 +749,11 @@ export interface DirectSendSnapshot extends DirectSnapshot {
   code: DirectCodeState;
 }
 
-/** Where a direct receive is: what `handle.snapshot` holds and `subscribe()` gives. `paused` while either device holds it. */
+/**
+ * Where a direct receive is: what `handle.snapshot` holds and `subscribe()`
+ * gives. `paused` while either device holds it; `reconnecting` while a drop
+ * is being recovered (whoever holds it).
+ */
 export interface DirectReceiveSnapshot extends DirectSnapshot {
   status: DirectReceiveStatus;
 }

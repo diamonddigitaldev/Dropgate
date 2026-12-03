@@ -29,8 +29,10 @@ export { GLOBAL_TIMERS, type EngineTimers };
 // Liveness. A side that has sent nothing for 5 s sends a PING; each PING is
 // answered with a PONG as it arrives, whatever the side is busy with, and the
 // round trip feeds a smoothed RTT. Nothing heard from the other side for
-// max(15 s, 6 × the smoothed RTT) ends the connection, CONNECTION_LOST. It
-// keeps running while a transfer is held.
+// max(15 s, 6 × the smoothed RTT) ends the connection, CONNECTION_LOST,
+// until the transfer is accepted; from then on it ends nothing, and the side
+// turns reconnecting instead (recovery.ts), and is back once a record is
+// heard. It keeps running while a transfer is held.
 //
 // Memory. At most one PONG and one STATUS answer wait in the pump's queue: a
 // newer one takes the place of the one waiting, so PINGs or STATUS asks that
@@ -141,6 +143,14 @@ export interface LinkHandlers {
   close(message: CloseMessage, generation: bigint): void;
   /** What this side answers to a STATUS ask. */
   status(): Omit<StatusAnswer, 'type' | 'kind' | 'id'>;
+  /**
+   * Nothing heard for the liveness window: true if recovery takes it (the
+   * link carries on, and the window runs again once a record is heard),
+   * false or missing to end the link CONNECTION_LOST.
+   */
+  silent?(): boolean;
+  /** Any record heard from the other side, as it arrives. */
+  heard?(): void;
   /** The other side's answer to this side's STATUS ask. */
   statusHeard?(answer: StatusAnswer, generation: bigint): void;
   /**
@@ -203,6 +213,8 @@ export class Link {
   #nextId = 1n;
   readonly #pingTimer: Deadline;
   readonly #answerTimer: Deadline;
+  /** Recovery took a silence: the window runs again once a record is heard. */
+  #silent = false;
   readonly #acks = new Map<string, (ack: CloseAck | undefined) => void>();
 
   constructor(channel: SecureChannel, handlers: LinkHandlers, timers: EngineTimers = GLOBAL_TIMERS) {
@@ -214,7 +226,11 @@ export class Link {
     this.#lastSent = timers.now();
     this.#lastHeard = this.#lastSent;
     this.#pingTimer = new Deadline(timers, () => (this.#closed ? undefined : this.#lastSent + PING_INTERVAL_MS), () => this.#ping());
-    this.#answerTimer = new Deadline(timers, () => (this.#closed ? undefined : this.#lastHeard + this.noAnswerMs), () => {
+    this.#answerTimer = new Deadline(timers, () => (this.#closed || this.#silent ? undefined : this.#lastHeard + this.noAnswerMs), () => {
+      if (this.#handlers.silent?.()) {
+        this.#silent = true;
+        return;
+      }
       this.#end(new DropgateError({ code: 'CONNECTION_LOST', message: 'The connection was lost.' }));
     });
   }
@@ -399,6 +415,11 @@ export class Link {
       }
       if (this.#closed) return;
       this.#lastHeard = this.#timers.now();
+      if (this.#silent) {
+        this.#silent = false;
+        this.#answerTimer.arm();
+      }
+      this.#handlers.heard?.();
       if (this.#answered(record)) continue;
       this.#handlers.arrived?.(record);
       this.#inbox.push(record);
@@ -458,6 +479,11 @@ export class Link {
         return false;
     }
     return true;
+  }
+
+  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. */
+  probe(): void {
+    if (!this.#closed) this.#ping();
   }
 
   /** Asks the other side where it stands (STATUS): its answer comes to `statusHeard`. */

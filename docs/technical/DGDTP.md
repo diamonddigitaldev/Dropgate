@@ -1,6 +1,6 @@
 # DGDTP — Dropgate Direct Transfer Protocol
 
-**Protocol Version:** 4.0, in development. Its secure channel ([§4](#4-the-secure-channel)), the rendezvous on the Dropgate Server ([§5](#5-the-rendezvouss-wire), [§6](#6-codes-and-the-pool)) and the engine that carries a transfer over them ([§7](#7-one-transfer-end-to-end) to [§14](#14-generation-fencing)) are built in the core library and the server, tested, and what core's `client.direct` and the Web UI run ([§4.15](#415-in-cores-api), [§4.16](#416-in-the-web-ui)); the desktop app's direct transfers, and recovering a dropped connection ([§16](#16-recovery-reserved)), come later. PeerJS, and Dropgate 3's messages on it, are gone ([§4.17](#417-no-compatibility-with-dropgate-3)).
+**Protocol Version:** 4.0, in development. Its secure channel ([§4](#4-the-secure-channel)), the rendezvous on the Dropgate Server ([§5](#5-the-rendezvouss-wire), [§6](#6-codes-and-the-pool)) and the engine that carries a transfer over them ([§7](#7-one-transfer-end-to-end) to [§14](#14-generation-fencing)) are built in the core library and the server, tested, and what core's `client.direct` and the Web UI run ([§4.15](#415-in-cores-api), [§4.16](#416-in-the-web-ui)); recovering a dropped connection by an ICE restart is built too ([§16](#16-recovery)); the desktop app's direct transfers, and a resume into a new connection, come later. PeerJS, and Dropgate 3's messages on it, are gone ([§4.17](#417-no-compatibility-with-dropgate-3)).
 **Status:** In development
 **Last Updated:** November 2026
 
@@ -23,7 +23,7 @@ The secure channel is built in `@dropgate/core` ([`packages/dropgate-core/src/dg
 
 The Web UI's direct transfers run over it too, on core's handles: the home page's send and the receive page, `/p2p` ([§4.16](#416-in-the-web-ui)).
 
-Dropgate 4's own rendezvous on the Dropgate Server is built, and so is core's client for it: a sender's room, its codes, its receivers' attempts by link or by code, and the sealed frames between them ([§4.13](#413-what-the-rendezvous-and-the-engine-add)). Core also has the transfer engine: its records, its list of files and its checkpoint chain, and the engine that sends them, one transfer end to end, from the offer to the receiver's result, with pausing from either device, its timers and liveness, and one way to end. Core's `client.direct` runs on them, and so does the Web UI; the desktop app's direct transfers come later. Every direct transfer is carried over the secure channel.
+Dropgate 4's own rendezvous on the Dropgate Server is built, and so is core's client for it: a sender's room, its codes, its receivers' attempts by link or by code, and the sealed frames between them ([§4.13](#413-what-the-rendezvous-and-the-engine-add)). Core also has the transfer engine: its records, its list of files and its checkpoint chain, and the engine that sends them, one transfer end to end, from the offer to the receiver's result, with pausing from either device, its timers and liveness, recovery by an ICE restart, and one way to end. Core's `client.direct` runs on them, and so does the Web UI; the desktop app's direct transfers come later. Every direct transfer is carried over the secure channel.
 
 **PeerJS is gone.** Dropgate 3's direct transfers signalled through PeerJS, protected by WebRTC's own DTLS encryption alone; Dropgate 4 has none of it, and works with nothing of Dropgate 3's ([§4.17](#417-no-compatibility-with-dropgate-3) has what each of its parts gets, and [§19.1](#191-transport-encryption) why it mattered).
 
@@ -246,7 +246,8 @@ A close frame (kind `0x11`) has one type of its own, **6, close**, from either d
 - **An attempt ID is taken once in a room.** By link and on resume, the sender reads the attempt's ID from the plain header of the receiver's first frame, so the same first frame sent again would give the same keys, and anything the sender sealed for it would use a key and nonce it had already used. So the sender's room keeps every attempt ID it has taken, in every mode (by code, the one in CPace's message 1), and an attempt whose ID it has seen ends with `SECURITY_POLICY_MISMATCH` before any key is derived or anything sealed, its path through the rendezvous and its peer connection closed.
 - **The sender sets up no more attempts at once than the rendezvous lets a room have:** 4 by link (a resume counts as one) and 1 by its code ([§5.3](#53-rooms-and-attempts)). One more is dropped as it comes, its path closed, with no peer connection made for it.
 - By code, the sender opens no frame before `Ta` checks ([§4.3](#43-cpace-typed-codes)), and until the sender's first frame opens, the receiver takes an empty message as the sender's abort.
-- A candidate the connection can't use is skipped, and ICE carries on with the others. A restart is ignored until the engine handles ICE restarts.
+- A candidate the connection can't use is skipped, and ICE carries on with the others.
+- **A restart** (type 5) is the sender asking for an ICE restart, and goes only on the transfer room's path ([§5.4](#54-the-transfer-room)); on an attempt that sets a connection up it's passed over. An ICE restart's offer, answer, candidates and end of candidates go on that path too, under its keys and counters, in the order above: the receiver's offer first, then its candidates; the sender's answer first, then its. A candidate found while the offer or answer was being made waits until it has gone ([§16](#16-recovery)).
 - A path or a resume ask is carried only on the transfer room's path. On an attempt that sets a connection up, either is `SECURITY_POLICY_MISMATCH`.
 
 ### 4.6 The DTLS Prologue
@@ -566,11 +567,11 @@ From the receiver's acceptance to the transfer's end, the two devices meet in a 
 
 - **Its address** is the transfer room ID, HKDF-SHA256 of the resume secret with no salt and the label `"dropgate/4 dgdtp transfer room"`, 16 bytes ([§4.4](#44-the-key-schedule)). Only the two devices hold the resume secret, so nothing the server holds ties the transfer room to the link's.
 - **The sender**, taking the chosen receiver's ACCEPT (as it locks the link's room), opens the transfer room on a second socket: `CREATE` with a fresh nonce, no code, and the room's own owner key ([§5.3](#53-rooms-and-attempts)). Once the server has answered that `CREATE`, whether it opened the room or not, the sender closes the link's room, so every other attempt is told and nobody holding the link reaches the sender again: a link holder is then `NOT_FOUND` (or `REQUEST_REJECTED` while the room was only locked). The receiver's attempt there closes with it, and the data channel carries on.
-- **The receiver**, once its ACCEPT has gone, `JOIN`s the transfer room by its ID. Its attempt there is the transfer's **path**: sealed signalling ([§4.5](#45-sealed-signalling)) under keys from the resume secret (mode 3), its context the transfer room's nonce ‖ a new attempt ID, whose first frame is **path** (type 7, empty). The out-of-band close goes on it ([§4.8](#48-bind-and-the-out-of-band-close)).
+- **The receiver**, once its ACCEPT has gone, `JOIN`s the transfer room by its ID. Its attempt there is the transfer's **path**: sealed signalling ([§4.5](#45-sealed-signalling)) under keys from the resume secret (mode 3), its context the transfer room's nonce ‖ a new attempt ID, whose first frame is **path** (type 7, empty). The out-of-band close goes on it ([§4.8](#48-bind-and-the-out-of-band-close)), and so does recovery's ICE restart ([§16](#16-recovery)): the sender's restart (type 5), and the restart's offer, answer, candidates and end of candidates, each handed on in order, the next frame waiting for it.
 - **The sender takes the path:** the first attempt whose first frame opens as a path is the path, and each later one that does replaces it, the one before dropped (`DROP`): that's the receiver joining again. An attempt whose first frame is anything else, doesn't open, or carries an attempt ID the room has seen before is dropped, so the server can't send an old path's first frame again to take the path over. A frame on the path that doesn't open ends that attempt, and the receiver joins again.
-- **A socket dropping** touches nothing else: not the data channel, the secure channel or the transfer. The sender's socket closing (its network changed, say) opens the transfer room again under the same ID and owner key with a new nonce, so the server, if it still holds the old socket, gives the room to the new one at once; the receiver's path is told `GONE_TO_RECEIVER` and it joins again. The receiver's socket closing makes it join again: a new path attempt, a new attempt ID, new keys, counters from 0, which the sender takes and drops the old one for. A path that has carried 4,096 frames either way ([§4.5](#45-sealed-signalling)) is replaced by joining again, the old one closed once the new one is up.
+- **A socket dropping** touches nothing else: not the data channel, the secure channel or the transfer. It may mean the device's network changed (browsers close sockets on a new address), so it also starts an ICE restart once the path is back ([§16](#16-recovery)): the receiver makes one, the sender asks for one. The sender's socket closing (its network changed, say) opens the transfer room again under the same ID and owner key with a new nonce, so the server, if it still holds the old socket, gives the room to the new one at once; the receiver's path is told `GONE_TO_RECEIVER` and it joins again. The receiver's socket closing makes it join again: a new path attempt, a new attempt ID, new keys, counters from 0, which the sender takes and drops the old one for. A path that has carried 4,096 frames either way ([§4.5](#45-sealed-signalling)) is replaced by joining again, the old one closed once the new one is up.
 - **The backoff:** the sender's `CREATE`, and the receiver's `JOIN` after any failure, are tried at once, then after 1, 2, 4, 8 and 15 seconds, then every 15 seconds, each wait but the first moved by up to 20% either way, until they work or the transfer ends. A `JOIN` that finds no room (`NOT_FOUND`: the sender hasn't opened it yet, or is opening it again) is tried sooner: at once, then after 0.25, 0.5, 1, 2 and 4 seconds, then 8, then every 15.
-- **`GONE` is a hint of presence:** each device notes that the other's socket has closed (`GONE_TO_SENDER` on the path, `GONE_TO_RECEIVER` or `NOT_FOUND` on the receiver's side) until the next path, or the next `JOIN` that finds the room. It changes nothing in the transfer.
+- **`GONE` is a hint of presence:** each device notes that the other's socket has closed (`GONE_TO_SENDER` on the path, `GONE_TO_RECEIVER` or `NOT_FOUND` on the receiver's side) until the next path, or the next `JOIN` that finds the room. It changes nothing in the transfer; while it's reconnecting, core's words say the device is waiting for the other to come back ([§16](#16-recovery)).
 - **Before acceptance** there's no transfer room: a dropped socket then ends the transfer as before.
 - **The cost** is one `CREATE` and one `JOIN` per transfer, off the data path.
 
@@ -731,7 +732,7 @@ FILE_END carries the chain after its own step, and FINISH the last; RESULT gives
 - **Either device** may hold the transfer from ACCEPT until FINISH: HOLD with 1 as it pauses, 0 as it resumes, each device's hold its own. **Data runs only when neither holds:** the sender sends no more of the stream, and the receiver gives no more credit; what's already on its way is still received, checked and saved, and nothing is sent twice. Each device knows who holds it: itself, the other or both. A HOLD outside that span, after FINISH say, is passed over: once all the data is in, the files are finished whatever either device holds.
 - **While held,** liveness keeps running ([§12](#12-timers-and-liveness)), and nothing counts as stalled; the count starts afresh once the transfer runs again.
 - **Pause limits:** each device has its own, none by default, from its client's `direct` option, and says it in its hello in whole seconds. A hold by either device counts against both limits from the moment the transfer stopped, afresh each time it stops; both devices show the same deadline, the earlier of the two. The device whose limit runs out first sends CLOSE (`PAUSE_LIMIT`), and both end `PAUSE_LIMIT`, worded by whose limit it was ([§4.10](#410-errors)).
-- A hold survives nothing in this version: a dropped connection ends the transfer. Recovery, later, carries a hold through ([§16](#16-recovery-reserved)).
+- A hold lives on the transfer, so it survives a connection that drops and comes back ([§16](#16-recovery)): while it's reconnecting, each device still knows who holds it, and a pause limit keeps counting.
 
 ## 12. Timers and Liveness
 
@@ -744,8 +745,8 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 | Its whole set-up | 90 seconds | The same |
 | An offer waiting for its answer | 10 minutes | CLOSE (`FAILED`, `TIMED_OUT`) from whichever device ran out first: both `TIMED_OUT`, "The offer wasn't accepted within 10 minutes." |
 | Nothing sent | 5 seconds | A PING |
-| Nothing heard | 15 seconds, or six smoothed round trips if longer | `CONNECTION_LOST` |
-| No data, with credit given and not held | 30 seconds | The receiver sends a STATUS ask, and again every 30 seconds while nothing moves |
+| Nothing heard | 15 seconds, or six smoothed round trips if longer | Before acceptance, `CONNECTION_LOST`; from acceptance, the transfer is reconnecting ([§16](#16-recovery)) |
+| No data, with credit given, not held and not reconnecting | 30 seconds | The receiver sends a STATUS ask, and again every 30 seconds while nothing moves |
 | A write, close or read not finished | 30 seconds | Shown as stalled |
 | The same | 2 minutes | CLOSE (`FAILED`): `OUTPUT_STALLED` on the receiver, `SOURCE_UNAVAILABLE` on the sender |
 | A CLOSE waiting for its CLOSE_ACK | 2 seconds | Closed anyway |
@@ -753,7 +754,7 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 | A data channel gone, before RESULT | 2 seconds | Listening for a CLOSE through the rendezvous, then `CONNECTION_LOST` |
 | An out-of-band CLOSE heard while the data channel is up | 2 seconds | Heard, if the in-band one hasn't come ([§13.2](#132-in-band-and-through-the-rendezvous)) |
 
-**Liveness.** A device that has sent nothing for 5 seconds sends a PING; each is answered with a PONG as it arrives, whatever the device is busy with (while its own buffer is full, only the newest PING's PONG waits, [§19.3](#193-memory-is-bounded)), and the round trips make a smoothed round-trip time, each new one counting for an eighth. PING, PONG, STATUS, CLOSE and CLOSE_ACK are all handled as they arrive, never behind a slow sink. Liveness keeps running while the transfer is held, so a 6-hour pause stays connected; finishing the files after FINISH counts as a write.
+**Liveness.** A device that has sent nothing for 5 seconds sends a PING; each is answered with a PONG as it arrives, whatever the device is busy with (while its own buffer is full, only the newest PING's PONG waits, [§19.3](#193-memory-is-bounded)), and the round trips make a smoothed round-trip time, each new one counting for an eighth. PING, PONG, STATUS, CLOSE and CLOSE_ACK are all handled as they arrive, never behind a slow sink. Liveness keeps running while the transfer is held, so a 6-hour pause stays connected; finishing the files after FINISH counts as a write. **From acceptance, nothing heard ends nothing:** it starts recovery instead ([§16](#16-recovery)), and PINGs go on, any answer showing the connection is back. Before acceptance there's nothing to recover, and it ends the connection `CONNECTION_LOST` as above. A write, close or read stops counting as stalled while the transfer is reconnecting, as while it's held.
 
 **STATUS.** An answer gives the device's state ([§8.2](#82-the-fields-values)), whether it holds the transfer, the bytes written as it knows them, and, once it has sent RESULT, the RESULT. An answer is kept for the device's screens and changes nothing else.
 
@@ -773,7 +774,7 @@ Each CLOSE goes two ways: inside the channel, after whatever is already encrypte
 
 - **The out-of-band copy goes first, at once.** It's sealed with no promise to wait for, on `@noble`'s AES-256-GCM whichever crypto provider the device uses (the same bytes as Web Crypto's: the signal vectors hold them), and handed to the rendezvous's socket before anything else the device does as it ends: before a sink is aborted or the app is told. A page that's closing may never see a Web Crypto promise settle, and its close must still go ([§13.3](#133-an-app-closing)).
 - **Heard in order.** Because it goes at once, the out-of-band copy can arrive ahead of records the other device sent before it, such as an ACCEPT still on the data channel. So one heard while the data channel is up waits for the in-band CLOSE, which follows those records, for the data channel's end, or for 2 seconds, whichever is first. Once the data channel has gone, it's heard at once.
-- **A lost connection:** with the data channel gone, or the other device gone quiet, before RESULT, each device listens 2 seconds more for a CLOSE through the rendezvous, which ends it as it says (an app closed, say); otherwise it ends `CONNECTION_LOST`, never a cancel.
+- **A lost connection:** with the data channel gone before RESULT, or the other device gone quiet before acceptance (from then on, quiet is recovery's, [§16](#16-recovery)), each device listens 2 seconds more for a CLOSE through the rendezvous, which ends it as it says (an app closed, say); otherwise it ends `CONNECTION_LOST`, never a cancel.
 
 ### 13.3 An App Closing
 
@@ -800,7 +801,7 @@ Each device ends once, in its own words, never with the other device's text ([§
 | The receiver declines | `cancelled` by `self` | `cancelled` by `peer`, declined: "The receiver declined the transfer." |
 | The other device's app closed | `failed`, `PEER_CLOSED`: "The sender closed Dropgate before the transfer finished." | the same, of the receiver |
 | A pause limit | `failed`, `PAUSE_LIMIT`, by whose it was | the same |
-| The connection dropped | `failed`, `CONNECTION_LOST` | the same |
+| The connection dropped before acceptance, or its data channel closed | `failed`, `CONNECTION_LOST` | the same |
 | The receiver's sink failed or stalled | `failed`, `OUTPUT_WRITE_FAILED` or `OUTPUT_STALLED` | `failed`, `PEER_FAILED`: "The receiver couldn't save the file." or "The receiver's device stopped saving the file." |
 | The sender's file couldn't be read | `failed`, `PEER_FAILED`: "The sender's file couldn't be read." | `failed`, `SOURCE_UNAVAILABLE` |
 | A block, a file's end or FINISH didn't match | `failed`, `INTEGRITY_FAILED` | `failed`, `PEER_FAILED`: "The file didn't arrive intact." |
@@ -811,21 +812,45 @@ Each device ends once, in its own words, never with the other device's text ([§
 
 ## 14. Generation Fencing
 
-Every effect carries the generation of the connection it came from or started on ([§2](#2-terminology)) and its transfer: a record, a sink's write, a file's read, a timer. One from another generation, or one that comes after the transfer has ended, is dropped and touches nothing. This version has generation 0 only, so the fence is tested by injecting a stale effect; recovery's resumes ([§16](#16-recovery-reserved)) will be the generations after it.
+Every effect carries the generation of the connection it came from or started on ([§2](#2-terminology)) and its transfer: a record, a sink's write, a file's read, a timer. One from another generation, or one that comes after the transfer has ended, is dropped and touches nothing. This version has generation 0 only (an ICE restart keeps it, [§16](#16-recovery)), so the fence is tested by injecting a stale effect; a resume, later, will be the generations after it.
 
 ## 15. Node
 
 Browsers and the Dropgate Client have their own `RTCPeerConnection`. In Node, core runs a direct transfer on one an integrator passes as the client's `RTCPeerConnection` option, and Node 22 and later have the `WebSocket` core uses for the rendezvous. Core's tests run on two, each pinned to an exact version: **werift** (TypeScript, complete, ICE restart included, about 7.5 MiB/s on one machine) for the suite, and **node-datachannel** (libdatachannel, native, about 120 MiB/s, no ICE restart) for one transfer. Neither is a dependency of core or in any of its builds, the Web UI or the Dropgate Client, and a test checks that no build imports either. What each does for privacy, werift's lookups of a STUN server and of `.local` names among them, is in [Direct Transfers](../core/p2p.md#in-node).
 
-## 16. Recovery (Reserved)
+## 16. Recovery
 
-Recovering a dropped connection (an ICE restart, a resume into a new connection, a transfer started again in place) is for a later version. What this version holds for it:
+From acceptance to its end, a direct transfer survives its connection dropping. This version builds the first of recovery's two tiers, the **ICE restart**: the same connection, data channel, SCTP association and Noise session carry on, and nothing is sent again. The second, a resume into a new connection, comes later. Core's [`dgdtp/recovery.ts`](../../packages/dropgate-core/src/dgdtp/recovery.ts) holds it, over [`webrtc.ts`](../../packages/dropgate-core/src/dgdtp/webrtc.ts)' state and restarts and [`channel.ts`](../../packages/dropgate-core/src/dgdtp/channel.ts)' signalling on the transfer room's path.
 
-- RESUME (16) and RESUME_OK (17) are kept, and refused as `INVALID_MESSAGE`; so is CLOSE's `RECOVERY_EXHAUSTED`, sent by nothing yet.
-- A resume's keys and handshake are built, from the resume secret ([§4.9](#49-the-resume-secret)); the generation in the prologue and every effect's fence are there for it.
-- Each device's reconnect window is in its hello, 2 minutes unless it sets another, and is used by nothing yet.
-- From acceptance, the transfer lives in its transfer room ([§5.4](#54-the-transfer-room)), and either device's socket to the rendezvous dropping is opened or joined again, the sender's taken back by its owner key ([§5.3](#53-rooms-and-attempts)), without touching the data channel. The path there carries the out-of-band close, and will carry recovery's restarts and resumes.
-- Until then, a dropped data channel ends the transfer `CONNECTION_LOST`, and is started again from the beginning.
+**Reconnecting.** A device's transfer turns `reconnecting` on the first of these: its ICE says `disconnected` or `failed`, or its connection `failed`; nothing has been heard for the liveness window ([§12](#12-timers-and-liveness)); or the other device's restart (type 5) comes on the path. It's back as soon as a record is heard again on the connection, whether the drop healed by itself or a restart worked, and its status goes back to what it was. While it's reconnecting:
+
+- PING goes on, and one goes at once when ICE says `connected` again: any answer shows it's back.
+- The sender sends no more of the stream. What's already encrypted stays queued for the same connection.
+- No write, close or read counts as stalled, and the receiver's STATUS ask stops, as while held ([§11](#11-pausing-hold)). A hold lives on the transfer: who holds it stays as it was, and a pause limit keeps counting.
+- Only the data channel or the peer connection closing ends the connection. ICE or the connection saying `failed` doesn't: most WebRTC stacks keep the association through it.
+
+**The restart.** The receiver makes offers, so it restarts ICE:
+
+- when its own ICE or connection says `failed`;
+- when its own network changed: its socket to the rendezvous closed (browsers close sockets on a new address), or the browser's `online` event;
+- when the sender asks, with a restart (type 5) on the path.
+
+The sender asks when its own ICE or connection says `failed`, or its own network changed. **Never at `disconnected`:** drops of up to 10 to 20 seconds heal by themselves, and a restart while the network is still down ends Firefox's association within seconds.
+
+Each restart is `restartIce()` and a new offer, sealed on the transfer room's path ([§5.4](#54-the-transfer-room)), then the sender's answer and each side's candidates, in [§4.5](#45-sealed-signalling)'s order. DTLS isn't negotiated again, so the fingerprints, the prologue and the Noise session stay as they were, at the same generation.
+
+**Pacing.** The first restart goes at once, then after 1, 2, 4, 8 and 15 seconds, then every 15 seconds, each wait moved by up to 20% either way ([§5.4](#54-the-transfer-room)'s backoff), until it's back. They go one at a time: the next waits until the last one's answer is set, unless the path it went on has gone. A restart, or the sender's ask, waits while the path is down (a socket reconnecting), and goes as soon as it's back. A restart made with nothing wrong (the network changed under a live connection) is made once.
+
+**How long it takes to come back,** measured once the network returns after a long drop:
+
+| Runtime | Back after | Why |
+|---------|------------|-----|
+| Chromium, WebKit, Safari | 1 to 4 seconds | They keep checking a restart's paths |
+| werift | Up to about 18 seconds | It checks a restart's paths only while the network is down, so it comes back on the next restart after the return, 15 seconds apart at most, and its 20% |
+| Firefox | Its association ends at its own `failed`, 25 to 40 seconds in | A drop longer than about 20 seconds needs a new connection |
+| node-datachannel | It can't restart ICE | It heals by itself up to about 10 seconds; a longer drop closes its data channel at 13 to 30 seconds |
+
+**Still to come:** a resume into a new connection, for a data channel or peer connection that closes, and for runtimes that can't restart ICE. Until then, either closing ends the transfer `CONNECTION_LOST`, as does a drop before acceptance. RESUME (16) and RESUME_OK (17) are kept, and refused as `INVALID_MESSAGE`; so is CLOSE's `RECOVERY_EXHAUSTED`, sent by nothing yet. A resume's keys and handshake are built, from the resume secret ([§4.9](#49-the-resume-secret)); the generation in the prologue and every effect's fence are there for it. Each device's reconnect window is in its hello, 2 minutes unless it sets another, and nothing ends a transfer that stays reconnecting yet.
 
 ## 17. What the Server Holds
 
