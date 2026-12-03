@@ -6,8 +6,9 @@ import {
 } from './channel.js';
 import type { LocatorLetters } from './codes.js';
 import {
-  CREDIT_WINDOW_BYTES, GLOBAL_TIMERS, Holds, Link, Listeners, MAX_UNFINISHED_FILE_ENDS, RESULT_ACK_WAIT_MS, SOURCE_BLOCKS_AHEAD, STATUS_STATE,
-  StallWatch, closeFor, deferred, integrityFailed, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached, readRecord, sameBytes, within,
+  CREDIT_WINDOW_BYTES, GLOBAL_TIMERS, Holds, Link, Listeners, MAX_UNFINISHED_FILE_ENDS, RESULT_ACK_WAIT_MS, RecoveryWindow, SOURCE_BLOCKS_AHEAD,
+  STATUS_STATE, StallWatch, closeFor, deferred, earlier, integrityFailed, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached,
+  readRecord, recoveryExhausted, sameBytes, within,
   type CloseMessage, type CloseWhy, type DirectOutcome, type DirectState, type EngineTimers, type Inbound, type PausedBy, type PeerStatus,
   type StatusAnswer,
 } from './engine.js';
@@ -50,8 +51,20 @@ import { SenderTransferRoom, randomUnit, type ResumeAttempt, type TransferRendez
 // and its chain. RESUME_OK echoes the point and restates this side's hold,
 // and everything after the point is read and sent again; nothing before it.
 // A receiver that had saved everything says so with its RESULT, and the send
-// completes. A recovery that hasn't worked by the smaller of the two
-// reconnect windows ends the send CONNECTION_LOST.
+// completes.
+//
+// The window. From when this side turns reconnecting, the smaller of the two
+// hellos' reconnect windows: a recovery that hasn't worked by then ends the
+// send RECOVERY_EXHAUSTED, the receiver told with CLOSE{RECOVERY_EXHAUSTED}
+// on the path if it's up; hearing the receiver's, the send ends the same. A
+// pause doesn't stretch it, and a pause limit keeps counting through it:
+// whichever runs out first ends the send, by its own reason. While
+// reconnecting, `deadline` is the earlier of the two. A send that ends
+// while reconnecting (a cancel, the app closing, a pause limit) tells the
+// receiver on the path; with no path up, it keeps only that close and the
+// room's address for up to its own window, to answer the receiver's next
+// attempt with (transfer-room.ts' deliver()). R goes at once, so no resume
+// is taken after it.
 //
 // The chosen receiver's transfer: each file read from its source a 1 MiB
 // block at a time, at most 2 blocks ahead of what's sent; each block hashed
@@ -183,13 +196,15 @@ export class SenderSession {
   // Timers, and the end.
   #offerTimer: unknown;
   #lostTimer: unknown;
-  /** While reconnecting: when the recovery ends. */
-  #windowTimer: unknown;
+  /** While reconnecting: the reconnect window. */
+  readonly #window: RecoveryWindow;
   /** Completed: the channel waits this long for the receiver to close it. */
   #linger: unknown;
   #peerStatus: PeerStatus | undefined;
   /** The receiver's CLOSE has been heard: another is ignored. */
   #peerClosed = false;
+  /** The end is done: the receiver told, and the channel let go (#letGo()). */
+  #ended = false;
   readonly #settled = deferred<void>();
 
   constructor(host: SessionHost, channel: SecureChannel, attempt?: IncomingAttempt) {
@@ -207,6 +222,9 @@ export class SenderSession {
     });
     this.#stall = new StallWatch(timers, () => host.moved(this), () => {
       this.#fail(new DropgateError({ code: 'SOURCE_UNAVAILABLE', message: 'Reading a file stopped for 2 minutes, so the transfer ended.' }), g);
+    });
+    this.#window = new RecoveryWindow(timers, channel.hello.reconnectWindowSeconds, channel.peerHello.reconnectWindowSeconds, () => {
+      if (this.reconnecting) this.#fail(recoveryExhausted('local'), this.#generation);
     });
     this.#link = this.#makeLink(channel);
     this.#maxData = dataBytes(this.#link.recordBytes);
@@ -238,8 +256,14 @@ export class SenderSession {
   /** Who holds the transfer: this side, the receiver, both, or no one. */
   get pausedBy(): PausedBy { return this.#holds.pausedBy; }
 
-  /** While held: when the transfer ends unless both sides resume first (ms since the epoch); else null. */
-  get deadline(): number | null { return this.#holds.deadline; }
+  /**
+   * When the transfer ends unless something changes first (ms since the
+   * epoch): while held, the pause limit's; while reconnecting, the earlier of
+   * that and the reconnect window's end; else null.
+   */
+  get deadline(): number | null {
+    return this.reconnecting ? earlier(this.#holds.deadline, this.#window.deadline) : this.#holds.deadline;
+  }
 
   /** Whether reading a file has taken 30 s or more for the block it's on. */
   get stalled(): boolean { return this.#stall.stalled; }
@@ -417,33 +441,19 @@ export class SenderSession {
 
   /**
    * The transfer turned reconnecting, or came back: no stream and no stall
-   * while it's away; on again once it's back. Away for the smaller of the two
-   * reconnect windows, it ends.
+   * while it's away; on again once it's back. The window runs from when it
+   * turned, and goes once it's back.
    */
   #recoveryChanged(): void {
     if (this.#phase === 'ended') return;
     this.#stall.hold(this.#holds.held || this.reconnecting);
     if (this.reconnecting) {
-      this.#armWindow();
+      this.#window.start();
     } else {
-      this.#clearWindow();
+      this.#window.stop();
       this.#link.wake();
     }
     this.#host.moved(this);
-  }
-
-  #armWindow(): void {
-    if (this.#windowTimer !== undefined) return;
-    const seconds = Math.min(this.#channel.hello.reconnectWindowSeconds, this.#channel.peerHello.reconnectWindowSeconds);
-    this.#windowTimer = this.#host.timers.setTimeout(() => {
-      this.#windowTimer = undefined;
-      if (this.reconnecting) void this.#end({ state: 'failed', error: connectionLost() });
-    }, seconds * 1000);
-  }
-
-  #clearWindow(): void {
-    if (this.#windowTimer !== undefined) this.#host.timers.clearTimeout(this.#windowTimer);
-    this.#windowTimer = undefined;
   }
 
   /**
@@ -781,6 +791,8 @@ export class SenderSession {
    */
   #lost(err: DropgateError): void {
     if (this.#phase === 'ended') {
+      // Still telling the receiver: the end lets the channel go itself, keeping the close if it must.
+      if (!this.#ended) return;
       if (this.#linger !== undefined) this.#host.timers.clearTimeout(this.#linger);
       this.#linger = undefined;
       this.#closeLink();
@@ -822,7 +834,7 @@ export class SenderSession {
   /** Every timer of the transfer stopped: it's ending, or waiting to hear why its connection went. */
   #quiet(): void {
     this.#clearOfferTimer();
-    this.#clearWindow();
+    this.#window.stop();
     this.#stall.stop();
     this.#holds.clear();
     this.#tier1?.stop();
@@ -853,6 +865,10 @@ export class SenderSession {
     const telling = close && !this.#peerClosed
       ? this.#link.closeWith({ type: 'close', operationId: this.#host.provider.randomBytes(16), ...close })
       : undefined;
+    // Ending while reconnecting, its close may have no path to go on yet: kept for the next (#letGo()). Not once the
+    // window has run out, or the files are saved.
+    const keep = (this.#tier1?.reconnecting ?? false) && outcome.state !== 'completed'
+      && !(outcome.state === 'failed' && outcome.error.code === 'RECOVERY_EXHAUSTED');
     this.#quiet();
     if (this.#lostTimer !== undefined) this.#host.timers.clearTimeout(this.#lostTimer);
     this.#resumeSecret?.fill(0);
@@ -867,12 +883,27 @@ export class SenderSession {
     } else {
       await within(this.#link.flush(), outcome.state === 'completed' ? RESULT_ACK_WAIT_MS : CLOSE_ACK_WAIT_MS, this.#host.timers);
     }
+    this.#ended = true;
     if (outcome.state === 'completed' && !this.#link.closed) {
       // The receiver closes once RESULT_ACK is in (#lost then clears this).
       this.#linger = this.#host.timers.setTimeout(() => this.#closeLink(), RESULT_ACK_WAIT_MS);
       return;
     }
-    this.#closeLink();
+    this.#letGo(keep);
+  }
+
+  /**
+   * The channel and the transfer room let go; but with `keep`, a close this
+   * side sent and no path up, the room is kept with only that close (no R)
+   * for up to this side's reconnect window, to answer the receiver's next
+   * attempt with.
+   */
+  #letGo(keep: boolean): void {
+    const room = this.#transferRoom;
+    const kept = keep && room && !room.pathUp ? this.#channel.keepClose() : undefined;
+    this.#link.close();
+    if (room && kept) room.deliver(kept, this.#channel.hello.reconnectWindowSeconds * 1000);
+    else room?.close();
   }
 }
 

@@ -363,7 +363,7 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     expect(sameAs(sink.bytes, bytes)).toBe('the same');
   }, 60_000);
 
-  it('reconnecting for the smaller of the two reconnect windows (60 s against 600 s) ends both sides CONNECTION_LOST', async () => {
+  it("reconnecting for the smaller of the two reconnect windows (60 s against 600 s) ends both sides RECOVERY_EXHAUSTED, never cancelled: the side whose window ran out first `local`, the other told by its CLOSE, `peer`", async () => {
     const clock = new FakeClock();
     const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 50))], { clock, senderHello: { reconnectWindowSeconds: 600 } });
     const { receiver, pair } = await run.receive({ hello: { reconnectWindowSeconds: 60 } });
@@ -371,15 +371,91 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     await receiver.accept({ sink });
     await until(() => sink.writes >= 1, 'the file arriving');
     run.cut.quiet = true;
-    pair.sender.tell('disconnected');
+    await sleep(50);
+    // The receiver turns reconnecting 10 s before the sender, so its window runs out first.
     pair.receiver.tell('disconnected');
+    await clock.advance(10_000, 1000);
+    pair.sender.tell('disconnected');
     expect([run.sender.reconnecting, receiver.reconnecting]).toEqual([true, true]);
     const done = Promise.all([receiver.done, run.sender.done]);
-    await clock.advance(59_000, 1000);
+    await clock.advance(49_000, 1000);
     expect(await soon(done)).toBe('pending');
-    // By 80 s it has ended (the window counts from when it last turned reconnecting); 600 s each and it's still on at 200 s (below).
-    await clock.advance(21_000, 500);
-    expect((await done).map(said)).toEqual(['failed CONNECTION_LOST', 'failed CONNECTION_LOST']);
+    // At 60 s the receiver's ends; its CLOSE through the rendezvous ends the sender 2 s later, 8 s before its own would.
+    await clock.advance(4000, 500);
+    const [r, s] = await done;
+    expect([said(r), said(s)]).toEqual(['failed RECOVERY_EXHAUSTED', 'failed RECOVERY_EXHAUSTED']);
+    const errors = [r, s].map((o) => (o.state === 'failed' ? o.error : undefined));
+    expect(errors.map((e) => e?.origin)).toEqual(['local', 'peer']);
+    expect(errors.map((e) => e?.message)).toEqual(["Couldn't reconnect, so the transfer ended.", "Couldn't reconnect, so the transfer ended."]);
+    expect(closesSent(run.rendezvous)).toEqual({ receiver: 1, sender: 0 });
+    expect([receiver.reconnecting, run.sender.reconnecting, receiver.deadline, run.sender.deadline]).toEqual([false, false, null, null]);
+  }, 30_000);
+
+  it("`deadline` while reconnecting is when this side turned reconnecting plus the smaller window, the earlier of that and a pause limit's; back, it's the pause limit's again", async () => {
+    const clock = new FakeClock();
+    const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 51))], { clock, senderHello: { reconnectWindowSeconds: 600, pauseLimitSeconds: 3600 } });
+    const { receiver, pair } = await run.receive({ hello: { reconnectWindowSeconds: 300 } });
+    const sink = new MemorySink();
+    await receiver.accept({ sink });
+    await until(() => sink.writes >= 1, 'the file arriving');
+    expect([receiver.deadline, run.sender.deadline]).toEqual([null, null]);
+    // Reconnecting, nothing held: the window's end, 300 s (the smaller) from when each turned.
+    run.cut.quiet = true;
+    const before = Date.now();
+    pair.receiver.tell('disconnected');
+    pair.sender.tell('disconnected');
+    for (const side of [receiver, run.sender]) {
+      expect(side.deadline).toBeGreaterThanOrEqual(before + 300_000);
+      expect(side.deadline).toBeLessThanOrEqual(Date.now() + 300_000);
+    }
+    // Held too, with the sender's 1-hour limit: the window's end is still the earlier.
+    run.sender.pause();
+    const windowEnd = run.sender.deadline as number;
+    expect(windowEnd).toBeLessThanOrEqual(Date.now() + 300_000);
+    // Back: the pause limit's alone, an hour from the pause.
+    run.cut.lift();
+    // What was held arrives in real time: the clock moves on a little at a time until a record brings the sender back.
+    for (let i = 0; i < 100 && run.sender.reconnecting; i++) await clock.advance(100, 100);
+    expect(run.sender.reconnecting).toBe(false);
+    expect(run.sender.deadline).toBeGreaterThan(windowEnd);
+    expect(run.sender.deadline).toBeLessThanOrEqual(Date.now() + 3_600_000);
+    // Reconnecting again, held, with a window longer than the limit left: the pause limit's is the earlier.
+    const { receiver: r2, pair: p2, ...run2 } = await (async () => {
+      const c = new FakeClock();
+      const x = await direct([memoryFile('b.bin', patterned(6 * MiB, 52))], { clock: c, senderHello: { reconnectWindowSeconds: 3600, pauseLimitSeconds: 60 } });
+      const y = await x.receive({ hello: { reconnectWindowSeconds: 3600 } });
+      return { ...x, ...y, c };
+    })();
+    const sink2 = new MemorySink();
+    await r2.accept({ sink: sink2 });
+    await until(() => sink2.writes >= 1, 'the second file arriving');
+    run2.sender.pause();
+    const limitEnd = run2.sender.deadline as number;
+    run2.cut.quiet = true;
+    p2.sender.tell('disconnected');
+    expect(run2.sender.reconnecting).toBe(true);
+    expect(run2.sender.deadline).toBe(limitEnd);
+  }, 30_000);
+
+  it("a pause doesn't stretch the window: held with no limit and reconnecting for the 60 s window, both sides end RECOVERY_EXHAUSTED, not paused for ever", async () => {
+    const t = await reconnectingRow(53, { window: 60, pause: true });
+    const done = Promise.all([t.receiver.done, t.sender.done]);
+    await t.clock.advance(59_000, 1000);
+    expect(await soon(done)).toBe('pending');
+    expect([t.sender.pausedBy, t.receiver.pausedBy]).toEqual(['self', 'peer']);
+    await t.clock.advance(4000, 500);
+    expect((await done).map(said)).toEqual(['failed RECOVERY_EXHAUSTED', 'failed RECOVERY_EXHAUSTED']);
+  }, 30_000);
+
+  it('a pause limit keeps counting while reconnecting: its 60 s, shorter than the window left, ends both sides PAUSE_LIMIT, worded by whose it was', async () => {
+    const t = await reconnectingRow(54, { senderPauseLimit: 60, pause: true });
+    expect(t.sender.deadline).not.toBe(null);
+    const done = Promise.all([t.receiver.done, t.sender.done]);
+    await t.clock.advance(63_000, 1000);
+    const [r, s] = await done;
+    expect([r, s].map((o) => (o.state === 'failed' ? `${o.error.code}: ${o.error.message}` : said(o)))).toEqual([
+      "PAUSE_LIMIT: The sender's app ended the transfer after a 1-minute pause.", 'PAUSE_LIMIT: Your app ended the transfer after a 1-minute pause.',
+    ]);
   }, 30_000);
 
   it("reconnecting with nothing held: a write that takes minutes doesn't count as stalled; back, the count starts afresh", async () => {
@@ -1005,6 +1081,37 @@ async function ended(t: Awaited<ReturnType<typeof underWay>>) {
 
 const describeOutcome = (o: DirectOutcome) => (o.state === 'failed' ? `failed ${o.error.code}: ${o.error.message}` : said(o));
 
+/**
+ * A transfer under way on a fake clock, each side's reconnect window `window`
+ * seconds (600 unless given), then the data channel quiet and both sides
+ * reconnecting: the receiver first, the sender `senderLater` ms after. With
+ * `pause`, the sender holds it first.
+ */
+async function reconnectingRow(seed: number, options: { window?: number; senderLater?: number; senderPauseLimit?: number; pause?: boolean } = {}) {
+  const clock = new FakeClock();
+  const reconnectWindowSeconds = options.window ?? 600;
+  const run = await direct([memoryFile('a.bin', patterned(6 * MiB, seed))], {
+    clock, senderHello: { reconnectWindowSeconds, pauseLimitSeconds: options.senderPauseLimit ?? 0 },
+  });
+  const r = await run.receive({ hello: { reconnectWindowSeconds } });
+  const sink = new MemorySink();
+  const t = { ...run, ...r, clock, seen: { sender: terminals(run.sender), receiver: terminals(r.receiver) }, sink };
+  await t.receiver.accept({ sink });
+  await until(() => sink.writes >= 1, 'the file arriving');
+  if (options.pause) {
+    t.sender.pause();
+    await until(() => t.receiver.pausedBy === 'peer', 'the receiver told of the pause');
+  }
+  run.cut.quiet = true;
+  // What was already on its way lands first: heard after the turn, it would bring that side back.
+  await sleep(50);
+  r.pair.receiver.tell('disconnected');
+  if (options.senderLater) await clock.advance(options.senderLater, 1000);
+  r.pair.sender.tell('disconnected');
+  expect([t.receiver.reconnecting, t.sender.reconnecting]).toEqual([true, true]);
+  return t;
+}
+
 const ROWS: Row[] = [
   {
     what: 'completed, saved', receiver: 'completed, saved', sender: 'completed, saved',
@@ -1077,18 +1184,74 @@ const ROWS: Row[] = [
     },
   },
   {
-    what: 'the connection dropped', receiver: 'failed CONNECTION_LOST: The connection was lost.',
-    sender: 'failed CONNECTION_LOST: The connection was lost.',
+    // Before acceptance the send goes on: its room waits for the receiver to open the link again.
+    what: 'the connection dropped before acceptance', receiver: 'failed CONNECTION_LOST: The connection was lost.', sender: 'waiting again',
     run: async () => {
       const clock = new FakeClock();
-      const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 73))], { clock });
-      const r = await run.receive();
-      const t = { ...run, ...r, seen: { sender: terminals(run.sender), receiver: terminals(r.receiver) }, sink: new MemorySink() };
-      await t.receiver.accept({ sink: t.sink });
-      await until(() => t.sender.canPause, 'transferring');
+      const t = await underWay([memoryFile('a.bin', patterned(6 * MiB, 73))], { clock }, undefined, false);
       t.pair.data?.sender.close();
       await sleep(50);
       await clock.advance(3000, 500);
+      const r = await t.receiver.done;
+      await until(() => t.sender.state === 'waiting', 'the sender waiting again');
+      await sleep(20);
+      expect(t.seen).toEqual({ sender: [], receiver: ['failed'] });
+      return { receiver: describeOutcome(r), sender: `${t.sender.state} again`, closes: closesSent(t.rendezvous) };
+    },
+  },
+  {
+    what: 'the reconnect window ran out (the receiver\'s first)', receiver: "failed RECOVERY_EXHAUSTED: Couldn't reconnect, so the transfer ended.",
+    sender: "failed RECOVERY_EXHAUSTED: Couldn't reconnect, so the transfer ended.", closer: 'receiver',
+    run: async () => {
+      const t = await reconnectingRow(78, { window: 60, senderLater: 5000 });
+      await t.clock.advance(60_000, 1000);
+      return ended(t);
+    },
+  },
+  {
+    what: 'the receiver cancels while reconnecting', receiver: 'cancelled by self', sender: 'cancelled by peer', closer: 'receiver',
+    run: async () => {
+      const t = await reconnectingRow(79);
+      t.receiver.cancel();
+      await t.clock.advance(3000, 500);
+      return ended(t);
+    },
+  },
+  {
+    what: 'the sender cancels while reconnecting', receiver: 'cancelled by peer', sender: 'cancelled by self', closer: 'sender',
+    run: async () => {
+      const t = await reconnectingRow(80);
+      t.sender.cancel();
+      await t.clock.advance(3000, 500);
+      return ended(t);
+    },
+  },
+  {
+    what: "the sender's app closed while reconnecting", receiver: 'failed PEER_CLOSED: The sender closed Dropgate before the transfer finished.',
+    sender: 'cancelled by self', closer: 'sender',
+    run: async () => {
+      const t = await reconnectingRow(81);
+      t.sender.appClosed();
+      await t.clock.advance(3000, 500);
+      return ended(t);
+    },
+  },
+  {
+    what: "the receiver's app closed while reconnecting", receiver: 'cancelled by self',
+    sender: 'failed PEER_CLOSED: The receiver closed Dropgate before the transfer finished.', closer: 'receiver',
+    run: async () => {
+      const t = await reconnectingRow(82);
+      t.receiver.appClosed();
+      await t.clock.advance(3000, 500);
+      return ended(t);
+    },
+  },
+  {
+    what: "the sender's pause limit while reconnecting", receiver: "failed PAUSE_LIMIT: The sender's app ended the transfer after a 1-minute pause.",
+    sender: 'failed PAUSE_LIMIT: Your app ended the transfer after a 1-minute pause.', closer: 'sender',
+    run: async () => {
+      const t = await reconnectingRow(83, { senderPauseLimit: 60, pause: true });
+      await t.clock.advance(63_000, 1000);
       return ended(t);
     },
   },

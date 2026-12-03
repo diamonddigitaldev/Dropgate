@@ -52,7 +52,8 @@ A direct transfer has an outcome on each device, and the two always agree on how
 | The receiver declined | `cancelled`, `by: 'self'` | `cancelled`, `by: 'peer'`, `declined: true` ("The receiver declined the transfer.") |
 | The other device's app closed | `failed`, `PEER_CLOSED` ("The sender closed Dropgate before the transfer finished.") | the mirror |
 | A pause limit ran out | `failed`, `PAUSE_LIMIT`, in the words of whose limit it was | the same |
-| The connection dropped before acceptance, or stayed down for the reconnect window (a drop that comes back is only `reconnecting` for a while: [A dropped connection](api-reference.md#a-dropped-connection)) | `failed`, `CONNECTION_LOST` ("The connection was lost.") | the same |
+| The connection dropped before acceptance | `failed`, `CONNECTION_LOST` ("The connection was lost.") | the same |
+| The connection dropped after acceptance and wasn't back by the reconnect window's end (a drop that comes back is only `reconnecting` for a while: [A dropped connection](api-reference.md#a-dropped-connection)) | `failed`, `RECOVERY_EXHAUSTED` ("Couldn't reconnect, so the transfer ended.") | the same |
 | The receiver couldn't save, or saving stalled for 2 minutes | `failed`, `OUTPUT_WRITE_FAILED` or `OUTPUT_STALLED` | `failed`, `PEER_FAILED` ("The receiver couldn't save the file.", "The receiver's device stopped saving the file.") |
 | The sender's file couldn't be read | `failed`, `PEER_FAILED` ("The sender's file couldn't be read.") | `failed`, `SOURCE_UNAVAILABLE` |
 | A block or the checkpoint chain didn't match | `failed`, `INTEGRITY_FAILED` | `failed`, `PEER_FAILED` ("The file didn't arrive intact.") |

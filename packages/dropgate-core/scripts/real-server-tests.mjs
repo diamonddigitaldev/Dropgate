@@ -8,6 +8,8 @@ export const REAL_SERVER_TESTS = [
   'tests/direct-node-datachannel.test.ts',
   'tests/direct.test.ts',
   'tests/hosted.test.ts',
+  'tests/killed.test.ts',
+  'tests/recovery-ends.test.ts',
   'tests/rendezvous.test.ts',
   'tests/tier1.test.ts',
   'tests/tier2.test.ts',

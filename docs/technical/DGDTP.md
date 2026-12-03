@@ -1,8 +1,8 @@
 # DGDTP — Dropgate Direct Transfer Protocol
 
-**Protocol Version:** 4.0, in development. Its secure channel ([§4](#4-the-secure-channel)), the rendezvous on the Dropgate Server ([§5](#5-the-rendezvouss-wire), [§6](#6-codes-and-the-pool)) and the engine that carries a transfer over them ([§7](#7-one-transfer-end-to-end) to [§14](#14-generation-fencing)) are built in the core library and the server, tested, and what core's `client.direct` and the Web UI run ([§4.15](#415-in-cores-api), [§4.16](#416-in-the-web-ui)); recovering a dropped connection is built too, by an ICE restart or a resume into a new connection ([§16](#16-recovery)); the desktop app's direct transfers come later. PeerJS, and Dropgate 3's messages on it, are gone ([§4.17](#417-no-compatibility-with-dropgate-3)).
+**Protocol Version:** 4.0, in development. Its secure channel ([§4](#4-the-secure-channel)), the rendezvous on the Dropgate Server ([§5](#5-the-rendezvouss-wire), [§6](#6-codes-and-the-pool)) and the engine that carries a transfer over them ([§7](#7-one-transfer-end-to-end) to [§14](#14-generation-fencing)) are built in the core library and the server, tested, and what core's `client.direct` and the Web UI run ([§4.15](#415-in-cores-api), [§4.16](#416-in-the-web-ui)); recovering a dropped connection is built too, by an ICE restart or a resume into a new connection, within each device's reconnect window ([§16](#16-recovery)); the desktop app's direct transfers come later. PeerJS, and Dropgate 3's messages on it, are gone ([§4.17](#417-no-compatibility-with-dropgate-3)).
 **Status:** In development
-**Last Updated:** November 2026
+**Last Updated:** December 2026
 
 ---
 
@@ -350,7 +350,9 @@ In a transfer, the engine adds these ([§4.13](#413-what-the-rendezvous-and-the-
 | `PEER_CLOSED` | `peer` | The other device's app closed: its CLOSE, `APP_CLOSED` | "The sender closed Dropgate before the transfer finished." (or the receiver) |
 | `PEER_FAILED` | `peer` | The other device's CLOSE: `FAILED`, with what failed as `details.reason`, or a reason this side can only report | The sender's: "The receiver couldn't save the file.", "The receiver's device stopped saving the file.", "The file didn't arrive intact.", "The receiver couldn't read the list of files."; the receiver's: "The sender's file couldn't be read."; either: "The … device couldn't understand what this device sent.", "The … device reported an error." |
 | `TIMED_OUT` | `local`, `peer` | The offer wasn't accepted within 10 minutes: this device's timer, or the other device's CLOSE saying so | "The offer wasn't accepted within 10 minutes." |
-| `CONNECTION_LOST` | `network` | The data channel closed, or nothing was heard from the other device for 15 seconds (or six of its smoothed round trips, if longer), and no CLOSE came through the rendezvous in the 2 seconds after | "The connection was lost." |
+| `RECOVERY_EXHAUSTED` | `local` | A dropped connection wasn't back by the reconnect window's end ([§16](#16-recovery)) | "Couldn't reconnect, so the transfer ended." |
+| `RECOVERY_EXHAUSTED` | `peer` | The other device's reconnect window ran out first: its CLOSE, `RECOVERY_EXHAUSTED` | The same |
+| `CONNECTION_LOST` | `network` | Before acceptance: the data channel closed, or nothing was heard from the other device for 15 seconds (or six of its smoothed round trips, if longer), and no CLOSE came through the rendezvous in the 2 seconds after. From acceptance a drop is recovered instead ([§16](#16-recovery)) | "The connection was lost." |
 
 A cancel by the other device (CLOSE, `USER_CANCELLED`) ends this one cancelled by the peer; a receiver's decline (`USER_DECLINED`) ends the sender cancelled by the peer, declined. A device that cancels, declines or closes its app ends cancelled by itself.
 
@@ -365,7 +367,7 @@ A cancel by the other device (CLOSE, `USER_CANCELLED`) ends this one cancelled b
 ### 4.11 Secrets in Memory
 
 - Keys are crypto-provider handles, and AES keys can't be exported, but for the two close keys, which are bytes so a close can be sealed at once ([§4.4](#44-the-key-schedule)). Printed, logged or serialised, a key, a code's password, an attempt's keys, a sender's room, either side of a transfer room or a channel shows only its label, such as `[AttemptKeys]` or `[SecureChannel]`.
-- Raw secret bytes (the link's secret, the ISK, CPace's `K`, Noise's chaining key and each key's bytes before it's imported, the PSK, the close secret, the close keys and the resume secret) are held only while they're needed, then overwritten with zeros. JavaScript can't promise memory is erased, but this keeps the copies few.
+- Raw secret bytes (the link's secret, the ISK, CPace's `K`, Noise's chaining key and each key's bytes before it's imported, the PSK, the close secret, the close keys and the resume secret) are held only while they're needed, then overwritten with zeros. JavaScript can't promise memory is erased, but this keeps the copies few. A device that ends while reconnecting with no path for its close keeps only the close secret, that close and the transfer room's address, for up to its reconnect window ([§16](#16-recovery)).
 - Nothing in the secure channel logs.
 - CPace's map from a code to the curve, and all of the JavaScript provider, run in JavaScript, which makes no promise of constant time, so code on the same device might time them. That's a stated limit ([Crypto](../core/crypto.md)); a code is used once.
 
@@ -414,7 +416,7 @@ Core's `client.direct.send()` and `receive()` run the engine on handles, as host
 - **Snapshots** follow each device's engine: a send's `waiting`, `connecting` (a receiver's attempt being set up), `offered`, `transferring`, `finalising`; a receive's `connecting`, `offered`, `transferring`, `finalising`; and `paused` whenever either device holds the transfer, with who holds it and the shared deadline. Progress is the bytes the receiver has written: the sender knows them from CREDIT. No snapshot, outcome or error holds the link, the code, a secret or a file name; the names reach the receiving app only through `offer()`.
 - **Outcomes** are [§4.10](#410-errors)'s, each device's in its own words: a cancel, a decline or a pause limit heard through a CLOSE ends the other device `cancelled` by `peer` (`declined` for a decline) or as the CLOSE says. A completed transfer's value is its assurance (`saved` or `handed-off`, as ACCEPT said the sink would), how many files went and their total size.
 - **Runtime:** the global `RTCPeerConnection` and `WebSocket`, or, for Node, an `RTCPeerConnection` class passed as a client option; without one, a direct call is `RUNTIME_UNSUPPORTED`.
-- **An app closing:** `client.direct.appClosing()` ends every direct transfer the client runs at its call, each telling its other device with CLOSE (`APP_CLOSED`), and each ending `cancelled` by this device. It returns at once, and the transfers end in the microtask straight after the caller's code, each sealing its CLOSE synchronously and sending it before anything else ([§13.3](#133-an-app-closing)). It's still best effort: a page being closed may be gone first, so the other device can read `CONNECTION_LOST` instead. A transfer still opening its room, or still connecting, has nobody to tell, and is cancelled. Before a receiver has accepted, a receiver leaving (closing, cancelling or failing to save) sends the sender back to waiting, its link still good.
+- **An app closing:** `client.direct.appClosing()` ends every direct transfer the client runs at its call, each telling its other device with CLOSE (`APP_CLOSED`), and each ending `cancelled` by this device. It returns at once, and the transfers end in the microtask straight after the caller's code, each sealing its CLOSE synchronously and sending it before anything else ([§13.3](#133-an-app-closing)). It's still best effort: a page being closed may be gone first, so the other device can read `CONNECTION_LOST` instead (before acceptance), or reconnect for its window and read `RECOVERY_EXHAUSTED` (from acceptance). A transfer still opening its room, or still connecting, has nobody to tell, and is cancelled. Before a receiver has accepted, a receiver leaving (closing, cancelling or failing to save) sends the sender back to waiting, its link still good.
 
 ### 4.16 In the Web UI
 
@@ -572,6 +574,7 @@ From the receiver's acceptance to the transfer's end, the two devices meet in a 
 - **The sender**, taking the chosen receiver's ACCEPT (as it locks the link's room), opens the transfer room on a second socket: `CREATE` with a fresh nonce, no code, and the room's own owner key ([§5.3](#53-rooms-and-attempts)). Once the server has answered that `CREATE`, whether it opened the room or not, the sender closes the link's room, so every other attempt is told and nobody holding the link reaches the sender again: a link holder is then `NOT_FOUND` (or `REQUEST_REJECTED` while the room was only locked). The receiver's attempt there closes with it, and the data channel carries on.
 - **The receiver**, once its ACCEPT has gone, `JOIN`s the transfer room by its ID. Its attempt there is the transfer's **path**: sealed signalling ([§4.5](#45-sealed-signalling)) under keys from the resume secret (mode 3), its context the transfer room's nonce ‖ a new attempt ID, whose first frame is **path** (type 7, empty). The out-of-band close goes on it ([§4.8](#48-bind-and-the-out-of-band-close)), and so does recovery's ICE restart ([§16](#16-recovery)): the sender's restart (type 5), and the restart's offer, answer, candidates and end of candidates, each handed on in order, the next frame waiting for it. The sender's resume ask (type 6) goes on it too.
 - **A resume** ([§16](#16-recovery)) is a separate attempt in the same room: the receiver `JOIN`s again, and its first frame is the new connection's offer, under keys from the resume secret and that attempt's own context. The sender takes an attempt whose first frame opens as an offer as a resume, and one that opens as a path as the path; anything else is dropped.
+- **A close with no path** ([§16](#16-recovery)): a receiver that ended while reconnecting, with no path to send its close on, `JOIN`s again and sends that close as the attempt's first frame (kind `0x11`, under close keys from the close secret and this attempt's context), then leaves. The sender opens it with its own close keys for that attempt, and ends as it says. A sender that ended so answers every attempt that reaches its room with its close, sealed the same way for that attempt, and nothing else.
 - **The sender takes the path:** the first attempt whose first frame opens as a path is the path, and each later one that does replaces it, the one before dropped (`DROP`): that's the receiver joining again. An attempt whose first frame is anything else, doesn't open, or carries an attempt ID the room has seen before is dropped, so the server can't send an old path's first frame again to take the path over. A frame on the path that doesn't open ends that attempt, and the receiver joins again.
 - **A socket dropping** touches nothing else: not the data channel, the secure channel or the transfer. It may mean the device's network changed (browsers close sockets on a new address), so it also starts an ICE restart once the path is back ([§16](#16-recovery)): the receiver makes one, the sender asks for one. The sender's socket closing (its network changed, say) opens the transfer room again under the same ID and owner key with a new nonce, so the server, if it still holds the old socket, gives the room to the new one at once; the receiver's path is told `GONE_TO_RECEIVER` and it joins again. The receiver's socket closing makes it join again: a new path attempt, a new attempt ID, new keys, counters from 0, which the sender takes and drops the old one for. A path that has carried 4,096 frames either way ([§4.5](#45-sealed-signalling)) is replaced by joining again, the old one closed once the new one is up.
 - **The backoff:** the sender's `CREATE`, and the receiver's `JOIN` after any failure, are tried at once, then after 1, 2, 4, 8 and 15 seconds, then every 15 seconds, each wait but the first moved by up to 20% either way, until they work or the transfer ends. A `JOIN` that finds no room (`NOT_FOUND`: the sender hasn't opened it yet, or is opening it again) is tried sooner: at once, then after 0.25, 0.5, 1, 2 and 4 seconds, then 8, then every 15.
@@ -687,7 +690,7 @@ The record size is the smaller of the two hellos' largest records ([§4.13](#413
 | 2 | `USER_DECLINED` | The receiver declined the offer |
 | 3 | `APP_CLOSED` | This device's app closed ([§13.3](#133-an-app-closing)) |
 | 4 | `PAUSE_LIMIT` | This device's pause limit ran out ([§11](#11-pausing-hold)) |
-| 5 | `RECOVERY_EXHAUSTED` | Kept for recovery's end, sent by nothing yet |
+| 5 | `RECOVERY_EXHAUSTED` | This device's reconnect window ran out ([§16](#16-recovery)) |
 | 6 | `FAILED` | Something failed: the detail says what |
 | 7 | `TAKEN` | Another receiver accepted first (the sender, to the others) |
 
@@ -763,7 +766,8 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 | The same | 2 minutes | CLOSE (`FAILED`): `OUTPUT_STALLED` on the receiver, `SOURCE_UNAVAILABLE` on the sender |
 | A CLOSE waiting for its CLOSE_ACK | 2 seconds | Closed anyway |
 | RESULT waiting for RESULT_ACK | 2 seconds | The receiver completes anyway |
-| A data channel gone, before RESULT | 2 seconds | Listening for a CLOSE through the rendezvous, then `CONNECTION_LOST` |
+| A data channel gone, before acceptance | 2 seconds | Listening for a CLOSE through the rendezvous, then `CONNECTION_LOST` |
+| Reconnecting | The smaller of the two reconnect windows, from when this device turned reconnecting | CLOSE (`RECOVERY_EXHAUSTED`): both `RECOVERY_EXHAUSTED` ([§16](#16-recovery)) |
 | An out-of-band CLOSE heard while the data channel is up | 2 seconds | Heard, if the in-band one hasn't come ([§13.2](#132-in-band-and-through-the-rendezvous)) |
 
 **Liveness.** A device that has sent nothing for 5 seconds sends a PING; each is answered with a PONG as it arrives, whatever the device is busy with (while its own buffer is full, only the newest PING's PONG waits, [§19.3](#193-memory-is-bounded)), and the round trips make a smoothed round-trip time, each new one counting for an eighth. PING, PONG, STATUS, CLOSE and CLOSE_ACK are all handled as they arrive, never behind a slow sink. Liveness keeps running while the transfer is held, so a 6-hour pause stays connected; finishing the files after FINISH counts as a write. **From acceptance, nothing heard ends nothing:** it starts recovery instead ([§16](#16-recovery)), and PINGs go on, any answer showing the connection is back. Before acceptance there's nothing to recover, and it ends the connection `CONNECTION_LOST` as above. A write, close or read stops counting as stalled while the transfer is reconnecting, as while it's held.
@@ -774,7 +778,7 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 
 ### 13.1 One Way to End
 
-Every end but completion and a fault in the secure channel itself is one CLOSE: a cancel (`USER_CANCELLED`), a decline (`USER_DECLINED`), an app closing (`APP_CLOSED`), a pause limit (`PAUSE_LIMIT`), another receiver chosen (`TAKEN`) or a failure (`FAILED`, with what failed). The device that hears it ends as [§13.4](#134-outcomes) says and answers with CLOSE_ACK; the device that sent it waits up to 2 seconds for that, then closes. A second CLOSE, by either path, is ignored.
+Every end but completion and a fault in the secure channel itself is one CLOSE: a cancel (`USER_CANCELLED`), a decline (`USER_DECLINED`), an app closing (`APP_CLOSED`), a pause limit (`PAUSE_LIMIT`), a reconnect window running out (`RECOVERY_EXHAUSTED`), another receiver chosen (`TAKEN`) or a failure (`FAILED`, with what failed). The device that hears it ends as [§13.4](#134-outcomes) says and answers with CLOSE_ACK; the device that sent it waits up to 2 seconds for that, then closes. A second CLOSE, by either path, is ignored.
 
 - **After RESULT,** a CLOSE is answered with CLOSE_ACK holding the RESULT, and the receiver stays completed. One that comes while the receiver is finishing the files is answered once they're finished.
 - **A late cancel:** a sender that cancels once FINISH has gone waits those 2 seconds for the receiver's answer, and if the files were saved already, the send is completed, not cancelled.
@@ -786,7 +790,7 @@ Each CLOSE goes two ways: inside the channel, after whatever is already encrypte
 
 - **The out-of-band copy goes first, at once.** It's sealed with no promise to wait for, on `@noble`'s AES-256-GCM whichever crypto provider the device uses (the same bytes as Web Crypto's: the signal vectors hold them), and handed to the rendezvous's socket before anything else the device does as it ends: before a sink is aborted or the app is told. A page that's closing may never see a Web Crypto promise settle, and its close must still go ([§13.3](#133-an-app-closing)).
 - **Heard in order.** Because it goes at once, the out-of-band copy can arrive ahead of records the other device sent before it, such as an ACCEPT still on the data channel. So one heard while the data channel is up waits for the in-band CLOSE, which follows those records, for the data channel's end, or for 2 seconds, whichever is first. Once the data channel has gone, it's heard at once.
-- **A lost connection:** with the data channel gone before RESULT, or the other device gone quiet before acceptance (from then on, quiet is recovery's, [§16](#16-recovery)), each device listens 2 seconds more for a CLOSE through the rendezvous, which ends it as it says (an app closed, say); otherwise it ends `CONNECTION_LOST`, never a cancel.
+- **A lost connection:** with the data channel gone, or the other device gone quiet, before acceptance, each device listens 2 seconds more for a CLOSE through the rendezvous, which ends it as it says (an app closed, say); otherwise it ends `CONNECTION_LOST`, never a cancel. From acceptance, a drop is recovery's ([§16](#16-recovery)), and a CLOSE on the transfer room's path still ends it as it says.
 
 ### 13.3 An App Closing
 
@@ -796,7 +800,7 @@ A page being closed has almost no time, and engines differ in what it can still 
 
 - **No Web Crypto result arrives** in a closing Firefox or WebKit page, nor does any timer fire; synchronous code and microtasks still run. So the close is sealed synchronously ([§13.2](#132-in-band-and-through-the-rendezvous)), and the in-band copy, encrypted through the crypto provider, may never go.
 - **Firefox lets one WebSocket message out,** and only one sent within about a millisecond of `pagehide`. A message sent from inside the page's first `pagehide` listener didn't go, where the same one sent from the microtask straight after it did, which is why `appClosing()` does its work there.
-- So the close reaches the other device in Chromium, Firefox and WebKit. It's still best effort. A page closed while it's busy sending, on a slow or loaded machine, sometimes never runs its `pagehide` in time, in Chromium as in Firefox (in Firefox 5 times in 16 under heavy load in testing, rarely otherwise); and a Firefox page closed within a few milliseconds of its last message to the server (at the very moment of a Download click, as the sender locks its room) may not get it out. The other device then reads `CONNECTION_LOST` instead. A receiving page, closed mid-transfer, has told the sender every time in testing, in all three.
+- So the close reaches the other device in Chromium, Firefox and WebKit. It's still best effort. A page closed while it's busy sending, on a slow or loaded machine, sometimes never runs its `pagehide` in time, in Chromium as in Firefox (in Firefox 5 times in 16 under heavy load in testing, rarely otherwise); and a Firefox page closed within a few milliseconds of its last message to the server (at the very moment of a Download click, as the sender locks its room) may not get it out. The other device then reads `CONNECTION_LOST` instead before acceptance, or, from acceptance, reconnects for its window and reads `RECOVERY_EXHAUSTED`. A receiving page, closed mid-transfer, has told the sender every time in testing, in all three.
 
 A transfer still opening its room, or still connecting, has nobody to tell, and is cancelled.
 
@@ -813,7 +817,8 @@ Each device ends once, in its own words, never with the other device's text ([§
 | The receiver declines | `cancelled` by `self` | `cancelled` by `peer`, declined: "The receiver declined the transfer." |
 | The other device's app closed | `failed`, `PEER_CLOSED`: "The sender closed Dropgate before the transfer finished." | the same, of the receiver |
 | A pause limit | `failed`, `PAUSE_LIMIT`, by whose it was | the same |
-| The connection dropped before acceptance, or its data channel closed | `failed`, `CONNECTION_LOST` | the same |
+| The connection dropped before acceptance | `failed`, `CONNECTION_LOST` | the same |
+| The connection dropped and wasn't back by the reconnect window's end | `failed`, `RECOVERY_EXHAUSTED`: "Couldn't reconnect, so the transfer ended." | the same |
 | The receiver's sink failed or stalled | `failed`, `OUTPUT_WRITE_FAILED` or `OUTPUT_STALLED` | `failed`, `PEER_FAILED`: "The receiver couldn't save the file." or "The receiver's device stopped saving the file." |
 | The sender's file couldn't be read | `failed`, `PEER_FAILED`: "The sender's file couldn't be read." | `failed`, `SOURCE_UNAVAILABLE` |
 | A block, a file's end or FINISH didn't match | `failed`, `INTEGRITY_FAILED` | `failed`, `PEER_FAILED`: "The file didn't arrive intact." |
@@ -840,7 +845,7 @@ From acceptance to its end, a direct transfer survives its connection dropping, 
 - The sender sends no more of the stream. What's already encrypted stays queued for the same connection.
 - No write, close or read counts as stalled, and the receiver's STATUS ask stops, as while held ([§11](#11-pausing-hold)). A hold lives on the transfer: who holds it stays as it was, and a pause limit keeps counting.
 - Only the data channel or the peer connection closing ends the connection, and then a resume takes over. ICE or the connection saying `failed` doesn't: most WebRTC stacks keep the association through it.
-- A device that stays reconnecting for the smaller of the two reconnect windows (each device's own, in its hello, 2 minutes unless it sets another) ends the transfer `CONNECTION_LOST`.
+- A device that stays reconnecting for the smaller of the two reconnect windows ends the transfer `RECOVERY_EXHAUSTED` (below).
 
 **The restart.** The receiver makes offers, so it restarts ICE:
 
@@ -887,7 +892,16 @@ No timer moves a working connection to a resume. The receiver makes it: a `JOIN`
 | Firefox | Its association ends at its own `failed`, 25 to 40 seconds in: a resume |
 | node-datachannel | It can't restart ICE: its data channel closes at 13 to 30 seconds, and a resume brings it back once the network does |
 
-**Still to come:** the reconnect window's own end, `RECOVERY_EXHAUSTED` on both devices, and a cancel, an app closing or a pause limit while reconnecting. Until then, a window that runs out ends the transfer `CONNECTION_LOST`, and CLOSE's `RECOVERY_EXHAUSTED` is sent by nothing. A drop before acceptance ends the transfer `CONNECTION_LOST`, as there's nothing to resume yet.
+**The window.** Each device has its own reconnect window, 2 minutes unless its client's `direct.reconnectWindowMs` sets another (10 seconds to an hour), and says it in its hello in whole seconds. A device's window starts when it turns reconnecting and lasts the smaller of the two; once it's back, the next drop starts it afresh. While it's reconnecting, the snapshot's `deadline` is the window's end, or a pause limit's if that's earlier: the two clocks are separate, so a pause doesn't stretch the window, and a pause limit keeps counting through it. Whichever runs out first ends the transfer by its own reason.
+
+**The ends while reconnecting.** Never "cancelled" unless someone cancelled:
+
+- **The window runs out:** this device ends `failed`, `RECOVERY_EXHAUSTED` ("Couldn't reconnect, so the transfer ended."), and sends CLOSE (`RECOVERY_EXHAUSTED`) on the path if it's up. The other device, hearing it, ends the same, its error's origin `peer`; otherwise its own window ends it.
+- **A cancel** ends this device cancelled at once, its CLOSE (`USER_CANCELLED`) sent on the path. **An app closing** sends CLOSE (`APP_CLOSED`), best effort, as ever: it arrives on the path with the data channel down. **A pause limit** ends both `PAUSE_LIMIT` as ever.
+- **With no path up** (this device's socket, or the other's, still coming back), a device that has sent its CLOSE keeps only the close secret, the CLOSE and the transfer room's address, for up to its own reconnect window, to deliver it; the resume secret and every path key go at once. The sender keeps its room's socket (opened again under the same owner key if it drops) and answers every attempt that reaches the room with its CLOSE, sealed under close keys from the close secret and that attempt's room nonce and attempt ID ([§4.8](#48-bind-and-the-out-of-band-close)); the receiver's next path hears it. The receiver joins the room again and sends its CLOSE as a new attempt's first frame, kind `0x11` under that attempt's close keys, then lets go; the sender opens it with its own close keys for that attempt. Not after a window has run out: there's nothing left to deliver.
+- **No resume after a cancel:** the sender's room and the resume secret are gone (or, while it delivers a CLOSE, the room answers a resume with that CLOSE alone), and the receiver keeps no resume secret to try one.
+
+A drop before acceptance ends the transfer `CONNECTION_LOST`, as there's nothing to resume yet.
 
 ## 17. What the Server Holds
 
@@ -1010,7 +1024,7 @@ The secure channel's, the rendezvous client's and the engine's constants are in 
 - **Show the offer before saving anything.** The receiver sees the names and sizes first; accept into a sink only once someone has chosen to, and save each file under `filenames.sanitize(name)`.
 - **Say where the files went.** A browser's hand-off (StreamSaver) can only be `handed-off`: say "Check your downloads", never "Saved".
 - **Call `client.direct.appClosing()` from `pagehide`,** or as a desktop app quits, so the other device hears that this side closed rather than seeing a lost connection.
-- **Treat `CONNECTION_LOST` as final in this version:** start the transfer again. Never present it as a cancel.
+- **Treat `CONNECTION_LOST` and `RECOVERY_EXHAUSTED` as final:** start the transfer again. Never present either as a cancel. While the status is `reconnecting`, show the time left from `deadline`.
 - **In Node, pick the `RTCPeerConnection` with care** ([§15](#15-node)): werift asks a STUN server even when given none.
 
 ### 23.3 Network Privacy

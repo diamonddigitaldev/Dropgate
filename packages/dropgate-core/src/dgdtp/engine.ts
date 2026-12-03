@@ -615,6 +615,9 @@ export const integrityFailed = (message: string) => new DropgateError({ code: 'I
 /** No one accepted the offer in time. */
 export const offerTimedOut = () => new DropgateError({ code: 'TIMED_OUT', origin: 'local', message: "The offer wasn't accepted within 10 minutes." });
 
+/** A recovery that hadn't worked by the reconnect window's end: this side's own (`local`), or the other side's, told by its CLOSE. */
+export const recoveryExhausted = (origin: 'local' | 'peer') => new DropgateError({ code: 'RECOVERY_EXHAUSTED', origin });
+
 const CLOSE_DETAILS = new Set<string>([
   'OUTPUT_WRITE_FAILED', 'OUTPUT_STALLED', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILED', 'INVALID_MANIFEST', 'INVALID_MESSAGE', 'TIMED_OUT',
   'CAPABILITY_UNSUPPORTED',
@@ -622,10 +625,10 @@ const CLOSE_DETAILS = new Set<string>([
 
 /**
  * The CLOSE that tells the other side how this side ended: a cancel
- * USER_CANCELLED; this side's own pause limit PAUSE_LIMIT; a failure FAILED,
- * with the failure as its detail when it's one CLOSE names. None when the
- * channel itself has gone or failed, or the end was the other side's (it has
- * its CLOSE_ACK).
+ * USER_CANCELLED; this side's own pause limit PAUSE_LIMIT; this side's own
+ * reconnect window RECOVERY_EXHAUSTED; a failure FAILED, with the failure as
+ * its detail when it's one CLOSE names. None when the channel itself has gone
+ * or failed, or the end was the other side's (it has its CLOSE_ACK).
  */
 export function closeFor(err: DropgateError): CloseWhy | undefined {
   switch (err.code) {
@@ -638,6 +641,8 @@ export function closeFor(err: DropgateError): CloseWhy | undefined {
       return { reason: 'USER_CANCELLED' };
     case 'PAUSE_LIMIT':
       return err.details?.by === 'peer' ? undefined : { reason: 'PAUSE_LIMIT' };
+    case 'RECOVERY_EXHAUSTED':
+      return err.origin === 'peer' ? undefined : { reason: 'RECOVERY_EXHAUSTED' };
     default:
       if (err.origin === 'peer' && err.code === 'REQUEST_REJECTED') return undefined;
       return CLOSE_DETAILS.has(err.code) ? { reason: 'FAILED', detail: err.code as CloseDetail } : { reason: 'FAILED' };
@@ -705,6 +710,8 @@ export function outcomeOfClose(close: CloseWhy, side: Side, peerPauseLimitSecond
       };
     case 'PAUSE_LIMIT':
       return { state: 'failed', error: pauseLimitReached(side, 'peer', peerPauseLimitSeconds) };
+    case 'RECOVERY_EXHAUSTED':
+      return { state: 'failed', error: recoveryExhausted('peer') };
     case 'TAKEN':
       if (side === 'receiver') {
         return {
@@ -795,6 +802,54 @@ export class Holds {
     this.#timer = undefined;
     this.#deadline = null;
   }
+}
+
+/**
+ * A side's reconnect window: from when it turns reconnecting, the smaller of
+ * the two hellos' windows. Running out calls `exhausted`; a pause doesn't
+ * stretch it. Each new drop counts afresh.
+ */
+export class RecoveryWindow {
+  readonly #timers: EngineTimers;
+  readonly #ms: number;
+  readonly #exhausted: () => void;
+  #timer: unknown;
+  #deadline: number | null = null;
+
+  /** Windows in seconds: this side's and the other side's, from the two hellos. */
+  constructor(timers: EngineTimers, ownSeconds: number, peerSeconds: number, exhausted: () => void) {
+    this.#timers = timers;
+    this.#ms = Math.min(ownSeconds, peerSeconds) * 1000;
+    this.#exhausted = exhausted;
+  }
+
+  /** While it runs: when it runs out, in milliseconds since the epoch; else null. */
+  get deadline(): number | null { return this.#deadline; }
+
+  /** The side turned reconnecting: the window starts, unless it's running already. */
+  start(): void {
+    if (this.#deadline !== null) return;
+    this.#deadline = Date.now() + this.#ms;
+    this.#timer = this.#timers.setTimeout(() => {
+      this.#timer = undefined;
+      this.#deadline = null;
+      this.#exhausted();
+    }, this.#ms);
+  }
+
+  /** The side is back, or has ended: no window. */
+  stop(): void {
+    if (this.#timer !== undefined) this.#timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#deadline = null;
+  }
+}
+
+/** The earlier of two deadlines, either of which may be null. */
+export function earlier(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
 }
 
 /**

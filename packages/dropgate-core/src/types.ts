@@ -361,9 +361,9 @@ export interface DirectOptions {
   /**
    * How long a dropped connection may be recovered for: a whole number of
    * seconds from 10 seconds to an hour, in milliseconds (10,000 to
-   * 3,600,000); 2 minutes by default. In this version a dropped connection
-   * ends the transfer (`CONNECTION_LOST`); the window is told to the other
-   * device, for recovery to use later.
+   * 3,600,000); 2 minutes by default. Each device tells the other its own; a
+   * transfer still reconnecting after the smaller of the two, from when it
+   * turned reconnecting, ends `RECOVERY_EXHAUSTED`.
    */
   reconnectWindowMs?: number;
   /**
@@ -728,9 +728,11 @@ export interface DirectSnapshot {
    */
   pausedBy: PausedBy | null;
   /**
-   * While paused with a pause limit set on either device: when the transfer
-   * ends unless both resume first, in milliseconds since 1970 (the earlier of
-   * the two limits, so both devices show the same). `null` otherwise.
+   * When the transfer ends unless something changes, in milliseconds since
+   * 1970. While paused with a pause limit set on either device: when it ends
+   * unless both resume first (the earlier of the two limits, so both devices
+   * show the same). While `reconnecting`: when the reconnect window runs out,
+   * or the pause limit's if that's sooner. `null` otherwise.
    */
   deadline: number | null;
   /** How the client reaches its server. */

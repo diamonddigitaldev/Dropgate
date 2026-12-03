@@ -1,6 +1,6 @@
 import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError } from '../errors.js';
-import type { IncomingAttempt, MessagePipe, ReceiverRendezvous, RoomNews, SecureChannel } from './channel.js';
+import type { IncomingAttempt, KeptClose, MessagePipe, ReceiverRendezvous, RoomNews, SecureChannel } from './channel.js';
 import { CPACE_ATTEMPT_ID_BYTES, CPACE_ROOM_NONCE_BYTES } from './cpace.js';
 import { RESUME_SECRET_BYTES, deriveAttemptKeys, deriveTransferRoomId, type AttemptKeys } from './keys.js';
 import { CLOSE_KIND, FRAME_HEADER_BYTES, MAX_FRAMES_EACH_WAY, signalChannel, type SignalChannel, type SignalMessage } from './seal.js';
@@ -57,6 +57,18 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 //
 //   GONE is a presence hint: the other device's socket has closed. It changes
 //   nothing here; the screens may say so while the transfer is reconnecting.
+//
+//   A close with no path to go on. A side that ends while reconnecting, its
+//   close sent and no path up (deliver()), keeps only BIND's closeSecret, the
+//   close and the room's address, for up to its reconnect window: R and every
+//   path key go at once, so nothing more of the transfer can be set up. The
+//   sender keeps its socket (opened again under the same ID and owner key if
+//   it drops) and answers each attempt that reaches the room with its close,
+//   sealed under close keys for that attempt's context; the receiver's path,
+//   joined again, hears it. The receiver joins the room again and sends its
+//   close as the new attempt's first frame, under that attempt's close keys,
+//   then lets go; the sender opens it with its channel's (closeOn()). Either
+//   side lets go at its window's end.
 //
 // Nothing here logs, and nothing is written anywhere: the room's ID, the owner
 // key, R and the path's keys live in memory, and go when the transfer ends.
@@ -172,6 +184,10 @@ export class SenderTransferRoom {
   #taking: Promise<void> = Promise.resolve();
   /** Times the socket has been opened: CREATE, then each reopen. */
   #opens = 0;
+  /** The transfer has ended with no path for its close: that close, kept to answer each attempt with (deliver()). */
+  #kept: KeptClose | undefined;
+  /** When the room lets go of a kept close. */
+  #letGo: unknown;
 
   constructor(provider: CryptoProvider, options: SenderTransferRoomOptions) {
     const { rendezvous, resumeSecret, channel, timers } = options;
@@ -207,9 +223,33 @@ export class SenderTransferRoom {
   /** How many times the room's socket has been opened: once, then once more for each reconnect. */
   get opens(): number { return this.#opens; }
 
+  /** Whether the room is keeping a close to deliver (and nothing of the transfer but its address). @internal */
+  get delivering(): boolean { return this.#kept !== undefined; }
+
+  /** Whether the room still holds R. @internal */
+  get holdsResumeSecret(): boolean { return this.#resumeSecret !== undefined; }
+
   /** Opens the room. */
   start(): void {
     void this.#begin();
+  }
+
+  /**
+   * The transfer has ended with its close sent and no path up: R and the path
+   * let go at once, and the room kept, with only `kept` and its address, to
+   * answer every attempt that reaches it with the close, for `ms` at most.
+   */
+  deliver(kept: KeptClose, ms: number): void {
+    if (this.#isClosed() || !this.#roomId) {
+      kept.forget();
+      this.close();
+      return;
+    }
+    this.#resumeSecret?.fill(0);
+    this.#resumeSecret = undefined;
+    this.#losePath();
+    this.#kept = kept;
+    this.#letGo = this.#timers.setTimeout(() => this.close(), ms);
   }
 
   async #begin(): Promise<void> {
@@ -285,7 +325,9 @@ export class SenderTransferRoom {
 
   /**
    * An attempt reached the room: the path if its first frame opens as PATH, a
-   * resume if it opens as an OFFER (handed on with its keys), else dropped.
+   * resume if it opens as an OFFER (handed on with its keys), the receiver's
+   * close if it's one (a receiver that ended with no path), else dropped.
+   * While a close is kept, every attempt is answered with it.
    */
   async #attempt(attempt: IncomingAttempt, roomNonce: Uint8Array<ArrayBuffer>): Promise<void> {
     const { pipe } = attempt;
@@ -298,6 +340,19 @@ export class SenderTransferRoom {
       const id = String.fromCharCode(...attemptId);
       if (this.#attemptIds.has(id)) throw insecure();
       this.#attemptIds.add(id);
+      const kept = this.#kept;
+      if (kept) {
+        // The transfer has ended: whoever this is hears how, and nothing else. The receiver closes the attempt.
+        const frame = await kept.seal({ roomNonce, attemptId });
+        if (this.#kept !== kept) throw insecure();
+        pipe.send(frame);
+        return;
+      }
+      if (first[0] === CLOSE_KIND) {
+        // The receiver's close, delivered with no path: heard as the channel's, and the attempt has done its work.
+        await this.#channel.closeOn({ roomNonce, attemptId }, first);
+        throw insecure();
+      }
       const secret = this.#resumeSecret;
       if (!secret) throw insecure();
       keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
@@ -425,6 +480,10 @@ export class SenderTransferRoom {
     this.#answered = undefined;
     this.#timers.clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#timers.clearTimeout(this.#letGo);
+    this.#letGo = undefined;
+    this.#kept?.forget();
+    this.#kept = undefined;
     // The socket first: the path goes with it, with nothing more sent.
     try {
       this.#rendezvous.close();
@@ -473,6 +532,11 @@ export class ReceiverTransferPath {
   #path: Path | undefined;
   #peerAway = false;
   #joins = 0;
+  /** The transfer has ended with no path for its close: that close, kept to send on a new attempt (deliver()). */
+  #kept: KeptClose | undefined;
+  /** When the path lets go of a kept close. */
+  #letGo: unknown;
+  #delivered = false;
 
   constructor(provider: CryptoProvider, options: ReceiverTransferPathOptions) {
     const { rendezvous, resumeSecret, channel, timers } = options;
@@ -502,9 +566,42 @@ export class ReceiverTransferPath {
   /** How many paths this side has joined. */
   get joins(): number { return this.#joins; }
 
+  /** Whether a kept close is waiting to be sent (and nothing of the transfer is held but the room's address). @internal */
+  get delivering(): boolean { return this.#kept !== undefined; }
+
+  /** Whether a kept close went, on an attempt of its own. @internal */
+  get delivered(): boolean { return this.#delivered; }
+
+  /** Whether the path still holds R. @internal */
+  get holdsResumeSecret(): boolean { return this.#resumeSecret !== undefined; }
+
   /** Joins the room. */
   start(): void {
     void this.#begin();
+  }
+
+  /**
+   * The transfer has ended with its close sent and no path up: R and the path
+   * let go at once, and the room joined again, on the backoff, to send `kept`
+   * as a new attempt's first frame, for `ms` at most. Then it lets go.
+   */
+  deliver(kept: KeptClose, ms: number): void {
+    if (this.#closed || !this.#roomId) {
+      kept.forget();
+      this.close();
+      return;
+    }
+    this.#resumeSecret?.fill(0);
+    this.#resumeSecret = undefined;
+    const path = this.#path;
+    this.#path = undefined;
+    if (path) dropPath(path);
+    this.#kept = kept;
+    this.#letGo = this.#timers.setTimeout(() => this.close(), ms);
+    this.#timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#tries = 0;
+    void this.#join();
   }
 
   async #begin(): Promise<void> {
@@ -539,10 +636,23 @@ export class ReceiverTransferPath {
         return;
       }
       pipe = joined.pipe;
-      const secret = this.#resumeSecret;
-      if (this.#closed || !secret) throw insecure();
+      if (this.#closed) throw insecure();
       const roomNonce = new Uint8Array(joined.roomNonce);
       const attemptId = this.#provider.randomBytes(CPACE_ATTEMPT_ID_BYTES);
+      const kept = this.#kept;
+      if (kept) {
+        // The close, as this attempt's first frame, under its own close keys: then nothing is left to do.
+        const frame = await kept.seal({ roomNonce, attemptId });
+        if (this.#closed) throw insecure();
+        pipe.send(frame);
+        this.#delivered = true;
+        close(pipe);
+        pipe = undefined;
+        this.close();
+        return;
+      }
+      const secret = this.#resumeSecret;
+      if (!secret) throw insecure();
       const keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
       try {
         signal = signalChannel(this.#provider, { keys, role: 'receiver' });
@@ -579,7 +689,7 @@ export class ReceiverTransferPath {
    */
   async attempt(): Promise<{ roomNonce: Uint8Array; pipe: MessagePipe }> {
     const roomId = this.#roomId;
-    if (this.#closed || !roomId) throw new DropgateError({ code: 'NOT_FOUND' });
+    if (this.#closed || !roomId || this.#kept) throw new DropgateError({ code: 'NOT_FOUND' });
     let joined: { roomNonce: Uint8Array; pipe: MessagePipe };
     try {
       joined = await this.#rendezvous.join({ roomId: new Uint8Array(roomId) });
@@ -693,6 +803,10 @@ export class ReceiverTransferPath {
     this.#closed = true;
     this.#timers.clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#timers.clearTimeout(this.#letGo);
+    this.#letGo = undefined;
+    this.#kept?.forget();
+    this.#kept = undefined;
     const path = this.#path;
     this.#path = undefined;
     if (path) dropPath(path);

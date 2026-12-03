@@ -264,10 +264,72 @@ export interface SecureChannel {
    * once it has ended.
    */
   closePath(path: ClosePath): Promise<(frame: Uint8Array) => void>;
+  /**
+   * The other side's close, come as the first frame of another attempt in the
+   * transfer room than the path (one the other side made with no resume
+   * secret left, to deliver it): opened under close keys from BIND's
+   * closeSecret and that attempt's context, and heard as `closeReceived`.
+   * Whether it opened.
+   */
+  closeOn(context: CloseContext, frame: Uint8Array): Promise<boolean>;
+  /**
+   * What this side keeps, once its close has gone and the channel is to be
+   * closed, to send that close again on an attempt still to come: BIND's
+   * closeSecret and the close, copied, and nothing else. Undefined if no close
+   * was sent, or nothing is left to keep.
+   */
+  keepClose(): KeptClose | undefined;
   /** The connection under the channel: its state, and tier 1's ICE restart. */
   readonly connection: ChannelConnection;
   /** Ends the channel: every key let go, the data channel, the pipe and the peer connection closed. */
   close(): void;
+}
+
+/** An attempt's context in the transfer room: the room's nonce, and the attempt's ID. */
+export interface CloseContext {
+  readonly roomNonce: Uint8Array;
+  readonly attemptId: Uint8Array;
+}
+
+/**
+ * A close this side sent and keeps, after its channel has gone, to send it
+ * again on an attempt still to come: only BIND's closeSecret and the close.
+ */
+export interface KeptClose {
+  /** The close sealed for an attempt: under close keys from the secret and that attempt's context. INVALID_ARGUMENT once let go. */
+  seal(context: CloseContext): Promise<Uint8Array<ArrayBuffer>>;
+  /** Overwrites the secret: nothing more is sealed. */
+  forget(): void;
+}
+
+/** What a channel keeps of its close to send it again: the secret and the close, copied, for `role`. */
+function keptClose(provider: CryptoProvider, role: SignalRole, closeSecret: Uint8Array, body: Uint8Array): KeptClose {
+  let secret: Uint8Array<ArrayBuffer> | undefined = new Uint8Array(closeSecret);
+  const close = new Uint8Array(body);
+  return Object.freeze({
+    async seal(context: CloseContext) {
+      if (!secret) throw invalid('This close has been let go.');
+      const keys = await deriveCloseKeys(provider, { closeSecret: secret, roomNonce: context.roomNonce, attemptId: context.attemptId });
+      let sealer: CloseChannel;
+      try {
+        sealer = closeChannel({ keys, role });
+      } finally {
+        keys.forget();
+      }
+      try {
+        return sealer.seal(close);
+      } finally {
+        sealer.forget();
+      }
+    },
+    forget() {
+      secret?.fill(0);
+      secret = undefined;
+    },
+    toJSON: () => '[KeptClose]',
+    toString: () => '[KeptClose]',
+    [Symbol.for('nodejs.util.inspect.custom')]: () => '[KeptClose]',
+  });
 }
 
 /** A path attempt in the transfer room, as a channel's out-of-band close uses it. */
@@ -845,6 +907,12 @@ class Attempt {
       },
       closeReceived: this.closeReceived,
       closePath: (path: ClosePath) => this.#takePath(path),
+      closeOn: (context: CloseContext, frame: Uint8Array) => this.#closeOn(context, frame),
+      keepClose: () => {
+        const secret = attempt.#closeSecret;
+        const body = attempt.#sentClose;
+        return secret && body ? keptClose(attempt.#provider, attempt.#role, secret, body) : undefined;
+      },
       connection: Object.freeze({
         get state() { return attempt.#peerState; },
         onState(listener: (state: PeerState) => void) {
@@ -896,6 +964,27 @@ class Attempt {
       const body = close.open(frame);
       if (body) this.#closeBody(body);
     };
+  }
+
+  /** The other side's close on another attempt than the path: opened under that attempt's own close keys. */
+  async #closeOn(context: CloseContext, frame: Uint8Array): Promise<boolean> {
+    const closeSecret = this.#closeSecret;
+    if (!closeSecret || !(frame instanceof Uint8Array) || frame[0] !== CLOSE_KIND) return false;
+    const keys = await deriveCloseKeys(this.#provider, { closeSecret, roomNonce: context?.roomNonce, attemptId: context?.attemptId });
+    let close: CloseChannel;
+    try {
+      close = closeChannel({ keys, role: this.#role });
+    } finally {
+      keys.forget();
+    }
+    try {
+      const body = close.open(frame);
+      if (!body || !this.#closeSecret) return false;
+      this.#closeBody(body);
+      return true;
+    } finally {
+      close.forget();
+    }
   }
 
   /** This side's close, if it has sent one, sealed under the path's own close keys and sent on it. */
