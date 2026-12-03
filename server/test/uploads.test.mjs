@@ -9,7 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer } from './helpers/harness.mjs';
 import {
-    QUIET_MS, SMALL_CHUNKS, answer, contentDigest, encryptedObject, fileBytes, plainObject, sendChunks, startBody,
+    QUIET_MS, SMALL_CHUNKS, answer, contentDigest, encryptedObject, fileBytes, plainObject, sendChunkAsAClient, sendChunks, startBody,
     startUpload, uploadObject, uploads,
 } from './helpers/dgup4.mjs';
 
@@ -322,9 +322,28 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
         await sleep(150);
         assert.deepEqual((await answer(await uploads.status(server, uploadId))).body.received, [[1, 7]]);
         assert.equal((await answer(await uploads.complete(server, uploadId))).body.code, 'UPLOAD_INCOMPLETE');
-        await sendChunks(server, uploadId, object, 0, 1);
+        // Sent again as a client would: until the server has let the cut one's place go, it's 429 for a second.
+        assert.equal((await sendChunkAsAClient(server, uploadId, 0, object.chunks[0])).status, 200);
         assert.deepEqual(fs.readFileSync(path.join(server.tmpDir, uploadId)), object.bytes);
         assert.equal((await uploads.complete(server, uploadId)).status, 201);
+    });
+
+    test("the suite's own client sends a chunk again as a client would: after a 429's Retry-After, and a second after a request cut off; at most its tries", async () => {
+        const answers = [
+            () => new Response(JSON.stringify({ code: 'RATE_LIMITED' }), { status: 429, headers: { 'Retry-After': '2' } }),
+            () => { throw new TypeError('fetch failed'); },
+            () => new Response(JSON.stringify({ received: true }), { status: 200 }),
+        ];
+        const waits = [];
+        const send = async () => answers.shift()();
+        const wait = async (ms) => { waits.push(ms); };
+        assert.deepEqual(await sendChunkAsAClient(null, 'upload', 0, Buffer.alloc(1), { send, wait }), { status: 200, body: { received: true } });
+        assert.deepEqual(waits, [2000, 1000]);
+        // A 429 every time: the last one, after its tries.
+        let sent = 0;
+        const busy = async () => { sent++; return new Response('{}', { status: 429, headers: { 'Retry-After': '1' } }); };
+        assert.equal((await sendChunkAsAClient(null, 'upload', 0, Buffer.alloc(1), { send: busy, wait, tries: 3 })).status, 429);
+        assert.equal(sent, 3);
     });
 
     test("a chunk that doesn't match its digest is still 400 DIGEST_MISMATCH and isn't held, though its bytes went to its place; the right bytes then are", async () => {

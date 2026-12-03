@@ -10,6 +10,7 @@
 //   keys   = HKDF-SHA256(secret, salt, "dropgate/4 header" | "dropgate/4 payload" | "dropgate/4 meta"), 32 bytes
 //   chunk i = AES-256-GCM(payloadKey, i as 11 bytes BE || 01 if last else 00, padded plaintext [iC, (i+1)C))
 //   meta   = nonce (12) || AES-256-GCM(metaKey, nonce, u32 BE length || {"files":[...]} || zeros to 4 KiB, 8 KiB, ... 1 MiB)
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -225,6 +226,29 @@ export async function sendChunks(server, uploadId, object, from = 0, to = object
     for (let i = from; i < to; i++) {
         const { status, body } = await answer(await uploads.chunk(server, uploadId, i, object.chunks[i]));
         if (status !== 200) throw new Error(`Chunk ${i} answered ${status}: ${JSON.stringify(body)}`);
+    }
+}
+
+/**
+ * Sends one chunk as a client would: a 429 is sent again after its
+ * Retry-After, and a request the server cut off (`fetch failed`: it answered
+ * 429 while the body was still going) after a second, up to `tries` times.
+ * Gives the last answer. `send` stands in for the request in the helper's own
+ * test.
+ */
+export async function sendChunkAsAClient(server, uploadId, index, bytes, { tries = 10, send = uploads.chunk, wait = sleep } = {}) {
+    for (let attempt = 1; ; attempt++) {
+        let res;
+        try {
+            res = await send(server, uploadId, index, bytes);
+        } catch (err) {
+            if (attempt >= tries) throw err;
+            await wait(1000);
+            continue;
+        }
+        if (res.status !== 429 || attempt >= tries) return answer(res);
+        await res.arrayBuffer();
+        await wait(1000 * Number(res.headers.get('Retry-After') ?? 1));
     }
 }
 
