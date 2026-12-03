@@ -566,6 +566,44 @@ describe.each(PROVIDERS)('the secure channel end to end, on %s', (_name, provide
     expect(t.peers.sender.remoteCandidates.length).toBe(2);
   });
 
+  it('a path or a resume ask, carried only on the transfer room\'s path, ends an attempt that sets a connection up', async () => {
+    const { resealer } = await import('./helpers/channel-checks.js');
+    const path = await transfer(provider, {
+      relay: resealer(provider, (from, m) => (from === 'receiver' && m.type === 'offer' ? [m, { type: 'path' }] : [m])),
+    });
+    expect(path.sender.status === 'rejected' && codeOf(path.sender.reason)).toBe('SECURITY_POLICY_MISMATCH');
+    const ask = await transfer(provider, {
+      relay: resealer(provider, (from, m) => (from === 'sender' && m.type === 'answer' ? [m, { type: 'resume-ask' }] : [m])),
+    });
+    expect(ask.receiver.status === 'rejected' && codeOf(ask.receiver.reason)).toBe('SECURITY_POLICY_MISMATCH');
+  });
+
+  it("the close secret each side keeps for the transfer room's path makes a path's close keys, and is overwritten as the channel closes; a path after that is refused", async () => {
+    const closeSecrets: Uint8Array[] = [];
+    const watching: CryptoProvider = {
+      ...provider,
+      hkdf: async (ikm, salt, info, length) => {
+        if (new TextDecoder().decode(info) === 'dropgate/4 dgdtp close r>s') closeSecrets.push(ikm);
+        return provider.hkdf(ikm, salt, info, length);
+      },
+    };
+    const t = await transfer(watching);
+    const { receiver, sender } = channels(t);
+    const path = { roomNonce: new Uint8Array(16).fill(1), attemptId: new Uint8Array(16).fill(2), send: () => undefined };
+    const seen = closeSecrets.length;
+    await receiver.closePath(path);
+    await sender.closePath(path);
+    // Each side's own copy, the one it keeps, made the path's keys: the same secret on both.
+    const kept = closeSecrets.slice(seen);
+    expect(kept).toHaveLength(2);
+    expect(hex(kept[0])).toBe(hex(kept[1]));
+    expect(kept[0].some((b) => b !== 0)).toBe(true);
+    receiver.close();
+    sender.close();
+    expect(kept.map((s) => s.every((b) => b === 0))).toEqual([true, true]);
+    await expect(receiver.closePath(path)).rejects.toMatchObject({ code: 'OPERATION_CANCELLED' });
+  });
+
   it("the sender's opened BIND, which holds the close secret, is overwritten once the close keys are made", async () => {
     const opened: Uint8Array[] = [];
     const senderProvider: CryptoProvider = {

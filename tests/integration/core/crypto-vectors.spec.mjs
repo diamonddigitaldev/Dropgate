@@ -124,7 +124,7 @@ test("CPace's generator, transcripts and session-ID output, SHA-512, HMAC, HKDF,
     expect(channel, 'no channel without X25519').toEqual([]);
     expect(cpace.length, "CPace's checks").toBe(31);
     expect(provider.length, "the provider's checks").toBe(8);
-    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(28);
+    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(30);
     nothingElsewhere();
 });
 
@@ -140,7 +140,7 @@ test("X25519, CPace's shares, K and ISK, B.1.10's points, the CPace exchange, ca
     expect(provider.length, "the provider's checks").toBe(14);
     expect(engineRefusals(cpace)).toHaveLength(name === 'webcrypto' ? 7 : 0);
     expect(noise.length, "Noise's checks").toBe(18);
-    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(28);
+    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(30);
     expect(channel.length, "the DTLS binding's and the secure channel's checks").toBe(33);
     nothingElsewhere();
 });
@@ -155,7 +155,7 @@ test('every check on @noble, in this engine', async ({ page, context }) => {
     expect(exchange.length, "the CPace exchange's checks").toBe(18);
     expect(provider.length, "the provider's checks").toBe(14);
     expect(noise.length, "Noise's checks").toBe(18);
-    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(28);
+    expect(signal.length, "the key schedule's and sealed frames' checks").toBe(30);
     expect(channel.length, "the DTLS binding's and the secure channel's checks").toBe(33);
     nothingElsewhere();
 });

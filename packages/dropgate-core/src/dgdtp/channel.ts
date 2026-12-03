@@ -37,7 +37,9 @@ import {
 //      payload there is refused), message 2 carries the sender's hello.
 //   4. BIND, the receiver's first record: closeSecret, 32 random bytes from
 //      which both sides make the out-of-band close keys, so a CLOSE can also go
-//      sealed through the rendezvous once the data channel is gone; then the
+//      sealed through the rendezvous once the data channel is gone (on the
+//      attempt's own path at first, then on the transfer room's path, each
+//      with keys of its own: closePath()); then the
 //      receiver's hello. Each hello (messages.ts) says its side's DGDTP major
 //      and minor, the largest record its data channel takes, and its pause
 //      limit and reconnect window. Each side checks the other's major once its
@@ -206,8 +208,27 @@ export interface SecureChannel {
    * `close()`: the rendezvous's pipe and the close keys are kept till then.
    */
   readonly closeReceived: Promise<Uint8Array<ArrayBuffer>>;
+  /**
+   * The transfer room's path, from acceptance on: this side's out-of-band
+   * close goes on it too, under close keys from BIND's closeSecret and the
+   * path's own room nonce and attempt ID, and the other side's is heard on
+   * it. Each path replaces the last; a close this side has already sent goes
+   * again on each new one (its own keys, so its own counter 0). Resolves with
+   * what the path hands each close frame it receives to. The channel's error
+   * once it has ended.
+   */
+  closePath(path: ClosePath): Promise<(frame: Uint8Array) => void>;
   /** Ends the channel: every key let go, the data channel, the pipe and the peer connection closed. */
   close(): void;
+}
+
+/** A path attempt in the transfer room, as a channel's out-of-band close uses it. */
+export interface ClosePath {
+  /** The transfer room's nonce and the path attempt's ID: its context. */
+  readonly roomNonce: Uint8Array;
+  readonly attemptId: Uint8Array;
+  /** Sends one frame on the path. */
+  send(frame: Uint8Array): void;
 }
 
 /** What this side says in its hello, beside the largest record, which its data channel gives once it's open. */
@@ -339,6 +360,12 @@ class Attempt {
   #fail!: (err: DropgateError) => void;
   readonly #failed: Promise<never>;
   #closeBody!: (body: Uint8Array<ArrayBuffer>) => void;
+  /** BIND's closeSecret, kept while the channel is: each path in the transfer room makes its own close keys from it. */
+  #closeSecret: Uint8Array<ArrayBuffer> | undefined;
+  /** This side's close, once sent: it goes again on each new path. A CLOSE record, nothing secret. */
+  #sentClose: Uint8Array<ArrayBuffer> | undefined;
+  /** The transfer room's path now, and its close keys. */
+  #pathClose: { close: CloseChannel; send: (frame: Uint8Array) => void } | undefined;
   readonly closeReceived: Promise<Uint8Array<ArrayBuffer>>;
 
   constructor(
@@ -489,6 +516,10 @@ class Attempt {
           // A candidate the peer connection can't use is skipped; ICE carries on with the others.
         }
         break;
+      case 'path':
+      case 'resume-ask':
+        // Carried only on the transfer room's path, never on an attempt that sets a connection up.
+        throw insecure();
       default:
         // An ICE restart's request: recovery isn't built on this channel yet, so it's ignored.
         break;
@@ -549,6 +580,7 @@ class Attempt {
     try {
       data.send(await this.#race(transport.encrypt(bind)));
       await this.#closeKeys(closeSecret);
+      this.#closeSecret = new Uint8Array(closeSecret);
     } finally {
       bind.fill(0);
       closeSecret.fill(0);
@@ -586,6 +618,7 @@ class Attempt {
       }
       try {
         await this.#closeKeys(read.closeSecret);
+        this.#closeSecret = new Uint8Array(read.closeSecret);
       } finally {
         read.closeSecret.fill(0);
       }
@@ -668,9 +701,14 @@ class Attempt {
         // Gone once the attempt has ended.
         if (!close) throw ended();
         // Sealed at once, and sent before this returns: nothing waits on a promise, so a page that's going still sends it.
-        attempt.#pipe.send(close.seal(body));
+        // A body too long is refused before anything is used up.
+        const frame = close.seal(body);
+        attempt.#sentClose = new Uint8Array(body);
+        attempt.#pipe.send(frame);
+        attempt.#sendOnPath();
       },
       closeReceived: this.closeReceived,
+      closePath: (path: ClosePath) => this.#takePath(path),
       close: () => {
         attempt.end();
         attempt.#release();
@@ -679,6 +717,58 @@ class Attempt {
       toString: () => '[SecureChannel]',
       [Symbol.for('nodejs.util.inspect.custom')]: () => '[SecureChannel]',
     });
+  }
+
+  /** The transfer room's path, for the out-of-band close: its own close keys, and this side's close sent on it if one was. */
+  async #takePath(path: ClosePath): Promise<(frame: Uint8Array) => void> {
+    const ended = () => this.#error ?? insecure();
+    const closeSecret = this.#closeSecret;
+    if (!closeSecret || typeof path?.send !== 'function') throw ended();
+    const keys = await deriveCloseKeys(this.#provider, { closeSecret, roomNonce: path.roomNonce, attemptId: path.attemptId });
+    let close: CloseChannel;
+    try {
+      close = closeChannel({ keys, role: this.#role });
+    } finally {
+      keys.forget();
+    }
+    // Let go meanwhile: nothing is kept.
+    if (!this.#closeSecret) {
+      close.forget();
+      throw ended();
+    }
+    this.#pathClose?.close.forget();
+    const route = { close, send: (frame: Uint8Array) => path.send(frame) };
+    this.#pathClose = route;
+    this.#sendOnPath();
+    return (frame: Uint8Array) => {
+      // Only the path now: a replaced one's frames are passed over.
+      if (this.#pathClose !== route || !(frame instanceof Uint8Array) || frame[0] !== CLOSE_KIND) return;
+      const body = close.open(frame);
+      if (body) this.#closeBody(body);
+    };
+  }
+
+  /** This side's close, if it has sent one, sealed under the path's own close keys and sent on it. */
+  #sendOnPath(): void {
+    const route = this.#pathClose;
+    const body = this.#sentClose;
+    if (!route || !body) return;
+    try {
+      route.send(route.close.seal(body));
+    } catch {
+      // Sent on this path already, or the path has gone: the next path takes it.
+    }
+  }
+
+  /** What the out-of-band close keeps once nothing more can be sent or heard: the close secret, the path's keys. */
+  #forgetCloses(): void {
+    this.#close?.forget();
+    this.#close = undefined;
+    this.#pathClose?.close.forget();
+    this.#pathClose = undefined;
+    this.#closeSecret?.fill(0);
+    this.#closeSecret = undefined;
+    this.#sentClose = undefined;
   }
 
   /**
@@ -707,10 +797,7 @@ class Attempt {
     this.#keys = undefined;
     this.#signal?.close();
     this.#signal = undefined;
-    if (!this.#lingering) {
-      this.#close?.forget();
-      this.#close = undefined;
-    }
+    if (!this.#lingering) this.#forgetCloses();
     this.#transport?.close();
     this.#transport = undefined;
     const closes = this.#lingering ? [() => this.#data?.close(), () => this.#peer.close()] : [() => this.#data?.close(), () => this.#pipe.close(), () => this.#peer.close()];
@@ -729,8 +816,7 @@ class Attempt {
   #release(): void {
     if (!this.#lingering) return;
     this.#lingering = false;
-    this.#close?.forget();
-    this.#close = undefined;
+    this.#forgetCloses();
     try {
       this.#pipe.close();
     } catch {

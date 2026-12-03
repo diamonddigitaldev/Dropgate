@@ -211,7 +211,8 @@ export const RENDEZVOUS_CREDENTIAL = 'zq7RENDEZVOUScredential';
  * each way (empty and the largest), a code used up by its first frame and a
  * later join by it refused, CODE and RENEW, DROP, LOCK (releasing a code) and
  * BUSY, a receiver and a sender leaving, a room opened again by its owner key
- * and refused to another, the address's cap on codes reached, and each ERROR
+ * and refused to another, a direct transfer's move to its transfer room at
+ * acceptance and each side reconnecting there, the address's cap on codes reached, and each ERROR
  * (VERSION_UNSUPPORTED, NOT_FOUND by ID and by locator, BUSY, MALFORMED,
  * LIMIT), a text message and one too large.
  * @returns {Promise<{ secrets: Set<string>, locators: Set<string> }>} Every room ID, nonce, owner key (and its
@@ -320,6 +321,40 @@ export async function runRendezvous(server) {
     await ended(wrongKey);
     reopened.sender.close();
     await ended(reopened.sender);
+
+    // A direct transfer's move at acceptance: the sender opens its transfer
+    // room (another ID, no code) on a second socket, then closes the link's
+    // room, whose receiver is let go; the receiver joins the transfer room by
+    // its ID, a frame each way. Then each side reconnects: the sender's socket
+    // drops and it opens the room again by its owner key, the receiver joins
+    // again; the receiver's socket drops and it joins again.
+    const linkRoom = await openRoom(server, { headers });
+    noteOwned(linkRoom);
+    const accepted = await joinRoom(server, linkRoom, { headers });
+    const transferRoom = await openRoom(server, { headers });
+    noteOwned(transferRoom);
+    linkRoom.sender.close();
+    await ended(accepted.receiver);
+    const path = await joinRoom(server, transferRoom, { headers });
+    path.receiver.send(msg.receiverSend(frame(8)));
+    await transferRoom.sender.next();
+    transferRoom.sender.send(msg.send(path.tag, frame(9)));
+    await path.receiver.next();
+    transferRoom.sender.close();
+    await ended(path.receiver);
+    const back = await openRoom(server, { headers, roomId: transferRoom.roomId, ownerKey: transferRoom.ownerKey });
+    noteOwned(back);
+    const rejoined = await joinRoom(server, back, { headers });
+    rejoined.receiver.send(msg.receiverSend(frame(10)));
+    await back.sender.next();
+    rejoined.receiver.close();
+    await back.sender.next();
+    const again = await joinRoom(server, back, { headers });
+    again.receiver.send(msg.receiverSend(frame(11)));
+    await back.sender.next();
+    back.sender.close();
+    await ended(again.receiver);
+    await ended(back.sender);
 
     // Each refusal, on a socket of its own.
     const refused = async (message, opts = {}) => {

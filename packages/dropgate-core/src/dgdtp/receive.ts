@@ -2,7 +2,7 @@ import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError, toDropgateError } from '../errors.js';
 import { SinkWriter, isDownloadSink, type DownloadSinkOption } from '../sink.js';
 import { StreamingZipWriter } from '../zip/stream-zip.js';
-import type { SecureChannel } from './channel.js';
+import type { ReceiverRendezvous, SecureChannel } from './channel.js';
 import {
   CREDIT_STEP_BYTES, CREDIT_WINDOW_BYTES, GLOBAL_TIMERS, Holds, Link, Listeners, RESULT_ACK_WAIT_MS, STATUS_STATE, StallWatch, closeFor,
   deferred, integrityFailed, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached, readRecord, sameBytes, within,
@@ -17,6 +17,7 @@ import {
   manifestHash, type Assurance, type ManifestFile, type Message, type ResultBody,
 } from './messages.js';
 import { CLOSE_ACK_WAIT_MS, Deadline, LATE_CLOSE_WAIT_MS, NO_PROGRESS_MS, OFFER_TIMEOUT_MS } from './timers.js';
+import { ReceiverTransferPath } from './transfer-room.js';
 
 // The receiver's side of one direct transfer, once its secure channel is up.
 //
@@ -27,7 +28,10 @@ import { CLOSE_ACK_WAIT_MS, Deadline, LATE_CLOSE_WAIT_MS, NO_PROGRESS_MS, OFFER_
 //      sink, one per file, or one ZIP), so a sink that can't be had fails the
 //      receive before anything is accepted. Then ACCEPT, with the manifest's
 //      hash, the resume secret R (32 random bytes, kept in memory for a later
-//      resume) and the first credit, 4 MiB.
+//      resume) and the first credit, 4 MiB. Once it has gone, this side joins
+//      the transfer room whose ID comes from R (transfer-room.ts): its path
+//      there carries the out-of-band close from now on, and is joined again
+//      whenever its socket drops, without touching the data channel.
 //   3. The files: DATA in order, each record exactly the size the two hellos
 //      allow (or what's left of its 1 MiB block), never past the credit given;
 //      each block checked against its BLOCK_END's hash and written to the sink
@@ -71,6 +75,8 @@ export interface AcceptOptions {
 }
 
 export interface DirectReceiveOptions {
+  /** The rendezvous, for the transfer room's path from ACCEPT on. None: no transfer room. */
+  rendezvous?: ReceiverRendezvous;
   timers?: EngineTimers;
 }
 
@@ -83,8 +89,12 @@ const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', messag
 /** The receiver's side of one direct transfer over `channel`. */
 export class DirectReceiver {
   readonly #provider: CryptoProvider;
+  readonly #channel: SecureChannel;
+  readonly #rendezvous: ReceiverRendezvous | undefined;
   readonly #link: Link;
   readonly #timers: EngineTimers;
+  /** From ACCEPT, the path in the transfer room. */
+  #path: ReceiverTransferPath | undefined;
   readonly #generation: bigint;
   readonly #listeners = new Listeners();
   readonly #offer = deferred<DirectOffer>();
@@ -142,6 +152,8 @@ export class DirectReceiver {
   constructor(provider: CryptoProvider, channel: SecureChannel, options: DirectReceiveOptions = {}) {
     if (channel?.role !== 'receiver') throw new DropgateError({ code: 'INVALID_ARGUMENT', message: "A receive runs over the receiver's channel." });
     this.#provider = provider;
+    this.#channel = channel;
+    this.#rendezvous = options.rendezvous;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
     this.#generation = channel.generation;
     const g = this.#generation;
@@ -191,6 +203,9 @@ export class DirectReceiver {
 
   /** The sender's last answer to a STATUS ask, if one has come. */
   get peerStatus(): PeerStatus | undefined { return this.#peerStatus; }
+
+  /** The path in the transfer room, from ACCEPT. */
+  get transferPath(): ReceiverTransferPath | undefined { return this.#path; }
 
   /** How far it is: the bytes written to the sink, and the file being received (0-based; the count once all are in). */
   get progress(): { consumed: number; fileIndex: number } {
@@ -249,9 +264,20 @@ export class DirectReceiver {
       type: 'accept', manifestHash: this.#manifestHash as Uint8Array, resumeSecret, creditLimit: this.#limit, sink: this.#assurance,
     });
     this.#phase = 'receiving';
+    this.#joinTransferRoom(resumeSecret);
     this.#lastDataAt = this.#timers.now();
     this.#noProgress.arm();
     this.#setState('transferring');
+  }
+
+  /** The transfer room's path, joined once ACCEPT has gone. */
+  #joinTransferRoom(resumeSecret: Uint8Array): void {
+    if (!this.#rendezvous) return;
+    const path = new ReceiverTransferPath(this.#provider, {
+      rendezvous: this.#rendezvous, resumeSecret, channel: this.#channel, timers: this.#timers,
+    });
+    this.#path = path;
+    void this.#link.flush().then(() => path.start());
   }
 
   /** Declines the offer: the sender is told (CLOSE, USER_DECLINED), and this side ends cancelled. */
@@ -738,6 +764,7 @@ export class DirectReceiver {
       await within(this.#link.flush(), CLOSE_ACK_WAIT_MS, this.#timers);
     }
     this.#link.close();
+    this.#path?.close();
   }
 }
 

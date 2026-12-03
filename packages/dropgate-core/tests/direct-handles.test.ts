@@ -5,6 +5,7 @@ import type {
   DirectPeerConnectionClass, DirectReceiveHandle, DirectReceiveSnapshot, DirectSendHandle, DirectSendSnapshot, Outcome, DirectResult,
 } from '../src/index.js';
 import { DEFAULT_DIRECT_SETTINGS, directSettings, helloOf } from '../src/client/direct.js';
+import { RENDEZVOUS_TYPE } from '../src/dgdtp/rendezvous.js';
 import { MemorySink, memoryFile, patterned, sameAs, sinksByFile } from './helpers/direct.js';
 import { Loopback, LoopbackPeerConnection, certificates, newCertificate, useLoopback } from './helpers/werift-loopback.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
@@ -659,7 +660,7 @@ describe("a direct send's credential", () => {
     return new Response(JSON.stringify(info), { status: 200, headers: { 'Content-Type': 'application/json' } });
   };
 
-  it('is asked only when the server says a send needs one, for direct.send, and goes in the message that opens the transfer and nowhere else; receiving never asks', async () => {
+  it("is asked only when the server says a send needs one, for direct.send, once, and goes in each CREATE (the link's room, then the transfer room) and nowhere else; receiving never asks", async () => {
     const sent: Uint8Array[] = [];
     const Base = globalThis.WebSocket;
     vi.stubGlobal('WebSocket', class extends Base {
@@ -677,17 +678,18 @@ describe("a direct send's credential", () => {
       };
       const sender = new DropgateClient({ server: server.baseUrl, RTCPeerConnection: Peer, auth, fetchFn: fetchSaying(true) });
       const receiver = new DropgateClient({ server: server.baseUrl, RTCPeerConnection: Peer, auth, fetchFn: fetchSaying(true) });
-      const send = await sender.direct.send({ files: memoryFile('a.bin', patterned(10, 1)) });
+      // Big enough that the transfer room opens while it's still going.
+      const send = await sender.direct.send({ files: memoryFile('a.bin', patterned(3 * 1048576, 1)) });
       const receive = await receiver.direct.receive({ link: send.share().link as string });
       await receive.accept({ sink: new MemorySink() });
       expect(`${said(await receive.result)} / ${said(await send.result)}`).toBe('completed, saved / completed, saved');
       expect(asked).toEqual([{ operation: 'direct.send', reason: 'required', baseUrl: server.baseUrl }]);
       const bytes = new TextEncoder().encode(token);
       const holding = sent.filter((m) => Buffer.from(m).includes(Buffer.from(bytes)));
-      expect(holding).toHaveLength(1);
-      // CREATE, the first message the sender's socket sent.
-      expect(holding[0][0]).toBe(sent[0][0]);
-      expect(Buffer.from(sent[0]).includes(Buffer.from(bytes))).toBe(true);
+      // Two CREATEs: the link's room, the first message the sender's socket sent; then, from acceptance, the transfer room's.
+      expect(holding.map((m) => m[0])).toEqual([RENDEZVOUS_TYPE.CREATE, RENDEZVOUS_TYPE.CREATE]);
+      expect(holding[0]).toEqual(sent[0]);
+      expect(sent.filter((m) => m[0] === RENDEZVOUS_TYPE.CREATE)).toEqual(holding);
       for (const [label, value] of [['snapshots', JSON.stringify([send.snapshot, receive.snapshot])], ['client', inspect(sender, { depth: 5 })]] as const) {
         expect(value, label).not.toContain(token);
       }

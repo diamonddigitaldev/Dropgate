@@ -8,6 +8,7 @@
 // secret S (32 bytes), a typed code's CPace ISK (64) or a resume secret R (32);
 // ctx = roomNonce (16) || attemptId (16):
 //   roomId   (16)  IKM S, no salt,  info "dropgate/4 dgdtp room"        link mode only
+//   transferRoomId (16)  IKM R, no salt, info "dropgate/4 dgdtp transfer room"  resume mode only: the transfer room
 //   psk      (32)  IKM B, salt ctx, info "dropgate/4 dgdtp psk"
 //   sealR2S  (32)  IKM B, salt ctx, info "dropgate/4 dgdtp signal r>s"
 //   sealS2R  (32)  IKM B, salt ctx, info "dropgate/4 dgdtp signal s>r"
@@ -25,8 +26,10 @@
 //   3 CANDIDATE         lv(candidate) || lv(sdpMid) || sdpMLineIndex (2, BE; FFFF none) || lv(usernameFragment)
 //   4 END_OF_CANDIDATES empty
 //   5 RESTART           empty
-//   6 CLOSE             the close's body (kind 0x11 only)
-//   lv(s) = UTF-8 length (2, BE) || UTF-8, a null as empty;  3 to 6 are 512 bytes padded
+//   6 RESUME_ASK        empty (kind 0x10)
+//   7 PATH              empty: the receiver's first frame on its path in the transfer room
+//   6 CLOSE             the close's body (kind 0x11 only: its one type)
+//   lv(s) = UTF-8 length (2, BE) || UTF-8, a null as empty;  3 to 7 are 512 bytes padded
 // Counters start at 0 each way; a close is counter 0 under the close keys.
 
 import { createCipheriv, createDecipheriv, createHash, hkdfSync } from 'node:crypto';
@@ -41,6 +44,7 @@ export function keySchedule({ mode, base, roomNonce, attemptId, closeSecret }) {
   const ctx = Buffer.concat([b(roomNonce), b(attemptId)]);
   const out = {};
   if (mode === 'link') out.roomId = hkdf(b(base), Buffer.alloc(0), 'dropgate/4 dgdtp room', 16);
+  if (mode === 'resume') out.transferRoomId = hkdf(b(base), Buffer.alloc(0), 'dropgate/4 dgdtp transfer room', 16);
   out.psk = hkdf(b(base), ctx, 'dropgate/4 dgdtp psk', 32);
   out.sealR2S = hkdf(b(base), ctx, 'dropgate/4 dgdtp signal r>s', 32);
   out.sealS2R = hkdf(b(base), ctx, 'dropgate/4 dgdtp signal s>r', 32);
@@ -64,7 +68,7 @@ const lv = (text) => {
   return Buffer.concat([u16(bytes.length), bytes]);
 };
 
-const TYPES = { offer: 1, answer: 2, candidate: 3, 'end-of-candidates': 4, restart: 5, close: 6 };
+const TYPES = { offer: 1, answer: 2, candidate: 3, 'end-of-candidates': 4, restart: 5, 'resume-ask': 6, path: 7, close: 6 };
 
 /** A message's padded inside. */
 export function insideOf(message) {
@@ -151,6 +155,7 @@ export const SIGNAL_MESSAGES = Object.freeze({
     { type: 'end-of-candidates' },
     // The offer after a restart, too big for 2,048: the largest that fits 8,192.
     { type: 'offer', sdp: sdpOf(8189, 'rcv2') },
+    { type: 'path' },
   ],
   sender: [
     // The largest answer that fits 2,048.
@@ -161,6 +166,7 @@ export const SIGNAL_MESSAGES = Object.freeze({
     { type: 'restart' },
     // The smallest answer too big for 2,048.
     { type: 'answer', sdp: sdpOf(2046, 'snd2') },
+    { type: 'resume-ask' },
   ],
 });
 
@@ -190,12 +196,17 @@ export function signalVectors() {
     const bytes = frame({ key, roomNonce: v.roomNonce, attemptId: v.attemptId, direction, counter: 0, kind: 0x11, message });
     return { body: CLOSE_BODIES[role], frame: bytes.toString('hex') };
   };
+  // A path's first frame in the transfer room: PATH, counter 0, under the resume-mode schedule's key.
+  const path = frame({
+    key: schedules.resume.sealR2S, roomNonce: v.roomNonce, attemptId: v.attemptId, direction: 1, counter: 0, kind: 0x10, message: { type: 'path' },
+  });
   return {
     about: "DGDTP 4's key schedule and sealed signalling frames, made by tests/helpers/reference-signal.mjs, a second "
       + 'implementation on node:crypto written from the format (its header comment), not from core. schedules: every output '
       + 'of the key schedule in each mode from inputs (roomId only in link mode; the close keys from closeSecret). frames: '
       + "each direction's frames in order under the code-mode schedule's keys, with the message each holds (messages), and "
-      + 'one out-of-band close each way under its close keys.',
+      + "one out-of-band close each way under its close keys. path: the receiver's first frame on its path in the transfer room "
+      + "(PATH, counter 0) under the resume-mode schedule's keys; the room itself is resume mode's transferRoomId.",
     inputs: { ...v },
     schedules,
     messages: SIGNAL_MESSAGES,
@@ -207,6 +218,7 @@ export function signalVectors() {
       receiver: close('receiver', 1, keys.closeR2S),
       sender: close('sender', 2, keys.closeS2R),
     },
+    path: path.toString('hex'),
   };
 }
 

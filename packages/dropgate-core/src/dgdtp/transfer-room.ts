@@ -1,0 +1,543 @@
+import type { CryptoProvider } from '../crypto/index.js';
+import { DropgateError } from '../errors.js';
+import type { IncomingAttempt, MessagePipe, ReceiverRendezvous, RoomNews, SecureChannel } from './channel.js';
+import { CPACE_ATTEMPT_ID_BYTES, CPACE_ROOM_NONCE_BYTES } from './cpace.js';
+import { RESUME_SECRET_BYTES, deriveAttemptKeys, deriveTransferRoomId } from './keys.js';
+import { CLOSE_KIND, FRAME_HEADER_BYTES, MAX_FRAMES_EACH_WAY, signalChannel, type SignalChannel, type SignalMessage } from './seal.js';
+import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.js';
+
+// The transfer room: where a direct transfer's two devices meet from
+// acceptance to the end, apart from the link's room, which closes then.
+//
+//   Its address. transferRoomId = HKDF-SHA256(R, no salt, "dropgate/4 dgdtp
+//   transfer room"), 16 bytes, from the resume secret R that the receiver
+//   made and sent inside the channel with its ACCEPT. Only the two devices
+//   hold R, so nothing the server holds ties this room to the link's.
+//
+//   The sender, taking the receiver's ACCEPT, opens the room on a socket of
+//   its own (CREATE, a fresh nonce, no code, the room's own owner key). Once
+//   the server has answered that first CREATE, CREATED or not, it closes the
+//   link's room, so every other attempt hears GONE and nobody holding the link
+//   reaches the sender again. A CREATE that fails, or a socket that drops
+//   later, is tried again on the backoff (at once, then 1, 2, 4, 8 and 15 s,
+//   then every 15 s, jittered), under the same ID and owner key with a new
+//   nonce: the owner key takes the room back at once if the server still
+//   holds the old socket.
+//
+//   The receiver, once its ACCEPT has gone, JOINs the room by its ID. One that
+//   finds no room (the sender hasn't opened it yet, or is opening it again) is
+//   tried at once, then at 0.25, 0.5, 1, 2 and 4 s, then on the backoff; any
+//   other failure on the backoff. Its attempt in the room is the transfer's
+//   path: sealed signalling under keys from R (resume mode), the context the
+//   room's nonce and a new attempt ID, whose first frame is PATH ("it's me").
+//   Its socket dropping, the sender's going (GONE), a frame that doesn't open
+//   or the path reaching 4,096 frames each way is answered with a new JOIN: a
+//   new attempt, new keys, counters from 0.
+//
+//   The sender takes each attempt whose first frame opens as PATH as the path,
+//   and drops the one before it, if the server still holds it. Anything else
+//   first is dropped. An attempt ID seen before is refused before any key is
+//   made: the server can't replay an old path's PATH to take the path over.
+//
+//   The out-of-band CLOSE goes on the path, under close keys from BIND's
+//   closeSecret and the path's own context (channel.ts' closePath()).
+//
+//   GONE is a presence hint: the other device's socket has closed. It changes
+//   nothing here; the screens may say so while the transfer is reconnecting.
+//
+// Nothing here logs, and nothing is written anywhere: the room's ID, the owner
+// key, R and the path's keys live in memory, and go when the transfer ends.
+
+/** Whether an error is the rendezvous saying the other device's socket has gone (GONE). */
+export const isGone = (err: unknown): boolean => DropgateError.is(err, 'CONNECTION_LOST') && err.details?.gone === true;
+
+/** A uniform random number from 0 to 1, from the provider. */
+const randomUnit = (provider: CryptoProvider): number => {
+  const bytes = provider.randomBytes(4);
+  return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false) / 0x1_0000_0000;
+};
+
+/** What the sender's transfer room needs of a rendezvous: a socket of its own, opened once and again. */
+export interface TransferRendezvous {
+  create(room: { roomId: Uint8Array; roomNonce: Uint8Array; code: boolean }, news?: RoomNews): Promise<{ locator?: string }>;
+  reopen(roomNonce: Uint8Array): Promise<{ locator?: string }>;
+  close(): void;
+}
+
+/** The transfer room's path, on one side: its attempt's pipe and signalling. */
+interface Path {
+  pipe: MessagePipe;
+  signal: SignalChannel;
+}
+
+/** The sender's half of a transfer room. */
+export interface SenderTransferRoomOptions {
+  /** A rendezvous client of its own: the room's socket. */
+  rendezvous: TransferRendezvous;
+  /** R, from the receiver's ACCEPT: copied. */
+  resumeSecret: Uint8Array;
+  /** The transfer's secure channel: its out-of-band close moves to the path. */
+  channel: SecureChannel;
+  timers: EngineTimers;
+  /** Called once, when the server has answered the first CREATE, whether the room opened or not. */
+  answered?: () => void;
+}
+
+/** Where the sender's transfer room stands: opening it, open, opening it again after its socket went, or closed. */
+export type TransferRoomState = 'opening' | 'open' | 'reopening' | 'closed';
+
+/** The sender's side of the transfer room: its socket, opened and opened again, and the receiver's path. */
+export class SenderTransferRoom {
+  readonly #provider: CryptoProvider;
+  readonly #rendezvous: TransferRendezvous;
+  readonly #channel: SecureChannel;
+  readonly #timers: EngineTimers;
+  #answered: (() => void) | undefined;
+  #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
+  #roomId: Uint8Array<ArrayBuffer> | undefined;
+  /** The room's nonce on its socket now: a path attempt's keys are made under it. */
+  #roomNonce: Uint8Array<ArrayBuffer> | undefined;
+  #state: TransferRoomState = 'opening';
+  #tries = 0;
+  #timer: unknown;
+  #path: Path | undefined;
+  #peerAway = false;
+  /** Every attempt ID the room has taken: one seen again is refused. */
+  readonly #attemptIds = new Set<string>();
+  /** Paths are taken one at a time, in the order their PATH opened. */
+  #taking: Promise<void> = Promise.resolve();
+  /** Times the socket has been opened: CREATE, then each reopen. */
+  #opens = 0;
+
+  constructor(provider: CryptoProvider, options: SenderTransferRoomOptions) {
+    const { rendezvous, resumeSecret, channel, timers } = options;
+    if (!(resumeSecret instanceof Uint8Array) || resumeSecret.byteLength !== RESUME_SECRET_BYTES) {
+      throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `A resume secret is ${RESUME_SECRET_BYTES} bytes.` });
+    }
+    this.#provider = provider;
+    this.#rendezvous = rendezvous;
+    this.#channel = channel;
+    this.#timers = timers;
+    this.#answered = options.answered;
+    this.#resumeSecret = new Uint8Array(resumeSecret);
+  }
+
+  #isClosed(): boolean { return this.#state === 'closed'; }
+
+  /** Where the room stands. */
+  get state(): TransferRoomState { return this.#state; }
+
+  /** Whether the receiver's path is up. */
+  get pathUp(): boolean { return this.#path !== undefined; }
+
+  /** Whether the receiver's socket has closed (GONE on its path), until its next path comes. A hint only. */
+  get peerAway(): boolean { return this.#peerAway; }
+
+  /** How many times the room's socket has been opened: once, then once more for each reconnect. */
+  get opens(): number { return this.#opens; }
+
+  /** Opens the room. */
+  start(): void {
+    void this.#begin();
+  }
+
+  async #begin(): Promise<void> {
+    const secret = this.#resumeSecret;
+    if (!secret) return;
+    try {
+      this.#roomId = await deriveTransferRoomId(this.#provider, secret);
+    } catch {
+      // Can't happen with a resume secret of the right length; nothing to open.
+      this.#tellAnswered();
+      return;
+    }
+    if (this.#isClosed()) {
+      this.#roomId.fill(0);
+      return;
+    }
+    await this.#open();
+  }
+
+  /** One try at opening the room's socket: CREATE the first time, then the same room under a new nonce. */
+  async #open(): Promise<void> {
+    this.#timer = undefined;
+    if (this.#isClosed() || !this.#roomId) return;
+    const roomNonce = this.#provider.randomBytes(CPACE_ROOM_NONCE_BYTES);
+    this.#roomNonce = roomNonce;
+    const first = this.#opens === 0;
+    this.#opens += 1;
+    // Told once, at CREATE, and kept for every socket after: each piece of news is the socket's now, under its nonce.
+    const news: RoomNews = {
+      attempt: (attempt) => { if (this.#roomNonce) void this.#attempt(attempt, this.#roomNonce); },
+      code: () => undefined,
+      ended: () => this.#dropped(),
+    };
+    try {
+      if (first) await this.#rendezvous.create({ roomId: this.#roomId, roomNonce, code: false }, news);
+      else await this.#rendezvous.reopen(roomNonce);
+    } catch {
+      this.#tellAnswered();
+      if (this.#isClosed() || this.#roomNonce !== roomNonce) return;
+      this.#retry();
+      return;
+    }
+    this.#tellAnswered();
+    if (this.#isClosed() || this.#roomNonce !== roomNonce) return;
+    this.#tries = 0;
+    this.#state = 'open';
+  }
+
+  #tellAnswered(): void {
+    const answered = this.#answered;
+    this.#answered = undefined;
+    answered?.();
+  }
+
+  /** The next try on the backoff. */
+  #retry(): void {
+    if (this.#isClosed()) return;
+    this.#state = this.#opens === 0 ? 'opening' : 'reopening';
+    const delay = backoffDelay(RECONNECT_BACKOFF_MS, this.#tries, randomUnit(this.#provider));
+    this.#tries += 1;
+    this.#timers.clearTimeout(this.#timer);
+    this.#timer = this.#timers.setTimeout(() => { void this.#open(); }, delay);
+  }
+
+  /** The room's socket went (closed, or the server ended the room): opened again on the backoff, from its start. */
+  #dropped(): void {
+    if (this.#isClosed()) return;
+    this.#losePath();
+    this.#tries = 0;
+    this.#retry();
+  }
+
+  /** An attempt reached the room: the path if its first frame opens as PATH, else dropped. */
+  async #attempt(attempt: IncomingAttempt, roomNonce: Uint8Array<ArrayBuffer>): Promise<void> {
+    const { pipe } = attempt;
+    let signal: SignalChannel | undefined;
+    try {
+      const first = await pipe.receive();
+      if (!(first instanceof Uint8Array) || first.byteLength < FRAME_HEADER_BYTES) throw insecure();
+      const attemptId = first.slice(2, 2 + CPACE_ATTEMPT_ID_BYTES);
+      const id = String.fromCharCode(...attemptId);
+      if (this.#attemptIds.has(id)) throw insecure();
+      this.#attemptIds.add(id);
+      const secret = this.#resumeSecret;
+      if (!secret) throw insecure();
+      const keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
+      try {
+        signal = signalChannel(this.#provider, { keys, role: 'sender' });
+      } finally {
+        // The path has no use for its PSK.
+        keys.forget();
+      }
+      const message = await signal.open(first);
+      if (message.type !== 'path') throw insecure();
+      const path: Path = { pipe, signal };
+      await this.#take(path, roomNonce, attemptId);
+    } catch {
+      signal?.close();
+      close(pipe);
+    }
+  }
+
+  /** A path whose PATH opened: the path now, the one before it dropped. */
+  #take(path: Path, roomNonce: Uint8Array<ArrayBuffer>, attemptId: Uint8Array<ArrayBuffer>): Promise<void> {
+    const taking = this.#taking.then(async () => {
+      if (this.#isClosed() || this.#roomNonce !== roomNonce) throw insecure();
+      const take = await this.#channel.closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
+      if (this.#isClosed() || this.#roomNonce !== roomNonce) throw insecure();
+      const old = this.#path;
+      this.#path = path;
+      this.#peerAway = false;
+      if (old) dropPath(old);
+      void this.#read(path, take);
+    });
+    this.#taking = taking.catch(() => undefined);
+    return taking;
+  }
+
+  /** The path's frames: the receiver's out-of-band close, and its signalling. */
+  async #read(path: Path, take: (frame: Uint8Array) => void): Promise<void> {
+    for (;;) {
+      let frame: Uint8Array;
+      try {
+        frame = await path.pipe.receive();
+      } catch (err) {
+        if (this.#path === path) {
+          this.#path = undefined;
+          if (isGone(err)) this.#peerAway = true;
+        }
+        dropPath(path);
+        return;
+      }
+      if (this.#path !== path) return;
+      if (frame[0] === CLOSE_KIND) {
+        take(frame);
+        continue;
+      }
+      try {
+        // Nothing on the path asks anything of this side yet: each frame is checked, its order kept, and passed over.
+        await path.signal.open(frame);
+      } catch {
+        // A frame that doesn't open ends that attempt: the receiver joins again.
+        if (this.#path === path) this.#path = undefined;
+        dropPath(path);
+        return;
+      }
+    }
+  }
+
+  #losePath(): void {
+    const path = this.#path;
+    this.#path = undefined;
+    if (path) dropPath(path);
+  }
+
+  /** Closes the room: its socket, the path, every key it holds. */
+  close(): void {
+    if (this.#isClosed()) return;
+    this.#state = 'closed';
+    this.#answered = undefined;
+    this.#timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    // The socket first: the path goes with it, with nothing more sent.
+    try {
+      this.#rendezvous.close();
+    } catch {
+      // Gone already.
+    }
+    this.#losePath();
+    this.#resumeSecret?.fill(0);
+    this.#resumeSecret = undefined;
+    this.#roomId?.fill(0);
+    this.#roomId = undefined;
+    this.#roomNonce = undefined;
+  }
+
+  toJSON(): string { return '[SenderTransferRoom]'; }
+  toString(): string { return '[SenderTransferRoom]'; }
+  [Symbol.for('nodejs.util.inspect.custom')](): string { return '[SenderTransferRoom]'; }
+}
+
+/** The receiver's half of a transfer room. */
+export interface ReceiverTransferPathOptions {
+  /** The rendezvous, for JOINs by the room's ID. */
+  rendezvous: ReceiverRendezvous;
+  /** R, as this side made it for its ACCEPT: copied. */
+  resumeSecret: Uint8Array;
+  /** The transfer's secure channel: its out-of-band close moves to the path. */
+  channel: SecureChannel;
+  timers: EngineTimers;
+}
+
+/** The receiver's side of the transfer room: its path, joined and joined again. */
+export class ReceiverTransferPath {
+  readonly #provider: CryptoProvider;
+  readonly #rendezvous: ReceiverRendezvous;
+  readonly #channel: SecureChannel;
+  readonly #timers: EngineTimers;
+  #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
+  #roomId: Uint8Array<ArrayBuffer> | undefined;
+  #closed = false;
+  #joining = false;
+  #tries = 0;
+  #timer: unknown;
+  #path: Path | undefined;
+  #peerAway = false;
+  #joins = 0;
+
+  constructor(provider: CryptoProvider, options: ReceiverTransferPathOptions) {
+    const { rendezvous, resumeSecret, channel, timers } = options;
+    if (!(resumeSecret instanceof Uint8Array) || resumeSecret.byteLength !== RESUME_SECRET_BYTES) {
+      throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `A resume secret is ${RESUME_SECRET_BYTES} bytes.` });
+    }
+    this.#provider = provider;
+    this.#rendezvous = rendezvous;
+    this.#channel = channel;
+    this.#timers = timers;
+    this.#resumeSecret = new Uint8Array(resumeSecret);
+  }
+
+  /** Whether the path is up: joined, and its PATH sent. */
+  get pathUp(): boolean { return this.#path !== undefined; }
+
+  /** Whether the sender's socket has gone (GONE, or no room found), until the next JOIN finds it. A hint only. */
+  get peerAway(): boolean { return this.#peerAway; }
+
+  /** How many paths this side has joined. */
+  get joins(): number { return this.#joins; }
+
+  /** Joins the room. */
+  start(): void {
+    void this.#begin();
+  }
+
+  async #begin(): Promise<void> {
+    const secret = this.#resumeSecret;
+    if (!secret || this.#roomId) return;
+    try {
+      this.#roomId = await deriveTransferRoomId(this.#provider, secret);
+    } catch {
+      return;
+    }
+    if (this.#closed) {
+      this.#roomId.fill(0);
+      return;
+    }
+    await this.#join();
+  }
+
+  /** One JOIN: the path, its PATH sent, once the room is found. */
+  async #join(): Promise<void> {
+    this.#timer = undefined;
+    if (this.#closed || this.#joining || !this.#roomId) return;
+    this.#joining = true;
+    let pipe: MessagePipe | undefined;
+    let signal: SignalChannel | undefined;
+    try {
+      let joined: { roomNonce: Uint8Array; pipe: MessagePipe };
+      try {
+        joined = await this.#rendezvous.join({ roomId: new Uint8Array(this.#roomId) });
+      } catch (err) {
+        if (DropgateError.is(err, 'NOT_FOUND')) this.#peerAway = true;
+        this.#retry(DropgateError.is(err, 'NOT_FOUND') ? NOT_FOUND_BACKOFF_MS : RECONNECT_BACKOFF_MS);
+        return;
+      }
+      pipe = joined.pipe;
+      const secret = this.#resumeSecret;
+      if (this.#closed || !secret) throw insecure();
+      const roomNonce = new Uint8Array(joined.roomNonce);
+      const attemptId = this.#provider.randomBytes(CPACE_ATTEMPT_ID_BYTES);
+      const keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
+      try {
+        signal = signalChannel(this.#provider, { keys, role: 'receiver' });
+      } finally {
+        keys.forget();
+      }
+      const path: Path = { pipe, signal };
+      pipe.send(await signal.seal({ type: 'path' }));
+      const take = await this.#channel.closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
+      if (this.#closed) throw insecure();
+      const old = this.#path;
+      this.#path = path;
+      this.#peerAway = false;
+      this.#tries = 0;
+      this.#joins += 1;
+      // A path replaced while it was still up (its frames all used) goes once the new one is.
+      if (old) dropPath(old);
+      void this.#read(path, take);
+    } catch {
+      signal?.close();
+      if (pipe) close(pipe);
+      if (!this.#closed) this.#retry(RECONNECT_BACKOFF_MS);
+    } finally {
+      this.#joining = false;
+    }
+  }
+
+  /** The next JOIN, on `schedule`. */
+  #retry(schedule: readonly number[]): void {
+    if (this.#closed || this.#timer !== undefined) return;
+    const delay = backoffDelay(schedule, this.#tries, randomUnit(this.#provider));
+    this.#tries += 1;
+    this.#timer = this.#timers.setTimeout(() => { void this.#join(); }, delay);
+  }
+
+  /** The path's frames: the sender's out-of-band close, and its signalling. */
+  async #read(path: Path, take: (frame: Uint8Array) => void): Promise<void> {
+    for (;;) {
+      let frame: Uint8Array;
+      try {
+        frame = await path.pipe.receive();
+      } catch (err) {
+        if (this.#path === path) {
+          this.#path = undefined;
+          if (isGone(err)) this.#peerAway = true;
+          this.#retry(RECONNECT_BACKOFF_MS);
+        }
+        dropPath(path);
+        return;
+      }
+      if (this.#path !== path) return;
+      if (frame[0] === CLOSE_KIND) {
+        take(frame);
+        continue;
+      }
+      try {
+        // Nothing on the path asks anything of this side yet: each frame is checked, its order kept, and passed over.
+        await path.signal.open(frame);
+      } catch {
+        if (this.#path === path) {
+          this.#path = undefined;
+          this.#retry(RECONNECT_BACKOFF_MS);
+        }
+        dropPath(path);
+        return;
+      }
+      this.#spent(path);
+    }
+  }
+
+  /**
+   * One signalling message on the path. False if there's no path now. A path
+   * that has used its frames either way is replaced by a new JOIN.
+   * @internal
+   */
+  async signal(message: SignalMessage): Promise<boolean> {
+    const path = this.#path;
+    if (!path) return false;
+    let frame: Uint8Array;
+    try {
+      frame = await path.signal.seal(message);
+    } catch (err) {
+      if (DropgateError.is(err, 'INVALID_ARGUMENT')) throw err;
+      return false;
+    }
+    path.pipe.send(frame);
+    this.#spent(path);
+    return true;
+  }
+
+  /** A path that has carried 4,096 frames either way: a new JOIN replaces it, and it goes once the new one is up. */
+  #spent(path: Path): void {
+    if (this.#path !== path || (path.signal.sent < MAX_FRAMES_EACH_WAY && path.signal.received < MAX_FRAMES_EACH_WAY)) return;
+    this.#tries = 0;
+    void this.#join();
+  }
+
+  /** Closes the path: its socket, every key it holds; no JOIN after. */
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    const path = this.#path;
+    this.#path = undefined;
+    if (path) dropPath(path);
+    this.#resumeSecret?.fill(0);
+    this.#resumeSecret = undefined;
+    this.#roomId?.fill(0);
+    this.#roomId = undefined;
+  }
+
+  toJSON(): string { return '[ReceiverTransferPath]'; }
+  toString(): string { return '[ReceiverTransferPath]'; }
+  [Symbol.for('nodejs.util.inspect.custom')](): string { return '[ReceiverTransferPath]'; }
+}
+
+const insecure = () => new DropgateError({ code: 'SECURITY_POLICY_MISMATCH' });
+
+function close(pipe: MessagePipe): void {
+  try {
+    pipe.close();
+  } catch {
+    // Gone already.
+  }
+}
+
+/** A path let go: its signalling ended, its pipe closed (the server tells the other side). */
+function dropPath(path: Path): void {
+  path.signal.close();
+  close(path.pipe);
+}

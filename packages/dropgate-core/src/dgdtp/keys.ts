@@ -12,6 +12,7 @@ import { CPACE_ATTEMPT_ID_BYTES, CPACE_ROOM_NONCE_BYTES } from './cpace.js';
 //                   attempt, so every attempt's keys are new
 //
 //   roomId   16   HKDF(IKM S, no salt, "dropgate/4 dgdtp room")        link mode: the room's address
+//   transferRoomId 16  HKDF(IKM R, no salt, "dropgate/4 dgdtp transfer room")  from acceptance: the transfer's room
 //   psk      32   HKDF(IKM B, salt ctx, "dropgate/4 dgdtp psk")        Noise's pre-shared key
 //   sealR2S  32   HKDF(IKM B, salt ctx, "dropgate/4 dgdtp signal r>s") the receiver's sealed frames
 //   sealS2R  32   HKDF(IKM B, salt ctx, "dropgate/4 dgdtp signal s>r") the sender's
@@ -58,6 +59,7 @@ const BASE_BYTES: Readonly<Record<AttemptMode, number>> = Object.freeze({
 
 const INFO = {
   room: 'dropgate/4 dgdtp room',
+  transferRoom: 'dropgate/4 dgdtp transfer room',
   psk: 'dropgate/4 dgdtp psk',
   sealR2S: 'dropgate/4 dgdtp signal r>s',
   sealS2R: 'dropgate/4 dgdtp signal s>r',
@@ -89,6 +91,17 @@ function contextOf(roomNonce: unknown, attemptId: unknown): Uint8Array<ArrayBuff
 export async function deriveRoomId(provider: CryptoProvider, secret: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   if (!isBytes(secret, LINK_SECRET_BYTES)) throw invalid(`A link's secret is ${LINK_SECRET_BYTES} bytes.`);
   return provider.hkdf(secret, new Uint8Array(0), info(INFO.room), ROOM_ID_BYTES);
+}
+
+/**
+ * The transfer room's ID, from the resume secret R with no salt: where a
+ * transfer's two devices meet from acceptance on. Only they hold R, so
+ * nothing the rendezvous holds ties this room to the link's. Bytes, which
+ * the caller overwrites once it's done with them.
+ */
+export async function deriveTransferRoomId(provider: CryptoProvider, resumeSecret: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  if (!isBytes(resumeSecret, RESUME_SECRET_BYTES)) throw invalid(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
+  return provider.hkdf(resumeSecret, new Uint8Array(0), info(INFO.transferRoom), ROOM_ID_BYTES);
 }
 
 export interface AttemptKeyOptions {

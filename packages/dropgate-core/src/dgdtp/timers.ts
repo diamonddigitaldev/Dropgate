@@ -90,3 +90,28 @@ export class Deadline {
     this.#run();
   }
 }
+
+/**
+ * The backoff a transfer's reconnects run on: at once, then 1, 2, 4, 8 and
+ * 15 s, then every 15 s, each but the first moved by up to 20% either way.
+ * The sender's socket reopening its transfer room, and the receiver's
+ * re-JOINs, are paced by it.
+ */
+export const RECONNECT_BACKOFF_MS: readonly number[] = Object.freeze([0, 1000, 2000, 4000, 8000, 15000]);
+/**
+ * A JOIN of the transfer room that finds no room (NOT_FOUND: the sender hasn't
+ * opened it yet, or is opening it again) is tried again sooner: at once, then
+ * 0.25, 0.5, 1, 2 and 4 s, then on as the backoff goes (8 s, then every 15 s).
+ */
+export const NOT_FOUND_BACKOFF_MS: readonly number[] = Object.freeze([0, 250, 500, 1000, 2000, 4000, 8000, 15000]);
+/** How far each wait of the backoff may move either way: 20%. */
+export const BACKOFF_JITTER = 0.2;
+
+/**
+ * The wait before try `tries` (0 for the first) on `schedule`: its last step
+ * once past the end, moved by up to 20% either way by `random` (0 to 1).
+ */
+export function backoffDelay(schedule: readonly number[], tries: number, random: number): number {
+  const ms = schedule[Math.min(tries, schedule.length - 1)];
+  return Math.round(ms * (1 + BACKOFF_JITTER * (2 * random - 1)));
+}

@@ -151,6 +151,8 @@ export function rendezvousUrl(baseUrl: string): string {
 const invalid = (message: string) => new DropgateError({ code: 'INVALID_ARGUMENT', message });
 const invalidResponse = () => new DropgateError({ code: 'INVALID_RESPONSE' });
 const lost = () => new DropgateError({ code: 'CONNECTION_LOST' });
+/** The other device's socket has closed, or it dropped this attempt (GONE): a presence hint, as `details.gone`. */
+const gone = () => new DropgateError({ code: 'CONNECTION_LOST', details: { gone: true } });
 const unreachable = () => new DropgateError({ code: 'SERVER_UNREACHABLE' });
 
 // ---------------------------------------------------------------------------
@@ -754,7 +756,7 @@ export class SenderRendezvousClient implements SenderRendezvous {
     const attempt = this.#attempts.get(tag);
     if (!attempt) return;
     this.#attempts.delete(tag);
-    attempt.pipe.end(lost());
+    attempt.pipe.end(gone());
     this.#settleCode(attempt);
   }
 
@@ -859,7 +861,7 @@ export function receiverRendezvous(options: RendezvousOptions): ReceiverRendezvo
           pipe.deliver(message.frame);
         } else if (message.type === 'gone') {
           // The sender left, or dropped this attempt.
-          end(lost());
+          end(gone());
         } else {
           end(invalidResponse());
         }

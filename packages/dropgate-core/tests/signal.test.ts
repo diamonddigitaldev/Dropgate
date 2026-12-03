@@ -74,7 +74,7 @@ describe.each(PROVIDERS)('the key schedule and sealed signalling against the sec
   it('every check gives the vectors\' bytes', async () => {
     const checks = await signalVectorChecks(provider);
     expect(checks.filter(({ expected, actual }) => expected !== actual)).toEqual([]);
-    expect(checks.length).toBe(28);
+    expect(checks.length).toBe(30);
   });
 
   it('the second implementation makes the schedule from the vectors\' inputs as pinned', () => {
@@ -208,7 +208,9 @@ describe.each(PROVIDERS)('a frame that isn\'t the next one ends the attempt, on 
     const bad: Array<[string, Uint8Array]> = [
       ['a padding byte not zero', insideChanged(answer, (b) => { b[b.length - 1] = 1; return b; })],
       ['a length past the bucket', insideChanged(answer, (b) => { b.writeUInt16BE(2046, 1); return b; })],
-      ['an unknown type', insideChanged({ type: 'restart' }, (b) => { b[0] = 7; return b; })],
+      ['an unknown type', insideChanged({ type: 'restart' }, (b) => { b[0] = 8; return b; })],
+      ['a path from the sender', insideChanged({ type: 'restart' }, (b) => { b[0] = 7; return b; })],
+      ['a resume ask with a body', insideChanged({ type: 'resume-ask' }, (b) => { b.writeUInt16BE(1, 1); b[3] = 9; return b; })],
       ['type 0', insideChanged({ type: 'restart' }, (b) => { b[0] = 0; return b; })],
       ['an offer from the sender', insideChanged({ type: 'offer', sdp: 'v=0\r\n' })],
       ['a close inside signalling', insideChanged({ type: 'close', body: '00' })],
@@ -237,10 +239,12 @@ describe.each(PROVIDERS)('a frame that isn\'t the next one ends the attempt, on 
       const frame = crafted({ key: codeKeys.sealS2R, direction: 2, counter: 0, inside });
       expect([what, ...(await outcomes(signalChannel(provider, { keys, role: 'receiver' }), [frame]))]).toEqual([what, MISMATCH]);
     }
-    // And the receiver doesn't send an answer, a restart: refused before anything is sealed.
+    // And the receiver doesn't send an answer, a restart or a resume ask, nor the sender an offer or a path: refused before anything is sealed.
     const receiver = signalChannel(provider, { keys, role: 'receiver' });
-    for (const message of [answer, { type: 'restart' }] as SignalMessage[]) expect((await failure(() => receiver.seal(message))).code).toBe('INVALID_ARGUMENT');
-    expect((await failure(() => signalChannel(provider, { keys, role: 'sender' }).seal({ type: 'offer', sdp: '' }))).code).toBe('INVALID_ARGUMENT');
+    for (const message of [answer, { type: 'restart' }, { type: 'resume-ask' }] as SignalMessage[]) expect((await failure(() => receiver.seal(message))).code).toBe('INVALID_ARGUMENT');
+    for (const message of [{ type: 'offer', sdp: '' }, { type: 'path' }] as SignalMessage[]) {
+      expect((await failure(() => signalChannel(provider, { keys, role: 'sender' }).seal(message))).code).toBe('INVALID_ARGUMENT');
+    }
     expect(receiver.sent).toBe(0);
   });
 
@@ -561,7 +565,7 @@ describe('the key schedule\'s secrets and checks', () => {
     const receiver = signalChannel(webCrypto, { keys, role: 'receiver' });
     const sender = signalChannel(webCrypto, { keys, role: 'sender' });
     const frames = await Promise.all(MESSAGES.receiver.map((m) => receiver.seal(m)));
-    expect(frames.map((f) => new DataView(f.buffer).getUint32(18))).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(frames.map((f) => new DataView(f.buffer).getUint32(18))).toEqual([0, 1, 2, 3, 4, 5, 6]);
     expect(await Promise.all(frames.map((f) => sender.open(f)))).toEqual(MESSAGES.receiver);
     // A frame's bytes changed by the caller after open() is called don't change what's opened.
     const next = await receiver.seal(MESSAGES.receiver[4]);

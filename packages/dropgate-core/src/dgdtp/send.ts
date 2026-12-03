@@ -14,6 +14,7 @@ import {
   type Message, type ResultBody,
 } from './messages.js';
 import { CLOSE_ACK_WAIT_MS, LATE_CLOSE_WAIT_MS, OFFER_TIMEOUT_MS } from './timers.js';
+import { SenderTransferRoom, type TransferRendezvous } from './transfer-room.js';
 
 // The sender's side of one direct transfer.
 //
@@ -25,6 +26,13 @@ import { CLOSE_ACK_WAIT_MS, LATE_CLOSE_WAIT_MS, OFFER_TIMEOUT_MS } from './timer
 // attempt, every other dropped at the rendezvous) and every other receiver
 // already offered is told TAKEN with a CLOSE. A receiver that declines, or an
 // offer that runs out of time, ends the send.
+//
+// From that ACCEPT the transfer lives in its transfer room (transfer-room.ts),
+// opened on a socket of its own under an ID from the resume secret R; once the
+// server has answered its CREATE, the link's room is closed, so nobody holding
+// the link reaches the sender again. The receiver's path there carries the
+// out-of-band close, and either socket dropping is opened or joined again on
+// the backoff without touching the data channel.
 //
 // The chosen receiver's transfer: each file read from its source a 1 MiB
 // block at a time, at most 2 blocks ahead of what's sent; each block hashed
@@ -58,6 +66,8 @@ export interface DirectSendOptions {
   letters?: LocatorLetters;
   /** This side's hello: its pause limit and reconnect window. */
   hello?: HelloOptions;
+  /** A new rendezvous client, with a socket of its own, for the transfer room a receiver's ACCEPT opens. None: no transfer room. */
+  transferRendezvous?: () => TransferRendezvous;
   timers?: EngineTimers;
 }
 
@@ -70,6 +80,10 @@ export interface SessionHost {
   readonly manifest: Uint8Array;
   readonly manifestHash: Uint8Array;
   readonly timers: EngineTimers;
+  /** A new rendezvous client for the chosen receiver's transfer room, if there is to be one. */
+  readonly transferRendezvous: (() => TransferRendezvous) | undefined;
+  /** The transfer room has been answered (open or not): the link's room closes. */
+  linkRoomDone(): void;
   /** A receiver accepted: true if it's the one chosen, false if another was. */
   accepted(session: SenderSession): boolean;
   /** The session moved on (offered, transferring, finalising), or its holds, stall or the receiver's status changed. */
@@ -93,7 +107,10 @@ const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', messag
 export class SenderSession {
   readonly attempt: IncomingAttempt | undefined;
   readonly #host: SessionHost;
+  readonly #channel: SecureChannel;
   readonly #link: Link;
+  /** From ACCEPT, the transfer room. */
+  #transferRoom: SenderTransferRoom | undefined;
   readonly #generation: bigint;
   readonly #maxData: number;
   readonly #holds: Holds;
@@ -128,6 +145,7 @@ export class SenderSession {
     if (channel?.role !== 'sender') throw new DropgateError({ code: 'INVALID_ARGUMENT', message: "A send runs over the sender's channel." });
     this.#host = host;
     this.attempt = attempt;
+    this.#channel = channel;
     this.#generation = channel.generation;
     const g = this.#generation;
     const timers = host.timers;
@@ -174,6 +192,9 @@ export class SenderSession {
 
   /** The files the receiver has finished, as its last CREDIT said. */
   get filesDone(): number { return this.#filesDone; }
+
+  /** The transfer room, from this receiver's ACCEPT. */
+  get transferRoom(): SenderTransferRoom | undefined { return this.#transferRoom; }
 
   /** Sends the list of files, in records the size both hellos allow, and starts reading the receiver's. The offer has 10 minutes. */
   start(): void {
@@ -265,12 +286,31 @@ export class SenderSession {
       return;
     }
     this.#resumeSecret = new Uint8Array(m.resumeSecret);
+    this.#openTransferRoom();
     this.#assurance = m.sink;
     this.#limit = m.creditLimit;
     this.#phase = 'transferring';
     this.#host.moved(this);
     this.#link.stream({ next: () => this.#next() });
     void this.#produce(g);
+  }
+
+  /** The transfer room, opened on its own socket; the link's room closes once the server has answered it. */
+  #openTransferRoom(): void {
+    const make = this.#host.transferRendezvous;
+    if (!make || !this.#resumeSecret) return;
+    const room = new SenderTransferRoom(this.#host.provider, {
+      rendezvous: make(), resumeSecret: this.#resumeSecret, channel: this.#channel, timers: this.#host.timers,
+      answered: () => this.#host.linkRoomDone(),
+    });
+    this.#transferRoom = room;
+    room.start();
+  }
+
+  /** The channel closed, and the transfer room with it. */
+  #closeLink(): void {
+    this.#link.close();
+    this.#transferRoom?.close();
   }
 
   #credit(m: Extract<Message, { type: 'credit' }>): void {
@@ -446,7 +486,7 @@ export class SenderSession {
     if (this.#phase === 'ended') {
       if (this.#linger !== undefined) this.#host.timers.clearTimeout(this.#linger);
       this.#linger = undefined;
-      this.#link.close();
+      this.#closeLink();
       return;
     }
     if (this.#phase === 'closing') {
@@ -523,10 +563,10 @@ export class SenderSession {
     }
     if (outcome.state === 'completed' && !this.#link.closed) {
       // The receiver closes once RESULT_ACK is in (#lost then clears this).
-      this.#linger = this.#host.timers.setTimeout(() => this.#link.close(), RESULT_ACK_WAIT_MS);
+      this.#linger = this.#host.timers.setTimeout(() => this.#closeLink(), RESULT_ACK_WAIT_MS);
       return;
     }
-    this.#link.close();
+    this.#closeLink();
   }
 }
 
@@ -554,6 +594,7 @@ export class DirectSender implements SessionHost {
   readonly manifest: Uint8Array;
   readonly manifestHash: Uint8Array;
   readonly timers: EngineTimers;
+  readonly transferRendezvous: (() => TransferRendezvous) | undefined;
   /** The room: its link's secret and its code. */
   readonly room: SenderRoom;
   readonly #options: DirectSendOptions;
@@ -582,6 +623,7 @@ export class DirectSender implements SessionHost {
     this.manifest = made.manifest;
     this.manifestHash = made.manifestHash;
     this.timers = options.timers ?? GLOBAL_TIMERS;
+    this.transferRendezvous = options.transferRendezvous;
     this.room = room;
     void this.#takeAttempts();
   }
@@ -609,6 +651,9 @@ export class DirectSender implements SessionHost {
 
   /** Whether a receiver has accepted: from then on the room takes no one else. */
   get chosen(): boolean { return this.#chosen !== undefined; }
+
+  /** The chosen receiver's transfer room, from its ACCEPT. */
+  get transferRoom(): SenderTransferRoom | undefined { return this.#chosen?.transferRoom; }
 
   /** How far the chosen receiver is: the bytes it has written, and the files it has finished (both 0 until one is chosen). */
   get progress(): { consumed: number; filesDone: number } {
@@ -664,6 +709,11 @@ export class DirectSender implements SessionHost {
     this.room.lock(session.attempt);
     for (const other of this.#sessions) if (other !== session) other.taken();
     return true;
+  }
+
+  /** @internal The link's room is closed: every other attempt hears GONE, and nobody holding the link reaches this side again. */
+  linkRoomDone(): void {
+    this.room.close();
   }
 
   /** @internal */

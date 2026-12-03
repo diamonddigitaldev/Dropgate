@@ -364,15 +364,18 @@ export async function startDirectSend(host: DirectHost, opts: DirectSendOptions)
     // Asked only when the server says a send needs one; carried in CREATE and nowhere else.
     const credential = server.credentialRequired ? await host.credential(scope.signal) : undefined;
     scope.throwIfCancelled();
+    const rendezvousOptions = {
+      url: rendezvousUrl(host.baseUrl), WebSocket, random: (length: number) => host.provider.randomBytes(length),
+      ...(credential !== undefined ? { credential } : {}),
+    };
     const opening = sendDirect(host.provider, {
       files,
       code: opts.code !== false,
       letters: server.codeLetters === 0 ? undefined : server.codeLetters,
       hello: helloOf(settings),
-      rendezvous: senderRendezvous({
-        url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket, random: (length) => host.provider.randomBytes(length),
-        ...(credential !== undefined ? { credential } : {}),
-      }),
+      rendezvous: senderRendezvous({ ...rendezvousOptions, codeLetters: server.codeLetters }),
+      // From acceptance, the transfer room: a socket of its own, with no code.
+      transferRendezvous: () => senderRendezvous({ ...rendezvousOptions, codeLetters: 0 }),
       peer: () => webRtcPeer({ RTCPeerConnection, role: 'sender', iceServers: settings.stun ? server.iceServers : [] }),
     });
     // Cancelled while the room was being opened: it's closed as soon as it's open.
@@ -556,9 +559,8 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
         throw new DropgateError({ code: 'CAPABILITY_UNSUPPORTED', message: "This server doesn't use codes. Ask the sender for the link." });
       }
       const peer = webRtcPeer({ RTCPeerConnection, role: 'receiver', iceServers: settings.stun ? server.iceServers : [] });
-      const rendezvous = new CancellableJoin(
-        receiverRendezvous({ url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket }), ctx.signal, peer,
-      );
+      const rendezvousClient = receiverRendezvous({ url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket });
+      const rendezvous = new CancellableJoin(rendezvousClient, ctx.signal, peer);
       const hello = helloOf(settings);
       const connecting = channelSecret
         ? connectByLink(provider, { rendezvous, peer, secret: channelSecret, hello })
@@ -566,7 +568,8 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       connecting.then((channel) => { if (ctx.signal.aborted) channel.close(); }, () => undefined);
       const channel = await untilAborted(connecting, ctx.signal);
       rendezvous.connected();
-      receiver = receiveDirect(provider, channel);
+      // From acceptance, the transfer room's path is joined through the same rendezvous.
+      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient });
     } finally {
       channelSecret?.fill(0);
       // eslint-disable-next-line no-useless-assignment -- zeroed, and let go of too

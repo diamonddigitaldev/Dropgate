@@ -8,7 +8,7 @@
 // are held to the same bytes. Nothing here uses Node.
 import vectors from '../fixtures/dgdtp-signal-vectors.json';
 import type { CryptoProvider } from '../../src/crypto/index.js';
-import { deriveAttemptKeys, deriveCloseKeys, deriveRoomId, type AttemptMode } from '../../src/dgdtp/keys.js';
+import { deriveAttemptKeys, deriveCloseKeys, deriveRoomId, deriveTransferRoomId, type AttemptMode } from '../../src/dgdtp/keys.js';
 import { closeChannel, signalChannel, type SignalMessage } from '../../src/dgdtp/seal.js';
 import { fromHex, hex, type VectorCheck } from './cpace-vectors.js';
 
@@ -57,6 +57,9 @@ export async function signalVectorChecks(provider: CryptoProvider): Promise<Vect
     if (mode === 'link') {
       await check('link mode: roomId', want.roomId, async () => hex(await deriveRoomId(provider, fromHex(v.linkSecret))));
     }
+    if (mode === 'resume') {
+      await check("resume mode: the transfer room's ID", want.transferRoomId, async () => hex(await deriveTransferRoomId(provider, fromHex(v.resumeSecret))));
+    }
     await check(`${mode} mode: psk`, want.psk, async () => (await attemptKeys(provider, mode)).usePsk(hex));
     const exported = exporting(provider);
     await check(`${mode} mode: sealR2S and sealS2R`, `${want.sealR2S} ${want.sealS2R}`, async () => {
@@ -86,6 +89,8 @@ export async function signalVectorChecks(provider: CryptoProvider): Promise<Vect
       return JSON.stringify(opened);
     });
   }
+  // The path's first frame in the transfer room, under the resume-mode keys.
+  await check("a path's first frame, PATH", vectors.path, async () => hex(await signalChannel(provider, { keys: await attemptKeys(provider, 'resume'), role: 'receiver' }).seal({ type: 'path' })));
   const close = await closeKeys(provider);
   for (const [role, peer] of [['receiver', 'sender'], ['sender', 'receiver']] as const) {
     const want = vectors.close[role];

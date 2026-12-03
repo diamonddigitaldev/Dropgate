@@ -14,6 +14,7 @@ import { MAX_GENERATION, PROLOGUE_BYTES } from '../src/dgdtp/prologue.js';
 import {
   FRAME_HEADER_BYTES, LARGE_BUCKET_BYTES, MAX_CLOSE_BODY_BYTES, MAX_FRAMES_EACH_WAY, MAX_FRAME_BYTES, SDP_BUCKET_BYTES,
   SMALL_BUCKET_BYTES,
+  SIGNAL_TYPE, CLOSE_TYPE,
 } from '../src/dgdtp/seal.js';
 import { DATA_CHANNEL_LABEL, LOW_WATER_BYTES } from '../src/dgdtp/webrtc.js';
 import {
@@ -23,7 +24,8 @@ import {
 import { CODE_RETRY_MS, OWNER_KEY_BYTES, RENDEZVOUS_PATH, RENEW_INTERVAL_MS } from '../src/dgdtp/rendezvous.js';
 import {
   CLOSE_ACK_WAIT_MS, HANDSHAKE_TIMEOUT_MS, ICE_TIMEOUT_MS, LATE_CLOSE_WAIT_MS, MIN_NO_ANSWER_MS, NO_ANSWER_RTTS, NO_PROGRESS_MS,
-  OFFER_TIMEOUT_MS, PING_INTERVAL_MS, SETUP_TIMEOUT_MS, STALL_FAILED_MS, STALL_SHOWN_MS,
+  OFFER_TIMEOUT_MS, PING_INTERVAL_MS, SETUP_TIMEOUT_MS, STALL_FAILED_MS, STALL_SHOWN_MS, RECONNECT_BACKOFF_MS, NOT_FOUND_BACKOFF_MS,
+  BACKOFF_JITTER,
 } from '../src/dgdtp/timers.js';
 import {
   ASSURANCES, BIND_BYTES, BLOCK_BYTES, CLOSE_DETAILS, CLOSE_REASONS, DATA_HEADER_BYTES, HELLO_BYTES, MANIFEST_HEADER_BYTES, MANIFEST_VERSION,
@@ -242,6 +244,31 @@ describe.skipIf(!inRepository())("DGDTP.md's tables of the wire (in the reposito
 
     const states = tableAfter(markdown(), /^\*\*`STATUS`'s state:\*\*$/).filter((row) => row[1] !== '—');
     expect(pairs(states)).toEqual({ ...STATUS_STATE });
+  });
+
+  it("gives the sealed frames' types core's numbers, each from the side that sends it, and a close's its own", () => {
+    const rows = tableAfter(markdown(), /^### 4\.5 Sealed Signalling$/);
+    const types = Object.fromEntries(rows.map((row) => {
+      const [number, name] = row[0].split(/,\s*/);
+      return [name.replace(/ /g, '-'), Number(number)];
+    }));
+    expect(types).toEqual({ ...SIGNAL_TYPE });
+    const senders = Object.fromEntries(rows.map((row) => [row[0].split(/,\s*/)[1], row[1]]));
+    expect(senders).toEqual({
+      offer: 'The receiver', answer: 'The sender', candidate: 'Either', 'end of candidates': 'Either', restart: 'The sender',
+      'resume ask': 'The sender', path: 'The receiver',
+    });
+    expect(markdown()).toContain(`A close frame (kind \`0x11\`) has one type of its own, **${CLOSE_TYPE}, close**`);
+  });
+
+  it("gives the transfer room's backoff core's waits", () => {
+    const seconds = (ms: number) => String(ms / 1000);
+    const list = (values: string[]) => `${values.slice(0, -1).join(', ')} and ${values.at(-1)}`;
+    const [first, ...rest] = RECONNECT_BACKOFF_MS;
+    expect(first).toBe(0);
+    expect(markdown()).toContain(`tried at once, then after ${list(rest.map(seconds))} seconds, then every ${seconds(rest.at(-1) as number)} seconds, each wait but the first moved by up to ${BACKOFF_JITTER * 100}% either way`);
+    const quick = NOT_FOUND_BACKOFF_MS.slice(1, NOT_FOUND_BACKOFF_MS.indexOf(4000) + 1);
+    expect(markdown()).toContain(`is tried sooner: at once, then after ${list(quick.map(seconds))} seconds, then ${NOT_FOUND_BACKOFF_MS.slice(quick.length + 1, -1).map(seconds).join(', ')}, then every ${seconds(NOT_FOUND_BACKOFF_MS.at(-1) as number)}.`);
   });
 
   it('reads the numbers the tables write, and refuses one it can\'t read', () => {

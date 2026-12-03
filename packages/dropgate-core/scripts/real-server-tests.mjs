@@ -9,4 +9,5 @@ export const REAL_SERVER_TESTS = [
   'tests/direct.test.ts',
   'tests/hosted.test.ts',
   'tests/rendezvous.test.ts',
+  'tests/transfer-room.test.ts',
 ];

@@ -5,7 +5,8 @@ import { CloseKeys, type AttemptKeys } from './keys.js';
 
 // Sealed signalling: every message that sets up a direct transfer's connection
 // (the receiver's offer, the sender's answer, each ICE candidate as it's found,
-// the end of them, the sender asking for an ICE restart) travels through the
+// the end of them, the sender asking for an ICE restart or a resume, the
+// receiver saying which attempt is its path in the transfer room) travels through the
 // rendezvous as an opaque frame, sealed with AES-256-GCM under that
 // direction's key for this attempt (keys.ts), and padded to one of three
 // sizes, so the rendezvous sees neither what's in it nor what kind of
@@ -23,9 +24,11 @@ import { CloseKeys, type AttemptKeys } from './keys.js';
 //                3 CANDIDATE         lv(candidate) || lv(sdpMid) || sdpMLineIndex (2, FFFF none) || lv(usernameFragment)
 //                4 END_OF_CANDIDATES nothing
 //                5 RESTART           nothing: the sender asking the receiver for an ICE-restart offer
-//                6 CLOSE             a close's body (kind 0x11 only)
+//                6 RESUME_ASK        nothing: the sender asking the receiver for a resume
+//                7 PATH              nothing: the receiver's first frame on its path in the transfer room
+//              under kind 0x11 the one type is 6 CLOSE, a close's body
 //              lv(x) = x's UTF-8 length (2, BE) || x's UTF-8; an empty one is null
-//   buckets    512 for a candidate, end-of-candidates, restart or close; 2,048 for an
+//   buckets    512 for a candidate, end-of-candidates, restart, resume ask, path or close; 2,048 for an
 //              offer or answer, 8,192 if it doesn't fit; anything bigger is refused before
 //              it's sealed
 //
@@ -83,7 +86,13 @@ export type SignalRole = 'receiver' | 'sender';
 
 const DIRECTION = { receiver: 1, sender: 2 } as const;
 
-const TYPE = { offer: 1, answer: 2, candidate: 3, 'end-of-candidates': 4, restart: 5, close: 6 } as const;
+const TYPE = { offer: 1, answer: 2, candidate: 3, 'end-of-candidates': 4, restart: 5, 'resume-ask': 6, path: 7 } as const;
+
+/** Each signalling message's type number, inside a frame of kind 0x10. */
+export const SIGNAL_TYPE: Readonly<typeof TYPE> = Object.freeze({ ...TYPE });
+
+/** A close's inside type, under kind 0x11 alone. */
+export const CLOSE_TYPE = 6;
 
 /** sdpMLineIndex's "none". */
 const NO_LINE_INDEX = 0xffff;
@@ -94,17 +103,21 @@ export type SignalMessage =
   | { type: 'answer'; sdp: string }
   | { type: 'candidate'; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null; usernameFragment: string | null }
   | { type: 'end-of-candidates' }
-  | { type: 'restart' };
+  | { type: 'restart' }
+  | { type: 'resume-ask' }
+  | { type: 'path' };
 
 type SignalType = SignalMessage['type'];
 
-/** Who may send each type: the receiver offers, the sender answers and asks for a restart. */
+/** Who may send each type: the receiver offers and says its path, the sender answers and asks for a restart or a resume. */
 const SENT_BY: Readonly<Record<SignalType, readonly SignalRole[]>> = Object.freeze({
   offer: ['receiver'],
   answer: ['sender'],
   candidate: ['receiver', 'sender'],
   'end-of-candidates': ['receiver', 'sender'],
   restart: ['sender'],
+  'resume-ask': ['sender'],
+  path: ['receiver'],
 });
 
 const TYPE_NAMES = new Map<number, SignalType>(
@@ -494,7 +507,7 @@ export function closeChannel(options: { keys: CloseKeys; role: SignalRole }): Cl
       if (!key) throw invalid('A connection has one close each way.');
       // Taken first: whatever happens next, this key never seals a second frame (counter 0's nonce, once).
       sendKey = undefined;
-      const padded = inside(TYPE.close, body);
+      const padded = inside(CLOSE_TYPE, body);
       try {
         return concat(header(out, 0), sealAesGcmNow(key, nonceOf(0), padded, associatedData(out, 0)));
       } finally {
@@ -515,7 +528,7 @@ export function closeChannel(options: { keys: CloseKeys; role: SignalRole }): Cl
       }
       try {
         const { type, body } = readInside(padded);
-        if (type !== TYPE.close) return undefined;
+        if (type !== CLOSE_TYPE) return undefined;
         // The first that opens is the one: the key goes with it, and any later frame is ignored.
         receiveKey = undefined;
         letGo(key);
