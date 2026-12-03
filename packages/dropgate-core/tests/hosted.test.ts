@@ -308,7 +308,9 @@ describe('A download\'s requests, against the real server', { timeout: 60_000 },
 
         sendRelease();
         await goneSoon(uploader, value.id, secret);
-        expect(sent().slice(0, 3)).toEqual([`GET /api/v4/objects/${value.id}`, `GET /api/v4/objects/${value.id}/content`, 'DELETE /api/v4/lease']);
+        // Then the release, and only the waiting's own metadata checks, which the server's log may hold before or after it.
+        expect(sent().slice(0, 2)).toEqual([`GET /api/v4/objects/${value.id}`, `GET /api/v4/objects/${value.id}/content`]);
+        expect(sent().slice(2).filter((route) => route !== `GET /api/v4/objects/${value.id}`)).toEqual(['DELETE /api/v4/lease']);
         const released = server.requests().slice(before).find((r) => r.method === 'DELETE' && r.url === '/api/v4/lease')!;
         expect(released.headers['dropgate-lease']).toMatch(/^[A-Za-z0-9_-]{43}$/);
       }
