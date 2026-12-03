@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, openDirectLink, openReceivePage, sendDirectFromHomePage, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
+import { download, openDirectLink, openReceivePage, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
 import { openRoom } from '../../../server/test/helpers/rendezvous.mjs';
 
 test.use({ localStun: true });
@@ -40,22 +40,6 @@ test.beforeEach(({ browserName }) => {
 });
 
 const MiB = 1024 * 1024;
-
-/**
- * Make every write into a stream on this context's pages wait `ms` first, as
- * a slow disk would: StreamSaver's writer is the receive page's sink, so the
- * transfer runs at what it takes (each write is one block of 1 MiB), long
- * enough to pause or cancel it part way.
- */
-async function slowWrites(context, ms) {
-    await context.addInitScript((delay) => {
-        const write = WritableStreamDefaultWriter.prototype.write;
-        WritableStreamDefaultWriter.prototype.write = async function slowed(chunk) {
-            await new Promise((resolve) => setTimeout(resolve, delay));
-            return write.call(this, chunk);
-        };
-    }, ms);
-}
 
 /** The receive page's heading and the line under it. */
 const receiverSays = async (receiver, title, message) => {
@@ -283,6 +267,22 @@ test.describe('while it runs', () => {
         await page.locator('#resumeStandardUpload').click();
         await receiverSays(receiver, 'Transfer Complete', 'Handed to your browser. Check your downloads.');
         await senderEnded(page, 'Transfer Complete', "Delivered to the receiver's browser.");
+        const dl = await downloaded;
+        expect(await dl.failure()).toBeNull();
+        expect(summary(fs.readFileSync(await dl.path()))).toEqual(summary(file.buffer));
+    });
+
+    // Firefox ends a service worker idle for 30 seconds, and with it StreamSaver's
+    // transferred stream, unless something keeps the worker busy.
+    test('paused for 45 s, the download still takes the rest once resumed', async ({ page, otherContext }) => {
+        test.setTimeout(120_000);
+        const file = madeUpFile('Paused a while.bin', 8 * MiB, 48);
+        const { receiver, downloaded } = await underWay(page, otherContext, file);
+        await receiver.locator('#pause-button').click();
+        await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
+        await new Promise((resolve) => setTimeout(resolve, 45_000));
+        await receiver.locator('#resume-button').click();
+        await receiverSays(receiver, 'Transfer Complete', 'Handed to your browser. Check your downloads.');
         const dl = await downloaded;
         expect(await dl.failure()).toBeNull();
         expect(summary(fs.readFileSync(await dl.path()))).toEqual(summary(file.buffer));

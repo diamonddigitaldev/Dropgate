@@ -61,6 +61,24 @@ export async function download(page, trigger) {
 }
 
 /**
+ * Make every write into a stream on this context's pages wait `ms` first, as
+ * a slow disk would: StreamSaver's writer is the receive page's sink, so a
+ * direct transfer runs at what it takes (each write of a single file is one
+ * block of 1 MiB), long enough to do something part way.
+ * @param {import('@playwright/test').BrowserContext} context
+ * @param {number} ms
+ */
+export async function slowWrites(context, ms) {
+    await context.addInitScript((delay) => {
+        const write = WritableStreamDefaultWriter.prototype.write;
+        WritableStreamDefaultWriter.prototype.write = async function slowed(chunk) {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            return write.call(this, chunk);
+        };
+    }, ms);
+}
+
+/**
  * Open a share link as a fresh page load, and return the response. An encrypted
  * upload's link carries its key after a #, and going to it again while it's
  * already open would only move to that fragment, without loading the page. So
@@ -403,8 +421,9 @@ const keepLog = (key, line) => {
 /**
  * Keep a record of every RTCPeerConnection in a context: the ICE servers it had,
  * as the browser reports them, the candidates it found and was given, any ICE
- * errors, how its states and data channels changed, and which kinds of message
- * each data channel sent and received (the kind only, never what's in them).
+ * errors, how its states and data channels changed, its ICE restarts, and which
+ * kinds of message each data channel sent and received, with how many bytes it
+ * sent (the kind and the size only, never what's in them).
  * Also keep the console errors and warnings of its pages and service workers,
  * and any error they threw and didn't catch. Read the record with
  * peerConnections(), or ask describePeers().
@@ -432,6 +451,9 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
         if (!Native) return;
         const all = [];
         Object.defineProperty(window, '__peerConnections', { value: all });
+        // The peer connections themselves, for a test that closes one (livePeerConnections()).
+        const live = [];
+        Object.defineProperty(window, '__livePeerConnections', { value: live });
         // "candidate:<foundation> <component> <protocol> <priority> <address> <port> typ <type> ..."
         const parse = (sdp) => {
             const [, , protocol, , address, port, , type] = sdp.split(' ');
@@ -445,12 +467,13 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
             for (const event of ['open', 'close', 'error']) {
                 channel.addEventListener(event, () => note(`data channel ${channel.label} ${event}`));
             }
-            const messages = { label: channel.label, sent: [], received: [] };
+            const messages = { label: channel.label, sent: [], received: [], bytesSent: 0 };
             record.channels.push(messages);
             channel.addEventListener('message', (e) => messages.received.push(kindOf(e.data)));
             const send = channel.send.bind(channel);
             channel.send = (data) => {
                 messages.sent.push(kindOf(data));
+                messages.bytesSent += data?.byteLength ?? data?.size ?? String(data).length;
                 return send(data);
             };
         };
@@ -463,6 +486,7 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
                 errors: [],
                 events: [],
                 channels: [],
+                restarts: 0,
             };
             #note;
 
@@ -470,6 +494,7 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
                 super(...args);
                 const record = this.#record;
                 all.push(record);
+                live.push(this);
                 const born = performance.now();
                 const note = (what) => record.events.push(`${Math.round(performance.now() - born)} ms ${what}`);
                 this.#note = note;
@@ -489,6 +514,13 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
                     record.errors.push(`${e.errorCode} ${e.errorText} (${e.url})`);
                 });
                 this.addEventListener('datachannel', (e) => watch(e.channel, note, record));
+            }
+
+            // An ICE restart, as recovery's first tier makes them.
+            restartIce() {
+                this.#record.restarts += 1;
+                this.#note('ICE restart');
+                return super.restartIce();
             }
 
             createDataChannel(...args) {
@@ -547,10 +579,10 @@ export async function recordPeerConnections(context, { dropMdnsNames = false } =
 
 /**
  * @typedef {{ type: string, protocol: string, address: string, port: number, dropped?: boolean }} Candidate
- * @typedef {{ label: string, sent: string[], received: string[] }} ChannelMessages
+ * @typedef {{ label: string, sent: string[], received: string[], bytesSent: number }} ChannelMessages
  * @typedef {{
  *   started: boolean, iceServers: RTCIceServer[], candidates: Candidate[],
- *   remoteCandidates: Candidate[], errors: string[], events: string[], channels: ChannelMessages[],
+ *   remoteCandidates: Candidate[], errors: string[], events: string[], channels: ChannelMessages[], restarts: number,
  * }} PeerConnectionRecord
  */
 

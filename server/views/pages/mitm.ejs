@@ -139,9 +139,10 @@ function onMessage (event) {
     ? [ ports[0], data.readableStream ]
     : [ ports[0] ]
 
-  if (!(data.readableStream || data.transferringReadable)) {
-    keepAlive()
-  }
+  // Kept alive whatever is sent: Firefox ends a service worker that has been
+  // idle for 30 seconds, and a transferred stream with it, so a download that
+  // waits that long (paused, or reconnecting) would never take more.
+  keepAlive()
 
   return sw.postMessage(data, transferable)
 }
