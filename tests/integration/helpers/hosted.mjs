@@ -55,3 +55,39 @@ export async function trickle(page, bytesPerSecond = 2048) {
         await cdp.detach().catch(() => { });
     };
 }
+
+/**
+ * From now on, the transfer window's downloads stall part-way: each
+ * response's body passes on its first `bytes` and then nothing more, as a
+ * connection gone quiet would, until the download is cancelled or the app
+ * ends. (The page's fetch is wrapped; core calls it as it goes.) Chromium's
+ * own throttling can't do this: it holds a whole body back.
+ */
+export function stallAfter(downloader, bytes) {
+    return downloader.evaluate((limit) => {
+        const real = window.fetch;
+        window.fetch = async (input, init) => {
+            const response = await real(input, init);
+            if (!String(input).endsWith('/content') || !response.body) return response;
+            const reader = response.body.getReader();
+            let passed = 0;
+            const body = new ReadableStream({
+                async pull(controller) {
+                    // The rest never comes.
+                    if (passed >= limit) return new Promise(() => {});
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        controller.close();
+                        return undefined;
+                    }
+                    const piece = value.subarray(0, limit - passed);
+                    passed += piece.byteLength;
+                    controller.enqueue(piece);
+                    return undefined;
+                },
+                cancel: (reason) => reader.cancel(reason),
+            });
+            return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+        };
+    }, bytes);
+}
