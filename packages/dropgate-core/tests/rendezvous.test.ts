@@ -237,7 +237,7 @@ describe("core's rendezvous client and the real server, over werift", () => {
     expect(`${outcome(run.receiver)} / ${outcome(run.sender)}`).toBe('up / up');
     await crosses(channelOf(run.receiver), channelOf(run.sender));
     // What went to the server: CREATE with no code asked, JOIN by the room ID, then frames.
-    expect(hex(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0].subarray(35, 36))).toBe('00');
+    expect(hex(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0].subarray(51, 52))).toBe('00');
     const roomId = await deriveRoomId(provider, secret);
     expect(hex(sentOf(r, RENDEZVOUS_TYPE.JOIN)[0])).toBe(`11040001${hex(roomId)}`);
     for (const message of [...s.sent, ...r.sent]) {
@@ -267,7 +267,7 @@ describe("core's rendezvous client and the real server, over werift", () => {
     expect(`${outcome(run.receiver)} / ${outcome(run.sender)}`).toBe('up / up');
     await crosses(channelOf(run.receiver), channelOf(run.sender));
     // CREATE asked for a code; the receiver's JOIN named the locator, and nothing else of the code left either device.
-    expect(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0][35]).toBe(1);
+    expect(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0][51]).toBe(1);
     expect(hex(sentOf(r, RENDEZVOUS_TYPE.JOIN)[0])).toBe(hex(Uint8Array.of(0x11, 4, 0, 2, 2, ...ascii(first.slice(0, 2)))));
     const password = first.slice(2).replace('-', '');
     for (const message of [...s.sent, ...r.sent]) {
@@ -309,6 +309,46 @@ describe("core's rendezvous client and the real server, over werift", () => {
     channelOf(receiver).close();
     channelOf(sender).close();
     room.close();
+  }, 30_000);
+
+  it('a room opened again by its owner key: the old socket\'s attempt ends both sides, a receiver reaches the room on the new socket under its new nonce, and the same room from another rendezvous is REQUEST_REJECTED', async () => {
+    const s = recording();
+    const attempts: IncomingAttempt[] = [];
+    const ended: string[] = [];
+    const rendezvous = senderRendezvous({ url: client.url, codeLetters: client.codeLetters, WebSocket: recordingWebSocket(s) });
+    const news = { attempt: (a: IncomingAttempt) => { attempts.push(a); }, code: () => undefined, ended: (err: { code: string }) => { ended.push(err.code); } };
+    const roomId = provider.randomBytes(16);
+    const firstNonce = provider.randomBytes(16);
+    await rendezvous.create({ roomId, roomNonce: firstNonce, code: false }, news);
+    const old = await receiving(client).join({ roomId });
+    expect(hex(old.roomNonce)).toBe(hex(firstNonce));
+    await until(() => attempts.length === 1, 'the first attempt');
+
+    const secondNonce = provider.randomBytes(16);
+    await rendezvous.reopen(secondNonce);
+    expect(codeOf(await old.pipe.receive().catch((err) => err))).toBe('CONNECTION_LOST');
+    expect(codeOf(await attempts[0].pipe.receive().catch((err) => err))).toBe('CONNECTION_LOST');
+    // Two sockets, two CREATEs: the same room ID and owner key, each with its own nonce.
+    const creates = sentOf(s, RENDEZVOUS_TYPE.CREATE);
+    expect([s.urls.length, creates.length]).toEqual([2, 2]);
+    expect(creates.map((c) => hex(c.subarray(3, 19)))).toEqual([hex(roomId), hex(roomId)]);
+    expect(creates.map((c) => hex(c.subarray(19, 35)))).toEqual([hex(firstNonce), hex(secondNonce)]);
+    expect(hex(creates[1].subarray(35, 51))).toBe(hex(creates[0].subarray(35, 51)));
+
+    // The room is the new socket's.
+    const fresh = await receiving(client).join({ roomId });
+    expect(hex(fresh.roomNonce)).toBe(hex(secondNonce));
+    await until(() => attempts.length === 2, 'the attempt on the new socket');
+    fresh.pipe.send(ascii('to the new socket'));
+    expect(new TextDecoder().decode(await attempts[1].pipe.receive())).toBe('to the new socket');
+    // Another sender's CREATE of the room carries its own key: refused, and the room carries on.
+    const stranger = senderRendezvous({ url: client.url, codeLetters: client.codeLetters });
+    expect(await failure(stranger.create({ roomId, roomNonce: provider.randomBytes(16), code: false }))).toMatchObject({ code: 'REQUEST_REJECTED' });
+    attempts[1].pipe.send(ascii('still here'));
+    expect(new TextDecoder().decode(await fresh.pipe.receive())).toBe('still here');
+    expect(ended).toEqual([]);
+    rendezvous.close();
+    expect(codeOf(await fresh.pipe.receive().catch((err) => err))).toBe('CONNECTION_LOST');
   }, 30_000);
 
   it('a wrong code ends both sides CODE_MISMATCH in their own words; the sender is given a fresh code (new locator and password), and its link and its new code both still connect', async () => {
@@ -525,7 +565,7 @@ describe('servers whose codes differ', () => {
       expect(client.codeLetters).toBe(0);
       const s = recording();
       const { room } = await sending(client, { code: true, rec: s });
-      expect(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0][35]).toBe(0);
+      expect(sentOf(s, RENDEZVOUS_TYPE.CREATE)[0][51]).toBe(0);
       expect([room.codeState, room.code]).toEqual(['off', undefined]);
       const r = recording();
       expect(await failure(connectByCode(provider, { rendezvous: receiving(client, r), code: 'ABCD-1234', peer: peer('receiver') })))

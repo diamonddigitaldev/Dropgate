@@ -370,7 +370,8 @@ export async function startDirectSend(host: DirectHost, opts: DirectSendOptions)
       letters: server.codeLetters === 0 ? undefined : server.codeLetters,
       hello: helloOf(settings),
       rendezvous: senderRendezvous({
-        url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket, ...(credential !== undefined ? { credential } : {}),
+        url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket, random: (length) => host.provider.randomBytes(length),
+        ...(credential !== undefined ? { credential } : {}),
       }),
       peer: () => webRtcPeer({ RTCPeerConnection, role: 'sender', iceServers: settings.stun ? server.iceServers : [] }),
     });

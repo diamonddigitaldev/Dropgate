@@ -304,11 +304,17 @@ describe('the rendezvous', () => {
             room.sender.close();
         });
 
-        test("BUSY: a second CREATE with a live room's ID, from another socket", async () => {
+        test("BUSY: a second CREATE with a live room's ID and another owner key, or none, from another socket; the room stays its sender's", async () => {
             const room = await openRoom(server);
-            await expectRefusal(msg.create({ roomId: room.roomId }), ERROR.BUSY, 'the same room ID');
+            const oneBitOff = Buffer.from(room.ownerKey);
+            oneBitOff[15] ^= 1;
+            for (const [what, ownerKey] of [['another key', randomBytes(16)], ['a key one bit off', oneBitOff], ['no key (all zeros)', Buffer.alloc(16)]]) {
+                await expectRefusal(msg.create({ roomId: room.roomId, ownerKey }), ERROR.BUSY, what);
+            }
             await stillOpen(room.sender);
+            const { receiver } = await joinRoom(server, room);
             room.sender.close();
+            await receiver.closed;
         });
 
         test('MALFORMED, and the socket closed 1002: a first message that is neither CREATE nor JOIN, or a CREATE or JOIN not laid out right', async () => {
@@ -326,16 +332,24 @@ describe('the rendezvous', () => {
                 'CREATE with its type alone': Buffer.from([TYPE.CREATE]),
                 'CREATE cut short': create.subarray(0, create.length - 1),
                 'CREATE one byte long': Buffer.concat([create, Buffer.from([0])]),
-                'CREATE with a flag but the code\'s': msg.create({ roomId, code: false }).fill(2, 35, 36),
-                'CREATE with its top flag set': msg.create({ roomId }).fill(0x80, 35, 36),
+                'CREATE with a flag but the code\'s': msg.create({ roomId, code: false }).fill(2, 51, 52),
+                'CREATE with its top flag set': msg.create({ roomId }).fill(0x80, 51, 52),
+                'CREATE with no owner key': Buffer.concat([create.subarray(0, 35), create.subarray(51)]),
                 'CREATE whose credential is longer than its length says': Buffer.concat([msg.create({ roomId, credential: 'abc' }), Buffer.from('d')]),
                 'CREATE whose credential is shorter than its length says': msg.create({ roomId, credential: 'abcd' }).subarray(0, -1),
                 'CREATE with a credential that is not token68': msg.create({ roomId, credential: 'not a token' }),
                 'CREATE with a credential of padding alone': msg.create({ roomId, credential: '==' }),
-                'CREATE with a credential over 8,192 bytes': msg.create({ roomId, credential: 'a'.repeat(8193) }),
+                // A real one over 8,192 is past the message limit (1009, below).
+                'CREATE whose credential\'s length says over 8,192 bytes': (() => {
+                    const m = msg.create({ roomId, credential: 'a'.repeat(8100) });
+                    m.writeUInt16BE(8193, 52);
+                    return m;
+                })(),
                 'JOIN with its type alone': Buffer.from([TYPE.JOIN]),
                 'JOIN with no way to join': Buffer.from([TYPE.JOIN, 4, 0]),
-                'JOIN by something else': Buffer.concat([Buffer.from([TYPE.JOIN, 4, 0, 3]), roomId]),
+                'JOIN by 3 (no way of joining has it)': Buffer.concat([Buffer.from([TYPE.JOIN, 4, 0, 3]), roomId]),
+                'JOIN by 0': Buffer.concat([Buffer.from([TYPE.JOIN, 4, 0, 0]), roomId]),
+                'JOIN by 255': Buffer.concat([Buffer.from([TYPE.JOIN, 4, 0, 255]), roomId]),
                 'JOIN by link cut short': msg.joinByLink(roomId).subarray(0, -1),
                 'JOIN by link one byte long': Buffer.concat([msg.joinByLink(roomId), Buffer.from([0])]),
                 'JOIN by a one-letter locator': msg.joinByCode('A'),
@@ -426,11 +440,18 @@ describe('the rendezvous', () => {
             await heldBecomes(server, NOTHING_HELD);
         });
 
-        test('a text message closes the socket 1003, with no ERROR; one over 8,232 bytes closes it 1009; 8,232 bytes is taken', async () => {
+        test("a text message closes the socket 1003, with no ERROR; one over 8,246 bytes (CREATE with the longest credential) closes it 1009; a sender's SEND over 8,232 bytes is MALFORMED", async () => {
             const text = await connect(server);
             text.ws.send('{"type":"CREATE"}');
             assert.equal((await text.closed).code, 1003);
             assert.deepEqual(text.pending(), []);
+
+            const longestCreate = msg.create({ roomId: randomBytes(16), credential: 'a'.repeat(8192) });
+            assert.equal(longestCreate.length, 8246);
+            const tooLong = await connect(server);
+            tooLong.send(Buffer.concat([longestCreate, Buffer.from('a')]));
+            assert.equal((await tooLong.closed).code, 1009);
+            assert.deepEqual(tooLong.pending(), []);
 
             const room = await openRoom(server);
             const { receiver, tag } = await joinRoom(server, room);
@@ -439,12 +460,91 @@ describe('the rendezvous', () => {
             room.sender.send(largest);
             assert.equal(hex(await receiver.next()), hex(Buffer.concat([Buffer.from([TYPE.FRAME_TO_RECEIVER]), largest.subarray(2)])));
             room.sender.send(Buffer.concat([largest, Buffer.from([0])]));
-            assert.equal((await room.sender.closed).code, 1009);
+            const overFrame = await expectError(room.sender, ERROR.MALFORMED);
+            assert.deepEqual({ message: overFrame.message, closeCode: overFrame.closeCode }, overFrame.expected, 'a frame of 8,231 bytes');
             assert.equal(hex(await receiver.next()), hex([TYPE.GONE_TO_RECEIVER]), 'and its room ends');
+
+            const other = await openRoom(server);
+            other.sender.send(msg.send(1, randomBytes(8244)));
+            assert.equal((await other.sender.closed).code, 1002, 'a SEND of 8,246 bytes, under the message limit, is still MALFORMED');
+            const otherRoom = await openRoom(server);
+            otherRoom.sender.send(msg.send(1, randomBytes(8245)));
+            assert.equal((await otherRoom.sender.closed).code, 1009, 'one of 8,247 bytes is over the limit');
 
             const sender = await connect(server);
             sender.ws.send(Buffer.from('a text message in a binary frame is just bytes'), { binary: false });
             assert.equal((await sender.closed).code, 1003);
+        });
+    });
+
+    describe('a room opened again by its owner key', () => {
+        test("a CREATE with a live room's ID and its owner key gives the room to the new socket: each attempt told GONE, the old socket closed, and a receiver joining reaches the new socket with the new nonce", async () => {
+            const room = await openRoom(server);
+            const stranded = [await joinRoom(server, room), await joinRoom(server, room)];
+            const reopened = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey });
+            assert.notEqual(hex(reopened.roomNonce), hex(room.roomNonce));
+            for (const { receiver } of stranded) {
+                assert.equal(hex(await receiver.next()), hex([TYPE.GONE_TO_RECEIVER]), 'each attempt is told GONE');
+                assert.equal((await receiver.closed).code, 1000);
+            }
+            assert.equal((await room.sender.closed).code, 1000, 'the old socket is closed');
+            assert.deepEqual(room.sender.pending(), [], 'with nothing sent to it: no ERROR, no GONE for its attempts');
+            assert.deepEqual(await heldOf(server, ['sockets', 'rooms', 'attempts']), { sockets: 1, rooms: 1, attempts: 0 });
+
+            // The room is the new socket's, under its nonce; its tags start again.
+            const { receiver, tag } = await joinRoom(server, reopened);
+            assert.equal(tag, 1);
+            receiver.send(msg.receiverSend(Buffer.from('to the new socket')));
+            assert.equal(hex(await reopened.sender.next()), hex(Buffer.concat([Buffer.from([TYPE.FRAME_TO_SENDER, tag]), Buffer.from('to the new socket')])));
+            reopened.sender.send(msg.send(tag, Buffer.from('from it')));
+            assert.equal((await receiver.next()).subarray(1).toString(), 'from it');
+
+            // And again, by the same key: the key stays the room's.
+            const again = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey });
+            assert.equal(hex(await receiver.next()), hex([TYPE.GONE_TO_RECEIVER]));
+            await reopened.sender.closed;
+            const busy = await connect(server);
+            busy.send(msg.create({ roomId: room.roomId }));
+            const refusal = await expectError(busy, ERROR.BUSY);
+            assert.deepEqual({ message: refusal.message, closeCode: refusal.closeCode }, refusal.expected, 'another key, after a takeover');
+            again.sender.close();
+            await heldBecomes(server, NOTHING_HELD);
+        });
+
+        test("the old socket sends nothing more that counts: what it sends after the takeover (SEND, DROP, LOCK, CODE, RENEW, CREATE) touches neither the room nor its receivers", async () => {
+            const room = await openRoom(server);
+            const stranded = await joinRoom(server, room);
+            // A stale socket: the server's close never reaches it, while what it sends still reaches the server.
+            room.sender.ws._socket.pause();
+            const reopened = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey });
+            assert.equal(hex(await stranded.receiver.next()), hex([TYPE.GONE_TO_RECEIVER]));
+            for (const m of [
+                msg.send(stranded.tag, Buffer.from('zq7STALE')), msg.send(1, Buffer.from('zq7STALE')), msg.drop(1), msg.lock(), msg.code(), msg.renew(),
+                msg.create({ roomId: room.roomId, ownerKey: room.ownerKey }), Buffer.from([0x07]),
+            ]) room.sender.send(m);
+            // Its close handshake follows what it sent, on the same connection: once closed, the server has read it all.
+            room.sender.ws._socket.resume();
+            assert.equal((await room.sender.closed).code, 1000);
+
+            // Not locked, not dropped, no frame from it: a receiver joins the new room, tag 1, and hears only the new sender.
+            const { receiver, tag } = await joinRoom(server, reopened);
+            assert.equal(tag, 1);
+            reopened.sender.send(msg.send(tag, Buffer.from('zq7FRESH')));
+            assert.equal((await receiver.next()).subarray(1).toString(), 'zq7FRESH');
+            await receiverStillOpen(receiver);
+            await stillOpen(reopened.sender);
+            assert.deepEqual(reopened.sender.pending(), []);
+            assert.deepEqual(await heldOf(server, ['sockets', 'rooms', 'attempts']), { sockets: 2, rooms: 1, attempts: 1 });
+            reopened.sender.close();
+            await heldBecomes(server, NOTHING_HELD);
+        });
+
+        test('a CREATE by its owner key from a socket that already holds a room is MALFORMED, as any second CREATE: the room ends', async () => {
+            const room = await openRoom(server);
+            room.sender.send(msg.create({ roomId: room.roomId, ownerKey: room.ownerKey }));
+            const got = await expectError(room.sender, ERROR.MALFORMED);
+            assert.deepEqual({ message: got.message, closeCode: got.closeCode }, got.expected);
+            await heldBecomes(server, NOTHING_HELD);
         });
     });
 
@@ -473,7 +573,13 @@ describe('the rendezvous', () => {
 
             const room = code.match(/\n {8}const room = \{([\s\S]*?)\n {8}\};/g);
             assert.equal(room?.length, 1, 'one place makes a room');
-            assert.deepEqual(fieldsOf(room[0].replace(/^[\s\S]*?\{/, '{')), ['id', 'nonce', 'sender', 'locked', 'attempts', 'lastTag', 'code']);
+            assert.deepEqual(fieldsOf(room[0].replace(/^[\s\S]*?\{/, '{')), ['id', 'nonce', 'ownerKey', 'sender', 'locked', 'attempts', 'lastTag', 'code']);
+            // The owner key is read once, hashed at once, and only its hash kept, with the room.
+            assert.equal(code.match(/\bownerKey\b/g).length, 4, 'the owner key is read, hashed, kept as its hash, and compared');
+            assert.match(code, /const ownerKey = data\.subarray\(at, \(at \+= OWNER_KEY_BYTES\)\);/);
+            assert.match(code, /const ownerHash = ownerKeyHashOf\(ownerKey\);/);
+            assert.match(code, /ownerKey: ownerHash,/);
+            assert.match(code, /const ownerKeyHashOf = \(key\) => createHash\('sha256'\)\.update\(key\)\.digest\('hex'\);/);
             const roomCode = code.match(/const code = \{[^}]*\};/g);
             assert.equal(roomCode?.length, 1, "one place makes a room's code");
             assert.deepEqual(fieldsOf(roomCode[0].replace(/^[^{]*/, '')), ['locator', 'attempt', 'release']);
@@ -717,6 +823,28 @@ describe('what the rendezvous logs', () => {
             room.sender.close();
             await room.sender.closed;
         }), [['DEBUG', "A direct transfer's room closed."]]);
+    });
+
+    test('at DEBUG, a room opened again by its owner key logs its close and its opening, and nothing of the key; another key\'s BUSY logs nothing', async () => {
+        const room = await openRoom(server);
+        let reopened;
+        const lines = await loggedBy(async () => {
+            reopened = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey });
+            await room.sender.closed;
+        });
+        assert.deepEqual(lines, [['DEBUG', "A direct transfer's room closed."], ['DEBUG', "A direct transfer's room opened."]]);
+        assert.deepEqual(await loggedBy(async () => {
+            const busy = await connect(server);
+            busy.send(msg.create({ roomId: room.roomId }));
+            await busy.closed;
+        }), []);
+        reopened.sender.close();
+        await reopened.sender.closed;
+        const key = room.ownerKey;
+        const output = server.output.stdout + server.output.stderr;
+        for (const written of [key.toString('hex'), key.toString('base64').replace(/=+$/, ''), key.toString('base64url'), createHash('sha256').update(key).digest('hex')]) {
+            assert.ok(!output.includes(written), `the log holds ${written}`);
+        }
     });
 });
 
@@ -1268,6 +1396,66 @@ describe('the per-address count of unused codes', () => {
         assert.deepEqual(listFiles(server.dir), before, 'nothing written');
         const output = server.output.stdout + server.output.stderr;
         for (const { texts } of forms) for (const text of texts) assert.ok(!output.includes(text), `the log holds ${text}`);
+    });
+
+    test("keeps an owner key only as its SHA-256, and only while its room lives: a heap snapshot holds each live room's hash and never a key; once the rooms have gone, neither", async (t) => {
+        const server = await startServer({ held: true, env: CODES_OFF });
+        t.after(server.stop);
+        /** The server's memory, as a heap snapshot shows it: every string it holds. */
+        const heapNow = async () => {
+            const snapshot = await server.heapSnapshot(path.join(server.dir, 'owner.heapsnapshot'));
+            const heap = fs.readFileSync(snapshot, 'utf8');
+            fs.rmSync(snapshot);
+            return heap;
+        };
+        const writtenForms = (key) => [key.toString('hex'), key.toString('base64').replace(/=+$/, ''), key.toString('base64url')];
+        const hashOf = (key) => createHash('sha256').update(key).digest('hex');
+
+        // A room taken over by its key, a room left as it was, and a CREATE another key's refused.
+        const taken = await openRoom(server);
+        const takenBy = await openRoom(server, { roomId: taken.roomId, ownerKey: taken.ownerKey });
+        await taken.sender.closed;
+        const plain = await openRoom(server);
+        const refusedKey = randomBytes(16);
+        const busy = await connect(server);
+        busy.send(msg.create({ roomId: plain.roomId, ownerKey: refusedKey }));
+        await busy.closed;
+
+        let heap = await heapNow();
+        for (const key of [taken.ownerKey, plain.ownerKey]) assert.ok(heap.includes(hashOf(key)), 'a live room holds its key\'s hash, which the snapshot shows');
+        assert.ok(!heap.includes(hashOf(refusedKey)), 'a refused key\'s hash is not kept');
+        for (const key of [taken.ownerKey, plain.ownerKey, refusedKey]) {
+            for (const written of writtenForms(key)) assert.ok(!heap.includes(written), `the server's memory holds an owner key (${written})`);
+        }
+
+        await closeRooms([takenBy, plain]);
+        await heldBecomes(server, NOTHING_HELD);
+        heap = await heapNow();
+        for (const key of [taken.ownerKey, plain.ownerKey, refusedKey]) {
+            for (const written of [hashOf(key), ...writtenForms(key)]) assert.ok(!heap.includes(written), `the server's memory still holds ${written} after its room`);
+        }
+    });
+
+    test("a room opened again by its owner key lets its unused code go: a JOIN by it finds nothing, its address's count drops, and the new socket is given a new code if it asks", async (t) => {
+        const server = await startServer({ held: true, env: { TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '0' } });
+        t.after(server.stop);
+        const room = await openRoom(server, { code: true, ...from('198.51.100.70') });
+        assert.ok(room.locator);
+        const [[oldKey, oldCount]] = await server.rendezvousCounted();
+        assert.equal(oldCount, 1);
+        // From another address: the sender's network changed.
+        const reopened = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey, code: true, ...from('198.51.100.71') });
+        await room.sender.closed;
+        assert.ok(reopened.locator);
+        assert.notEqual(reopened.locator, room.locator, 'the old locator waits out its quarantine');
+        await joinRefused(server, room.locator, ERROR.NOT_FOUND, 'the old code');
+        const counted = await server.rendezvousCounted();
+        assert.equal(counted.length, 1, 'one address counted');
+        assert.notEqual(counted[0][0], oldKey, 'the new address, not the old');
+        assert.equal(counted[0][1], 1);
+        assert.equal((await server.rendezvousHeld()).quarantined, 1);
+        await closeRooms([reopened]);
+        await heldBecomes(server, NOTHING_HELD);
     });
 
     test("at DEBUG, a code given, joined by, used, renewed, released or locked logs nothing of its own; a room given none says 'No code was free.'", async (t) => {

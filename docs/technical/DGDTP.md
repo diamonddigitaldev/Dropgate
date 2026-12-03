@@ -456,6 +456,7 @@ Dropgate 4's direct transfers work with nothing of Dropgate 3's, and each part o
 | `MIN_RECORD_BYTES` | 16,384 | A data channel that can't take a record of this size isn't used. |
 | `LOW_WATER_BYTES` | 262,144 | A device sends no more while more than this waits in the data channel's buffer. |
 | `RENDEZVOUS_PATH` | `/api/v4/rendezvous` | The rendezvous's one path on a server. |
+| `OWNER_KEY_BYTES` | 16 | A room's owner key, in `CREATE` ([§5.3](#53-rooms-and-attempts)). |
 | `RENEW_INTERVAL_MS` | 240,000 | How often a sender renews its unused code; the server releases one after 10 minutes. |
 | `CODE_RETRY_MS` | 15,000 | How often a sender asks again for a code while none is free. |
 | `MAX_LINK_ATTEMPTS_AT_ONCE`, `MAX_CODE_ATTEMPTS_AT_ONCE` | 4, 1 | The most receivers' attempts a sender sets up at once by link and by its code, as the rendezvous allows a room ([§4.5](#45-sealed-signalling)). |
@@ -500,14 +501,14 @@ The rendezvous is the Dropgate Server's part in a direct transfer ([`server/rend
 
 - **One WebSocket per device** at `/api/v4/rendezvous`, over `wss:` (or `ws:` to a server on plain HTTP, which a client reaches only with `allowInsecure`). The sender's one socket holds its room; each receiver's attempt has a socket of its own, kept for the whole transfer. Nothing about a room, a code or a link is in the address, so a reverse proxy's log sees that path alone.
 - **The upgrade goes through the server's rate limiter** like any request, the address read by the server's own rule: the socket's, unless `TRUST_PROXY` says how many reverse proxies are in front, and then the one the first of them added to `X-Forwarded-For` (the last address with one proxy). The code count and the tries by code ([§6](#6-codes-and-the-pool)) count by the same address. There's no `Origin` check: nothing rides on the socket by itself (no cookie), and a credential, when one is needed, is in a message.
-- **Binary messages only,** at most 8,232 bytes: a text message, or a bigger one, closes the socket. Each message is a type byte, then fixed fields, big-endian.
+- **Binary messages only,** at most 8,246 bytes (a `CREATE` with the longest credential): a text message, or a bigger one, closes the socket. Each message is a type byte, then fixed fields, big-endian.
 - **Pings:** the server pings every socket every 30 seconds and closes one it hasn't heard from in 60, and closes one with more than 1 MiB waiting to be sent to it, so a slow reader can't make it hold data.
 
 ### 5.2 Messages
 
 | Type | Name | From | Body |
 |------|------|------|------|
-| `0x01` | `CREATE` | The sender | Major (1) ‖ minor (1) ‖ room ID (16) ‖ room nonce (16) ‖ flags (1: bit 0, a code wanted) ‖ credential's length (2) ‖ credential (0 to 8,192 ASCII bytes; empty unless the server asks for one) |
+| `0x01` | `CREATE` | The sender | Major (1) ‖ minor (1) ‖ room ID (16) ‖ room nonce (16) ‖ owner key (16) ‖ flags (1: bit 0, a code wanted) ‖ credential's length (2) ‖ credential (0 to 8,192 ASCII bytes; empty unless the server asks for one) |
 | `0x02` | `CODE` | The sender | Nothing: asks for a code. While the room has an unused one, the server answers with it and renews it |
 | `0x03` | `RENEW` | The sender | Nothing: keeps the unused code |
 | `0x04` | `SEND` | The sender | Tag (1) ‖ a frame (0 to 8,230 bytes), for that attempt's receiver |
@@ -532,7 +533,7 @@ The rendezvous is the Dropgate Server's part in a direct transfer ([`server/rend
 |--------|------|------|
 | 1 | `VERSION_UNSUPPORTED` | The `CREATE` or `JOIN` gave another DGDTP major |
 | 2 | `NOT_FOUND` | No live room has that room ID, or no unused code has that locator |
-| 3 | `BUSY` | The room is locked, already has 4 attempts by link, or its code is being tried; or a room with that ID is live |
+| 3 | `BUSY` | The room is locked, already has 4 attempts by link, or its code is being tried; or a room with that ID is live, and the `CREATE`'s owner key isn't its own |
 | 4 | `MALFORMED` | A message that isn't one, or isn't one this socket sends now |
 | 5 | `LIMIT` | An attempt's 4,105th frame one way |
 | 6 | `AUTH_REQUIRED` | The server asks for a credential, and `CREATE` gave none |
@@ -545,7 +546,8 @@ The socket closes with 1002 after `MALFORMED` and 1008 after any other `ERROR`; 
 ### 5.3 Rooms and Attempts
 
 - **The first message on a socket** is `CREATE` or `JOIN`, once; anything else is `MALFORMED`. Each carries the DGDTP major and minor in plain, so a mismatch is said before any cryptography: a major other than the server's is `VERSION_UNSUPPORTED`, with the server's version; the minor is passed over.
-- **A room** is created under its room ID, which is its address by link ([§4.4](#44-the-key-schedule)), with its nonce, which the server gives each receiver that joins. A second `CREATE` with a live room's ID is `BUSY`.
+- **A room** is created under its room ID, which is its address by link ([§4.4](#44-the-key-schedule)), with its nonce, which the server gives each receiver that joins, and its owner key.
+- **The owner key** is 16 random bytes the sender makes for each room and sends in `CREATE` alone; core keeps it in memory with the room and nowhere else. A `CREATE` naming a live room with the same owner key opens the room again on its new socket: each attempt's receiver is told by `GONE_TO_RECEIVER` and closed, the old socket is closed with nothing sent to it, and the room is the new socket's, with the new nonce, its tags starting again. Nothing the old socket sends after that counts. So a sender whose socket has dropped (its network changed, say) has its room back at once, rather than waiting for the server to notice the old socket has gone silent. With another key, or none, it's `BUSY`, and the room stays as it was. The server keeps the key's SHA-256, not the key, only while the room lives, and never logs either. An unused code goes with the old socket, as when a room ends; the new one asks again if it wants one.
 - **An attempt** is each `JOIN` that finds its room. It gets the next free tag after the last one the room gave (1 to 255, then round again, so a tag just freed isn't given straight back to take a late frame), and the sender is told by `ATTEMPT`. A room has at most 4 live attempts by link, and one by its code, beside them. An attempt by code must send its first frame within 10 seconds of its `JOIN`: one that hasn't is ended, its receiver told by `GONE_TO_RECEIVER` and the sender by `GONE_TO_SENDER`, and the code is left unused ([§6](#6-codes-and-the-pool)).
 - **Frames** are relayed whole and in order each way, never read or kept: 0 to 8,230 bytes (CPace's abort is an empty one), at most 4,104 each way in an attempt (4,096 sealed frames, CPace's three messages, an abort and a close), and only for the room's live attempts. The 4,105th is `LIMIT`, and the attempt ends.
 - **`LOCK`** stops new attempts: core locks the room as a receiver accepts, and drops every other attempt (`DROP`), whose receivers are told by `GONE_TO_RECEIVER`.
@@ -800,6 +802,7 @@ Recovering a dropped connection (an ICE restart, a resume into a new connection,
 - RESUME (16) and RESUME_OK (17) are kept, and refused as `INVALID_MESSAGE`; so is CLOSE's `RECOVERY_EXHAUSTED`, sent by nothing yet.
 - A resume's keys and handshake are built, from the resume secret ([§4.9](#49-the-resume-secret)); the generation in the prologue and every effect's fence are there for it.
 - Each device's reconnect window is in its hello, 2 minutes unless it sets another, and is used by nothing yet.
+- A room's owner key ([§5.3](#53-rooms-and-attempts)) lets its sender open it again on a new socket; core's rendezvous client can, and nothing calls it yet.
 - Until then, a dropped connection ends the transfer `CONNECTION_LOST`, and is started again from the beginning.
 
 ## 17. What the Server Holds
@@ -807,12 +810,13 @@ Recovering a dropped connection (an ICE restart, a resume into a new connection,
 | What | Where, and how long |
 |------|---------------------|
 | The sender's socket, its room ID (a hash of the link's secret) and its room's nonce (random, public) | Memory, while the sender's socket is open |
+| The room's owner key, as its SHA-256 | Memory, while the room lives |
 | A room's locator (2 or 3 letters) | Memory, while its code is unused; then 5 minutes' quarantine, with nothing tied to it |
 | Each attempt's socket and tag | Memory, while both its sockets are open |
 | Frames | In flight only, in the sockets' buffers: at most 1 MiB each |
 | The count by address | Memory: a 16-byte keyed hash and a number, while a code is unused |
 | Tries by code per address | Memory: the same 16-byte keyed hash and a number, each try for 10 minutes from its `JOIN` unless it proves right |
-| Logs, disk | Nothing: no room ID, room nonce, attempt ID, locator, share or frame |
+| Logs, disk | Nothing: no room ID, room nonce, owner key, attempt ID, locator, share or frame |
 
 Nothing the rendezvous holds lets it read a frame, test a guess at a code or find a link's secret. At the `DEBUG` log level it writes only known events ("A direct transfer's room opened.", "… closed.", "A receiver joined.", "No code was free.", "A join by code was refused after too many tries."), with no room ID, nonce, locator, tag, address or size; nothing at `INFO`. [DATA-PROCESSING](./DATA-PROCESSING.md) has each of these with the test that proves it.
 

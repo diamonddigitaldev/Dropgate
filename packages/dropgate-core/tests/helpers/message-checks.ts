@@ -77,7 +77,7 @@ function clientMessage(kind: string, f: Record<string, Json>): Uint8Array {
   switch (kind) {
     case 'create':
       return rendezvousMessage.create({
-        version, roomId: fromHex(f.roomId as string), roomNonce: fromHex(f.roomNonce as string), code: f.code === true,
+        version, roomId: fromHex(f.roomId as string), roomNonce: fromHex(f.roomNonce as string), ownerKey: fromHex(f.ownerKey as string), code: f.code === true,
         ...(f.credential !== undefined ? { credential: f.credential as string } : {}),
       });
     case 'join':

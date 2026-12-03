@@ -40,7 +40,7 @@
 // file's end C = SHA-256(C || 0x02 || fileIndex (4) || size (8) || blockCount (8)).
 //
 // The rendezvous: type (1) || fields.
-//   0x01 CREATE   major || minor || roomId (16) || roomNonce (16) || flags (bit 0 a code) || credential length (2) || credential
+//   0x01 CREATE   major || minor || roomId (16) || roomNonce (16) || ownerKey (16) || flags (bit 0 a code) || credential length (2) || credential
 //   0x02 CODE, 0x03 RENEW, 0x06 LOCK   nothing
 //   0x04 SEND     tag (1) || frame (0 to 8,230)        0x05 DROP   tag (1)
 //   0x81 CREATED, 0x82 CODE_IS   locator length (1) || locator
@@ -276,8 +276,8 @@ export function chain(sizes) {
 
 const R = { CREATE: 0x01, CODE: 0x02, RENEW: 0x03, SEND: 0x04, DROP: 0x05, LOCK: 0x06, CREATED: 0x81, CODE_IS: 0x82, ATTEMPT: 0x83, FRAME_TO_SENDER: 0x84, GONE_TO_SENDER: 0x85, CODE_GONE: 0x86, JOIN: 0x11, RECEIVER_SEND: 0x12, JOINED: 0x91, FRAME_TO_RECEIVER: 0x92, GONE_TO_RECEIVER: 0x93, ERROR: 0xff };
 
-const create = ({ major = 4, minor = 0, roomId, roomNonce, code, credential = '' }) => Buffer.concat([
-  field.u8(R.CREATE), field.u8(major), field.u8(minor), field.hex(roomId), field.hex(roomNonce), field.u8(code ? 1 : 0),
+const create = ({ major = 4, minor = 0, roomId, roomNonce, ownerKey, code, credential = '' }) => Buffer.concat([
+  field.u8(R.CREATE), field.u8(major), field.u8(minor), field.hex(roomId), field.hex(roomNonce), field.hex(ownerKey), field.u8(code ? 1 : 0),
   field.u16(credential.length), Buffer.from(credential, 'ascii'),
 ]);
 const join = ({ major = 4, minor = 0, roomId, locator }) => Buffer.concat(roomId
@@ -287,11 +287,12 @@ const withLocator = (type, locator) => Buffer.concat([field.u8(type), field.u8(l
 
 /** What a client sends: each with the fields it's made from. */
 const CLIENT_MESSAGES = [
-  ['CREATE, no code wanted', 'create', { roomId: hexOf(16, 0x61), roomNonce: hexOf(16, 0x71), code: false }],
-  ['CREATE, a code wanted', 'create', { roomId: hexOf(16, 0x62), roomNonce: hexOf(16, 0x72), code: true }],
-  ['CREATE, with a credential', 'create', { roomId: hexOf(16, 0x63), roomNonce: hexOf(16, 0x73), code: true, credential: 'abc-._~+/XYZ019==' }],
-  ['CREATE, the longest credential', 'create', { roomId: hexOf(16, 0x64), roomNonce: hexOf(16, 0x74), code: false, credential: 'Z'.repeat(8192) }],
-  ['CREATE, minor 255', 'create', { minor: 255, roomId: hexOf(16, 0x65), roomNonce: hexOf(16, 0x75), code: false }],
+  ['CREATE, no code wanted', 'create', { roomId: hexOf(16, 0x61), roomNonce: hexOf(16, 0x71), ownerKey: hexOf(16, 0xa1), code: false }],
+  ['CREATE, a code wanted', 'create', { roomId: hexOf(16, 0x62), roomNonce: hexOf(16, 0x72), ownerKey: hexOf(16, 0xa2), code: true }],
+  ['CREATE, with a credential', 'create', { roomId: hexOf(16, 0x63), roomNonce: hexOf(16, 0x73), ownerKey: hexOf(16, 0xa3), code: true, credential: 'abc-._~+/XYZ019==' }],
+  ['CREATE, the longest credential', 'create', { roomId: hexOf(16, 0x64), roomNonce: hexOf(16, 0x74), ownerKey: hexOf(16, 0xa4), code: false, credential: 'Z'.repeat(8192) }],
+  ['CREATE, minor 255', 'create', { minor: 255, roomId: hexOf(16, 0x65), roomNonce: hexOf(16, 0x75), ownerKey: hexOf(16, 0xa5), code: false }],
+  ['CREATE, an owner key of high and low bytes', 'create', { roomId: hexOf(16, 0x66), roomNonce: hexOf(16, 0x76), ownerKey: '00ff017f80fe02fd03fc04fb05fa06f9', code: false }],
   ['JOIN by room ID', 'join', { roomId: hexOf(16, 0x66) }],
   ['JOIN by a 2-letter locator', 'join', { locator: 'AZ' }],
   ['JOIN by a 3-letter locator', 'join', { locator: 'HJN' }],

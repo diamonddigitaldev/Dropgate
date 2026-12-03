@@ -9879,6 +9879,7 @@ var RENDEZVOUS_ERROR = Object.freeze({
   TOO_MANY_TRIES: 9
 });
 var MAX_CREDENTIAL_BYTES = 8192;
+var OWNER_KEY_BYTES = 16;
 var TOKEN682 = /^[A-Za-z0-9\-._~+/]+=*$/;
 var CLOSE_NORMAL = 1e3;
 var BY = Object.freeze({ link: 1, code: 2 });
@@ -9886,6 +9887,7 @@ var GLOBAL_TIMERS2 = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle)
 };
+var runtimeRandom = (length) => cryptoProvider().randomBytes(length);
 function rendezvousUrl(baseUrl) {
   const url = new URL(baseUrl);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw invalid9("A server address is http: or https:.");
@@ -9931,15 +9933,19 @@ function checkCredential(credential) {
 }
 var isLocator = (value) => typeof value === "string" && (value.length === 2 || value.length === 3) && [...value].every((c) => CODE_LETTERS.includes(c));
 var rendezvousMessage = Object.freeze({
-  /** CREATE: major ‖ minor ‖ roomId (16) ‖ roomNonce (16) ‖ flags (bit 0 a code wanted) ‖ credential length (2) ‖ credential. */
+  /**
+   * CREATE: major ‖ minor ‖ roomId (16) ‖ roomNonce (16) ‖ ownerKey (16) ‖ flags (bit 0 a code wanted) ‖ credential
+   * length (2) ‖ credential.
+   */
   create(options) {
-    const { version, roomId, roomNonce, code, credential = "" } = options;
+    const { version, roomId, roomNonce, ownerKey, code, credential = "" } = options;
     checkVersion(version);
     if (!(roomId instanceof Uint8Array) || roomId.byteLength !== ROOM_ID_BYTES) throw invalid9(`A room ID is ${ROOM_ID_BYTES} bytes.`);
     if (!(roomNonce instanceof Uint8Array) || roomNonce.byteLength !== CPACE_ROOM_NONCE_BYTES) throw invalid9(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+    if (!(ownerKey instanceof Uint8Array) || ownerKey.byteLength !== OWNER_KEY_BYTES) throw invalid9(`An owner key is ${OWNER_KEY_BYTES} bytes.`);
     checkCredential(credential);
     const length = Uint8Array.of(credential.length >> 8, credential.length & 255);
-    return bytesOf2(RENDEZVOUS_TYPE.CREATE, version.major, version.minor, roomId, roomNonce, code ? 1 : 0, length, ascii3(credential));
+    return bytesOf2(RENDEZVOUS_TYPE.CREATE, version.major, version.minor, roomId, roomNonce, ownerKey, code ? 1 : 0, length, ascii3(credential));
   },
   /** JOIN: major ‖ minor ‖ by (1 room ID, 2 locator) ‖ roomId (16), or locator length (1) ‖ locator. */
   join(options) {
@@ -10192,7 +10198,7 @@ _ended5 = new WeakMap();
 function checkCodeLetters(codeLetters) {
   if (codeLetters !== 0 && codeLetters !== 2 && codeLetters !== 3) throw invalid9("A server's code letters are 0, 2 or 3.");
 }
-var _options, _version, _codeLetters, _timers7, _socket, _news, _created, _attempts, _wantCode, _locked, _ended6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn2, frame_fn, gone_fn, dropped_fn, settleCode_fn, end_fn4;
+var _options, _version, _codeLetters, _timers7, _random, _socket, _room, _news, _created, _attempts, _wantCode, _locked, _ended6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, open_fn, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn2, frame_fn, gone_fn, dropped_fn, settleCode_fn, end_fn4;
 var SenderRendezvousClient = class {
   constructor(options) {
     __privateAdd(this, _SenderRendezvousClient_instances);
@@ -10200,7 +10206,10 @@ var SenderRendezvousClient = class {
     __privateAdd(this, _version);
     __privateAdd(this, _codeLetters);
     __privateAdd(this, _timers7);
+    __privateAdd(this, _random);
     __privateAdd(this, _socket);
+    /** The room: its ID and owner key, kept in memory only, for as long as the room may be opened again. */
+    __privateAdd(this, _room);
     __privateAdd(this, _news);
     __privateAdd(this, _created);
     __privateAdd(this, _attempts, /* @__PURE__ */ new Map());
@@ -10219,6 +10228,7 @@ var SenderRendezvousClient = class {
     __privateSet(this, _codeLetters, options.codeLetters);
     this.givesCodes = options.codeLetters !== 0;
     __privateSet(this, _timers7, options.timers ?? GLOBAL_TIMERS2);
+    __privateSet(this, _random, options.random ?? runtimeRandom);
     if (options.credential !== void 0) checkCredential(options.credential);
   }
   /**
@@ -10226,26 +10236,34 @@ var SenderRendezvousClient = class {
    * gives them. Resolves with the code's locator, if one was free.
    */
   async create(room, news) {
-    if (__privateGet(this, _socket)) throw invalid9("A rendezvous opens one room.");
+    if (__privateGet(this, _room)) throw invalid9("A rendezvous opens one room.");
     const wantCode = room?.code === true && __privateGet(this, _codeLetters) !== 0;
-    const create = rendezvousMessage.create({ version: __privateGet(this, _version), roomId: room.roomId, roomNonce: room.roomNonce, code: wantCode, credential: __privateGet(this, _options).credential });
+    const ownerKey = new Uint8Array(__privateGet(this, _random).call(this, OWNER_KEY_BYTES));
+    rendezvousMessage.create({ version: __privateGet(this, _version), roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: __privateGet(this, _options).credential });
+    __privateSet(this, _room, { roomId: new Uint8Array(room.roomId), ownerKey });
     __privateSet(this, _news, news);
     __privateSet(this, _wantCode, wantCode);
-    const socket = new Socket(__privateGet(this, _options), (bytes) => __privateMethod(this, _SenderRendezvousClient_instances, message_fn).call(this, bytes), () => __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, lost3()));
-    __privateSet(this, _socket, socket);
-    const created = new Promise((resolve, reject) => {
-      __privateSet(this, _created, { resolve, reject });
-    });
-    created.catch(() => void 0);
-    try {
-      await socket.opened;
-    } catch (err) {
-      __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, err);
-      throw err;
-    }
-    socket.send(create);
-    const locator = await created;
-    return locator === void 0 ? {} : { locator };
+    return __privateMethod(this, _SenderRendezvousClient_instances, open_fn).call(this, room.roomNonce);
+  }
+  /**
+   * Opens the room again on a new socket, under its ID and owner key, with a
+   * new nonce: for a room whose socket has dropped, or seems to have. The
+   * server gives the room to the new socket, and closes the old one if it
+   * still holds it; every attempt on the old socket has ended. Resolves with a
+   * code's locator, if one is wanted and one was free.
+   */
+  async reopen(roomNonce) {
+    if (!__privateGet(this, _room)) throw invalid9("Only a room that was opened is opened again.");
+    if (__privateGet(this, _ended6)?.code === "OPERATION_CANCELLED") throw invalid9("A closed room isn't opened again.");
+    if (__privateGet(this, _locked)) throw invalid9("A locked room isn't opened again.");
+    if (__privateGet(this, _created)) throw invalid9("The room is still opening.");
+    rendezvousMessage.create({ version: __privateGet(this, _version), ...__privateGet(this, _room), roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options).credential });
+    __privateMethod(this, _SenderRendezvousClient_instances, stopTimers_fn).call(this);
+    __privateGet(this, _socket)?.close();
+    for (const attempt of __privateGet(this, _attempts).values()) attempt.pipe.end(lost3());
+    __privateGet(this, _attempts).clear();
+    __privateSet(this, _ended6, void 0);
+    return __privateMethod(this, _SenderRendezvousClient_instances, open_fn).call(this, roomNonce);
   }
   /**
    * A receiver was accepted: the room is locked (no new attempt by link or
@@ -10261,9 +10279,10 @@ var SenderRendezvousClient = class {
       if (attempt.incoming !== keep) attempt.pipe.close();
     }
   }
-  /** Closes the room's socket: every attempt's pipe ends. */
+  /** Closes the room's socket: every attempt's pipe ends. The room is never opened again, so its owner key goes. */
   close() {
     __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, new DropgateError({ code: "OPERATION_CANCELLED" }));
+    __privateGet(this, _room)?.ownerKey.fill(0);
   }
   toJSON() {
     return "[SenderRendezvous]";
@@ -10279,7 +10298,9 @@ _options = new WeakMap();
 _version = new WeakMap();
 _codeLetters = new WeakMap();
 _timers7 = new WeakMap();
+_random = new WeakMap();
 _socket = new WeakMap();
+_room = new WeakMap();
 _news = new WeakMap();
 _created = new WeakMap();
 _attempts = new WeakMap();
@@ -10289,6 +10310,25 @@ _ended6 = new WeakMap();
 _renewTimer = new WeakMap();
 _askTimer = new WeakMap();
 _SenderRendezvousClient_instances = new WeakSet();
+open_fn = async function(roomNonce) {
+  const room = __privateGet(this, _room);
+  const create = rendezvousMessage.create({ version: __privateGet(this, _version), ...room, roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options).credential });
+  const socket = new Socket(__privateGet(this, _options), (bytes) => __privateMethod(this, _SenderRendezvousClient_instances, message_fn).call(this, bytes), () => __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, lost3()));
+  __privateSet(this, _socket, socket);
+  const created = new Promise((resolve, reject) => {
+    __privateSet(this, _created, { resolve, reject });
+  });
+  created.catch(() => void 0);
+  try {
+    await socket.opened;
+  } catch (err) {
+    __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, err);
+    throw err;
+  }
+  socket.send(create);
+  const locator = await created;
+  return locator === void 0 ? {} : { locator };
+};
 message_fn = function(bytes) {
   let message;
   try {
@@ -11413,6 +11453,7 @@ async function startDirectSend(host, opts) {
         url: rendezvousUrl(host.baseUrl),
         codeLetters: server.codeLetters,
         WebSocket,
+        random: (length) => host.provider.randomBytes(length),
         ...credential !== void 0 ? { credential } : {}
       }),
       peer: () => webRtcPeer({ RTCPeerConnection, role: "sender", iceServers: settings.stun ? server.iceServers : [] })

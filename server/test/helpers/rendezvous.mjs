@@ -1,7 +1,7 @@
 // A raw client for the rendezvous: a WebSocket at /api/v4/rendezvous, the
 // messages built byte by byte, and what comes back read the same way, so the
 // tests check the wire itself rather than anyone's client.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
 import WebSocket from 'ws';
@@ -39,10 +39,10 @@ const bytes = (...parts) => Buffer.concat(parts.map((p) => (typeof p === 'number
 
 /** The messages, as a client sends them. */
 export const msg = {
-    create: ({ roomId, roomNonce = randomBytes(16), code = false, credential = '', major = VERSION.major, minor = VERSION.minor } = {}) => {
+    create: ({ roomId, roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, credential = '', major = VERSION.major, minor = VERSION.minor } = {}) => {
         const length = Buffer.alloc(2);
         length.writeUInt16BE(Buffer.byteLength(credential, 'latin1'));
-        return bytes(TYPE.CREATE, major, minor, roomId, roomNonce, code ? 1 : 0, length, Buffer.from(credential, 'latin1'));
+        return bytes(TYPE.CREATE, major, minor, roomId, roomNonce, ownerKey, code ? 1 : 0, length, Buffer.from(credential, 'latin1'));
     },
     joinByLink: (roomId, { major = VERSION.major, minor = VERSION.minor } = {}) => bytes(TYPE.JOIN, major, minor, BY.LINK, roomId),
     joinByCode: (locator, { major = VERSION.major, minor = VERSION.minor } = {}) =>
@@ -143,16 +143,16 @@ export function locatorOf(message, type) {
 
 /**
  * A sender with its room open: CREATE sent and CREATED taken, with the code's
- * locator it was given (null for none). Without a code asked for, CREATED has
- * to carry none.
+ * locator it was given (null for none) and the owner key it sent. Without a
+ * code asked for, CREATED has to carry none.
  */
-export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), code = false, ...opts } = {}) {
+export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, ...opts } = {}) {
     const sender = await connect(server, opts);
-    sender.send(msg.create({ roomId, roomNonce, code }));
+    sender.send(msg.create({ roomId, roomNonce, ownerKey, code }));
     const created = await sender.next();
     const locator = locatorOf(created, TYPE.CREATED);
     if (!code && locator !== null) throw new Error(`CREATE was answered ${created.toString('hex')}.`);
-    return { sender, roomId, roomNonce, locator };
+    return { sender, roomId, roomNonce, ownerKey, locator };
 }
 
 /** The sender asks for a code (CODE), and is told it, or none (null). */
@@ -210,11 +210,12 @@ export const RENDEZVOUS_CREDENTIAL = 'zq7RENDEZVOUScredential';
  * link with and without a code asked for, joins by link and by code, frames
  * each way (empty and the largest), a code used up by its first frame and a
  * later join by it refused, CODE and RENEW, DROP, LOCK (releasing a code) and
- * BUSY, a receiver and a sender leaving, the address's cap on codes reached,
- * and each ERROR (VERSION_UNSUPPORTED, NOT_FOUND by ID and by locator, BUSY,
- * MALFORMED, LIMIT), a text message and one too large.
- * @returns {Promise<{ secrets: Set<string>, locators: Set<string> }>} Every room ID, nonce, address and frame
- * marker it used, as they could be written: hex, base64 and base64url; and every locator it was given, which, at
+ * BUSY, a receiver and a sender leaving, a room opened again by its owner key
+ * and refused to another, the address's cap on codes reached, and each ERROR
+ * (VERSION_UNSUPPORTED, NOT_FOUND by ID and by locator, BUSY, MALFORMED,
+ * LIMIT), a text message and one too large.
+ * @returns {Promise<{ secrets: Set<string>, locators: Set<string> }>} Every room ID, nonce, owner key (and its
+ * SHA-256), address and frame marker it used, as they could be written: hex, base64 and base64url; and every locator it was given, which, at
  * two or three letters, only a whole word in a line can be.
  */
 export async function runRendezvous(server) {
@@ -224,6 +225,10 @@ export async function runRendezvous(server) {
     const note = (b) => {
         for (const encoding of ['hex', 'base64', 'base64url']) secrets.add(Buffer.from(b).toString(encoding).replace(/=+$/, ''));
     };
+    /** A room's ID, nonce and owner key, and the key's SHA-256, which is what the server keeps of it. */
+    const noteOwned = (room) => {
+        for (const b of [room.roomId, room.roomNonce, room.ownerKey, createHash('sha256').update(room.ownerKey).digest()]) note(b);
+    };
     const frame = (n) => Buffer.from(`${FRAME_MARKER}-${n}`);
     const ended = async (client) => {
         await client.closed;
@@ -232,10 +237,10 @@ export async function runRendezvous(server) {
     // A room by link, asking for a code, with two receivers.
     const roomId = randomBytes(16);
     const roomNonce = randomBytes(16);
-    note(roomId);
-    note(roomNonce);
+    const ownerKey = randomBytes(16);
+    noteOwned({ roomId, roomNonce, ownerKey });
     const sender = await connect(server, { headers });
-    sender.send(msg.create({ roomId, roomNonce, code: true, credential: RENDEZVOUS_CREDENTIAL }));
+    sender.send(msg.create({ roomId, roomNonce, ownerKey, code: true, credential: RENDEZVOUS_CREDENTIAL }));
     const locator = locatorOf(await sender.next(), TYPE.CREATED);
     if (!locator) throw new Error("The run's first room was given no code.");
     locators.add(locator);
@@ -289,8 +294,7 @@ export async function runRendezvous(server) {
 
     // A second room, whose receiver leaves, then whose sender leaves with a receiver joined.
     const other = await openRoom(server, { headers });
-    note(other.roomId);
-    note(other.roomNonce);
+    noteOwned(other);
     const leaving = await joinRoom(server, other, { headers });
     leaving.receiver.close();
     await other.sender.next();
@@ -299,6 +303,23 @@ export async function runRendezvous(server) {
     await ended(staying.receiver);
     sender.close();
     await ended(sender);
+
+    // A room its sender opens again by its owner key, on a new socket: the old
+    // socket and its receiver are let go. Then a CREATE with another key is BUSY.
+    const owned = await openRoom(server, { headers });
+    noteOwned(owned);
+    const stranded = await joinRoom(server, owned, { headers });
+    const reopened = await openRoom(server, { headers, roomId: owned.roomId, ownerKey: owned.ownerKey });
+    noteOwned(reopened);
+    await ended(owned.sender);
+    await ended(stranded.receiver);
+    const wrongKey = await connect(server, { headers });
+    const otherKey = randomBytes(16);
+    note(otherKey);
+    wrongKey.send(msg.create({ roomId: owned.roomId, ownerKey: otherKey }));
+    await ended(wrongKey);
+    reopened.sender.close();
+    await ended(reopened.sender);
 
     // Each refusal, on a socket of its own.
     const refused = async (message, opts = {}) => {
@@ -317,9 +338,10 @@ export async function runRendezvous(server) {
     await refused(`{"roomId":"${roomId.toString('hex')}"}`, { text: true });
     await refused(Buffer.alloc(9000));
     const taken = await openRoom(server, { headers });
-    note(taken.roomId);
-    note(taken.roomNonce);
-    await refused(msg.create({ roomId: taken.roomId }));
+    noteOwned(taken);
+    const notTheOwner = randomBytes(16);
+    note(notTheOwner);
+    await refused(msg.create({ roomId: taken.roomId, ownerKey: notTheOwner }));
     taken.sender.close();
     await ended(taken.sender);
 
@@ -327,8 +349,7 @@ export async function runRendezvous(server) {
     const capped = [];
     for (let given = true; given;) {
         const one = await openRoom(server, { headers, code: true });
-        note(one.roomId);
-        note(one.roomNonce);
+        noteOwned(one);
         if (one.locator) locators.add(one.locator);
         capped.push(one.sender);
         given = one.locator !== null;

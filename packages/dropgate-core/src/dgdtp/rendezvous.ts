@@ -1,3 +1,4 @@
+import { cryptoProvider } from '../crypto/provider.js';
 import { DropgateError } from '../errors.js';
 import { PROTOCOLS, checkProtocol, type ProtocolVersion } from '../version.js';
 import type { IncomingAttempt, MessagePipe, ReceiverRendezvous, RoomNews, SenderRendezvous } from './channel.js';
@@ -17,7 +18,10 @@ import { MAX_FRAME_BYTES } from './seal.js';
 //
 //   - The sender's socket opens its room (CREATE) under the room ID its link's
 //     secret makes, asking for a code when it wants one and the server gives
-//     them. Each receiver's attempt reaches it under a one-byte tag (ATTEMPT),
+//     them. CREATE carries the room's owner key, 16 random bytes made for the
+//     room and kept only in memory with it: a socket that has dropped is
+//     replaced by opening the room again with the same key (reopen()), which
+//     only its sender can do. Each receiver's attempt reaches it under a one-byte tag (ATTEMPT),
 //     which carries that attempt's frames both ways (SEND, FRAME) until either
 //     side ends it (DROP, GONE).
 //   - Codes: an unused code is renewed every 4 minutes, or the server releases
@@ -82,6 +86,8 @@ export const RENDEZVOUS_ERROR = Object.freeze({
 
 /** The longest credential CREATE carries, in ASCII bytes. */
 const MAX_CREDENTIAL_BYTES = 8192;
+/** A room's owner key: random, made by the sender for each room, and sent only in CREATE. */
+export const OWNER_KEY_BYTES = 16;
 /** A credential: RFC 6750's token68. */
 const TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
 /** A normal close of the socket. */
@@ -111,6 +117,9 @@ const GLOBAL_TIMERS: RendezvousTimers = {
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/** Random bytes from the runtime's crypto provider. */
+const runtimeRandom = (length: number): Uint8Array => cryptoProvider().randomBytes(length);
+
 export interface RendezvousOptions {
   /** The rendezvous's address: `rendezvousUrl()` of the server's. */
   url: string;
@@ -122,6 +131,8 @@ export interface RendezvousOptions {
   version?: ProtocolVersion;
   /** The sender's credential, when the server asks for one: an RFC 6750 token68. */
   credential?: string;
+  /** Where a room's owner key comes from: the client's crypto provider's random bytes, or the runtime provider's if not given. */
+  random?: (length: number) => Uint8Array;
   /** For tests. */
   timers?: RendezvousTimers;
 }
@@ -187,15 +198,21 @@ const isLocator = (value: unknown): value is string =>
 
 /** The messages a client sends. */
 export const rendezvousMessage = Object.freeze({
-  /** CREATE: major ‖ minor ‖ roomId (16) ‖ roomNonce (16) ‖ flags (bit 0 a code wanted) ‖ credential length (2) ‖ credential. */
-  create(options: { version: ProtocolVersion; roomId: Uint8Array; roomNonce: Uint8Array; code: boolean; credential?: string }): Uint8Array<ArrayBuffer> {
-    const { version, roomId, roomNonce, code, credential = '' } = options;
+  /**
+   * CREATE: major ‖ minor ‖ roomId (16) ‖ roomNonce (16) ‖ ownerKey (16) ‖ flags (bit 0 a code wanted) ‖ credential
+   * length (2) ‖ credential.
+   */
+  create(options: {
+    version: ProtocolVersion; roomId: Uint8Array; roomNonce: Uint8Array; ownerKey: Uint8Array; code: boolean; credential?: string;
+  }): Uint8Array<ArrayBuffer> {
+    const { version, roomId, roomNonce, ownerKey, code, credential = '' } = options;
     checkVersion(version);
     if (!(roomId instanceof Uint8Array) || roomId.byteLength !== ROOM_ID_BYTES) throw invalid(`A room ID is ${ROOM_ID_BYTES} bytes.`);
     if (!(roomNonce instanceof Uint8Array) || roomNonce.byteLength !== CPACE_ROOM_NONCE_BYTES) throw invalid(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+    if (!(ownerKey instanceof Uint8Array) || ownerKey.byteLength !== OWNER_KEY_BYTES) throw invalid(`An owner key is ${OWNER_KEY_BYTES} bytes.`);
     checkCredential(credential);
     const length = Uint8Array.of(credential.length >> 8, credential.length & 0xff);
-    return bytesOf(RENDEZVOUS_TYPE.CREATE, version.major, version.minor, roomId, roomNonce, code ? 1 : 0, length, ascii(credential));
+    return bytesOf(RENDEZVOUS_TYPE.CREATE, version.major, version.minor, roomId, roomNonce, ownerKey, code ? 1 : 0, length, ascii(credential));
   },
   /** JOIN: major ‖ minor ‖ by (1 room ID, 2 locator) ‖ roomId (16), or locator length (1) ‖ locator. */
   join(options: { version: ProtocolVersion } & ({ roomId: Uint8Array } | { locator: string })): Uint8Array<ArrayBuffer> {
@@ -502,7 +519,10 @@ export class SenderRendezvousClient implements SenderRendezvous {
   readonly #version: ProtocolVersion;
   readonly #codeLetters: 0 | 2 | 3;
   readonly #timers: RendezvousTimers;
+  readonly #random: (length: number) => Uint8Array;
   #socket: Socket | undefined;
+  /** The room: its ID and owner key, kept in memory only, for as long as the room may be opened again. */
+  #room: { roomId: Uint8Array<ArrayBuffer>; ownerKey: Uint8Array<ArrayBuffer> } | undefined;
   #news: RoomNews | undefined;
   #created: { resolve: (locator: string | undefined) => void; reject: (err: unknown) => void } | undefined;
   readonly #attempts = new Map<number, SenderAttempt>();
@@ -524,6 +544,7 @@ export class SenderRendezvousClient implements SenderRendezvous {
     this.#codeLetters = options.codeLetters;
     this.givesCodes = options.codeLetters !== 0;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
+    this.#random = options.random ?? runtimeRandom;
     if (options.credential !== undefined) checkCredential(options.credential);
   }
 
@@ -532,11 +553,44 @@ export class SenderRendezvousClient implements SenderRendezvous {
    * gives them. Resolves with the code's locator, if one was free.
    */
   async create(room: { roomId: Uint8Array; roomNonce: Uint8Array; code: boolean }, news?: RoomNews): Promise<{ locator?: string }> {
-    if (this.#socket) throw invalid('A rendezvous opens one room.');
+    if (this.#room) throw invalid('A rendezvous opens one room.');
     const wantCode = room?.code === true && this.#codeLetters !== 0;
-    const create = rendezvousMessage.create({ version: this.#version, roomId: room.roomId, roomNonce: room.roomNonce, code: wantCode, credential: this.#options.credential });
+    // A fresh owner key for this room: checked with the rest as CREATE is made.
+    const ownerKey = new Uint8Array(this.#random(OWNER_KEY_BYTES));
+    rendezvousMessage.create({ version: this.#version, roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: this.#options.credential });
+    this.#room = { roomId: new Uint8Array(room.roomId), ownerKey };
     this.#news = news;
     this.#wantCode = wantCode;
+    return this.#open(room.roomNonce);
+  }
+
+  /**
+   * Opens the room again on a new socket, under its ID and owner key, with a
+   * new nonce: for a room whose socket has dropped, or seems to have. The
+   * server gives the room to the new socket, and closes the old one if it
+   * still holds it; every attempt on the old socket has ended. Resolves with a
+   * code's locator, if one is wanted and one was free.
+   */
+  async reopen(roomNonce: Uint8Array): Promise<{ locator?: string }> {
+    if (!this.#room) throw invalid('Only a room that was opened is opened again.');
+    if (this.#ended?.code === 'OPERATION_CANCELLED') throw invalid('A closed room isn\'t opened again.');
+    if (this.#locked) throw invalid('A locked room isn\'t opened again.');
+    if (this.#created) throw invalid('The room is still opening.');
+    // Checked before anything is let go.
+    rendezvousMessage.create({ version: this.#version, ...this.#room, roomNonce, code: this.#wantCode, credential: this.#options.credential });
+    // The old socket goes quietly, if it hasn't already: the server ends its attempts, and so does this side.
+    this.#stopTimers();
+    this.#socket?.close();
+    for (const attempt of this.#attempts.values()) attempt.pipe.end(lost());
+    this.#attempts.clear();
+    this.#ended = undefined;
+    return this.#open(roomNonce);
+  }
+
+  /** A new socket for the room, and its CREATE. */
+  async #open(roomNonce: Uint8Array): Promise<{ locator?: string }> {
+    const room = this.#room as { roomId: Uint8Array<ArrayBuffer>; ownerKey: Uint8Array<ArrayBuffer> };
+    const create = rendezvousMessage.create({ version: this.#version, ...room, roomNonce, code: this.#wantCode, credential: this.#options.credential });
     const socket = new Socket(this.#options, (bytes) => this.#message(bytes), () => this.#end(lost()));
     this.#socket = socket;
     const created = new Promise<string | undefined>((resolve, reject) => { this.#created = { resolve, reject }; });
@@ -567,9 +621,10 @@ export class SenderRendezvousClient implements SenderRendezvous {
     }
   }
 
-  /** Closes the room's socket: every attempt's pipe ends. */
+  /** Closes the room's socket: every attempt's pipe ends. The room is never opened again, so its owner key goes. */
   close(): void {
     this.#end(new DropgateError({ code: 'OPERATION_CANCELLED' }));
+    this.#room?.ownerKey.fill(0);
   }
 
   #message(bytes: Uint8Array): void {

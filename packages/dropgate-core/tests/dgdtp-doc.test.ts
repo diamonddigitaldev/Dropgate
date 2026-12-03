@@ -20,7 +20,7 @@ import {
   CREDIT_STEP_BYTES, CREDIT_WINDOW_BYTES, ENCRYPT_AHEAD, MAX_INBOX_BYTES, MAX_INBOX_RECORDS, MAX_UNFINISHED_FILE_ENDS,
   PUMP_HIGH_WATER_BYTES, RESULT_ACK_WAIT_MS, SOURCE_BLOCKS_AHEAD,
 } from '../src/dgdtp/engine.js';
-import { CODE_RETRY_MS, RENDEZVOUS_PATH, RENEW_INTERVAL_MS } from '../src/dgdtp/rendezvous.js';
+import { CODE_RETRY_MS, OWNER_KEY_BYTES, RENDEZVOUS_PATH, RENEW_INTERVAL_MS } from '../src/dgdtp/rendezvous.js';
 import {
   CLOSE_ACK_WAIT_MS, HANDSHAKE_TIMEOUT_MS, ICE_TIMEOUT_MS, LATE_CLOSE_WAIT_MS, MIN_NO_ANSWER_MS, NO_ANSWER_RTTS, NO_PROGRESS_MS,
   OFFER_TIMEOUT_MS, PING_INTERVAL_MS, SETUP_TIMEOUT_MS, STALL_FAILED_MS, STALL_SHOWN_MS,
@@ -54,7 +54,7 @@ const CONSTANTS: Record<string, number | bigint | string> = {
   MAX_CLOSE_BODY_BYTES, PROLOGUE_BYTES, NOISE_MAX_MESSAGE_BYTES, NOISE_MAX_RECORD_PLAINTEXT_BYTES,
   NOISE_MAX_HANDSHAKE_PAYLOAD_BYTES, NOISE_REKEY_INTERVAL, MAX_GENERATION,
   DATA_CHANNEL_LABEL, MIN_RECORD_BYTES, LOW_WATER_BYTES,
-  RENDEZVOUS_PATH, RENEW_INTERVAL_MS, CODE_RETRY_MS, MAX_LINK_ATTEMPTS_AT_ONCE, MAX_CODE_ATTEMPTS_AT_ONCE,
+  RENDEZVOUS_PATH, OWNER_KEY_BYTES, RENEW_INTERVAL_MS, CODE_RETRY_MS, MAX_LINK_ATTEMPTS_AT_ONCE, MAX_CODE_ATTEMPTS_AT_ONCE,
   HELLO_BYTES, BIND_BYTES, MANIFEST_HEADER_BYTES, DATA_HEADER_BYTES, BLOCK_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES,
   MAX_MEDIA_TYPE_BYTES, MANIFEST_VERSION,
   DEFAULT_RECONNECT_WINDOW_SECONDS, CREDIT_WINDOW_BYTES, CREDIT_STEP_BYTES, PUMP_HIGH_WATER_BYTES, SOURCE_BLOCKS_AHEAD,
@@ -182,6 +182,23 @@ describe.skipIf(!inRepository())("DGDTP.md's tables of the wire (in the reposito
       const side = value >= 0x80 ? 'The server' : value >= 0x10 ? 'A receiver' : 'The sender';
       expect(`${name}: ${from}`).toBe(`${name}: ${side}`);
     }
+  });
+
+  it("gives CREATE's fields in the vectors' order and sizes, the owner key after the nonce, and the largest message the longest CREATE", () => {
+    const create = tableAfter(markdown(), /^### 5\.2 Messages$/).find((row) => nameOf(row[1]) === 'CREATE') as string[];
+    const fields = create[3].split('‖').map((part) => part.trim());
+    expect(fields.map((field) => field.replace(/ \(.*$/, ''))).toEqual([
+      'Major', 'minor', 'room ID', 'room nonce', 'owner key', 'flags', "credential's length", 'credential',
+    ]);
+    const fixed = fields.slice(0, -1).map((field) => Number(/\((\d+)[:)]/.exec(field)?.[1]));
+    const vectors = messageVectors.rendezvous.client as Array<{ name: string; kind: string; fields: Record<string, unknown>; message: string }>;
+    const plain = vectors.find((v) => v.name === 'CREATE, no code wanted') as { message: string };
+    expect(1 + fixed.reduce((a, b) => a + b, 0)).toBe(plain.message.length / 2);
+    const longest = vectors.find((v) => v.name === 'CREATE, the longest credential') as { message: string };
+    expect(longest.message.length / 2).toBe(8246);
+    expect(markdown()).toContain('at most 8,246 bytes (a `CREATE` with the longest credential)');
+    // Each CREATE vector's owner key is where the table puts it.
+    for (const v of vectors.filter((x) => x.kind === 'create')) expect(v.message.slice(70, 102), v.name).toBe(v.fields.ownerKey);
   });
 
   it("gives ERROR's codes core's numbers", () => {

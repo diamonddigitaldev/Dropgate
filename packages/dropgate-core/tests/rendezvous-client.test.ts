@@ -201,12 +201,131 @@ describe('the sender, on a stand-in WebSocket', () => {
     const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, credential: 'zq7CREDENTIAL' });
     const opening = openRoom(provider, { rendezvous });
     const create = (await opened(0)).sent[0];
-    expect(create.byteLength).toBe(38 + 13);
-    expect(new TextDecoder().decode(create.subarray(38))).toBe('zq7CREDENTIAL');
-    expect(hex(create.subarray(36, 38))).toBe('000d');
+    expect(create.byteLength).toBe(54 + 13);
+    expect(new TextDecoder().decode(create.subarray(54))).toBe('zq7CREDENTIAL');
+    expect(hex(create.subarray(52, 54))).toBe('000d');
     expect(last().url).toBe(URL_);
     last().tell(0x81, 0);
     await opening;
+  });
+
+  it('CREATE carries an owner key after the nonce: a fresh one per room, from its random source, sent in CREATE alone and never shown', async () => {
+    const keyOf = (create: Uint8Array) => hex(create.subarray(35, 51));
+    // From the source it's given.
+    const given = Uint8Array.from({ length: 16 }, (_, i) => 0xc0 + i);
+    const asked: number[] = [];
+    const fixed = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, random: (length) => { asked.push(length); return given.slice(); } });
+    const roomId = Uint8Array.from({ length: 16 }, (_, i) => i);
+    const roomNonce = Uint8Array.from({ length: 16 }, (_, i) => 0x40 + i);
+    const opening = fixed.create({ roomId, roomNonce, code: true });
+    const socket = await opened(0);
+    expect(asked).toEqual([16]);
+    expect(hex(socket.sent[0])).toBe(`010400${hex(roomId)}${hex(roomNonce)}${hex(given)}01` + '0000');
+    socket.tell(0x81, 2, 0x41, 0x42);
+    await opening;
+    // Nothing else it sends holds it, and printing the rendezvous shows none of it.
+    socket.tell(0x83, 1, 1);
+    socket.tell(0x83, 2, 2);
+    socket.tell(0x85, 2);
+    fixed.lock();
+    for (const message of socket.sent.slice(1)) expect(hex(message)).not.toContain(hex(given));
+    expect([String(fixed), JSON.stringify(fixed), inspect(fixed, { showHidden: true, depth: 5 })].join()).not.toMatch(/c0c1c2|192, 193/);
+
+    // From the global crypto when none is given: each room its own.
+    const keys: string[] = [];
+    for (let i = 0; i < 3; i++) keys.push(keyOf((await room({ code: false })).socket.sent[0]));
+    expect(new Set(keys).size).toBe(3);
+    expect(keys.every((k) => /^[0-9a-f]{32}$/.test(k) && k !== '0'.repeat(32))).toBe(true);
+    // A source that gives the wrong length is refused before any socket is opened.
+    const before = StandIn.made.length;
+    const short = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, random: () => new Uint8Array(15) });
+    expect(codeOf(await short.create({ roomId, roomNonce, code: false }).catch((err) => err))).toBe('INVALID_ARGUMENT');
+    expect(StandIn.made.length).toBe(before);
+  });
+
+  it('reopen(): a new socket, CREATE with the same room ID and owner key and the new nonce; the old socket closed, its attempts ended CONNECTION_LOST; the room carries on there', async () => {
+    const attempts: IncomingAttempt[] = [];
+    const ended: string[] = [];
+    const codes: Array<string | undefined> = [];
+    const news: RoomNews = { attempt: (a) => { attempts.push(a); }, code: (c) => { codes.push(c); }, ended: (err) => { ended.push(err.code); } };
+    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS });
+    const roomId = Uint8Array.from({ length: 16 }, (_, i) => 0x10 + i);
+    const nonces = [0x20, 0x30, 0x40].map((at) => Uint8Array.from({ length: 16 }, (_, i) => at + i));
+    const opening = rendezvous.create({ roomId, roomNonce: nonces[0], code: false }, news);
+    const first = await opened(0);
+    first.tell(0x81, 0);
+    await opening;
+    first.tell(0x83, 1, 1);
+    expect(attempts).toHaveLength(1);
+
+    // Opened again while the old socket still seems open: it's closed, and its attempt ends.
+    const again = rendezvous.reopen(nonces[1]);
+    const second = await opened(1);
+    expect(first.closedWith).toBe(1000);
+    expect(codeOf(await attempts[0].pipe.receive().catch((err) => err))).toBe('CONNECTION_LOST');
+    const sentFirst = first.sent.length;
+    attempts[0].pipe.send(Uint8Array.of(1));
+    expect([first.sent.length, second.sent.length]).toEqual([sentFirst, 1]);
+    second.tell(0x81, 0);
+    expect(await again).toEqual({});
+    // What the old socket is told now goes nowhere.
+    first.tell(0x83, 9, 1);
+    expect(attempts).toHaveLength(1);
+
+    // Its socket drops: the room ends as before, and is opened again on a third socket.
+    second.tell(0x83, 1, 1);
+    expect(attempts).toHaveLength(2);
+    second.drop();
+    expect(ended).toEqual(['CONNECTION_LOST']);
+    expect(codeOf(await attempts[1].pipe.receive().catch((err) => err))).toBe('CONNECTION_LOST');
+    const third = rendezvous.reopen(nonces[2]);
+    const socket = await opened(2);
+    socket.tell(0x81, 0);
+    await third;
+    socket.tell(0x83, 1, 1);
+    expect(attempts).toHaveLength(3);
+    attempts[2].pipe.send(Uint8Array.of(7));
+    expect(hex(socket.sent[socket.sent.length - 1])).toBe('040107');
+
+    // Every CREATE: the same room ID and owner key, each with its own nonce, never a code asked.
+    const creates = StandIn.made.map((s) => s.sent[0]);
+    expect(creates.map((c) => hex(c.subarray(3, 19)))).toEqual([hex(roomId), hex(roomId), hex(roomId)]);
+    expect(creates.map((c) => hex(c.subarray(19, 35)))).toEqual(nonces.map(hex));
+    expect(new Set(creates.map((c) => hex(c.subarray(35, 51)))).size).toBe(1);
+    expect(creates.map((c) => c[51])).toEqual([0, 0, 0]);
+    expect(codes).toEqual([]);
+    rendezvous.close();
+  });
+
+  it('reopen() with a code wanted asks for one again, and its locator comes back; refused before create(), while opening, once locked or closed, and with a nonce that isn\'t one', async () => {
+    const codes: Array<string | undefined> = [];
+    const news: RoomNews = { attempt: () => undefined, code: (c) => { codes.push(c); } };
+    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS });
+    const refused = async (run: () => Promise<unknown>) => codeOf(await run().then(() => 'opened', (err) => err));
+    expect(await refused(() => rendezvous.reopen(new Uint8Array(16)))).toBe('INVALID_ARGUMENT');
+    const opening = rendezvous.create({ roomId: new Uint8Array(16), roomNonce: new Uint8Array(16), code: true }, news);
+    const first = await opened(0);
+    expect(await refused(() => rendezvous.reopen(new Uint8Array(16)))).toBe('INVALID_ARGUMENT');
+    first.tell(0x81, 2, 0x41, 0x42);
+    expect(await opening).toEqual({ locator: 'AB' });
+    expect(await refused(() => rendezvous.reopen(new Uint8Array(15)))).toBe('INVALID_ARGUMENT');
+    expect(first.closedWith).toBeUndefined();
+    const again = rendezvous.reopen(new Uint8Array(16).fill(1));
+    const second = await opened(1);
+    expect(second.sent[0][51]).toBe(1);
+    second.tell(0x81, 2, 0x43, 0x44);
+    expect(await again).toEqual({ locator: 'CD' });
+    rendezvous.lock();
+    expect(await refused(() => rendezvous.reopen(new Uint8Array(16)))).toBe('INVALID_ARGUMENT');
+
+    const closing = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS });
+    const c = closing.create({ roomId: new Uint8Array(16), roomNonce: new Uint8Array(16), code: false });
+    (await opened(2)).tell(0x81, 0);
+    await c;
+    closing.close();
+    expect(await refused(() => closing.reopen(new Uint8Array(16)))).toBe('INVALID_ARGUMENT');
+    expect(StandIn.made).toHaveLength(3);
+    expect(codes).toEqual([]);
   });
 
   it('attempts by link and code reach the room in order; frames go both ways under their tag; GONE ends one; a frame for an ended attempt goes nowhere', async () => {

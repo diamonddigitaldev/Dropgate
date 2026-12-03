@@ -40,19 +40,29 @@
 // instead of aborting, one that sends nothing, and many at once all count;
 // past 5, a JOIN by code is refused before it finds any room.
 //
+// Every room has an owner key, 16 random bytes its sender sends in CREATE and
+// nowhere else. A sender whose socket has dropped (its network changed,
+// perhaps) can open its room again at once: a CREATE naming a live room with
+// the same key closes the old socket, every attempt told GONE, and gives the
+// room to the new one. With another key, or none, it's BUSY. The server keeps
+// only the key's SHA-256, with the room, and never logs it.
+//
 // What the server holds is in memory only, while the sockets are open: the
-// room's ID, its public nonce, its unused code's locator, each attempt's
-// socket and tag, and the counts by hash (the tries for 10 minutes). Nothing
-// is written to disk, and nothing about a room is logged but that something
-// happened.
-const { createHmac, randomBytes, randomInt } = require('crypto');
+// room's ID, its public nonce, its owner key's hash, its unused code's
+// locator, each attempt's socket and tag, and the counts by hash (the tries
+// for 10 minutes). Nothing is written to disk, and nothing about a room is
+// logged but that something happened.
+const { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } = require('crypto');
 const { WebSocketServer } = require('ws');
 
 /** The rendezvous's one path. Nothing about a room is ever in its URL. */
 const RENDEZVOUS_PATH = '/api/v4/rendezvous';
 
-/** The largest message: a sender's SEND, with the largest frame (1 + 1 + 8,230). */
-const MAX_MESSAGE_BYTES = 8232;
+/**
+ * The largest message: a CREATE with the longest credential (3 + 16 + 16 + 16
+ * + 1 + 2 + 8,192). A sender's SEND with the largest frame is 8,232.
+ */
+const MAX_MESSAGE_BYTES = 8246;
 /** The largest frame. An empty one is relayed like any other. */
 const MAX_FRAME_BYTES = 8230;
 /**
@@ -88,6 +98,7 @@ const CODE_TRY_MEMORY_MS = 10 * 60_000;
 
 const ROOM_ID_BYTES = 16;
 const ROOM_NONCE_BYTES = 16;
+const OWNER_KEY_BYTES = 16;
 const MAX_CREDENTIAL_BYTES = 8192;
 
 /** The messages' type bytes. */
@@ -361,14 +372,19 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         return true;
     };
 
-    // CREATE: major (1) ‖ minor (1) ‖ roomId (16) ‖ roomNonce (16) ‖ flags (1) ‖ credential length (2) ‖ credential.
-    const CREATE_FIXED_BYTES = 1 + 1 + 1 + ROOM_ID_BYTES + ROOM_NONCE_BYTES + 1 + 2;
+    /** An owner key as the room keeps it: its SHA-256, in hex. */
+    const ownerKeyHashOf = (key) => createHash('sha256').update(key).digest('hex');
+    const sameOwner = (room, hash) => timingSafeEqual(Buffer.from(room.ownerKey, 'hex'), Buffer.from(hash, 'hex'));
+
+    // CREATE: major (1) ‖ minor (1) ‖ roomId (16) ‖ roomNonce (16) ‖ ownerKey (16) ‖ flags (1) ‖ credential length (2) ‖ credential.
+    const CREATE_FIXED_BYTES = 1 + 1 + 1 + ROOM_ID_BYTES + ROOM_NONCE_BYTES + OWNER_KEY_BYTES + 1 + 2;
     const create = (peer, data) => {
         if (!versionOk(peer, data)) return;
         if (data.length < CREATE_FIXED_BYTES) return fail(peer, ERROR.MALFORMED);
         let at = 3;
         const roomId = data.subarray(at, (at += ROOM_ID_BYTES));
         const roomNonce = data.subarray(at, (at += ROOM_NONCE_BYTES));
+        const ownerKey = data.subarray(at, (at += OWNER_KEY_BYTES));
         const flags = data[at++];
         const credentialBytes = data.readUInt16BE(at);
         at += 2;
@@ -379,10 +395,20 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         if (credentialBytes > 0 && !TOKEN68.test(data.toString('latin1', at))) return fail(peer, ERROR.MALFORMED);
 
         const id = roomId.toString('hex');
-        if (rooms.has(id)) return fail(peer, ERROR.BUSY);
+        const ownerHash = ownerKeyHashOf(ownerKey);
+        const live = rooms.get(id);
+        if (live) {
+            // Only the room's own sender, by its owner key, can open it again.
+            if (!sameOwner(live, ownerHash)) return fail(peer, ERROR.BUSY);
+            // Its old socket goes: every attempt told GONE, then the socket closed. Nothing it sends from now counts.
+            const stale = live.sender;
+            finish(stale);
+            stale.ws.close(CLOSE.NORMAL);
+        }
         const room = {
             id,
             nonce: Buffer.from(roomNonce),
+            ownerKey: ownerHash,
             sender: peer,
             locked: false,
             attempts: new Map(),
@@ -450,7 +476,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         const { room } = peer;
         switch (data[0]) {
             case TYPE.SEND: {
-                if (data.length < 2) return fail(peer, ERROR.MALFORMED);
+                if (data.length < 2 || data.length > 2 + MAX_FRAME_BYTES) return fail(peer, ERROR.MALFORMED);
                 const attempt = room.attempts.get(data[1]);
                 // An attempt that has just ended: the sender hears GONE, if it hasn't already.
                 if (!attempt) return;
