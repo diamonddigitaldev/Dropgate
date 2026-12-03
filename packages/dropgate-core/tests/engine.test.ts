@@ -233,6 +233,30 @@ describe("what Dropgate 3's direct transfer got wrong, each now a plain test of 
     expect(sameAs(sink.bytes, bytes)).toBe('the same');
   });
 
+  it("CREDIT names where the receiver has written up to: a block's end, the file's size after a short last block, then the next file; and the sender, which checks that point, completes", async () => {
+    const bytes = patterned(1.5 * MiB, 4);
+    const { engine, script } = await receiverAndScript([{ name: 'notes.bin', bytes }]);
+    await script.offer();
+    const sink = new MemorySink();
+    await engine.accept({ sink });
+    await recordOf(script.channel, 'accept');
+    await script.sendFile(0);
+    const credits: Array<[number, number]> = [];
+    for (let i = 0; i < 3; i++) {
+      const credit = await recordOf(script.channel, 'credit');
+      credits.push([credit.verifiedFileIndex, credit.verifiedOffset]);
+    }
+    expect(credits).toEqual([[0, MiB], [0, 1.5 * MiB], [1, 0]]);
+    engine.cancel();
+    // A real sender checks each CREDIT's point against what it sent: a short last block's is the file's size.
+    const run = await directInMemory([memoryFile('notes.bin', bytes)]);
+    const { receiver } = await run.receive();
+    const out = new MemorySink();
+    await receiver.accept({ sink: out });
+    expect((await Promise.all([receiver.done, run.sender.done])).map(said)).toEqual(['completed, saved', 'completed, saved']);
+    expect(sameAs(out.bytes, bytes)).toBe('the same');
+  });
+
   it('nothing is written after a cancel, even a write that was already waiting its turn', async () => {
     const bytes = patterned(2 * MiB + 5, 4);
     const { engine, script } = await receiverAndScript([{ name: 'notes.bin', bytes }]);

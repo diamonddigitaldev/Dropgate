@@ -1,11 +1,13 @@
 import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError, toDropgateError } from '../errors.js';
 import { readRange, type FileSource } from '../source.js';
-import { openRoom, type HelloOptions, type IncomingAttempt, type PeerConnection, type SecureChannel, type SenderRendezvous, type SenderRoom } from './channel.js';
+import {
+  openRoom, resumeAttempt, type HelloOptions, type IncomingAttempt, type PeerConnection, type SecureChannel, type SenderRendezvous, type SenderRoom,
+} from './channel.js';
 import type { LocatorLetters } from './codes.js';
 import {
   CREDIT_WINDOW_BYTES, GLOBAL_TIMERS, Holds, Link, Listeners, MAX_UNFINISHED_FILE_ENDS, RESULT_ACK_WAIT_MS, SOURCE_BLOCKS_AHEAD, STATUS_STATE,
-  StallWatch, closeFor, deferred, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached, readRecord, sameBytes, within,
+  StallWatch, closeFor, deferred, integrityFailed, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached, readRecord, sameBytes, within,
   type CloseMessage, type CloseWhy, type DirectOutcome, type DirectState, type EngineTimers, type Inbound, type PausedBy, type PeerStatus,
   type StatusAnswer,
 } from './engine.js';
@@ -15,7 +17,7 @@ import {
 } from './messages.js';
 import { NO_PATH, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, LATE_CLOSE_WAIT_MS, OFFER_TIMEOUT_MS } from './timers.js';
-import { SenderTransferRoom, randomUnit, type TransferRendezvous } from './transfer-room.js';
+import { SenderTransferRoom, randomUnit, type ResumeAttempt, type TransferRendezvous } from './transfer-room.js';
 
 // The sender's side of one direct transfer.
 //
@@ -36,6 +38,20 @@ import { SenderTransferRoom, randomUnit, type TransferRendezvous } from './trans
 // socket dropping is opened or joined again on the backoff without touching
 // the data channel. From that ACCEPT a drop makes the transfer reconnecting
 // rather than ending it: nothing more of the stream goes until it's back.
+//
+// A connection gone for good (its data channel or peer connection closed) is
+// told to the receiver with RESUME_ASK on the path, and the receiver comes
+// back on a new connection (tier 2): a separate attempt in the transfer room,
+// at the next generation. Once that channel is up the old link is closed, and
+// nothing of its generation touches the transfer again. The receiver's first
+// record on it is RESUME: the next byte it will write, and the checkpoint
+// chain there, which must be a point this side sent (each block's and file's
+// end not yet confirmed by CREDIT is kept in a ring, with the chain after it)
+// and its chain. RESUME_OK echoes the point and restates this side's hold,
+// and everything after the point is read and sent again; nothing before it.
+// A receiver that had saved everything says so with its RESULT, and the send
+// completes. A recovery that hasn't worked by the smaller of the two
+// reconnect windows ends the send CONNECTION_LOST.
 //
 // The chosen receiver's transfer: each file read from its source a 1 MiB
 // block at a time, at most 2 blocks ahead of what's sent; each block hashed
@@ -89,6 +105,10 @@ export interface SessionHost {
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
   /** Where this device's network changes are heard. */
   readonly network: NetworkWatch | undefined;
+  /** A new peer connection, for a resume's new connection. */
+  readonly peer: () => PeerConnection;
+  /** This side's hello, said again on each new connection. */
+  readonly hello: HelloOptions | undefined;
   /** The transfer room has been answered (open or not): the link's room closes. */
   linkRoomDone(): void;
   /** A receiver accepted: true if it's the one chosen, false if another was. */
@@ -101,9 +121,16 @@ export interface SessionHost {
 
 type SessionPhase = 'offered' | 'transferring' | 'finalising' | 'closing' | 'ended';
 
+/** A point in the stream: the next byte the receiver will write (a block's start, or a file's end), and the chain there. */
+interface Point {
+  fileIndex: number;
+  offset: number;
+  chain: Uint8Array;
+}
+
 /** One prepared step of the stream: a block, read, hashed and chained; a file's end; or the finish. */
 type Prepared =
-  | { kind: 'block'; fileIndex: number; blockIndex: number; bytes: Uint8Array; hash: Uint8Array; sent: number }
+  | { kind: 'block'; fileIndex: number; blockIndex: number; bytes: Uint8Array; hash: Uint8Array; chain: Uint8Array; sent: number }
   | { kind: 'file-end'; fileIndex: number; size: number; blockCount: number; chain: Uint8Array }
   | { kind: 'finish'; chain: Uint8Array };
 
@@ -114,14 +141,17 @@ const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', messag
 export class SenderSession {
   readonly attempt: IncomingAttempt | undefined;
   readonly #host: SessionHost;
-  readonly #channel: SecureChannel;
-  readonly #link: Link;
+  /** The connection now: a resume brings a new one, at the next generation. */
+  #channel: SecureChannel;
+  #link: Link;
   /** From ACCEPT, the transfer room. */
   #transferRoom: SenderTransferRoom | undefined;
   /** From ACCEPT, recovery's tier 1. */
   #tier1: Tier1 | undefined;
-  readonly #generation: bigint;
-  readonly #maxData: number;
+  #generation: bigint;
+  /** The highest generation a resume's handshake has reached here (its message 1 opened). */
+  #reached: bigint;
+  #maxData: number;
   readonly #holds: Holds;
   readonly #stall: StallWatch;
   readonly #peerPauseLimit: number;
@@ -139,10 +169,22 @@ export class SenderSession {
   #consumed = 0;
   #filesDone = 0;
   #fileEndsSent = 0;
+  /** The last point CREDIT confirmed (the receiver has written up to it). */
+  #confirmed: Point = { fileIndex: 0, offset: 0, chain: new Uint8Array(32) };
+  /** Each block's and file's end sent since, with the chain after it: hashes only, for the blocks in flight. */
+  readonly #ring: Point[] = [];
+  /** A new connection is up and its RESUME hasn't come: nothing of the stream goes. */
+  #awaitingResume = false;
+  /** Every DATA byte sent, over every connection. */
+  #dataSent = 0;
+  /** The point each resume carried on from. */
+  readonly #resumes: Array<{ fileIndex: number; offset: number }> = [];
 
   // Timers, and the end.
   #offerTimer: unknown;
   #lostTimer: unknown;
+  /** While reconnecting: when the recovery ends. */
+  #windowTimer: unknown;
   /** Completed: the channel waits this long for the receiver to close it. */
   #linger: unknown;
   #peerStatus: PeerStatus | undefined;
@@ -156,6 +198,7 @@ export class SenderSession {
     this.attempt = attempt;
     this.#channel = channel;
     this.#generation = channel.generation;
+    this.#reached = channel.generation;
     const g = this.#generation;
     const timers = host.timers;
     this.#peerPauseLimit = channel.peerHello.pauseLimitSeconds;
@@ -165,17 +208,23 @@ export class SenderSession {
     this.#stall = new StallWatch(timers, () => host.moved(this), () => {
       this.#fail(new DropgateError({ code: 'SOURCE_UNAVAILABLE', message: 'Reading a file stopped for 2 minutes, so the transfer ended.' }), g);
     });
-    this.#link = new Link(channel, {
+    this.#link = this.#makeLink(channel);
+    this.#maxData = dataBytes(this.#link.recordBytes);
+  }
+
+  /** A link over `channel`: what it hears counts only while it's the transfer's. */
+  #makeLink(channel: SecureChannel): Link {
+    const link: Link = new Link(channel, {
       record: (inbound) => this.deliver(inbound),
-      ended: (err) => this.#lost(err),
+      ended: (err) => { if (link === this.#link) this.#lost(err); },
       close: (message, generation) => this.#closeHeard(message, generation),
       status: () => this.#status(),
       statusHeard: (answer, generation) => this.#statusHeard(answer, generation),
-      overrun: (err) => this.#fail(err, g),
-      silent: () => this.#silent(),
-      heard: () => this.#tier1?.heard(),
-    }, timers);
-    this.#maxData = dataBytes(this.#link.recordBytes);
+      overrun: (err) => this.#fail(err, link.generation),
+      silent: () => link === this.#link && this.#silent(),
+      heard: () => { if (link === this.#link) this.#tier1?.heard(); },
+    }, this.#host.timers);
+    return link;
   }
 
   get phase(): SessionPhase { return this.#phase; }
@@ -216,6 +265,15 @@ export class SenderSession {
   /** Whether the receiver's socket to the rendezvous has gone (GONE), until its next path: a hint for the screens. */
   get peerAway(): boolean { return this.#transferRoom?.peerAway ?? false; }
 
+  /** The connection's generation now. @internal */
+  get generation(): bigint { return this.#generation; }
+
+  /** Every DATA byte sent, over every connection. @internal */
+  get dataSent(): number { return this.#dataSent; }
+
+  /** The point each resume carried on from. @internal */
+  get resumes(): ReadonlyArray<{ fileIndex: number; offset: number }> { return this.#resumes; }
+
   /** Sends the list of files, in records the size both hellos allow, and starts reading the receiver's. The offer has 10 minutes. */
   start(): void {
     for (const record of manifestRecords(this.#host.manifest, this.#link.recordBytes)) this.#link.sendRecord(record);
@@ -249,14 +307,15 @@ export class SenderSession {
   pause(): void {
     if (!this.canPause) throw cantPause();
     if (!this.#holds.set('self', true)) return;
-    this.#link.send({ type: 'hold', held: true, reason: 'person' });
+    // A new connection whose RESUME hasn't come: RESUME_OK says it.
+    if (!this.#awaitingResume) this.#link.send({ type: 'hold', held: true, reason: 'person' });
     this.#holdChanged();
   }
 
   /** Lets this side's hold go (HOLD): the transfer runs again once the receiver holds it no more. Nothing if this side doesn't hold it. */
   resume(): void {
     if (this.#phase !== 'transferring' || !this.#holds.set('self', false)) return;
-    this.#link.send({ type: 'hold', held: false, reason: 'person' });
+    if (!this.#awaitingResume) this.#link.send({ type: 'hold', held: false, reason: 'person' });
     this.#holdChanged();
   }
 
@@ -284,7 +343,10 @@ export class SenderSession {
   }
 
   async #take(message: Message, g: bigint): Promise<void> {
+    // A new connection's first record is RESUME, and RESUME comes only then.
+    if (this.#awaitingResume !== (message.type === 'resume')) throw invalidMessage();
     switch (message.type) {
+      case 'resume': return this.#resume(message);
       case 'accept': return this.#accept(message, g);
       case 'credit': return this.#credit(message);
       case 'result': return this.#result(message);
@@ -332,6 +394,7 @@ export class SenderSession {
         path: () => this.#tier1?.pathUp(),
         signal: (message) => this.#tier1?.signal(message),
         presence: () => { if (this.reconnecting) this.#host.moved(this); },
+        resume: (attempt) => { void this.#resumeAttempt(attempt); },
       },
     }) : undefined;
     const path: RecoveryPath = room ? { get up() { return room.pathUp; }, signal: (message) => room.signal(message) } : NO_PATH;
@@ -352,12 +415,168 @@ export class SenderSession {
     return true;
   }
 
-  /** The transfer turned reconnecting, or came back: no stream and no stall while it's away; on again once it's back. */
+  /**
+   * The transfer turned reconnecting, or came back: no stream and no stall
+   * while it's away; on again once it's back. Away for the smaller of the two
+   * reconnect windows, it ends.
+   */
   #recoveryChanged(): void {
     if (this.#phase === 'ended') return;
     this.#stall.hold(this.#holds.held || this.reconnecting);
-    if (!this.reconnecting) this.#link.wake();
+    if (this.reconnecting) {
+      this.#armWindow();
+    } else {
+      this.#clearWindow();
+      this.#link.wake();
+    }
     this.#host.moved(this);
+  }
+
+  #armWindow(): void {
+    if (this.#windowTimer !== undefined) return;
+    const seconds = Math.min(this.#channel.hello.reconnectWindowSeconds, this.#channel.peerHello.reconnectWindowSeconds);
+    this.#windowTimer = this.#host.timers.setTimeout(() => {
+      this.#windowTimer = undefined;
+      if (this.reconnecting) void this.#end({ state: 'failed', error: connectionLost() });
+    }, seconds * 1000);
+  }
+
+  #clearWindow(): void {
+    if (this.#windowTimer !== undefined) this.#host.timers.clearTimeout(this.#windowTimer);
+    this.#windowTimer = undefined;
+  }
+
+  /**
+   * A resume attempt in the transfer room: the new connection set up at the
+   * generation the receiver is at (one past the highest reached, or that one
+   * if the last attempt got only half way), and the transfer moved to it.
+   */
+  async #resumeAttempt(attempt: ResumeAttempt): Promise<void> {
+    const { keys, pipe } = attempt;
+    if (this.#phase !== 'transferring' && this.#phase !== 'finalising') {
+      keys.forget();
+      try {
+        pipe.close();
+      } catch {
+        // Gone already.
+      }
+      return;
+    }
+    const current = this.#generation;
+    const candidates = [this.#reached + 1n, this.#reached].filter((g, i, all) => g > current && all.indexOf(g) === i);
+    let channel: SecureChannel;
+    try {
+      channel = await resumeAttempt(this.#host.provider, {
+        keys, pipe, first: attempt.first, peer: this.#host.peer(), candidates, hello: this.#host.hello, timers: this.#host.timers,
+        reached: (generation) => { if (generation > this.#reached) this.#reached = generation; },
+      });
+    } catch {
+      // That attempt failed: the receiver tries again.
+      keys.forget();
+      return;
+    }
+    if ((this.#phase !== 'transferring' && this.#phase !== 'finalising') || channel.generation <= this.#generation) {
+      channel.close();
+      return;
+    }
+    this.#switchTo(channel);
+  }
+
+  /**
+   * The transfer moves to a resume's new channel: the old link closed, so
+   * nothing of its generation is heard again; what the producer had ready
+   * let go; nothing of the stream sent until the receiver's RESUME says where
+   * to carry on from. Tier 1 and the path's close move to the new channel.
+   */
+  #switchTo(channel: SecureChannel): void {
+    const old = this.#link;
+    this.#channel = channel;
+    this.#generation = channel.generation;
+    if (this.#reached < channel.generation) this.#reached = channel.generation;
+    if (this.#lostTimer !== undefined) this.#host.timers.clearTimeout(this.#lostTimer);
+    this.#lostTimer = undefined;
+    this.#awaitingResume = true;
+    // The old generation's producer stops at its next step.
+    this.#queue.length = 0;
+    this.#wakeProducer();
+    old.stream(undefined);
+    old.close();
+    const link = this.#makeLink(channel);
+    this.#link = link;
+    this.#maxData = dataBytes(link.recordBytes);
+    link.stream({ next: () => this.#next() });
+    link.start();
+    this.#tier1?.move(channel.connection);
+    const room = this.#transferRoom;
+    if (room) {
+      channel.connection.route((message) => room.signal(message));
+      void room.setChannel(channel);
+    }
+    this.#host.moved(this);
+  }
+
+  /** The point `fileIndex`/`offset`, if it's the one CREDIT confirmed or one sent since: its place (-1 for the confirmed one). */
+  #pointIndex(fileIndex: number, offset: number): number | undefined {
+    const same = (p: Point) => p.fileIndex === fileIndex && p.offset === offset;
+    if (same(this.#confirmed)) return -1;
+    const at = this.#ring.findIndex(same);
+    return at < 0 ? undefined : at;
+  }
+
+  /** The bytes before `point`: every earlier file's, and its file's up to it. */
+  #consumedAt(point: Point): number {
+    let bytes = point.offset;
+    for (let i = 0; i < point.fileIndex; i++) bytes += this.#host.sizes[i];
+    return bytes;
+  }
+
+  /**
+   * RESUME, the new connection's first record: the receiver's point must be
+   * the one CREDIT confirmed or one sent since (INVALID_MESSAGE otherwise),
+   * with this side's manifest hash and chain there (INTEGRITY_FAILED
+   * otherwise). Then RESUME_OK, with this side's hold, and everything after
+   * the point sent again; a receiver that had finished completes the send.
+   */
+  async #resume(m: Extract<Message, { type: 'resume' }>): Promise<void> {
+    if (!sameBytes(m.manifestHash, this.#host.manifestHash)) throw integrityFailed("The receiver's files didn't match these.");
+    const at = this.#pointIndex(m.fileIndex, m.offset);
+    if (at === undefined) throw invalidMessage();
+    const point = at < 0 ? this.#confirmed : this.#ring[at];
+    if (!sameBytes(point.chain, m.chain)) throw integrityFailed("The receiver's checkpoint didn't match.");
+    const consumed = this.#consumedAt(point);
+    const atEnd = point.fileIndex === this.#host.files.length;
+    if (m.creditLimit < consumed || m.creditLimit - consumed > CREDIT_WINDOW_BYTES || m.filesDone < this.#filesDone || m.filesDone > point.fileIndex) {
+      throw invalidMessage();
+    }
+    // Finishing or finished only once FINISH has gone, at the end.
+    if (m.phase !== 'receiving' && (!atEnd || this.#finalChain === undefined)) throw invalidMessage();
+    if (m.result && !this.#resultMatches(m.result)) throw invalidMessage();
+    this.#awaitingResume = false;
+    this.#resumes.push({ fileIndex: point.fileIndex, offset: point.offset });
+    this.#confirmed = point;
+    this.#ring.length = 0;
+    this.#consumed = consumed;
+    this.#submitted = consumed;
+    this.#limit = m.creditLimit;
+    this.#revision = 0;
+    this.#filesDone = m.filesDone;
+    this.#fileEndsSent = point.fileIndex;
+    if (this.#phase === 'transferring') this.#holds.set('peer', m.held);
+    this.#link.send({ type: 'resume-ok', fileIndex: point.fileIndex, offset: point.offset, held: this.#holds.self });
+    if (m.result) {
+      this.#link.send({ type: 'result-ack', commitId: m.result.commitId });
+      void this.#end({ state: 'completed', assurance: m.result.assurance });
+      return;
+    }
+    if (m.phase === 'receiving') {
+      // FINISH, if it had gone, didn't arrive: it goes again with the rest.
+      if (this.#phase === 'finalising') {
+        this.#phase = 'transferring';
+        this.#finalChain = undefined;
+      }
+      void this.#produce(this.#generation, point);
+    }
+    this.#holdChanged();
   }
 
   /** The channel closed, and the transfer room with it. */
@@ -372,6 +591,13 @@ export class SenderSession {
     if (m.revision <= this.#revision || m.limit < this.#limit || m.consumed < this.#consumed || m.filesDone < this.#filesDone
       || m.consumed > this.#submitted || m.limit - m.consumed > CREDIT_WINDOW_BYTES || m.filesDone > this.#fileEndsSent) {
       throw invalidMessage();
+    }
+    // What it has verified is a point this side sent: everything up to it is written, and leaves the ring.
+    const at = this.#pointIndex(m.verifiedFileIndex, m.verifiedOffset);
+    if (at === undefined) throw invalidMessage();
+    if (at >= 0) {
+      this.#confirmed = this.#ring[at];
+      this.#ring.splice(0, at + 1);
     }
     this.#revision = m.revision;
     this.#limit = m.limit;
@@ -438,15 +664,26 @@ export class SenderSession {
     void this.#end(outcomeOfClose(m, 'sender', this.#peerPauseLimit));
   }
 
-  /** Reads, hashes and chains the files' blocks in order, at most 2 ahead of what's sent. */
-  async #produce(g: bigint): Promise<void> {
+  /**
+   * Reads, hashes and chains the files' blocks in order, at most 2 ahead of
+   * what's sent: from the start, or from a resume's point (its block's start,
+   * or its file's end), with the chain there.
+   */
+  async #produce(g: bigint, from?: Point): Promise<void> {
     const { provider, files, sizes } = this.#host;
     try {
-      let chain = await chainStart(provider, this.#host.manifestHash);
-      for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
+      let start = from;
+      if (!start) {
+        start = { fileIndex: 0, offset: 0, chain: await chainStart(provider, this.#host.manifestHash) };
+        if (!this.#live(g)) return;
+        this.#confirmed = start;
+      }
+      let chain = start.chain;
+      for (let fileIndex = start.fileIndex; fileIndex < files.length; fileIndex++) {
         const size = sizes[fileIndex];
         const blocks = blockCount(size);
-        for (let blockIndex = 0; blockIndex < blocks; blockIndex++) {
+        const firstBlock = fileIndex === start.fileIndex ? Math.ceil(start.offset / BLOCK_BYTES) : 0;
+        for (let blockIndex = firstBlock; blockIndex < blocks; blockIndex++) {
           while (this.#queue.filter((p) => p.kind === 'block').length >= SOURCE_BLOCKS_AHEAD) {
             await new Promise<void>((resolve) => { this.#producerWake = resolve; });
             if (!this.#live(g)) return;
@@ -457,7 +694,7 @@ export class SenderSession {
           const hash = await provider.sha256(bytes);
           chain = await chainBlock(provider, chain, { fileIndex, blockIndex, length: bytes.byteLength, hash });
           if (!this.#live(g)) return;
-          this.#queue.push({ kind: 'block', fileIndex, blockIndex, bytes, hash, sent: 0 });
+          this.#queue.push({ kind: 'block', fileIndex, blockIndex, bytes, hash, chain, sent: 0 });
           this.#link.wake();
         }
         chain = await chainFileEnd(provider, chain, { fileIndex, size, blockCount: blocks });
@@ -472,9 +709,13 @@ export class SenderSession {
     }
   }
 
-  /** The stream's next record, if one is ready and may go now: nothing while either side holds the transfer, or while it's reconnecting. */
+  /**
+   * The stream's next record, if one is ready and may go now: nothing while
+   * either side holds the transfer, while it's reconnecting, or on a new
+   * connection until RESUME has said where to carry on from.
+   */
   #next(): Message | undefined {
-    if (this.#phase !== 'transferring' || this.#holds.held || this.reconnecting) return undefined;
+    if (this.#phase !== 'transferring' || this.#holds.held || this.reconnecting || this.#awaitingResume) return undefined;
     const step = this.#queue[0];
     if (!step) return undefined;
     switch (step.kind) {
@@ -486,10 +727,12 @@ export class SenderSession {
           const at = step.sent;
           step.sent += n;
           this.#submitted += n;
+          this.#dataSent += n;
           return { type: 'data', fileIndex: step.fileIndex, offset: step.blockIndex * BLOCK_BYTES + at, bytes: step.bytes.subarray(at, at + n) };
         }
         this.#queue.shift();
         this.#wakeProducer();
+        this.#ring.push({ fileIndex: step.fileIndex, offset: step.blockIndex * BLOCK_BYTES + step.bytes.byteLength, chain: step.chain });
         return { type: 'block-end', fileIndex: step.fileIndex, blockIndex: step.blockIndex, length: step.bytes.byteLength, hash: step.hash };
       }
       case 'file-end':
@@ -497,6 +740,7 @@ export class SenderSession {
         if (this.#fileEndsSent - this.#filesDone >= MAX_UNFINISHED_FILE_ENDS) return undefined;
         this.#queue.shift();
         this.#fileEndsSent += 1;
+        this.#ring.push({ fileIndex: step.fileIndex + 1, offset: 0, chain: step.chain });
         return { type: 'file-end', fileIndex: step.fileIndex, size: step.size, blockCount: step.blockCount, chain: step.chain };
       default:
         this.#queue.shift();
@@ -550,6 +794,12 @@ export class SenderSession {
       void this.#end({ state: 'failed', error: err });
       return;
     }
+    // From acceptance, with a transfer room: the receiver is asked for a new connection (tier 2). Its CLOSE can still
+    // come on the path meanwhile.
+    if (this.#transferRoom && this.#tier1 && (this.#phase === 'transferring' || this.#phase === 'finalising')) {
+      this.#tier1.connectionGone();
+      return;
+    }
     this.#quiet();
     const g = this.#generation;
     this.#lostTimer = this.#host.timers.setTimeout(() => {
@@ -572,6 +822,7 @@ export class SenderSession {
   /** Every timer of the transfer stopped: it's ending, or waiting to hear why its connection went. */
   #quiet(): void {
     this.#clearOfferTimer();
+    this.#clearWindow();
     this.#stall.stop();
     this.#holds.clear();
     this.#tier1?.stop();
@@ -607,6 +858,7 @@ export class SenderSession {
     this.#resumeSecret?.fill(0);
     this.#resumeSecret = undefined;
     this.#queue.length = 0;
+    this.#ring.length = 0;
     this.#wakeProducer();
     this.#link.stream(undefined);
     this.#host.ended(this, outcome);
@@ -650,6 +902,8 @@ export class DirectSender implements SessionHost {
   readonly timers: EngineTimers;
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
   readonly network: NetworkWatch | undefined;
+  readonly peer: () => PeerConnection;
+  readonly hello: HelloOptions | undefined;
   /** The room: its link's secret and its code. */
   readonly room: SenderRoom;
   readonly #options: DirectSendOptions;
@@ -680,6 +934,8 @@ export class DirectSender implements SessionHost {
     this.timers = options.timers ?? GLOBAL_TIMERS;
     this.transferRendezvous = options.transferRendezvous;
     this.network = options.network;
+    this.peer = options.peer;
+    this.hello = options.hello;
     this.room = room;
     void this.#takeAttempts();
   }
@@ -719,6 +975,9 @@ export class DirectSender implements SessionHost {
 
   /** Whether the receiver's socket to the rendezvous has gone, until it's back: a hint for the screens. */
   get peerAway(): boolean { return !this.#ended && (this.#chosen?.peerAway ?? false); }
+
+  /** The chosen receiver's session, from its ACCEPT. @internal */
+  get session(): SenderSession | undefined { return this.#chosen; }
 
   /** How far the chosen receiver is: the bytes it has written, and the files it has finished (both 0 until one is chosen). */
   get progress(): { consumed: number; filesDone: number } {

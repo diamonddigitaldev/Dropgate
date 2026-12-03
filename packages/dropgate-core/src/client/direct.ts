@@ -568,7 +568,8 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       if (code !== undefined && server.codeLetters === 0) {
         throw new DropgateError({ code: 'CAPABILITY_UNSUPPORTED', message: "This server doesn't use codes. Ask the sender for the link." });
       }
-      const peer = webRtcPeer({ RTCPeerConnection, role: 'receiver', iceServers: settings.stun ? server.iceServers : [] });
+      const newPeer = () => webRtcPeer({ RTCPeerConnection, role: 'receiver', iceServers: settings.stun ? server.iceServers : [] });
+      const peer = newPeer();
       const rendezvousClient = receiverRendezvous({ url: rendezvousUrl(host.baseUrl), codeLetters: server.codeLetters, WebSocket });
       const rendezvous = new CancellableJoin(rendezvousClient, ctx.signal, peer);
       const hello = helloOf(settings);
@@ -578,8 +579,8 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       connecting.then((channel) => { if (ctx.signal.aborted) channel.close(); }, () => undefined);
       const channel = await untilAborted(connecting, ctx.signal);
       rendezvous.connected();
-      // From acceptance, the transfer room's path is joined through the same rendezvous.
-      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient });
+      // From acceptance, the transfer room's path is joined through the same rendezvous, and a resume's new connection too.
+      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient, peer: newPeer });
     } finally {
       channelSecret?.fill(0);
       // eslint-disable-next-line no-useless-assignment -- zeroed, and let go of too

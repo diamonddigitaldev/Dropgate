@@ -7,7 +7,7 @@ import { NOISE_MAX_MESSAGE_BYTES, NOISE_TAG_BYTES } from './noise.js';
 // A direct transfer's records: what the two devices say to each other over
 // the secure channel once it's up, each record one Noise message. A record's
 // plaintext is a type byte, then that type's fields, big-endian, at exact
-// lengths: a record whose type is unknown (or not yet used), or whose length
+// lengths: a record whose type is unknown, or whose length
 // isn't its type's, is INVALID_MESSAGE, and so is a field outside what its
 // type allows. Nothing a record holds is ever shown as the other device's
 // words: errors name the fault, never the bytes.
@@ -17,7 +17,7 @@ import { NOISE_MAX_MESSAGE_BYTES, NOISE_TAG_BYTES } from './noise.js';
 // chain, a running SHA-256 over every block of every file and every file's
 // end, which both devices keep and compare at the end.
 
-/** Each record's type byte. 16 and 17 (a resume's) are kept for a later version and refused today. */
+/** Each record's type byte. */
 export const MESSAGE_TYPE = Object.freeze({
   BIND: 1,
   MANIFEST: 2,
@@ -70,8 +70,12 @@ const MANIFEST_START_BYTES = 1 + 4 + 4 + 8;
 
 const SHA256_BYTES = 32;
 const ID_BYTES = 16;
-/** RESULT's body (after its type), which CLOSE_ACK and STATUS carry too. */
+/** RESULT's body (after its type), which CLOSE_ACK, STATUS and RESUME carry too. */
 const RESULT_BODY_BYTES = ID_BYTES + 1 + 4 + 8 + SHA256_BYTES;
+/** RESUME without a RESULT's body: type, manifest hash, file index, offset, chain, files done, credit limit, held, phase. */
+export const RESUME_BYTES = 1 + SHA256_BYTES + 4 + 8 + SHA256_BYTES + 4 + 8 + 1 + 1;
+/** RESUME_OK: type, file index, offset, held. */
+export const RESUME_OK_BYTES = 1 + 4 + 8 + 1;
 
 const MANIFEST_LABEL = 'dropgate/4 dgdtp manifest';
 const CHECKPOINT_LABEL = 'dropgate/4 dgdtp checkpoint';
@@ -100,6 +104,10 @@ export const CLOSE_DETAILS: readonly CloseDetail[] = [
 /** Where received files went: saved by the receiver's app, or handed to a browser to save. */
 export type Assurance = 'saved' | 'handed-off';
 export const ASSURANCES: readonly Assurance[] = ['saved', 'handed-off'];
+
+/** Where a resuming receiver stands: still receiving, finishing the files (FINISH in), or finished (RESULT sent). */
+export type ResumePhase = 'receiving' | 'finalising' | 'finished';
+export const RESUME_PHASES: readonly ResumePhase[] = ['receiving', 'finalising', 'finished'];
 
 /** Who held the transfer: the person, or the app itself. An unknown reason is read as the person. */
 export type HoldReason = 'person' | 'app';
@@ -144,6 +152,11 @@ export type Message =
   | { type: 'close-ack'; operationId: Uint8Array; finished: false }
   | { type: 'close-ack'; operationId: Uint8Array; finished: true; result: ResultBody }
   | { type: 'ping' | 'pong'; id: bigint }
+  | {
+    type: 'resume'; manifestHash: Uint8Array; fileIndex: number; offset: number; chain: Uint8Array; filesDone: number; creditLimit: number;
+    held: boolean; phase: ResumePhase; result?: ResultBody;
+  }
+  | { type: 'resume-ok'; fileIndex: number; offset: number; held: boolean }
   | { type: 'status'; kind: 'ask'; id: bigint }
   | { type: 'status'; kind: 'answer'; id: bigint; state: number; held: boolean; consumed: number; result?: ResultBody };
 
@@ -376,6 +389,28 @@ export function encodeMessage(message: Message): Uint8Array<ArrayBuffer> {
     case 'pong':
       checkId(m.id, `${m.type.toUpperCase()}'s id`);
       return new Writer(9).u8(m.type === 'ping' ? MESSAGE_TYPE.PING : MESSAGE_TYPE.PONG).u64(m.id).done();
+    case 'resume': {
+      checkFixed(m.manifestHash, SHA256_BYTES, "RESUME's manifest hash");
+      checkU32(m.fileIndex, "RESUME's file index");
+      checkSize(m.offset, "RESUME's offset");
+      checkFixed(m.chain, SHA256_BYTES, "RESUME's chain");
+      checkU32(m.filesDone, "RESUME's files done");
+      checkSize(m.creditLimit, "RESUME's credit limit");
+      checkFlag(m.held, "RESUME's held");
+      const phase = RESUME_PHASES.indexOf(m.phase) + 1;
+      if (phase === 0) throw invalidArgument("RESUME's phase is receiving, finalising or finished.");
+      // Finished, and only then, it carries the RESULT it sent.
+      if ((m.phase === 'finished') !== (m.result !== undefined)) throw invalidArgument('RESUME carries a result when finished, and only then.');
+      if (m.result !== undefined) checkResult(m.result);
+      const w = new Writer(m.result ? RESUME_BYTES + RESULT_BODY_BYTES : RESUME_BYTES).u8(MESSAGE_TYPE.RESUME).raw(m.manifestHash).u32(m.fileIndex)
+        .u64(m.offset).raw(m.chain).u32(m.filesDone).u64(m.creditLimit).u8(m.held ? 1 : 0).u8(phase);
+      return (m.result ? writeResult(w, m.result) : w).done();
+    }
+    case 'resume-ok':
+      checkU32(m.fileIndex, "RESUME_OK's file index");
+      checkSize(m.offset, "RESUME_OK's offset");
+      checkFlag(m.held, "RESUME_OK's held");
+      return new Writer(RESUME_OK_BYTES).u8(MESSAGE_TYPE.RESUME_OK).u32(m.fileIndex).u64(m.offset).u8(m.held ? 1 : 0).done();
     case 'status': {
       checkId(m.id, "STATUS's id");
       if (m.kind === 'ask') return new Writer(10).u8(MESSAGE_TYPE.STATUS).u8(1).u64(m.id).done();
@@ -484,6 +519,22 @@ function read(type: number, r: Reader): Message {
       return { type: 'ping', id: r.u64() };
     case MESSAGE_TYPE.PONG:
       return { type: 'pong', id: r.u64() };
+    case MESSAGE_TYPE.RESUME: {
+      const manifestHash = r.raw(SHA256_BYTES);
+      const fileIndex = r.u32();
+      const offset = r.size();
+      const chain = r.raw(SHA256_BYTES);
+      const filesDone = r.u32();
+      const creditLimit = r.size();
+      const held = flag(r.u8());
+      const phase = RESUME_PHASES[r.u8() - 1];
+      if (!phase) throw invalidMessage();
+      const fields = { type: 'resume' as const, manifestHash, fileIndex, offset, chain, filesDone, creditLimit, held, phase };
+      // Finished, it carries the RESULT it sent; else nothing more.
+      return phase === 'finished' ? { ...fields, result: readResult(r) } : fields;
+    }
+    case MESSAGE_TYPE.RESUME_OK:
+      return { type: 'resume-ok', fileIndex: r.u32(), offset: r.size(), held: flag(r.u8()) };
     case MESSAGE_TYPE.STATUS: {
       const kind = r.u8();
       if (kind === 1) return { type: 'status', kind: 'ask', id: r.u64() };
@@ -498,7 +549,6 @@ function read(type: number, r: Reader): Message {
         : { type: 'status', kind: 'answer', id, state, held, consumed };
     }
     default:
-      // Unknown, or kept for a later version (a resume's RESUME and RESUME_OK).
       throw invalidMessage();
   }
 }

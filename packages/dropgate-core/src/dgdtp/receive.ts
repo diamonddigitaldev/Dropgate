@@ -2,7 +2,7 @@ import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError, toDropgateError } from '../errors.js';
 import { SinkWriter, isDownloadSink, type DownloadSinkOption } from '../sink.js';
 import { StreamingZipWriter } from '../zip/stream-zip.js';
-import type { ReceiverRendezvous, SecureChannel } from './channel.js';
+import { reconnect, type HelloOptions, type PeerConnection, type ReceiverRendezvous, type SecureChannel } from './channel.js';
 import {
   CREDIT_STEP_BYTES, CREDIT_WINDOW_BYTES, GLOBAL_TIMERS, Holds, Link, Listeners, RESULT_ACK_WAIT_MS, STATUS_STATE, StallWatch, closeFor,
   deferred, integrityFailed, invalidMessage, offerTimedOut, outcomeOfClose, pauseLimitReached, readRecord, sameBytes, within,
@@ -14,9 +14,9 @@ export type { PeerStatus };
 import { RESUME_SECRET_BYTES } from './keys.js';
 import {
   BLOCK_BYTES, DATA_HEADER_BYTES, MESSAGE_TYPE, ManifestAssembler, blockCount, chainBlock, chainFileEnd, chainStart, dataBytes, decodeManifest,
-  manifestHash, type Assurance, type ManifestFile, type Message, type ResultBody,
+  manifestHash, type Assurance, type Hello, type ManifestFile, type Message, type ResultBody, type ResumePhase,
 } from './messages.js';
-import { NO_PATH, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
+import { NO_PATH, Resumer, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, Deadline, LATE_CLOSE_WAIT_MS, NO_PROGRESS_MS, OFFER_TIMEOUT_MS } from './timers.js';
 import { ReceiverTransferPath, randomUnit } from './transfer-room.js';
 
@@ -45,6 +45,26 @@ import { ReceiverTransferPath, randomUnit } from './transfer-room.js';
 //      file's sink closed (a ZIP finished first); only then RESULT, saying
 //      what was saved. Completed once RESULT_ACK comes, or 2 s after RESULT
 //      without it, since everything is saved either way.
+//
+// Tier 2. From ACCEPT, this side's connection gone for good (its data channel
+// or peer connection closed), the sender's RESUME_ASK on the path, or a
+// restart due that this runtime can't make, starts a new connection: a
+// separate JOIN of the transfer room, a new peer connection and handshake
+// under keys from R, at the generation one past the highest this side has
+// reached, tried again on the backoff (recovery.ts' Resumer). Once it's up the
+// old link is closed (the record in hand finished first), the block in memory
+// dropped, and RESUME is the first record: the next byte this side will write
+// (always a block's start, or a file's end: only whole, checked blocks are
+// written), the chain there, its hold, and where it stands. RESUME_OK echoes
+// the point and the sender's hold, and the files carry on from there: the
+// sink stays open, nothing written is taken back. A recovery that hasn't
+// worked by the smaller of the two reconnect windows ends CONNECTION_LOST.
+//
+// The linger. Once RESULT has gone the receive completes, at RESULT_ACK or 2 s
+// without it, but this side keeps R, the RESULT and its path for up to its
+// reconnect window unless RESULT_ACK came: if the connection went before it,
+// it resumes saying it finished, with the RESULT, so the sender completes
+// too. The linger ends at RESULT_ACK, the sender's CLOSE, or the window.
 //
 // Pausing: either side may hold the transfer from ACCEPT to FINISH (HOLD).
 // While either holds, no credit is given; what's already on its way is still
@@ -80,6 +100,8 @@ export interface AcceptOptions {
 export interface DirectReceiveOptions {
   /** The rendezvous, for the transfer room's path from ACCEPT on. None: no transfer room. */
   rendezvous?: ReceiverRendezvous;
+  /** A new peer connection for a resume's new connection (tier 2). None: a lost connection ends the transfer. */
+  peer?: () => PeerConnection;
   /** Where this device's network changes are heard: the browser's `online` event by default. */
   network?: NetworkWatch;
   timers?: EngineTimers;
@@ -91,24 +113,37 @@ const noLongerOffered = () => new DropgateError({ code: 'INVALID_ARGUMENT', mess
 const cantPause = () => new DropgateError({ code: 'PAUSE_UNAVAILABLE', message: 'A direct transfer can be paused once it has been accepted, until all its data has arrived.' });
 const connectionLost = () => new DropgateError({ code: 'CONNECTION_LOST', message: 'The connection was lost.' });
 
+/** This side's hello, as a new connection's handshake says it again. */
+const helloOptions = (hello: Hello): HelloOptions => ({
+  pauseLimitSeconds: hello.pauseLimitSeconds, reconnectWindowSeconds: hello.reconnectWindowSeconds,
+});
+
 /** The receiver's side of one direct transfer over `channel`. */
 export class DirectReceiver {
   readonly #provider: CryptoProvider;
-  readonly #channel: SecureChannel;
+  /** The connection now: a resume brings a new one, at the next generation. */
+  #channel: SecureChannel;
   readonly #rendezvous: ReceiverRendezvous | undefined;
   readonly #network: NetworkWatch | undefined;
-  readonly #link: Link;
+  readonly #peer: (() => PeerConnection) | undefined;
+  #link: Link;
   readonly #timers: EngineTimers;
   /** From ACCEPT, the path in the transfer room. */
   #path: ReceiverTransferPath | undefined;
   /** From ACCEPT, recovery's tier 1. */
   #tier1: Tier1 | undefined;
-  readonly #generation: bigint;
+  /** From ACCEPT, tier 2's attempts. */
+  #resumer: Resumer | undefined;
+  /** A new connection's RESUME has gone, and its RESUME_OK hasn't come: the point it said. */
+  #awaitingResumeOk: { fileIndex: number; offset: number } | undefined;
+  /** The point each resume carried on from. */
+  readonly #resumes: Array<{ fileIndex: number; offset: number }> = [];
+  #generation: bigint;
   readonly #listeners = new Listeners();
   readonly #offer = deferred<DirectOffer>();
   readonly #done = deferred<DirectOutcome>();
   readonly #assembler: ManifestAssembler;
-  readonly #maxData: number;
+  #maxData: number;
   readonly #holds: Holds;
   readonly #stall: StallWatch;
   readonly #peerPauseLimit: number;
@@ -149,6 +184,11 @@ export class DirectReceiver {
   #ackTimer: unknown;
   #offerTimer: unknown;
   #lostTimer: unknown;
+  /** While reconnecting: when the recovery ends. */
+  #windowTimer: unknown;
+  /** Completed with no RESULT_ACK yet: when the linger ends. */
+  #lingerTimer: unknown;
+  #resultAcked = false;
   #lastDataAt = 0;
   readonly #noProgress: Deadline;
   #peerStatus: PeerStatus | undefined;
@@ -163,6 +203,7 @@ export class DirectReceiver {
     this.#channel = channel;
     this.#rendezvous = options.rendezvous;
     this.#network = options.network;
+    this.#peer = typeof options.peer === 'function' ? options.peer : undefined;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
     this.#generation = channel.generation;
     const g = this.#generation;
@@ -178,20 +219,26 @@ export class DirectReceiver {
       this.#link.askStatus();
       this.#noProgress.arm();
     });
-    this.#link = new Link(channel, {
-      arrived: (record) => this.#arrived(record),
-      record: (inbound) => this.deliver(inbound),
-      ended: (err) => this.#lost(err),
-      close: (message, generation) => this.#closeHeard(message, generation),
-      status: () => this.#status(),
-      statusHeard: (answer, generation) => this.#statusHeard(answer, generation),
-      overrun: (err) => this.#fail(err, g),
-      silent: () => this.#silent(),
-      heard: () => this.#tier1?.heard(),
-    }, this.#timers);
+    this.#link = this.#makeLink(channel);
     this.#assembler = new ManifestAssembler(this.#link.recordBytes);
     this.#maxData = dataBytes(this.#link.recordBytes);
     this.#link.start();
+  }
+
+  /** A link over `channel`: what it hears counts only while it's the transfer's. */
+  #makeLink(channel: SecureChannel): Link {
+    const link: Link = new Link(channel, {
+      arrived: (record) => { if (link === this.#link) this.#arrived(record); },
+      record: (inbound) => this.deliver(inbound),
+      ended: (err) => { if (link === this.#link) this.#lost(err); },
+      close: (message, generation) => this.#closeHeard(message, generation),
+      status: () => this.#status(),
+      statusHeard: (answer, generation) => this.#statusHeard(answer, generation),
+      overrun: (err) => this.#fail(err, link.generation),
+      silent: () => link === this.#link && this.#silent(),
+      heard: () => { if (link === this.#link) this.#tier1?.heard(); },
+    }, this.#timers);
+    return link;
   }
 
   /** Where the transfer stands. */
@@ -221,11 +268,23 @@ export class DirectReceiver {
   /** Recovery's tier 1, from ACCEPT. */
   get tier1(): Tier1 | undefined { return this.#tier1; }
 
-  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. */
-  get reconnecting(): boolean { return this.#phase !== 'ended' && (this.#tier1?.reconnecting ?? false); }
+  /** Whether the transfer is reconnecting: a drop noticed, and not back yet. False once it has ended for this side's user. */
+  get reconnecting(): boolean { return this.#outcome === undefined && this.#phase !== 'ended' && (this.#tier1?.reconnecting ?? false); }
 
   /** Whether the sender's socket to the rendezvous has gone (GONE, or no room found), until it's back: a hint for the screens. */
-  get peerAway(): boolean { return this.#phase !== 'ended' && (this.#path?.peerAway ?? false); }
+  get peerAway(): boolean { return this.#outcome === undefined && this.#phase !== 'ended' && (this.#path?.peerAway ?? false); }
+
+  /** The connection's generation now. @internal */
+  get generation(): bigint { return this.#generation; }
+
+  /** The point each resume carried on from. @internal */
+  get resumes(): ReadonlyArray<{ fileIndex: number; offset: number }> { return this.#resumes; }
+
+  /** Whether this side, completed, is still keeping what a lost RESULT needs. @internal */
+  get lingering(): boolean { return this.#outcome !== undefined && this.#phase !== 'ended'; }
+
+  /** Tier 2's attempts, from ACCEPT. @internal */
+  get resumer(): Resumer | undefined { return this.#resumer; }
 
   /** How far it is: the bytes written to the sink, and the file being received (0-based; the count once all are in). */
   get progress(): { consumed: number; fileIndex: number } {
@@ -309,9 +368,34 @@ export class DirectReceiver {
     this.#tier1 = new Tier1({
       role: 'receiver', connection: this.#channel.connection, path, timers: this.#timers, random: () => randomUnit(this.#provider),
       changed: () => this.#recoveryChanged(), probe: () => this.#link.probe(), network: this.#network,
+      resume: () => this.#startResume(),
     });
     if (!room) return;
     this.#path = room;
+    const peer = this.#peer;
+    if (peer) {
+      this.#resumer = new Resumer({
+        timers: this.#timers,
+        random: () => randomUnit(this.#provider),
+        attempt: async (previous, reached) => {
+          const secret = this.#resumeSecret;
+          if (!secret) throw new DropgateError({ code: 'OPERATION_CANCELLED' });
+          const { roomNonce, pipe } = await room.attempt();
+          let connection: PeerConnection;
+          try {
+            connection = peer();
+          } catch (err) {
+            pipe.close();
+            throw err;
+          }
+          return reconnect(this.#provider, {
+            pipe, roomNonce, resumeSecret: secret, previousGeneration: previous, peer: connection, hello: helloOptions(this.#channel.hello),
+            timers: this.#timers, reached,
+          });
+        },
+        resumed: (channel) => { void this.#switchTo(channel); },
+      }, this.#generation);
+    }
     this.#channel.connection.route((message) => room.signal(message));
     void this.#link.flush().then(() => room.start());
   }
@@ -323,17 +407,118 @@ export class DirectReceiver {
     return true;
   }
 
-  /** The transfer turned reconnecting, or came back: stalls and the STATUS ask stop while it's away, and count afresh once it's back. */
+  /**
+   * The transfer turned reconnecting, or came back: stalls and the STATUS ask
+   * stop while it's away, and count afresh once it's back. Away for the
+   * smaller of the two reconnect windows, it ends.
+   */
   #recoveryChanged(): void {
     if (this.#phase === 'ended') return;
-    this.#stall.hold(this.#holds.held || this.reconnecting);
-    if (this.reconnecting) {
+    const away = this.#tier1?.reconnecting ?? false;
+    this.#stall.hold(this.#holds.held || away);
+    if (away) {
       this.#noProgress.stop();
+      this.#armWindow();
     } else {
+      this.#clearWindow();
       this.#lastDataAt = this.#timers.now();
       this.#noProgress.arm();
     }
     this.#listeners.notify();
+  }
+
+  #armWindow(): void {
+    if (this.#windowTimer !== undefined) return;
+    const seconds = Math.min(this.#channel.hello.reconnectWindowSeconds, this.#channel.peerHello.reconnectWindowSeconds);
+    this.#windowTimer = this.#timers.setTimeout(() => {
+      this.#windowTimer = undefined;
+      if (this.#tier1?.reconnecting) void this.#end({ state: 'failed', error: connectionLost() });
+    }, seconds * 1000);
+  }
+
+  #clearWindow(): void {
+    if (this.#windowTimer !== undefined) this.#timers.clearTimeout(this.#windowTimer);
+    this.#windowTimer = undefined;
+  }
+
+  /** Whether a lost connection can be resumed now: a path, a way to make a new peer connection, and the files under way or saved. */
+  #canResume(): boolean {
+    return this.#resumer !== undefined && this.#tier1 !== undefined
+      && (this.#phase === 'receiving' || this.#phase === 'finalising' || this.#phase === 'result');
+  }
+
+  /** Tier 2: attempts at a new connection, unless they're going already. */
+  #startResume(): void {
+    if (this.#canResume() && !this.#peerClosed) this.#resumer?.start();
+  }
+
+  /** Where this side has written up to in the file it's on: always a block's start, or the file's end. */
+  #writtenOffset(): number {
+    const file = this.#files[this.#fileIndex];
+    return file ? Math.min(this.#blockIndex * BLOCK_BYTES, file.size) : 0;
+  }
+
+  /**
+   * A resume's new channel is up: the old link closed (the record in hand
+   * finished first, so what's written and the chain agree), the block in
+   * memory dropped, and RESUME the first record on the new one.
+   */
+  async #switchTo(channel: SecureChannel): Promise<void> {
+    const old = this.#link;
+    old.stream(undefined);
+    old.close();
+    await old.idle();
+    if (this.#phase === 'ended' || !this.#canResume()) {
+      channel.close();
+      return;
+    }
+    this.#channel = channel;
+    this.#generation = channel.generation;
+    this.#resumer?.settled(channel.generation);
+    if (this.#lostTimer !== undefined) this.#timers.clearTimeout(this.#lostTimer);
+    this.#lostTimer = undefined;
+    // What's written stays; the block that wasn't whole goes, and comes again.
+    this.#block = undefined;
+    this.#blockFill = 0;
+    const offset = this.#writtenOffset();
+    this.#fileOffset = offset;
+    this.#received = this.#consumed;
+    this.#limit = this.#consumed + CREDIT_WINDOW_BYTES;
+    this.#revision = 0;
+    this.#creditedAt = this.#consumed;
+    this.#creditOwed = false;
+    const phase: ResumePhase = this.#phase === 'result' ? 'finished' : this.#phase === 'finalising' ? 'finalising' : 'receiving';
+    this.#awaitingResumeOk = { fileIndex: this.#fileIndex, offset };
+    this.#resumes.push({ fileIndex: this.#fileIndex, offset });
+    const link = this.#makeLink(channel);
+    this.#link = link;
+    this.#maxData = dataBytes(link.recordBytes);
+    link.send({
+      type: 'resume', manifestHash: this.#manifestHash as Uint8Array, fileIndex: this.#fileIndex, offset, chain: this.#chain as Uint8Array,
+      filesDone: this.#filesDone, creditLimit: this.#limit, held: this.#holds.self, phase,
+      ...(phase === 'finished' ? { result: this.#result as ResultBody } : {}),
+    });
+    link.start();
+    this.#tier1?.move(channel.connection);
+    const path = this.#path;
+    if (path) {
+      channel.connection.route((message) => path.signal(message));
+      void path.setChannel(channel);
+    }
+    this.#listeners.notify();
+  }
+
+  /** RESUME_OK: the point echoed, the sender's hold restated; the files carry on. */
+  #resumeOk(m: Extract<Message, { type: 'resume-ok' }>): void {
+    const point = this.#awaitingResumeOk as { fileIndex: number; offset: number };
+    if (m.fileIndex !== point.fileIndex || m.offset !== point.offset) throw invalidMessage();
+    this.#awaitingResumeOk = undefined;
+    if (this.#phase === 'receiving' && this.#holds.set('peer', m.held)) {
+      this.#holdChanged();
+      return;
+    }
+    this.#lastDataAt = this.#timers.now();
+    this.#noProgress.arm();
   }
 
   /** Declines the offer: the sender is told (CLOSE, USER_DECLINED), and this side ends cancelled. */
@@ -362,7 +547,8 @@ export class DirectReceiver {
    */
   appClosed(): void {
     if (this.#phase === 'result') {
-      this.#complete();
+      // Saved; and with the app going, nothing lingers.
+      void this.#end({ state: 'completed', assurance: this.#assurance });
       return;
     }
     void this.#end({ state: 'cancelled', by: 'self' }, { reason: 'APP_CLOSED' });
@@ -417,7 +603,10 @@ export class DirectReceiver {
   }
 
   async #take(message: Message, g: bigint): Promise<void> {
+    // A new connection's first record from the sender is RESUME_OK, and RESUME_OK comes only then.
+    if ((this.#awaitingResumeOk !== undefined) !== (message.type === 'resume-ok')) throw invalidMessage();
     switch (message.type) {
+      case 'resume-ok': return this.#resumeOk(message);
       case 'manifest': return this.#manifest(message, g);
       case 'data': return this.#data(message, g);
       case 'block-end': return this.#blockEnd(message, g);
@@ -561,14 +750,18 @@ export class DirectReceiver {
       return;
     }
     this.#ackTimer = this.#timers.setTimeout(() => {
-      if (this.#live(g)) this.#complete();
+      // Saved, whichever connection the transfer is on by then.
+      if (this.#phase === 'result') this.#complete();
     }, RESULT_ACK_WAIT_MS);
   }
 
   #resultAck(m: Extract<Message, { type: 'result-ack' }>): void {
     if (this.#phase !== 'result') throw invalidMessage();
     // Another commit's is passed over: the files are saved, and the wait ends it anyway.
-    if (sameBytes(m.commitId, (this.#result as ResultBody).commitId)) this.#complete();
+    if (sameBytes(m.commitId, (this.#result as ResultBody).commitId)) {
+      this.#resultAcked = true;
+      this.#complete();
+    }
   }
 
   /** The sender's HOLD: heard from ACCEPT until FINISH, passed over otherwise (once all the data is in, nothing is left to hold). */
@@ -632,7 +825,8 @@ export class DirectReceiver {
     const result = this.#phase === 'result' || this.#outcome?.state === 'completed' ? this.#result : undefined;
     if (result) {
       this.#link.send({ type: 'close-ack', operationId: m.operationId, finished: true, result });
-      this.#complete();
+      // The sender has ended: nothing to linger for.
+      void this.#end({ state: 'completed', assurance: this.#assurance });
       return;
     }
     this.#link.send({ type: 'close-ack', operationId: m.operationId, finished: false });
@@ -715,7 +909,7 @@ export class DirectReceiver {
     this.#creditedAt = this.#consumed;
     this.#link.send({
       type: 'credit', revision: this.#revision, limit: this.#limit, consumed: this.#consumed, filesDone: this.#filesDone,
-      verifiedFileIndex: this.#fileIndex, verifiedOffset: this.#blockIndex * BLOCK_BYTES,
+      verifiedFileIndex: this.#fileIndex, verifiedOffset: this.#writtenOffset(),
     });
     this.#noProgress.arm();
   }
@@ -726,8 +920,37 @@ export class DirectReceiver {
     this.#listeners.notify();
   }
 
+  /**
+   * Completed for this side's user: the end, once RESULT_ACK is in or there's
+   * no recovery; else the linger, which keeps what a lost RESULT needs.
+   */
   #complete(): void {
-    void this.#end({ state: 'completed', assurance: this.#assurance });
+    if (this.#resultAcked || !this.#canResume() || this.#peerClosed) {
+      void this.#end({ state: 'completed', assurance: this.#assurance });
+      return;
+    }
+    this.#linger();
+  }
+
+  /** Completed, and lingering for up to this side's reconnect window: R, the RESULT and the path kept. */
+  #linger(): void {
+    if (this.#outcome) return;
+    this.#settle({ state: 'completed', assurance: this.#assurance });
+    this.#lingerTimer = this.#timers.setTimeout(() => {
+      this.#lingerTimer = undefined;
+      void this.#end({ state: 'completed', assurance: this.#assurance });
+    }, this.#channel.hello.reconnectWindowSeconds * 1000);
+  }
+
+  /** How it ended, told to this side's user, once. */
+  #settle(outcome: DirectOutcome): void {
+    if (this.#outcome) return;
+    this.#outcome = outcome;
+    const ended = outcome.state === 'failed' ? outcome.error : new DropgateError({ code: 'OPERATION_CANCELLED' });
+    this.#offer.reject(ended);
+    this.#state = outcome.state;
+    this.#done.resolve(outcome);
+    this.#listeners.notify();
   }
 
   /**
@@ -738,12 +961,23 @@ export class DirectReceiver {
    */
   #lost(err: DropgateError): void {
     if (this.#phase === 'result') {
-      this.#complete();
+      // Saved: completed. If RESULT_ACK didn't come, a resume tells the sender (the linger).
+      if (this.#resultAcked || !this.#canResume() || err.code !== 'CONNECTION_LOST') {
+        void this.#end({ state: 'completed', assurance: this.#assurance });
+        return;
+      }
+      this.#linger();
+      this.#tier1?.connectionGone();
       return;
     }
     if (this.#phase === 'ended') return;
     if (err.code !== 'CONNECTION_LOST') {
       void this.#end({ state: 'failed', error: err });
+      return;
+    }
+    // From acceptance: a new connection (tier 2). The sender's CLOSE can still come on the path meanwhile.
+    if (this.#canResume() && !this.#peerClosed) {
+      this.#tier1?.connectionGone();
       return;
     }
     this.#quiet();
@@ -770,10 +1004,14 @@ export class DirectReceiver {
     this.#clearOfferTimer();
     if (this.#ackTimer !== undefined) this.#timers.clearTimeout(this.#ackTimer);
     this.#ackTimer = undefined;
+    if (this.#lingerTimer !== undefined) this.#timers.clearTimeout(this.#lingerTimer);
+    this.#lingerTimer = undefined;
+    this.#clearWindow();
     this.#noProgress.stop();
     this.#stall.stop();
     this.#holds.clear();
     this.#tier1?.stop();
+    this.#resumer?.stop();
   }
 
   /**
@@ -788,27 +1026,24 @@ export class DirectReceiver {
     this.#phase = 'ended';
     // The sender is told first, before anything else is done: a page that's going has about a millisecond (DGDTP.md).
     // It has ended already if its CLOSE was heard: nothing more to tell it.
-    const telling = close && !this.#peerClosed
+    // Settled already if it was lingering: what's left is letting go.
+    const telling = close && !this.#peerClosed && !this.#outcome
       ? this.#link.closeWith({ type: 'close', operationId: this.#provider.randomBytes(16), ...close })
       : undefined;
-    this.#outcome = outcome;
+    const lingered = this.#outcome !== undefined;
     this.#quiet();
     if (this.#lostTimer !== undefined) this.#timers.clearTimeout(this.#lostTimer);
     this.#resumeSecret?.fill(0);
     this.#resumeSecret = undefined;
     this.#block = undefined;
-    if (outcome.state !== 'completed') {
+    if (outcome.state !== 'completed' && !lingered) {
       const reason = outcome.state === 'failed' ? outcome.error : new DropgateError({ code: 'OPERATION_CANCELLED' });
       for (const sink of [this.#current, this.#zipOut]) void sink?.abort(reason);
     }
     this.#current = undefined;
     this.#zipOut = undefined;
     this.#zip = undefined;
-    const ended = outcome.state === 'failed' ? outcome.error : new DropgateError({ code: 'OPERATION_CANCELLED' });
-    this.#offer.reject(ended);
-    this.#state = outcome.state;
-    this.#done.resolve(outcome);
-    this.#listeners.notify();
+    this.#settle(outcome);
     this.#link.stream(undefined);
     if (this.#pendingClose) {
       // The sender's CLOSE came while the files were being finished, and they weren't: it's answered, unfinished.

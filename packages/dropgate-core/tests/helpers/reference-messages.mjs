@@ -21,7 +21,10 @@
 //   12 CLOSE       operationId (16) || reason (1) || detail (1)                            19
 //   13 CLOSE_ACK   operationId (16) || finished (1) || RESULT's body (61) when finished     18 or 79
 //   14 PING, 15 PONG  id (8)                                                               9
-//   16 RESUME, 17 RESUME_OK  reserved: refused
+//   16 RESUME      manifestHash (32) || fileIndex (4) || offset (8) || chain (32) || filesDone (4)
+//                  || creditLimit (8) || held (1: 0, 1) || phase (1: 1 receiving, 2 finalising, 3 finished)
+//                  || RESULT's body (61) when finished                                     91 or 152
+//   17 RESUME_OK   fileIndex (4) || offset (8) || held (1: 0, 1)                            14
 //   18 STATUS      kind (1: 1 ask, 2 answer) || id (8) || for an answer: state (1) || held (1)
 //                  || consumed (8) || has result (1) || RESULT's body (61) if so            10, 21 or 82
 // The hello: major (1) || minor (1) || features (4) || maxRecord (4: 16,384 to 65,535)
@@ -73,6 +76,7 @@ const assurance = { saved: 1, 'handed-off': 2 };
 const resultBody = (r) => Buffer.concat([field.hex(r.commitId), field.u8(assurance[r.assurance]), field.u32(r.fileCount), field.u64(r.totalSize), field.hex(r.chain)]);
 const REASONS = ['USER_CANCELLED', 'USER_DECLINED', 'APP_CLOSED', 'PAUSE_LIMIT', 'RECOVERY_EXHAUSTED', 'FAILED', 'TAKEN'];
 const DETAILS = ['OUTPUT_WRITE_FAILED', 'OUTPUT_STALLED', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILED', 'INVALID_MANIFEST', 'INVALID_MESSAGE', 'TIMED_OUT', 'CAPABILITY_UNSUPPORTED'];
+const PHASES = ['receiving', 'finalising', 'finished'];
 
 /** Each record's type number and how its fields are laid out, from the table above. */
 const LAYOUT = {
@@ -91,6 +95,11 @@ const LAYOUT = {
   'close-ack': [13, (m) => [field.hex(m.operationId), field.u8(m.finished ? 1 : 0), ...(m.finished ? [resultBody(m.result)] : [])]],
   ping: [14, (m) => [field.id8(m.id)]],
   pong: [15, (m) => [field.id8(m.id)]],
+  resume: [16, (m) => [
+    field.hex(m.manifestHash), field.u32(m.fileIndex), field.u64(m.offset), field.hex(m.chain), field.u32(m.filesDone), field.u64(m.creditLimit),
+    field.u8(m.held ? 1 : 0), field.u8(PHASES.indexOf(m.phase) + 1), ...(m.result ? [resultBody(m.result)] : []),
+  ]],
+  'resume-ok': [17, (m) => [field.u32(m.fileIndex), field.u64(m.offset), field.u8(m.held ? 1 : 0)]],
   status: [18, (m) => (m.kind === 'ask'
     ? [field.u8(1), field.id8(m.id)]
     : [field.u8(2), field.id8(m.id), field.u8(m.state), field.u8(m.held ? 1 : 0), field.u64(m.consumed), field.u8(m.result ? 1 : 0), ...(m.result ? [resultBody(m.result)] : [])])],
@@ -142,6 +151,20 @@ const RECORDS = [
   ['CLOSE_ACK, finished, with the result', { type: 'close-ack', operationId: hexOf(16, 16), finished: true, result: sampleResult }],
   ['PING, id 0', { type: 'ping', id: '0000000000000000' }],
   ['PONG, id 2^64 - 1', { type: 'pong', id: 'ffffffffffffffff' }],
+  ['RESUME, receiving, at a block\'s start', {
+    type: 'resume', manifestHash: hexOf(32, 0x60), fileIndex: 0, offset: 2097152, chain: hexOf(32, 0x61), filesDone: 0, creditLimit: 6291456, held: false,
+    phase: 'receiving',
+  }],
+  ['RESUME, finalising, held, every field at its largest', {
+    type: 'resume', manifestHash: hexOf(32, 0x62), fileIndex: 0xffffffff, offset: MAX_SAFE, chain: hexOf(32, 0x63), filesDone: 0xffffffff,
+    creditLimit: MAX_SAFE, held: true, phase: 'finalising',
+  }],
+  ['RESUME, finished, with the result', {
+    type: 'resume', manifestHash: hexOf(32, 0x64), fileIndex: 3, offset: 0, chain: sampleResult.chain, filesDone: 2, creditLimit: 6291457, held: false,
+    phase: 'finished', result: sampleResult,
+  }],
+  ['RESUME_OK, at the start', { type: 'resume-ok', fileIndex: 0, offset: 0, held: false }],
+  ['RESUME_OK, held, the largest', { type: 'resume-ok', fileIndex: 0xffffffff, offset: MAX_SAFE, held: true }],
   ['STATUS, an ask', { type: 'status', kind: 'ask', id: '0102030405060708' }],
   ['STATUS, an answer without a result', { type: 'status', kind: 'answer', id: 'ffffffffffffffff', state: 255, held: true, consumed: MAX_SAFE }],
   ['STATUS, an answer with the result', { type: 'status', kind: 'answer', id: '0000000000000001', state: 0, held: false, consumed: 0, result: edgeResult }],
@@ -169,8 +192,19 @@ function refusedRecords() {
     if (!variable || bytes.length === (message.type === 'manifest' ? 10 : 15)) add(`${name}: one byte short`, bytes.subarray(0, bytes.length - 1));
   }
   add('nothing at all', Buffer.alloc(0));
-  for (const type of [0, 16, 17, 19, 0x7f, 0xff]) add(`type ${type}`, Buffer.concat([field.u8(type), Buffer.alloc(16)]));
-  add('RESUME, as long as RESUME_OK would be', Buffer.concat([field.u8(16), Buffer.alloc(40)]));
+  for (const type of [0, 19, 0x7f, 0xff]) add(`type ${type}`, Buffer.concat([field.u8(type), Buffer.alloc(16)]));
+  add('RESUME, as long as RESUME_OK would be', Buffer.concat([field.u8(16), Buffer.alloc(13)]));
+  const resumeStart = (held, phase) => Buffer.concat([field.u8(16), Buffer.alloc(32), field.u32(0), field.u64(0), Buffer.alloc(32), field.u32(0), field.u64(0), field.u8(held), field.u8(phase)]);
+  add('RESUME with phase 0', resumeStart(0, 0));
+  add('RESUME with phase 4', resumeStart(0, 4));
+  add('RESUME with held 2', resumeStart(2, 1));
+  add('RESUME of 91 bytes saying it finished', resumeStart(0, 3));
+  add('RESUME of 152 bytes saying it is receiving', Buffer.concat([resumeStart(0, 1), resultBody(sampleResult)]));
+  add('RESUME of 152 bytes saying it is finalising', Buffer.concat([resumeStart(0, 2), resultBody(sampleResult)]));
+  add('RESUME at an offset of 2^53', Buffer.concat([field.u8(16), Buffer.alloc(32), field.u32(0), field.u64(2n ** 53n), Buffer.alloc(32), field.u32(0), field.u64(0), field.u8(0), field.u8(1)]));
+  add('RESUME with a credit limit of 2^53', Buffer.concat([field.u8(16), Buffer.alloc(32), field.u32(0), field.u64(0), Buffer.alloc(32), field.u32(0), field.u64(2n ** 53n), field.u8(0), field.u8(1)]));
+  add('RESUME_OK with held 2', Buffer.concat([field.u8(17), field.u32(0), field.u64(0), field.u8(2)]));
+  add('RESUME_OK at an offset of 2^53', Buffer.concat([field.u8(17), field.u32(0), field.u64(2n ** 53n), field.u8(0)]));
   add('a hello naming a record of 16,383 bytes', record({ type: 'bind', closeSecret: hexOf(32, 1), hello: { ...sampleHello, maxRecord: 16383 } }));
   add('a hello naming a record of 65,536 bytes', record({ type: 'bind', closeSecret: hexOf(32, 1), hello: { ...sampleHello, maxRecord: 65536 } }));
   add('MANIFEST with a total of 0', Buffer.concat([field.u8(2), field.u32(0), field.u32(0), Buffer.from([1])]));

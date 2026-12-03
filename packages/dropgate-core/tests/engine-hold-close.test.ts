@@ -319,8 +319,9 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     let openRead!: () => void;
     const reading = new Promise<void>((resolve) => { openRead = resolve; });
     const file = memoryFile('a.bin', bytes, { hold: (start) => (start === 2 * MiB ? reading : undefined) });
-    const run = await direct([file], { clock });
-    const { receiver, pair } = await run.receive();
+    // Windows longer than the drop: the window ending a recovery isn't what this is about.
+    const run = await direct([file], { clock, senderHello: { reconnectWindowSeconds: 600 } });
+    const { receiver, pair } = await run.receive({ hello: { reconnectWindowSeconds: 600 } });
     const sink = new MemorySink();
     let openWrite!: () => void;
     const writing = new Promise<void>((resolve) => { openWrite = resolve; });
@@ -362,11 +363,30 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     expect(sameAs(sink.bytes, bytes)).toBe('the same');
   }, 60_000);
 
+  it('reconnecting for the smaller of the two reconnect windows (60 s against 600 s) ends both sides CONNECTION_LOST', async () => {
+    const clock = new FakeClock();
+    const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 50))], { clock, senderHello: { reconnectWindowSeconds: 600 } });
+    const { receiver, pair } = await run.receive({ hello: { reconnectWindowSeconds: 60 } });
+    const sink = new MemorySink();
+    await receiver.accept({ sink });
+    await until(() => sink.writes >= 1, 'the file arriving');
+    run.cut.quiet = true;
+    pair.sender.tell('disconnected');
+    pair.receiver.tell('disconnected');
+    expect([run.sender.reconnecting, receiver.reconnecting]).toEqual([true, true]);
+    const done = Promise.all([receiver.done, run.sender.done]);
+    await clock.advance(59_000, 1000);
+    expect(await soon(done)).toBe('pending');
+    // By 80 s it has ended (the window counts from when it last turned reconnecting); 600 s each and it's still on at 200 s (below).
+    await clock.advance(21_000, 500);
+    expect((await done).map(said)).toEqual(['failed CONNECTION_LOST', 'failed CONNECTION_LOST']);
+  }, 30_000);
+
   it("reconnecting with nothing held: a write that takes minutes doesn't count as stalled; back, the count starts afresh", async () => {
     const clock = new FakeClock();
     const bytes = patterned(6 * MiB, 49);
-    const run = await direct([memoryFile('a.bin', bytes)], { clock });
-    const { receiver, pair } = await run.receive();
+    const run = await direct([memoryFile('a.bin', bytes)], { clock, senderHello: { reconnectWindowSeconds: 600 } });
+    const { receiver, pair } = await run.receive({ hello: { reconnectWindowSeconds: 600 } });
     const sink = new MemorySink();
     let openWrite!: () => void;
     const writing = new Promise<void>((resolve) => { openWrite = resolve; });

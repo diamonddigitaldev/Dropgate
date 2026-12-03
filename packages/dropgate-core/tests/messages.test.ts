@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { nobleProvider, webCryptoProvider, type NamedCryptoProvider } from '../src/crypto/index.js';
 import {
-  BIND_BYTES, BLOCK_BYTES, DATA_HEADER_BYTES, HELLO_BYTES, MANIFEST_HEADER_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES, ManifestAssembler,
+  BIND_BYTES, BLOCK_BYTES, RESUME_BYTES, RESUME_OK_BYTES, DATA_HEADER_BYTES, HELLO_BYTES, MANIFEST_HEADER_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES, ManifestAssembler,
   blockCount, chainBlock, chainFileEnd, chainStart, dataBytes, decodeHello, decodeManifest, decodeMessage, encodeHello, encodeManifest,
   encodeMessage, manifestFragmentBytes, manifestRecords, type Hello, type ManifestFile, type Message,
 } from '../src/dgdtp/messages.js';
@@ -52,11 +52,11 @@ describe('the vectors themselves', () => {
     expect(JSON.parse(pinned)).toEqual(JSON.parse(JSON.stringify(reference.vectors())));
   });
 
-  it('cover every record type of this version, and refuse the two kept for a resume', () => {
+  it('cover every record type of this version, and refuse the next', () => {
     const vectors = reference.vectors();
     const types = new Set(vectors.records.map(({ record }: { record: string }) => parseInt(record.slice(0, 2), 16)));
-    expect([...types].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18]);
-    for (const type of [16, 17]) expect(codeOf(() => decodeMessage(Uint8Array.of(type)))).toBe('INVALID_MESSAGE');
+    expect([...types].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(codeOf(() => decodeMessage(Uint8Array.of(19)))).toBe('INVALID_MESSAGE');
   });
 
   it('hold every fixed record\'s length as the format gives it', () => {
@@ -64,8 +64,9 @@ describe('the vectors themselves', () => {
     for (const { fields, record } of reference.vectors().records) lengths[fields.type] = Math.max(lengths[fields.type] ?? 0, record.length / 2);
     expect(lengths).toMatchObject({
       bind: 51, accept: 74, 'block-end': 49, 'file-end': 53, credit: 41, finish: 77, result: 62, 'result-ack': 17, hold: 3, close: 19,
-      'close-ack': 79, ping: 9, pong: 9, status: 82,
+      'close-ack': 79, ping: 9, pong: 9, resume: 152, 'resume-ok': 14, status: 82,
     });
+    expect([RESUME_BYTES, RESUME_OK_BYTES]).toEqual([91, 14]);
     expect(BIND_BYTES).toBe(51);
     expect(HELLO_BYTES).toBe(18);
   });
@@ -96,9 +97,13 @@ describe('records', () => {
   });
 
   it('refuses to write a field outside what its type allows, before writing anything', () => {
+    const RESULT = { commitId: bytes(16), assurance: 'saved', fileCount: 1, totalSize: 1, chain: bytes(32) };
+    const RESUME = {
+      type: 'resume', manifestHash: bytes(32), fileIndex: 0, offset: 0, chain: bytes(32), filesDone: 0, creditLimit: 0, held: false, phase: 'receiving',
+    };
     const refusals: Array<[string, Message | unknown]> = [
       ['no type', {}],
-      ['an unknown type', { type: 'resume' }],
+      ['an unknown type', { type: 'restart' }],
       ['a short close secret', { type: 'bind', closeSecret: bytes(31), hello: HELLO }],
       ['a hello naming 16,383', { type: 'bind', closeSecret: bytes(32), hello: { ...HELLO, maxRecord: 16383 } }],
       ['a hello naming 65,536', { type: 'bind', closeSecret: bytes(32), hello: { ...HELLO, maxRecord: 65536 } }],
@@ -126,6 +131,15 @@ describe('records', () => {
       ['PONG with an id of 2^64', { type: 'pong', id: 2n ** 64n }],
       ['STATUS of no kind', { type: 'status', kind: 'tell', id: 0n }],
       ['STATUS with a state of 256', { type: 'status', kind: 'answer', id: 0n, state: 256, held: false, consumed: 0 }],
+      ['RESUME with no phase', { ...RESUME, phase: 'waiting' }],
+      ['RESUME finished with no result', { ...RESUME, phase: 'finished' }],
+      ['RESUME receiving with a result', { ...RESUME, result: RESULT }],
+      ['RESUME with a short chain', { ...RESUME, chain: bytes(31) }],
+      ['RESUME held as a number', { ...RESUME, held: 0 }],
+      ['RESUME at 2^53', { ...RESUME, offset: 2 ** 53 }],
+      ['RESUME with a credit limit of -1', { ...RESUME, creditLimit: -1 }],
+      ['RESUME_OK past file 2^32 - 1', { type: 'resume-ok', fileIndex: 2 ** 32, offset: 0, held: false }],
+      ['RESUME_OK held as a string', { type: 'resume-ok', fileIndex: 0, offset: 0, held: 'no' }],
     ];
     for (const [name, message] of refusals) expect(codeOf(() => encodeMessage(message as Message)), name).toBe('INVALID_ARGUMENT');
   });

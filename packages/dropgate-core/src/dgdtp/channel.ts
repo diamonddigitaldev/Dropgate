@@ -7,7 +7,7 @@ import {
   type AttemptMode,
 } from './keys.js';
 import { MESSAGE_TYPE, MIN_RECORD_BYTES, decodeHello, decodeMessage, encodeHello, encodeMessage, type Hello } from './messages.js';
-import { NOISE_MAX_MESSAGE_BYTES, NOISE_TAG_BYTES, noiseInitiator, noiseResponder, type NoiseTransport } from './noise.js';
+import { NOISE_MAX_MESSAGE_BYTES, NOISE_TAG_BYTES, noiseInitiator, noiseResponder, type NoiseResponder, type NoiseTransport } from './noise.js';
 import { MAX_GENERATION, prologueFromSdp } from './prologue.js';
 import { PROTOCOLS } from '../version.js';
 import { GLOBAL_TIMERS, HANDSHAKE_TIMEOUT_MS, ICE_TIMEOUT_MS, SETUP_TIMEOUT_MS, type EngineTimers } from './timers.js';
@@ -370,6 +370,12 @@ function nextGeneration(previous: unknown): bigint {
   return previous + 1n;
 }
 
+/** A resume attempt's generations: the sender's candidates, and who is told the one the handshake reached. */
+interface ResumeGenerations {
+  candidates?: readonly bigint[];
+  reached?: (generation: bigint) => void;
+}
+
 /**
  * One attempt, for one side: the pipe's frames, the peer connection, Noise and
  * BIND, and what ends it. Made once the attempt's keys exist.
@@ -379,7 +385,12 @@ class Attempt {
   readonly #role: SignalRole;
   readonly #pipe: MessagePipe;
   readonly #peer: PeerConnection;
-  readonly #generation: bigint;
+  /** The generation the prologue binds: on a resume the sender's is the one of `#candidates` whose message 1 opened. */
+  #generation: bigint;
+  /** The sender's, on a resume: each generation the receiver may be at, the likelier first (resumeAttempt()). */
+  readonly #candidates: readonly bigint[] | undefined;
+  /** Told the generation once the handshake has reached it: the sender's message 1 opened, the receiver's message 2. */
+  readonly #reached: ((generation: bigint) => void) | undefined;
   readonly #timers: EngineTimers;
   #keys: AttemptKeys | undefined;
   #signal: SignalChannel | undefined;
@@ -424,6 +435,7 @@ class Attempt {
 
   constructor(
     provider: CryptoProvider, role: SignalRole, keys: AttemptKeys, pipe: MessagePipe, peer: PeerConnection, generation: bigint, timers: EngineTimers,
+    resume: ResumeGenerations = {},
   ) {
     this.#provider = provider;
     this.#role = role;
@@ -431,6 +443,8 @@ class Attempt {
     this.#pipe = pipe;
     this.#peer = peer;
     this.#generation = generation;
+    this.#candidates = resume.candidates;
+    this.#reached = resume.reached;
     this.#timers = timers;
     this.#signal = signalChannel(provider, { keys, role });
     this.#failed = new Promise<never>((_, reject) => { this.#fail = reject; });
@@ -657,6 +671,7 @@ class Attempt {
     data.send(await this.#race(initiator.writeMessage1()));
     const { payload, transport } = await this.#race(initiator.readMessage2(await this.#next(data)));
     this.#transport = transport;
+    this.#tellReached();
     const closeSecret = this.#provider.randomBytes(CLOSE_SECRET_BYTES);
     const hello: Hello = { ...fields, maxRecord: this.#maxRecord };
     const bind = encodeMessage({ type: 'bind', closeSecret, hello });
@@ -679,10 +694,8 @@ class Attempt {
    */
   async senderHandshake(fields: HelloFields): Promise<SecureChannel> {
     const data = await this.#openData();
-    const prologue = this.#prologue();
-    const keys = this.#keys as AttemptKeys;
-    const responder = await keys.usePsk((psk) => noiseResponder(this.#provider, { prologue, psk }));
-    const payload1 = await this.#race(responder.readMessage1(await this.#next(data)));
+    const { responder, payload1 } = this.#candidates ? await this.#readResumeMessage1(data, this.#candidates) : await this.#readMessage1(data);
+    this.#tellReached();
     // DGDTP's message 1 carries nothing.
     if (payload1.byteLength !== 0) throw insecure();
     const hello: Hello = { ...fields, maxRecord: this.#maxRecord };
@@ -708,6 +721,46 @@ class Attempt {
       return this.#opened(read.hello, hello);
     } finally {
       bind.fill(0);
+    }
+  }
+
+  /** Noise's message 1, under the prologue at this attempt's generation. */
+  async #readMessage1(data: DataChannelPipe): Promise<{ responder: NoiseResponder; payload1: Uint8Array }> {
+    const prologue = this.#prologue();
+    const keys = this.#keys as AttemptKeys;
+    const responder = await keys.usePsk((psk) => noiseResponder(this.#provider, { prologue, psk }));
+    return { responder, payload1: await this.#race(responder.readMessage1(await this.#next(data))) };
+  }
+
+  /**
+   * A resume's message 1, whose prologue binds a generation the sender can't
+   * see: each of `candidates` tried in turn, the first whose prologue opens it
+   * kept, so both sides agree on the generation even after an attempt that
+   * got half way. SECURITY_POLICY_MISMATCH if none does.
+   */
+  async #readResumeMessage1(data: DataChannelPipe, candidates: readonly bigint[]): Promise<{ responder: NoiseResponder; payload1: Uint8Array }> {
+    const message1 = await this.#next(data);
+    const keys = this.#keys as AttemptKeys;
+    // The PSK is overwritten once this returns, whichever opened it.
+    return keys.usePsk(async (psk) => {
+      for (const generation of candidates) {
+        this.#generation = generation;
+        const responder = noiseResponder(this.#provider, { prologue: this.#prologue(), psk });
+        try {
+          return { responder, payload1: await this.#race(responder.readMessage1(message1)) };
+        } catch (err) {
+          if (this.#ended) throw err;
+        }
+      }
+      throw insecure();
+    });
+  }
+
+  #tellReached(): void {
+    try {
+      this.#reached?.(this.#generation);
+    } catch {
+      // The listener's own.
     }
   }
 
@@ -1069,8 +1122,9 @@ const timersOf = (options: AttemptOptions | undefined): EngineTimers => options?
 /** The receiver's attempt from its keys on: signalling, the handshake and BIND. */
 async function receiverAttempt(
   provider: CryptoProvider, keys: AttemptKeys, pipe: MessagePipe, peer: PeerConnection, generation: bigint, hello: HelloFields, timers: EngineTimers,
+  resume?: ResumeGenerations,
 ): Promise<SecureChannel> {
-  const attempt = new Attempt(provider, 'receiver', keys, pipe, peer, generation, timers);
+  const attempt = new Attempt(provider, 'receiver', keys, pipe, peer, generation, timers, resume);
   try {
     attempt.start();
     await attempt.offer();
@@ -1083,9 +1137,9 @@ async function receiverAttempt(
 /** The sender's attempt from its keys on: the receiver's offer (already read in link mode), the handshake and BIND. */
 async function senderAttempt(
   provider: CryptoProvider, keys: AttemptKeys, pipe: MessagePipe, peer: PeerConnection, generation: bigint, hello: HelloFields, timers: EngineTimers,
-  first?: Uint8Array,
+  first?: Uint8Array, resume?: ResumeGenerations,
 ): Promise<SecureChannel> {
-  const attempt = new Attempt(provider, 'sender', keys, pipe, peer, generation, timers);
+  const attempt = new Attempt(provider, 'sender', keys, pipe, peer, generation, timers, resume);
   try {
     attempt.start(first);
     return await attempt.senderHandshake(hello);
@@ -1198,7 +1252,11 @@ export async function connectByCode(
  */
 export async function reconnect(
   provider: CryptoProvider,
-  options: AttemptOptions & { pipe: MessagePipe; roomNonce: Uint8Array; resumeSecret: Uint8Array; previousGeneration: bigint; peer: PeerConnection },
+  options: AttemptOptions & {
+    pipe: MessagePipe; roomNonce: Uint8Array; resumeSecret: Uint8Array; previousGeneration: bigint; peer: PeerConnection;
+    /** Told the generation once the sender's message 2 has been read, even if the attempt fails after. */
+    reached?: (generation: bigint) => void;
+  },
 ): Promise<SecureChannel> {
   const { pipe, peer, resumeSecret } = options ?? ({} as never);
   checkPeer(peer);
@@ -1211,8 +1269,37 @@ export async function reconnect(
     const roomNonce = roomNonceOf(options.roomNonce);
     const attemptId = provider.randomBytes(CPACE_ATTEMPT_ID_BYTES);
     const keys = await deriveAttemptKeys(provider, { mode: 'resume', base: resumeSecret, roomNonce, attemptId });
-    return receiverAttempt(provider, keys, pipe, peer, generation, hello, timers);
+    return receiverAttempt(provider, keys, pipe, peer, generation, hello, timers, { reached: options.reached });
   }, timers);
+}
+
+/**
+ * The sender's side of a resume in the transfer room: the attempt's keys
+ * (from R and the receiver's first frame, already made by the room), that
+ * first frame, its offer, then the handshake at whichever of `candidates`
+ * the receiver's message 1 opens under, and BIND. `reached` is told that
+ * generation once message 1 has opened, even if the attempt fails after.
+ */
+export async function resumeAttempt(
+  provider: CryptoProvider,
+  options: AttemptOptions & {
+    keys: AttemptKeys; pipe: MessagePipe; first: Uint8Array; peer: PeerConnection; candidates: readonly bigint[];
+    reached?: (generation: bigint) => void;
+  },
+): Promise<SecureChannel> {
+  const { keys, pipe, first, peer } = options ?? ({} as never);
+  const candidates: readonly unknown[] = options.candidates;
+  checkPeer(peer);
+  checkPipe(pipe);
+  if (!Array.isArray(candidates) || candidates.length === 0
+    || !candidates.every((g): g is bigint => typeof g === 'bigint' && g >= 1n && g <= MAX_GENERATION)) {
+    throw invalid('A resume tries generations from 1 to 2^64 - 1.');
+  }
+  const hello = checkHello(options.hello);
+  const timers = timersOf(options);
+  return guarded('sender', () => [pipe, peer], () => senderAttempt(
+    provider, keys, pipe, peer, candidates[0], hello, timers, first, { candidates: candidates, reached: options.reached },
+  ), timers);
 }
 
 /** An attempt reaching the sender's room, as the rendezvous says it came: by link, by code, or a resume. */

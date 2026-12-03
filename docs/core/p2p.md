@@ -48,7 +48,7 @@ Either device can pause from the receiver's acceptance until all the data has be
 
 The two devices connect directly. On one network that just works. Across two networks, each asks a STUN server for its public address: the server offers its own (`capabilities.p2p.iceServers`; Cloudflare's by default, or none, as its operator sets it). A STUN server sees the device's IP address, as any server it talks to does, and nothing of the transfer. With `direct: { stun: false }`, core gives the connection no ICE servers at all, so nothing is sent to a STUN server, and only devices that can reach each other directly connect. Core takes only `stun:` and `stuns:` addresses from that list, with no username or credential: a TURN relay the server lists is left out. There's no relay (TURN): two devices that can't reach each other don't connect, with `TIMED_OUT`, "Couldn't connect to the other device."
 
-A connection that drops ends the transfer with `CONNECTION_LOST`, never as a cancel: in this version it isn't recovered. Start it again.
+A connection that drops after the receiver accepts comes back by itself: by an ICE restart, or in a new connection that carries on from the last block the receiver saved ([A dropped connection](api-reference.md#a-dropped-connection)). One that stays down for the reconnect window, or drops before acceptance, ends the transfer with `CONNECTION_LOST`, never as a cancel. Start it again.
 
 ## In Node
 
@@ -63,7 +63,7 @@ const client = new DropgateClient({ server: 'https://files.example.com', RTCPeer
 
 Core's own tests run on both, as an exact version of each:
 
-- **[node-datachannel](https://github.com/murat-dogan/node-datachannel)** (libdatachannel, native, prebuilt for each platform): fast, about 120 MiB/s on one machine. It can't restart ICE, so a dropped connection doesn't get recovery's first tier: it heals by itself from a drop of up to about 10 seconds, and a longer one closes its data channel, which ends the transfer until a later version resumes it in a new connection. Given no ICE servers it asks no STUN server, and uses its own addresses only, so it's the private choice.
+- **[node-datachannel](https://github.com/murat-dogan/node-datachannel)** (libdatachannel, native, prebuilt for each platform): fast, about 120 MiB/s on one machine. It can't restart ICE, so a dropped connection doesn't get recovery's first tier: it heals by itself from a drop of up to about 10 seconds, and a longer one closes its data channel, and the transfer comes back in a new connection once the network does. Given no ICE servers it asks no STUN server, and uses its own addresses only, so it's the private choice.
 - **[werift](https://github.com/shinyoshiaki/werift-webrtc)** (TypeScript, no native code): complete, ICE restart included (a dropped connection comes back on one, up to about 18 seconds after the network returns), but slow, about 7.5 MiB/s on one machine. Two of its defaults matter for privacy. Given no ICE servers (`stun: false`, or a server offering none), it still asks Google's STUN server (`stun.l.google.com`) from every IPv4 address it has; a subclass passing `iceUseIpv4: false` to it keeps it on IPv6, where it asks none, as core's tests do. And it looks up another device's `.local` address with an mDNS query on the local network, as browsers do. It also gives every peer connection in a process the same DTLS certificate, unless it's given `certificates`.
 
 Neither is a dependency of core, and neither is in its builds, the Web UI or the Dropgate Client: core uses whichever you give it.

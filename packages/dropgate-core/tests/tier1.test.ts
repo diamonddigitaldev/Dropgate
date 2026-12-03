@@ -30,7 +30,7 @@ import { startServer } from '../../../server/test/helpers/harness.mjs';
 // over the same data channel, SCTP association and Noise session: no new
 // connection, nothing sent again, the file byte for byte. node-datachannel
 // can't restart ICE: it heals by itself from a short drop, and a long one
-// closes its data channel, which ends the transfer for now.
+// closes its data channel, which hands the transfer to tier 2 (tier2.test.ts).
 //
 // Each outage runs in real time. The time back after the network returns is
 // what tier 1's backoff gives: with DG_TIER1_TIMES naming a file, each test
@@ -98,7 +98,7 @@ async function direct(server: Server, sockets: Sockets, Peer: RtcPeerConnectionC
   const channel = await connectByLink(provider, {
     rendezvous, secret: sender.room.linkSecret() as Uint8Array, peer: webRtcPeer({ RTCPeerConnection: Peer, role: 'receiver' }),
   });
-  const receiver = receiveDirect(provider, channel, { rendezvous });
+  const receiver = receiveDirect(provider, channel, { rendezvous, peer: () => webRtcPeer({ RTCPeerConnection: Peer, role: 'receiver' }) });
   await receiver.offer();
   return { sender, receiver, channel, file, sink: new MemorySink() };
 }
@@ -369,22 +369,20 @@ describe('node-datachannel, which can\'t restart ICE, through the real server, i
     expect(t.receiver.tier1?.restarts).toBe(0);
   }, 90_000);
 
-  it("a long drop goes straight past tier 1: no ICE restart is made, it's reconnecting, then its data channel closes and the transfer ends CONNECTION_LOST on both sides", async () => {
+  it("a long drop goes straight past tier 1: no ICE restart is made, its data channel closes, and tier 2 takes over: reconnecting, then a new connection once the network's back, byte for byte", async () => {
     const t = await slowTransfer(new Sockets());
-    let reconnectingSeen = false;
-    const seen = setInterval(() => { reconnectingSeen ||= t.receiver.reconnecting || t.sender.reconnecting; }, 20);
     (relay as UdpRelay).drop(true);
     const started = Date.now();
+    // Its data channel closes at 12.7 s (Linux) to 30 s: a resume is being tried by then.
+    await until(() => (t.receiver.resumer?.attempts ?? 0) >= 1, 'a resume being tried', 40_000);
+    expect(Date.now() - started).toBeLessThan(35_000);
+    expect(t.receiver.reconnecting).toBe(true);
+    (relay as UdpRelay).drop(false);
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
-    clearInterval(seen);
-    const endedAfter = Date.now() - started;
-    expect(`${said(r)} / ${said(s)}`).toBe('failed CONNECTION_LOST / failed CONNECTION_LOST');
-    // Its data channel closes at 12.7 s (Linux) to 30 s: no later than about 35 s with the 2 s for a late CLOSE.
-    expect(endedAfter).toBeLessThan(40_000);
-    // It tells no ICE state, so it's reconnecting only once nothing has been heard for 15 s: on Linux it has ended by then.
-    if (endedAfter > 17_000) expect(reconnectingSeen).toBe(true);
-    // It never says `failed` before the end, and can't restart: nothing was tried.
-    expect(t.receiver.tier1?.restarts ?? 0).toBeLessThanOrEqual(1);
-    expect(t.channel.connection.canRestart && (t.receiver.tier1?.restarts ?? 0) > 0).toBe(false);
-  }, 90_000);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+    expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
+    // It can't restart ICE: nothing was tried, and a new connection came instead.
+    expect(t.receiver.tier1?.restarts ?? 0).toBe(0);
+    expect(t.receiver.generation).toBeGreaterThanOrEqual(1n);
+  }, 150_000);
 });

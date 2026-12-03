@@ -1,5 +1,5 @@
 import { DropgateError } from '../errors.js';
-import type { ChannelConnection, PeerState } from './channel.js';
+import type { ChannelConnection, PeerState, SecureChannel } from './channel.js';
 import type { SignalMessage, SignalRole } from './seal.js';
 import { RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.js';
 
@@ -35,7 +35,16 @@ import { RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.
 //   once.
 //
 //   A runtime that can't restart ICE (node-datachannel) heals by itself up to
-//   about 10 s; a longer drop closes its data channel, which ends the link.
+//   about 10 s; a longer drop closes its data channel.
+//
+// Tier 2: a new connection, when this side's is gone for good (its data
+// channel or peer connection closed), when the receiver would restart ICE
+// while reconnecting but its runtime can't, or when the sender asks with
+// RESUME_ASK. The receiver starts it (Resumer, below: a new attempt in the
+// transfer room on the backoff, keys from R, the generation one past the
+// highest it has reached); the sender asks with RESUME_ASK on the path, once
+// per path while its connection is gone. No timer moves a live association to
+// tier 2. Once the new channel is up, tier 1 moves to it (move()).
 //
 // Nothing here logs or keeps anything but its own state.
 
@@ -79,18 +88,24 @@ export interface Tier1Options {
   probe?: () => void;
   /** This side's network changes, beside its own socket closing: the browser's `online` event by default. */
   network?: NetworkWatch;
+  /** The receiver's tier 2: its connection gone, the sender's RESUME_ASK, or a restart due that its runtime can't make. */
+  resume?: () => void;
 }
 
 /** Tier 1 for one side of a direct transfer. */
 export class Tier1 {
   readonly #role: SignalRole;
-  readonly #connection: ChannelConnection;
+  #connection: ChannelConnection;
   readonly #path: RecoveryPath;
   readonly #timers: EngineTimers;
   readonly #random: () => number;
   readonly #changed: () => void;
   readonly #probe: (() => void) | undefined;
+  readonly #resume: (() => void) | undefined;
   readonly #unwatch: Array<() => void> = [];
+  #unwatchState: () => void;
+  /** This side's connection is gone for good: no restart on it, only tier 2. */
+  #gone = false;
   #stopped = false;
   #reconnecting = false;
   /** Paths seen up: each new one counts. */
@@ -111,6 +126,11 @@ export class Tier1 {
   #restartSentOn: number | undefined;
   #restartsAsked = 0;
 
+  // The sender's RESUME_ASK.
+  #resumeWanted = false;
+  #resumeAskedOn: number | undefined;
+  #resumesAsked = 0;
+
   constructor(options: Tier1Options) {
     this.#role = options.role;
     this.#connection = options.connection;
@@ -119,7 +139,8 @@ export class Tier1 {
     this.#random = options.random;
     this.#changed = options.changed;
     this.#probe = options.probe;
-    this.#unwatch.push(this.#connection.onState((state) => this.#state(state)));
+    this.#resume = options.resume;
+    this.#unwatchState = this.#watch(this.#connection);
     this.#unwatch.push((options.network ?? BROWSER_NETWORK)(() => this.networkChanged()));
   }
 
@@ -131,6 +152,63 @@ export class Tier1 {
 
   /** The RESTARTs this side has sent (the sender). */
   get restartsAsked(): number { return this.#restartsAsked; }
+
+  /** The RESUME_ASKs this side has sent (the sender). */
+  get resumesAsked(): number { return this.#resumesAsked; }
+
+  /** Whether this side's connection has gone for good, until a new one. */
+  get gone(): boolean { return this.#gone; }
+
+  #watch(connection: ChannelConnection): () => void {
+    return connection.onState((state) => {
+      if (connection === this.#connection) this.#state(state);
+    });
+  }
+
+  /**
+   * This side's data channel or peer connection has closed: it's reconnecting,
+   * no restart is made on it, and tier 2 starts (the sender asks the receiver
+   * for it on the path).
+   */
+  connectionGone(): void {
+    if (this.#stopped) return;
+    this.#gone = true;
+    this.#looping = false;
+    this.#waitingForPath = false;
+    this.#restartWanted = false;
+    this.#clearTimer();
+    this.#turn();
+    if (this.#role === 'receiver') {
+      this.#tellResume();
+      return;
+    }
+    this.#resumeWanted = true;
+    this.#resumeAskedOn = undefined;
+    this.#sendResumeAsk();
+  }
+
+  /**
+   * Tier 2 brought a new connection: tier 1 watches and restarts it from now
+   * on. Still reconnecting until a record is heard on it.
+   */
+  move(connection: ChannelConnection): void {
+    if (this.#stopped || connection === this.#connection) return;
+    try {
+      this.#unwatchState();
+    } catch {
+      // Gone already.
+    }
+    this.#connection = connection;
+    this.#unwatchState = this.#watch(connection);
+    this.#gone = false;
+    this.#looping = false;
+    this.#waitingForPath = false;
+    this.#pending = undefined;
+    this.#tries = 0;
+    this.#restartWanted = false;
+    this.#resumeWanted = false;
+    this.#clearTimer();
+  }
 
   /** Nothing heard for the liveness window. */
   silent(): void {
@@ -164,6 +242,8 @@ export class Tier1 {
         this.#waitingForPath = false;
         this.#tick();
       }
+    } else if (this.#resumeWanted) {
+      this.#sendResumeAsk();
     } else if (this.#restartWanted) {
       this.#sendRestart();
     }
@@ -179,8 +259,10 @@ export class Tier1 {
         this.#startRestarts(false);
         return;
       case 'resume-ask':
-        // Tier 2's: it's reconnecting, at least.
-        if (this.#role === 'receiver') this.#turn();
+        // The sender's connection is gone: tier 2.
+        if (this.#role !== 'receiver') return;
+        this.#turn();
+        this.#tellResume();
         return;
       case 'offer':
       case 'answer':
@@ -199,7 +281,7 @@ export class Tier1 {
     this.#stopped = true;
     this.#looping = false;
     this.#clearTimer();
-    for (const unwatch of this.#unwatch.splice(0)) {
+    for (const unwatch of [...this.#unwatch.splice(0), this.#unwatchState]) {
       try {
         unwatch();
       } catch {
@@ -231,7 +313,7 @@ export class Tier1 {
 
   /** Restarts from now on the backoff, until it's back; `afresh` starts the backoff again even if it's running. */
   #startRestarts(afresh: boolean): void {
-    if (this.#looping && !afresh) return;
+    if (this.#gone || (this.#looping && !afresh)) return;
     this.#looping = true;
     this.#tries = 0;
     this.#clearTimer();
@@ -248,6 +330,8 @@ export class Tier1 {
     }
     if (!this.#connection.canRestart) {
       this.#looping = false;
+      // A restart is due and this runtime can't make one: a new connection instead.
+      if (this.#reconnecting) this.#tellResume();
       return;
     }
     if (!this.#path.up) {
@@ -280,17 +364,27 @@ export class Tier1 {
       if (this.#pending === pending) this.#pending = undefined;
     }, (err) => {
       if (this.#pending === pending) this.#pending = undefined;
-      // This runtime can't: no more tries.
+      // This runtime can't: no more tries, and a new connection instead.
       if (DropgateError.is(err, 'CAPABILITY_UNSUPPORTED')) {
         this.#looping = false;
         this.#clearTimer();
+        if (this.#reconnecting && !this.#stopped) this.#tellResume();
       }
     });
   }
 
   // The sender.
 
+  #tellResume(): void {
+    try {
+      this.#resume?.();
+    } catch {
+      // The receiver's own.
+    }
+  }
+
   #askRestart(): void {
+    if (this.#gone) return;
     this.#restartWanted = true;
     this.#restartSentOn = undefined;
     this.#sendRestart();
@@ -314,8 +408,111 @@ export class Tier1 {
     });
   }
 
+  /** RESUME_ASK on the path, once per path while this side's connection is gone. */
+  #sendResumeAsk(): void {
+    if (!this.#path.up || this.#resumeAskedOn === this.#pathCount) return;
+    const on = this.#pathCount;
+    this.#resumeAskedOn = on;
+    this.#resumesAsked += 1;
+    this.#path.signal({ type: 'resume-ask' }).then((sent) => {
+      if (!sent && this.#resumeAskedOn === on) this.#resumeAskedOn = undefined;
+    }, () => {
+      if (this.#resumeAskedOn === on) this.#resumeAskedOn = undefined;
+    });
+  }
+
   #clearTimer(): void {
     if (this.#timer !== undefined) this.#timers.clearTimeout(this.#timer);
     this.#timer = undefined;
+  }
+}
+
+export interface ResumerOptions {
+  timers: EngineTimers;
+  /** A uniform random number from 0 to 1, for the backoff's jitter. */
+  random: () => number;
+  /**
+   * One resume attempt: a JOIN of the transfer room, a new peer connection,
+   * and the handshake at the generation after `previous`, `reached` told that
+   * generation once the sender's message 2 has been read. The new channel.
+   */
+  attempt(previous: bigint, reached: (generation: bigint) => void): Promise<SecureChannel>;
+  /** A new channel is up: the transfer moves to it. */
+  resumed(channel: SecureChannel): void;
+}
+
+/**
+ * The receiver's tier 2: resume attempts one at a time, at once and then on
+ * the backoff after each that fails, until one brings a new channel or it's
+ * stopped. Each is at the generation one past the highest this side has
+ * reached, so the two sides agree on it (the sender tries the two it can be).
+ */
+export class Resumer {
+  readonly #options: ResumerOptions;
+  #highest: bigint;
+  #running = false;
+  #stopped = false;
+  #tries = 0;
+  #timer: unknown;
+  #attempts = 0;
+
+  /** `generation`: the transfer's connection now. */
+  constructor(options: ResumerOptions, generation: bigint) {
+    this.#options = options;
+    this.#highest = generation;
+  }
+
+  /** Whether attempts are being made. */
+  get running(): boolean { return this.#running; }
+
+  /** The attempts made. */
+  get attempts(): number { return this.#attempts; }
+
+  /** Starts the attempts, unless they're going already. */
+  start(): void {
+    if (this.#running || this.#stopped) return;
+    this.#running = true;
+    this.#tries = 0;
+    void this.#attempt();
+  }
+
+  /** No more attempts: a new channel came, or the transfer ended. One in hand that comes up later is closed. */
+  stop(): void {
+    this.#stopped = true;
+    this.#running = false;
+    this.#options.timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+
+  /** The transfer moved to a channel at `generation`: attempts may start again from it later. */
+  settled(generation: bigint): void {
+    this.#running = false;
+    this.#options.timers.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    if (generation > this.#highest) this.#highest = generation;
+  }
+
+  async #attempt(): Promise<void> {
+    this.#timer = undefined;
+    if (!this.#running || this.#stopped) return;
+    this.#attempts += 1;
+    let channel: SecureChannel;
+    try {
+      channel = await this.#options.attempt(this.#highest, (generation) => {
+        if (generation > this.#highest) this.#highest = generation;
+      });
+    } catch {
+      if (!this.#running || this.#stopped) return;
+      this.#tries += 1;
+      const delay = backoffDelay(RECONNECT_BACKOFF_MS, this.#tries, this.#options.random());
+      this.#timer = this.#options.timers.setTimeout(() => { void this.#attempt(); }, delay);
+      return;
+    }
+    if (!this.#running || this.#stopped) {
+      channel.close();
+      return;
+    }
+    this.#running = false;
+    this.#options.resumed(channel);
   }
 }

@@ -28,7 +28,7 @@ import {
   BACKOFF_JITTER,
 } from '../src/dgdtp/timers.js';
 import {
-  ASSURANCES, BIND_BYTES, BLOCK_BYTES, CLOSE_DETAILS, CLOSE_REASONS, DATA_HEADER_BYTES, HELLO_BYTES, MANIFEST_HEADER_BYTES, MANIFEST_VERSION,
+  ASSURANCES, BIND_BYTES, RESUME_BYTES, RESUME_OK_BYTES, RESUME_PHASES, BLOCK_BYTES, CLOSE_DETAILS, CLOSE_REASONS, DATA_HEADER_BYTES, HELLO_BYTES, MANIFEST_HEADER_BYTES, MANIFEST_VERSION,
   MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES, MAX_MEDIA_TYPE_BYTES, MESSAGE_TYPE, decodeMessage, encodeMessage,
 } from '../src/dgdtp/messages.js';
 import { STATUS_STATE } from '../src/dgdtp/engine.js';
@@ -57,7 +57,7 @@ const CONSTANTS: Record<string, number | bigint | string> = {
   NOISE_MAX_HANDSHAKE_PAYLOAD_BYTES, NOISE_REKEY_INTERVAL, MAX_GENERATION,
   DATA_CHANNEL_LABEL, MIN_RECORD_BYTES, LOW_WATER_BYTES,
   RENDEZVOUS_PATH, OWNER_KEY_BYTES, RENEW_INTERVAL_MS, CODE_RETRY_MS, MAX_LINK_ATTEMPTS_AT_ONCE, MAX_CODE_ATTEMPTS_AT_ONCE,
-  HELLO_BYTES, BIND_BYTES, MANIFEST_HEADER_BYTES, DATA_HEADER_BYTES, BLOCK_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES,
+  HELLO_BYTES, BIND_BYTES, RESUME_BYTES, RESUME_OK_BYTES, MANIFEST_HEADER_BYTES, DATA_HEADER_BYTES, BLOCK_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES,
   MAX_MEDIA_TYPE_BYTES, MANIFEST_VERSION,
   DEFAULT_RECONNECT_WINDOW_SECONDS, CREDIT_WINDOW_BYTES, CREDIT_STEP_BYTES, PUMP_HIGH_WATER_BYTES, SOURCE_BLOCKS_AHEAD,
   ENCRYPT_AHEAD, MAX_UNFINISHED_FILE_ENDS, MAX_INBOX_RECORDS, MAX_INBOX_BYTES, RESULT_ACK_WAIT_MS,
@@ -215,8 +215,8 @@ describe.skipIf(!inRepository())("DGDTP.md's tables of the wire (in the reposito
       const want = lengthsOf(row[row.length - 1]);
       const type = numberOf(row[0]);
       if (want === undefined) {
-        // MANIFEST and DATA are as long as what they carry; RESUME and RESUME_OK are kept, with no length yet.
-        expect([MESSAGE_TYPE.MANIFEST, MESSAGE_TYPE.DATA, MESSAGE_TYPE.RESUME, MESSAGE_TYPE.RESUME_OK], row[1]).toContain(type);
+        // MANIFEST and DATA are as long as what they carry.
+        expect([MESSAGE_TYPE.MANIFEST, MESSAGE_TYPE.DATA], row[1]).toContain(type);
         continue;
       }
       expect([...(lengths.get(type) ?? [])].sort((a, b) => a - b), row[1]).toEqual(want);
@@ -244,6 +244,10 @@ describe.skipIf(!inRepository())("DGDTP.md's tables of the wire (in the reposito
 
     const states = tableAfter(markdown(), /^\*\*`STATUS`'s state:\*\*$/).filter((row) => row[1] !== '—');
     expect(pairs(states)).toEqual({ ...STATUS_STATE });
+
+    // RESUME's phases as core writes them.
+    const phases = pairs(tableAfter(markdown(), /^\*\*`RESUME`'s phase\*\*/));
+    expect(phases).toEqual(Object.fromEntries(RESUME_PHASES.map((phase, i) => [phase, i + 1])));
   });
 
   it("gives the sealed frames' types core's numbers, each from the side that sends it, and a close's its own", () => {

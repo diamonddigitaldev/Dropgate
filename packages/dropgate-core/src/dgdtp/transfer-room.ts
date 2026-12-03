@@ -2,7 +2,7 @@ import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError } from '../errors.js';
 import type { IncomingAttempt, MessagePipe, ReceiverRendezvous, RoomNews, SecureChannel } from './channel.js';
 import { CPACE_ATTEMPT_ID_BYTES, CPACE_ROOM_NONCE_BYTES } from './cpace.js';
-import { RESUME_SECRET_BYTES, deriveAttemptKeys, deriveTransferRoomId } from './keys.js';
+import { RESUME_SECRET_BYTES, deriveAttemptKeys, deriveTransferRoomId, type AttemptKeys } from './keys.js';
 import { CLOSE_KIND, FRAME_HEADER_BYTES, MAX_FRAMES_EACH_WAY, signalChannel, type SignalChannel, type SignalMessage } from './seal.js';
 import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.js';
 
@@ -40,7 +40,14 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 //   made: the server can't replay an old path's PATH to take the path over.
 //
 //   The out-of-band CLOSE goes on the path, under close keys from BIND's
-//   closeSecret and the path's own context (channel.ts' closePath()).
+//   closeSecret and the path's own context (channel.ts' closePath()), the
+//   channel's now: a resume's new channel takes the path over (setChannel()).
+//
+//   Recovery's tier 2 is a separate attempt in the same room: the receiver
+//   JOINs again (attempt()), and its first frame is the new connection's
+//   OFFER, under keys from R and that attempt's own context. The sender takes
+//   an attempt whose first frame opens as an OFFER as a resume, and hands it
+//   on (its keys, its pipe and that frame) to set the new connection up.
 //
 //   The path also carries recovery's tier 1 (recovery.ts): an ICE restart's
 //   offer, answer, candidates and the end of them, and the sender's RESTART.
@@ -80,6 +87,15 @@ export interface TransferRoomEvents {
   signal?(message: SignalMessage): Promise<void> | void;
   /** `peerAway` changed. */
   presence?(): void;
+  /** The sender's: a resume attempt reached the room, its first frame an OFFER that opened. Its keys and pipe are the listener's. */
+  resume?(attempt: ResumeAttempt): void;
+}
+
+/** A resume attempt in the transfer room, as the sender's room hands it on: its keys (from R), its pipe, and its first frame. */
+export interface ResumeAttempt {
+  keys: AttemptKeys;
+  pipe: MessagePipe;
+  first: Uint8Array;
 }
 
 /** One signalling message handed on to recovery: its errors are its own. */
@@ -100,10 +116,19 @@ function tell(run: () => void): void {
   }
 }
 
-/** The transfer room's path, on one side: its attempt's pipe and signalling. */
+/** The transfer room's path, on one side: its attempt's pipe and signalling, its context, and where its close frames go. */
 interface Path {
   pipe: MessagePipe;
   signal: SignalChannel;
+  roomNonce: Uint8Array<ArrayBuffer>;
+  attemptId: Uint8Array<ArrayBuffer>;
+  /** The channel's handler for the path's close frames: the channel's now. */
+  take: (frame: Uint8Array) => void;
+}
+
+/** The path's close frames handed to `channel`: what it hands each to. */
+function bindClose(channel: SecureChannel, path: Path): Promise<(frame: Uint8Array) => void> {
+  return channel.closePath({ roomNonce: path.roomNonce, attemptId: path.attemptId, send: (frame) => path.pipe.send(frame) });
 }
 
 /** The sender's half of a transfer room. */
@@ -128,7 +153,7 @@ export type TransferRoomState = 'opening' | 'open' | 'reopening' | 'closed';
 export class SenderTransferRoom {
   readonly #provider: CryptoProvider;
   readonly #rendezvous: TransferRendezvous;
-  readonly #channel: SecureChannel;
+  #channel: SecureChannel;
   readonly #timers: EngineTimers;
   readonly #events: TransferRoomEvents | undefined;
   #answered: (() => void) | undefined;
@@ -258,10 +283,14 @@ export class SenderTransferRoom {
     tell(() => this.#events?.network?.());
   }
 
-  /** An attempt reached the room: the path if its first frame opens as PATH, else dropped. */
+  /**
+   * An attempt reached the room: the path if its first frame opens as PATH, a
+   * resume if it opens as an OFFER (handed on with its keys), else dropped.
+   */
   async #attempt(attempt: IncomingAttempt, roomNonce: Uint8Array<ArrayBuffer>): Promise<void> {
     const { pipe } = attempt;
     let signal: SignalChannel | undefined;
+    let keys: AttemptKeys | undefined;
     try {
       const first = await pipe.receive();
       if (!(first instanceof Uint8Array) || first.byteLength < FRAME_HEADER_BYTES) throw insecure();
@@ -271,34 +300,59 @@ export class SenderTransferRoom {
       this.#attemptIds.add(id);
       const secret = this.#resumeSecret;
       if (!secret) throw insecure();
-      const keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
-      try {
-        signal = signalChannel(this.#provider, { keys, role: 'sender' });
-      } finally {
-        // The path has no use for its PSK.
-        keys.forget();
-      }
+      keys = await deriveAttemptKeys(this.#provider, { mode: 'resume', base: secret, roomNonce, attemptId });
+      signal = signalChannel(this.#provider, { keys, role: 'sender' });
       const message = await signal.open(first);
+      if (message.type === 'offer' && this.#events?.resume && !this.#isClosed()) {
+        // A resume: its own connection opens the frame again, from counter 0, under the same keys.
+        signal.close();
+        signal = undefined;
+        const handed = keys;
+        keys = undefined;
+        tell(() => this.#events?.resume?.({ keys: handed, pipe, first }));
+        return;
+      }
       if (message.type !== 'path') throw insecure();
-      const path: Path = { pipe, signal };
-      await this.#take(path, roomNonce, attemptId);
+      // The path has no use for its PSK.
+      keys.forget();
+      keys = undefined;
+      const path: Path = { pipe, signal, roomNonce, attemptId, take: () => undefined };
+      await this.#take(path, roomNonce);
     } catch {
+      keys?.forget();
       signal?.close();
       close(pipe);
     }
   }
 
+  /**
+   * A resume's new channel is the transfer's from now on: the path's close
+   * frames go to it, under its own close keys.
+   * @internal
+   */
+  async setChannel(channel: SecureChannel): Promise<void> {
+    this.#channel = channel;
+    const path = this.#path;
+    if (!path) return;
+    try {
+      const take = await bindClose(channel, path);
+      if (this.#path === path && this.#channel === channel) path.take = take;
+    } catch {
+      // The channel has ended already.
+    }
+  }
+
   /** A path whose PATH opened: the path now, the one before it dropped. */
-  #take(path: Path, roomNonce: Uint8Array<ArrayBuffer>, attemptId: Uint8Array<ArrayBuffer>): Promise<void> {
+  #take(path: Path, roomNonce: Uint8Array<ArrayBuffer>): Promise<void> {
     const taking = this.#taking.then(async () => {
       if (this.#isClosed() || this.#roomNonce !== roomNonce) throw insecure();
-      const take = await this.#channel.closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
+      path.take = await bindClose(this.#channel, path);
       if (this.#isClosed() || this.#roomNonce !== roomNonce) throw insecure();
       const old = this.#path;
       this.#path = path;
       this.#setPeerAway(false);
       if (old) dropPath(old);
-      void this.#read(path, take);
+      void this.#read(path);
       tell(() => this.#events?.path?.());
     });
     this.#taking = taking.catch(() => undefined);
@@ -306,7 +360,7 @@ export class SenderTransferRoom {
   }
 
   /** The path's frames: the receiver's out-of-band close, and its signalling. */
-  async #read(path: Path, take: (frame: Uint8Array) => void): Promise<void> {
+  async #read(path: Path): Promise<void> {
     for (;;) {
       let frame: Uint8Array;
       try {
@@ -321,7 +375,7 @@ export class SenderTransferRoom {
       }
       if (this.#path !== path) return;
       if (frame[0] === CLOSE_KIND) {
-        take(frame);
+        path.take(frame);
         continue;
       }
       let message: SignalMessage;
@@ -407,7 +461,7 @@ export interface ReceiverTransferPathOptions {
 export class ReceiverTransferPath {
   readonly #provider: CryptoProvider;
   readonly #rendezvous: ReceiverRendezvous;
-  readonly #channel: SecureChannel;
+  #channel: SecureChannel;
   readonly #timers: EngineTimers;
   readonly #events: TransferRoomEvents | undefined;
   #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
@@ -495,9 +549,9 @@ export class ReceiverTransferPath {
       } finally {
         keys.forget();
       }
-      const path: Path = { pipe, signal };
+      const path: Path = { pipe, signal, roomNonce, attemptId, take: () => undefined };
       pipe.send(await signal.seal({ type: 'path' }));
-      const take = await this.#channel.closePath({ roomNonce, attemptId, send: (frame) => path.pipe.send(frame) });
+      path.take = await bindClose(this.#channel, path);
       if (this.#closed) throw insecure();
       const old = this.#path;
       this.#path = path;
@@ -506,7 +560,7 @@ export class ReceiverTransferPath {
       this.#joins += 1;
       // A path replaced while it was still up (its frames all used) goes once the new one is.
       if (old) dropPath(old);
-      void this.#read(path, take);
+      void this.#read(path);
       tell(() => this.#events?.path?.());
     } catch {
       signal?.close();
@@ -514,6 +568,46 @@ export class ReceiverTransferPath {
       if (!this.#closed) this.#retry(RECONNECT_BACKOFF_MS);
     } finally {
       this.#joining = false;
+    }
+  }
+
+  /**
+   * A JOIN of the room for a resume (tier 2): a separate attempt, not the
+   * path, whose pipe and the room's nonce now are the new connection's.
+   * NOT_FOUND while the sender's room isn't open.
+   * @internal
+   */
+  async attempt(): Promise<{ roomNonce: Uint8Array; pipe: MessagePipe }> {
+    const roomId = this.#roomId;
+    if (this.#closed || !roomId) throw new DropgateError({ code: 'NOT_FOUND' });
+    let joined: { roomNonce: Uint8Array; pipe: MessagePipe };
+    try {
+      joined = await this.#rendezvous.join({ roomId: new Uint8Array(roomId) });
+    } catch (err) {
+      if (DropgateError.is(err, 'NOT_FOUND')) this.#setPeerAway(true);
+      throw err;
+    }
+    if (this.#closed) {
+      close(joined.pipe);
+      throw new DropgateError({ code: 'OPERATION_CANCELLED' });
+    }
+    return joined;
+  }
+
+  /**
+   * A resume's new channel is the transfer's from now on: the path's close
+   * frames go to it, under its own close keys.
+   * @internal
+   */
+  async setChannel(channel: SecureChannel): Promise<void> {
+    this.#channel = channel;
+    const path = this.#path;
+    if (!path) return;
+    try {
+      const take = await bindClose(channel, path);
+      if (this.#path === path && this.#channel === channel) path.take = take;
+    } catch {
+      // The channel has ended already.
     }
   }
 
@@ -526,7 +620,7 @@ export class ReceiverTransferPath {
   }
 
   /** The path's frames: the sender's out-of-band close, and its signalling. */
-  async #read(path: Path, take: (frame: Uint8Array) => void): Promise<void> {
+  async #read(path: Path): Promise<void> {
     for (;;) {
       let frame: Uint8Array;
       try {
@@ -545,7 +639,7 @@ export class ReceiverTransferPath {
       }
       if (this.#path !== path) return;
       if (frame[0] === CLOSE_KIND) {
-        take(frame);
+        path.take(frame);
         continue;
       }
       let message: SignalMessage;

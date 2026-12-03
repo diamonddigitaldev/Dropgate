@@ -199,6 +199,8 @@ export class Link {
   /** Their bytes. */
   #inboxBytes = 0;
   #handling = false;
+  /** Waiting for the record in hand to be handled (idle()). */
+  readonly #handled: Array<() => void> = [];
   /** Why the channel ended, told once the inbox is empty. */
   #lostWith: DropgateError | undefined;
   /** The other side's CLOSE through the rendezvous, heard while the data channel is still up: it waits (#heldClose()). */
@@ -372,6 +374,11 @@ export class Link {
     });
   }
 
+  /** Resolves once no record of the other side's is being handled: the one in hand, if any, done. */
+  async idle(): Promise<void> {
+    while (this.#handling) await new Promise<void>((resolve) => this.#handled.push(resolve));
+  }
+
   /** Closes the link and its channel: nothing more is sent or read, and no late CLOSE is listened for. */
   close(): void {
     this.#takeHeldClose();
@@ -525,6 +532,7 @@ export class Link {
       await this.#handlers.record({ generation: this.generation, record });
     }
     this.#handling = false;
+    for (const resolve of this.#handled.splice(0)) resolve();
     if (this.#lostWith) this.#end(this.#lostWith);
   }
 

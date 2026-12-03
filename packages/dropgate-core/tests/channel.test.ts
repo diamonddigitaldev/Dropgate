@@ -2,9 +2,10 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { inspect } from 'node:util';
 import { nobleProvider, webCryptoProvider, type CryptoProvider, type NamedCryptoProvider } from '../src/crypto/index.js';
 import {
-  connectByCode, connectByLink, openRoom, reconnect, type RoomNews, type SecureChannel,
+  connectByCode, connectByLink, openRoom, reconnect, resumeAttempt, type RoomNews, type SecureChannel,
 } from '../src/dgdtp/channel.js';
 import { CodePassword } from '../src/dgdtp/codes.js';
+import { deriveAttemptKeys } from '../src/dgdtp/keys.js';
 import { MAX_GENERATION } from '../src/dgdtp/prologue.js';
 import { FRAME_HEADER_BYTES } from '../src/dgdtp/seal.js';
 import { hex } from './helpers/cpace-vectors.js';
@@ -193,6 +194,38 @@ describe.each(PROVIDERS)('the secure channel end to end, on %s', (_name, provide
         mode: 'resume', roomNonce, attemptId, generation, receiverFingerprint: hex(peers.receiver.fingerprint), senderFingerprint: hex(peers.sender.fingerprint),
       })]);
       previous = receiver;
+    }
+  });
+
+  it("a resume's generation, which the sender can't see: each of its candidates tried on message 1, the one that opens it kept and told to both sides; none, and both end SECURITY_POLICY_MISMATCH", async () => {
+    const first = await transfer(provider);
+    const roomNonce = first.room.roomNonce;
+    const resumeSecret = provider.randomBytes(32);
+    // The receiver one past what it reached; the sender trying one past what it reached, then that one (an attempt that got half way).
+    for (const [previous, want] of [[0n, 'up / up'], [1n, 'up / up'], [2n, `${MISMATCH} / ${MISMATCH}`]] as const) {
+      const pipe = pipePair();
+      const peers = new PeerPair();
+      const reached = { receiver: [] as bigint[], sender: [] as bigint[] };
+      const receiving = reconnect(provider, {
+        pipe: pipe.receiver, roomNonce, resumeSecret, previousGeneration: previous, peer: peers.receiver, reached: (g) => reached.receiver.push(g),
+      });
+      const frame = await pipe.sender.receive();
+      const keys = await deriveAttemptKeys(provider, { mode: 'resume', base: resumeSecret, roomNonce, attemptId: frame.slice(2, 18) });
+      const sending = resumeAttempt(provider, {
+        keys, pipe: pipe.sender, first: frame, peer: peers.sender, candidates: [2n, 1n], reached: (g) => reached.sender.push(g),
+      });
+      const [rr, ss] = await Promise.allSettled([receiving, sending]);
+      expect(codes({ receiver: rr, sender: ss }), `from ${previous}`).toBe(want);
+      if (want !== 'up / up') {
+        expect(reached).toEqual({ receiver: [], sender: [] });
+        continue;
+      }
+      const [receiver, sender] = [rr, ss].map((x) => (x as PromiseFulfilledResult<SecureChannel>).value);
+      expect([receiver.generation, sender.generation]).toEqual([previous + 1n, previous + 1n]);
+      expect(reached).toEqual({ receiver: [previous + 1n], sender: [previous + 1n] });
+      expect(hex(receiver.handshakeHash)).toBe(hex(sender.handshakeHash));
+      receiver.close();
+      sender.close();
     }
   });
 
