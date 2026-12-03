@@ -377,10 +377,12 @@ describe('node-datachannel, which can\'t restart ICE, through the real server, i
     const started = Date.now();
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
     clearInterval(seen);
+    const endedAfter = Date.now() - started;
     expect(`${said(r)} / ${said(s)}`).toBe('failed CONNECTION_LOST / failed CONNECTION_LOST');
     // Its data channel closes at 12.7 s (Linux) to 30 s: no later than about 35 s with the 2 s for a late CLOSE.
-    expect(Date.now() - started).toBeLessThan(40_000);
-    expect(reconnectingSeen).toBe(true);
+    expect(endedAfter).toBeLessThan(40_000);
+    // It tells no ICE state, so it's reconnecting only once nothing has been heard for 15 s: on Linux it has ended by then.
+    if (endedAfter > 17_000) expect(reconnectingSeen).toBe(true);
     // It never says `failed` before the end, and can't restart: nothing was tried.
     expect(t.receiver.tier1?.restarts ?? 0).toBeLessThanOrEqual(1);
     expect(t.channel.connection.canRestart && (t.receiver.tier1?.restarts ?? 0) > 0).toBe(false);
