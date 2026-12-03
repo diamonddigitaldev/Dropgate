@@ -1,6 +1,6 @@
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { DropgateError, codes, filenames, hosts } from './dropgate-core.js';
-import { bundleZipName, countOf, formatBytes, formatDeadline, pageClient, saveStream, showServerVersion } from './page-common.js';
+import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, saveStream, showServerVersion } from './page-common.js';
 import { setStatusError, setStatusSuccess, setStatusWarning, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
 // A direct transfer's receive page, /p2p. What it receives is after the #,
@@ -76,6 +76,7 @@ const client = pageClient();
 /** The one transfer this page runs: its handle, how it was reached, and what it was offered. */
 let current = null;
 let versionShown = false;
+const reconnectTimer = everySecond();
 
 const show = (el, shown) => { el.hidden = !shown; };
 const setText = (el, text) => { el.textContent = text; };
@@ -311,13 +312,16 @@ async function download(transfer) {
 
 /** The page as the handle's snapshot says, while it runs. */
 function render(snapshot) {
-  const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled } = snapshot;
+  const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled, peerAway } = snapshot;
+  const reconnecting = status === 'reconnecting';
+  // While reconnecting, the time left counts down.
+  reconnectTimer(reconnecting, () => { if (current) render(current.handle.snapshot); });
   if (status === 'connecting') {
     showStatus({ title: 'Connecting…', message: tidy(text) });
     return;
   }
   if (status === 'offered') return; // showOffer() has it, once the offer is read.
-  if (!['transferring', 'paused', 'finalising'].includes(status)) return;
+  if (!['transferring', 'paused', 'reconnecting', 'finalising'].includes(status)) return;
 
   show(elFileDetails, false);
   show(elOfferActions, false);
@@ -331,6 +335,10 @@ function render(snapshot) {
     // Who paused it, and with a pause limit, when it ends.
     const until = deadline ? ` The transfer ends at ${formatDeadline(deadline)} unless it's resumed.` : '';
     updateStatusCard({ card, iconContainer, status: StatusType.WARNING, icon: 'pause_circle', titleEl: elTitle, messageEl: elMsg, title: 'Transfer Paused', message: `${text}${until}` });
+  } else if (reconnecting) {
+    const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
+    const message = peerAway ? `Waiting for the sender to come back. ${left}` : left;
+    updateStatusCard({ card, iconContainer, status: StatusType.WARNING, icon: 'sync_problem', titleEl: elTitle, messageEl: elMsg, title: 'Reconnecting…', message: message.trim() });
   } else if (status === 'finalising') {
     showStatus({ icon: Icons.DOWNLOAD, title: 'Receiving…', message: tidy(text) });
   } else {
@@ -362,6 +370,7 @@ async function pauseOrResume(transfer, action) {
 
 /** How it ended, in core's words. */
 function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
+  reconnectTimer(false);
   hideSteps();
   setTitleProgress(0, false);
   if (outcome.status === 'completed') {

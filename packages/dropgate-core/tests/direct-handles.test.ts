@@ -981,7 +981,7 @@ describe('nothing of the link, the code or a name leaves the handles, and none r
     for (const err of errors) expect(err).toBeInstanceOf(DropgateError);
     // Every snapshot is one of the handle's, with the fields it promises.
     for (const s of seen.filter((x): x is DirectSendSnapshot => typeof (x as { status?: unknown }).status === 'string' && 'canPause' in (x as object))) {
-      expect(Object.keys(s).sort()).toEqual(expect.arrayContaining(['canPause', 'deadline', 'fileIndex', 'pausedBy', 'percent', 'processedBytes', 'stalled', 'status', 'text', 'totalBytes', 'totalFiles', 'transport']));
+      expect(Object.keys(s).sort()).toEqual(expect.arrayContaining(['canPause', 'deadline', 'fileIndex', 'pausedBy', 'peerAway', 'percent', 'processedBytes', 'stalled', 'status', 'text', 'totalBytes', 'totalFiles', 'transport']));
     }
   }, 90_000);
 });

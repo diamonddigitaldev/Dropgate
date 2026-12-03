@@ -735,6 +735,12 @@ export interface DirectSnapshot {
    * or the pause limit's if that's sooner. `null` otherwise.
    */
   deadline: number | null;
+  /**
+   * While `reconnecting`: whether the other device has left the server too
+   * (its rendezvous socket closed), so this side is waiting for it to come
+   * back. Only a hint for the words: it changes nothing. `false` otherwise.
+   */
+  peerAway: boolean;
   /** How the client reaches its server. */
   transport: Transport;
 }

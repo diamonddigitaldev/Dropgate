@@ -1,6 +1,6 @@
 import { DropgateError, hosts, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
-import { countOf, formatBytes, formatDeadline, pageClient } from './page-common.js';
+import { countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient } from './page-common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -138,6 +138,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 const coreClient = pageClient();
+/** Counts a direct send's time left down while it's reconnecting. */
+const reconnectTimer = everySecond();
 
 // The desktop app's words, wherever the two say the same thing, and its copy
 // rules (client/test/webui-wording.test.mjs checks both).
@@ -1164,19 +1166,23 @@ function showDirectWaiting(send, snapshot, shown) {
 
 /** The direct send's progress card, once a receiver has accepted. */
 function showDirectProgress(snapshot) {
-  const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled, canPause } = snapshot;
+  const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled, canPause, peerAway } = snapshot;
   const paused = status === 'paused';
+  const reconnecting = status === 'reconnecting';
   let sub = 'Keep this tab open until the transfer completes.';
   if (paused) {
     // Who paused it, and with a pause limit, when it ends.
     sub = deadline ? `${text} The transfer ends at ${formatDeadline(deadline)} unless it's resumed.` : text;
+  } else if (reconnecting) {
+    const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
+    sub = (peerAway ? `Waiting for the receiver to come back. ${left}` : left).trim();
   } else if (status === 'finalising') {
     sub = tidy(text);
   }
   if (stalled) sub = `Stalled. ${sub}`;
-  const view = paused
-    ? { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-secondary' }
-    : { title: 'Sending…', icon: 'sync_alt', iconColor: 'text-primary' };
+  let view = { title: 'Sending…', icon: 'sync_alt', iconColor: 'text-primary' };
+  if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-secondary' };
+  else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-secondary' };
 
   if (paused) document.title = `Paused - ${originalTitle}`;
   else updateTitleProgress(percent);
@@ -1190,7 +1196,7 @@ function showDirectProgress(snapshot) {
 
   // Pause while it runs, Resume while this side holds it; the other side's hold is its own.
   const ownHold = pausedBy === 'self' || pausedBy === 'both';
-  const running = status === 'transferring' || paused;
+  const running = status === 'transferring' || paused || reconnecting;
   setHidden(els.pauseStandardUpload, !running || ownHold);
   setDisabled(els.pauseStandardUpload, !canPause);
   setHidden(els.resumeStandardUpload, !running || !ownHold);
@@ -1271,13 +1277,16 @@ async function startP2PSendFlow() {
   const shown = { code: null, note: '', spent: false, offered: false };
   const render = (snapshot) => {
     if (state.direct !== send) return;
+    // While reconnecting, the time left counts down.
+    reconnectTimer(snapshot.status === 'reconnecting', () => render(send.snapshot));
     if (['waiting', 'connecting', 'offered'].includes(snapshot.status)) showDirectWaiting(send, snapshot, shown);
-    else if (['transferring', 'paused', 'finalising'].includes(snapshot.status)) showDirectProgress(snapshot);
+    else if (['transferring', 'paused', 'reconnecting', 'finalising'].includes(snapshot.status)) showDirectProgress(snapshot);
   };
   send.subscribe(render);
   render(send.snapshot);
 
   const outcome = await send.result;
+  reconnectTimer(false);
   if (state.direct !== send) return;
   state.direct = null;
   els.cancelP2PSend.style.display = 'none';

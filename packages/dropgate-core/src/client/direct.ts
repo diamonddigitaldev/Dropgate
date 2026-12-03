@@ -320,7 +320,7 @@ function finalFields<S extends DirectSendSnapshot | DirectReceiveSnapshot>(side:
   const done = outcome.status === 'completed'
     ? { percent: 100, processedBytes: outcome.value.totalBytes, totalBytes: outcome.value.totalBytes, fileIndex: Math.max(0, outcome.value.files - 1) }
     : {};
-  return { ...last, ...done, status: outcome.status, text: endText(side, outcome), stalled: false };
+  return { ...last, ...done, status: outcome.status, text: endText(side, outcome), stalled: false, peerAway: false };
 }
 
 /** A promise whose rejection, if nobody waits on it, is never reported. */
@@ -422,6 +422,7 @@ function sendHandle(host: DirectHost, scope: CancelScope, sender: DirectSender, 
       stalled: sender.stalled,
       pausedBy,
       deadline: sender.deadline,
+      peerAway: status === 'reconnecting' && sender.peerAway,
     };
   };
 
@@ -558,6 +559,7 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       stalled: r.stalled,
       pausedBy,
       deadline: r.deadline,
+      peerAway: status === 'reconnecting' && r.peerAway,
     };
   };
 
@@ -657,7 +659,7 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
     transport,
     initial: {
       status: 'connecting', text: runningText('receiver', 'connecting', null), percent: 0, processedBytes: 0, totalBytes: 0,
-      fileIndex: 0, totalFiles: 0, stalled: false,
+      fileIndex: 0, totalFiles: 0, stalled: false, peerAway: false,
     },
     ownPausing: pausing,
     work,

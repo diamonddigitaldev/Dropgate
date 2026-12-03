@@ -156,7 +156,8 @@ describe('the reconnect window, over werift through the real server', () => {
     for (const o of [r, s]) expect(o.state === 'failed' && o.error.message).toBe("Couldn't reconnect, so the transfer ended.");
     // Each side let everything go: the room, the path, R.
     await until(() => t.sender.transferRoom?.state === 'closed', "the sender's room closed");
-    expect(t.receiver.transferPath?.holdsResumeSecret).toBe(false);
+    // The receiver's path lets go once its close has been handed over, just after its outcome.
+    await until(() => t.receiver.transferPath?.holdsResumeSecret === false, "the receiver's path letting R go");
     expect(t.receiver.transferPath?.delivering).toBe(false);
     expect(t.sink.aborted).toMatchObject({ code: 'RECOVERY_EXHAUSTED' });
   }, 90_000);

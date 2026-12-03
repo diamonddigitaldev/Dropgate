@@ -334,6 +334,100 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
     expect(statuses.at(-1)).toBe('completed');
     expect(statuses.filter((x) => x === 'reconnecting')).toHaveLength(1);
   }, 90_000);
+
+  it("in a handle's snapshots, `peerAway` while reconnecting with the other device gone from the server too (\"Waiting for the receiver to come back.\", \"Waiting for the sender to come back.\"), false once it's back, and never outside reconnecting", async () => {
+    // Each side's rendezvous sockets, told apart by their first message: the sender's CREATE, the receiver's JOIN. A side
+    // that has left has its sockets closed, and each new one closed as it first sends, so it can't reach the server.
+    const Native = globalThis.WebSocket;
+    const left = new Set<'sender' | 'receiver'>();
+    const sockets: Array<{ side?: 'sender' | 'receiver'; close(): void }> = [];
+    /** When the receiver last had a JOIN answered (JOINED). */
+    let joinedAt = 0;
+    class SidedSocket extends Native {
+      side?: 'sender' | 'receiver';
+      constructor(url: string | URL) {
+        super(url);
+        sockets.push(this);
+        this.addEventListener('message', (event) => {
+          const data = (event as MessageEvent).data;
+          const first = data instanceof ArrayBuffer ? new Uint8Array(data)[0] : undefined;
+          if (first === 0x91) joinedAt = Date.now();
+        });
+      }
+
+      override send(data: Uint8Array<ArrayBuffer>): void {
+        this.side ??= data[0] === 0x01 ? 'sender' : data[0] === 0x11 ? 'receiver' : undefined;
+        if (this.side && left.has(this.side)) this.close();
+        else super.send(data);
+      }
+    }
+    const leave = (side: 'sender' | 'receiver') => {
+      left.add(side);
+      for (const s of sockets) if (s.side === side) s.close();
+    };
+    (globalThis as { WebSocket: unknown }).WebSocket = SidedSocket;
+    try {
+      relay = new UdpRelay();
+      const Peer = asAdapterClass(loopbackThrough(relay)) as unknown as DirectPeerConnectionClass;
+      const options = { server: server.baseUrl, RTCPeerConnection: Peer };
+      const bytes = patterned(24 * MiB, 12);
+      const send = await new DropgateClient(options).direct.send({ files: memoryFile('a.bin', bytes) });
+      const receive = await new DropgateClient(options).direct.receive({ link: send.share().link as string });
+      await receive.offer();
+      const sink = new MemorySink();
+      const seen: Array<DirectSendSnapshot | DirectReceiveSnapshot> = [];
+      send.subscribe((snapshot) => seen.push(snapshot));
+      receive.subscribe((snapshot) => seen.push(snapshot));
+      expect([send.snapshot.peerAway, receive.snapshot.peerAway]).toEqual([false, false]);
+      // The 3rd and 8th blocks' writes wait until let go, so the transfer is still going.
+      const gates = new Map<number, () => void>();
+      const holds = new Map([3, 8].map((n) => [n, new Promise<void>((resolve) => gates.set(n, resolve))]));
+      sink.holdWrite = (n) => holds.get(n);
+      await receive.accept({ sink });
+      await until(() => sink.writes >= 3, 'the file arriving');
+
+      // The sender leaves the server with the data channel up: not reconnecting, so not away, while the file goes on.
+      leave('sender');
+      await sleep(3000);
+      gates.get(3)?.();
+      await until(() => sink.writes >= 8, 'more of the file');
+      expect(receive.snapshot).toMatchObject({ status: 'transferring', peerAway: false });
+      // Back: the receiver's hint clears at its next JOIN that finds the room.
+      const back = Date.now();
+      left.delete('sender');
+      await until(() => joinedAt > back, 'the receiver joined again', 30_000);
+      gates.get(8)?.();
+
+      (relay as UdpRelay).drop(true);
+      await until(() => send.snapshot.status === 'reconnecting' && receive.snapshot.status === 'reconnecting', 'both reconnecting', 20_000);
+      expect([send.snapshot.peerAway, receive.snapshot.peerAway]).toEqual([false, false]);
+      expect([send.snapshot.text, receive.snapshot.text]).toEqual(['Reconnecting...', 'Reconnecting...']);
+
+      leave('receiver');
+      await until(() => send.snapshot.peerAway, 'the sender told the receiver has gone', 15_000);
+      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Waiting for the receiver to come back.' });
+      expect(receive.snapshot.peerAway).toBe(false);
+      left.delete('receiver');
+      await until(() => !send.snapshot.peerAway, 'the receiver back on the server', 30_000);
+      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Reconnecting...' });
+
+      leave('sender');
+      await until(() => receive.snapshot.peerAway, 'the receiver told the sender has gone', 15_000);
+      expect(receive.snapshot).toMatchObject({ status: 'reconnecting', text: 'Waiting for the sender to come back.' });
+      left.delete('sender');
+      await until(() => !receive.snapshot.peerAway, 'the sender back on the server', 30_000);
+
+      (relay as UdpRelay).drop(false);
+      const [r, s] = await Promise.all([receive.result, send.result]);
+      expect([r.status, s.status]).toEqual(['completed', 'completed']);
+      expect(sameAs(sink.bytes, bytes)).toBe('the same');
+      expect([send.snapshot.peerAway, receive.snapshot.peerAway]).toEqual([false, false]);
+      expect(seen.filter((x) => x.peerAway && x.status !== 'reconnecting')).toEqual([]);
+      expect(seen.filter((x) => x.peerAway).length).toBeGreaterThanOrEqual(2);
+    } finally {
+      (globalThis as { WebSocket: unknown }).WebSocket = Native;
+    }
+  }, 120_000);
 });
 
 describe('node-datachannel, which can\'t restart ICE, through the real server, its UDP through a relay', () => {

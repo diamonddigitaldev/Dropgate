@@ -81,6 +81,28 @@ export function formatDeadline(ms) {
   return at.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', ...CLOCK });
 }
 
+/** The time from `now` to `deadline` as minutes and seconds, rounded up: "1:52", or "0:00" once it's past. */
+export function formatTimeLeft(deadline, now = Date.now()) {
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/**
+ * A timer for a time left that counts down: `set(true, tick)` calls `tick`
+ * every second until `set(false)`. Setting it again while it runs changes
+ * nothing.
+ */
+export function everySecond() {
+  let timer = null;
+  return (on, tick) => {
+    if (on && timer === null) timer = setInterval(tick, 1000);
+    else if (!on && timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+}
+
 /**
  * Shows the server's version in the footer, from its info: one request, to
  * /api/info. A page that must make no request until someone asks it to (a

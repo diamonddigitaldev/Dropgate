@@ -241,6 +241,7 @@ A direct transfer's snapshot (`DirectSendSnapshot`, `DirectReceiveSnapshot`) nev
 | `canPause` | Whether `pause()` can be called now |
 | `pausedBy` | `self`, `peer` or `both` while it's paused, and still while it's `reconnecting`; `null` otherwise |
 | `deadline` | When the transfer ends unless something changes, in milliseconds since 1970. While paused with a pause limit on either device: when it ends unless both resume, the earlier of the two limits, so both devices show the same. While `reconnecting`: when the reconnect window runs out, or the pause limit's if that's sooner. `null` otherwise |
+| `peerAway` | While `reconnecting`: `true` when the other device has left the server too (its connection to the server closed), so this one is waiting for it to come back. Only a hint for the words: it changes nothing. `false` otherwise |
 | `transport` | `{ secure }`, as every snapshot's |
 
 A completed transfer's value, on each side, is `{ assurance, files, totalBytes, transport }`: `assurance` is `saved` once the receiver had every file closed in its sink, or `handed-off`; `files` is how many went. How it can end, on each side, is in [Outcomes](outcomes.md#direct-transfers).
@@ -253,7 +254,7 @@ Nothing ends a pause but a pause limit: with one set on either device ([below](#
 
 #### A dropped connection
 
-From the receiver's acceptance, a direct transfer's connection can drop and come back. Its status is `reconnecting` from the moment either device notices (its ICE says `disconnected`, nothing has been heard for 15 seconds, or its data channel closed) until a record is heard again, then what it was before (`transferring`, `paused` or `finalising`). Its `text` is `Reconnecting...`, or `Waiting for the receiver to come back.` (the sender) when the other device's connection to the server has gone too. No data is sent meanwhile, nothing counts as stalled, and `pause()`, `resume()` and `cancel()` still work.
+From the receiver's acceptance, a direct transfer's connection can drop and come back. Its status is `reconnecting` from the moment either device notices (its ICE says `disconnected`, nothing has been heard for 15 seconds, or its data channel closed) until a record is heard again, then what it was before (`transferring`, `paused` or `finalising`). Its `text` is `Reconnecting...`, or `Waiting for the receiver to come back.` (the sender) when the other device's connection to the server has gone too, which `peerAway` says for an app writing its own words. No data is sent meanwhile, nothing counts as stalled, and `pause()`, `resume()` and `cancel()` still work.
 
 Short drops heal by themselves. Longer ones are brought back by an ICE restart, the same connection carrying on: browsers come back 1 to 4 seconds after the network does, werift up to about 18 seconds after. A drop that closes the data channel (Firefox's after 25 to 40 seconds, node-datachannel's after 13 to 30) is brought back in a new connection, which carries on from the last block the receiver saved: only what came after it is sent again, and a browser download or a ZIP takes the rest. A pause survives either.
 

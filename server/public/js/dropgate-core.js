@@ -13680,7 +13680,7 @@ function handleValue(outcome, scope, files, totalBytes, transport) {
 }
 function finalFields(side, outcome, last) {
   const done = outcome.status === "completed" ? { percent: 100, processedBytes: outcome.value.totalBytes, totalBytes: outcome.value.totalBytes, fileIndex: Math.max(0, outcome.value.files - 1) } : {};
-  return { ...last, ...done, status: outcome.status, text: endText(side, outcome), stalled: false };
+  return { ...last, ...done, status: outcome.status, text: endText(side, outcome), stalled: false, peerAway: false };
 }
 function deferred3() {
   let resolve;
@@ -13769,7 +13769,8 @@ function sendHandle(host, scope, sender, count, closeForApp) {
       totalFiles: count,
       stalled: sender.stalled,
       pausedBy,
-      deadline: sender.deadline
+      deadline: sender.deadline,
+      peerAway: status === "reconnecting" && sender.peerAway
     };
   };
   const pausing = {
@@ -13885,7 +13886,8 @@ async function startDirectReceive(host, opts) {
       totalFiles: count,
       stalled: r.stalled,
       pausedBy,
-      deadline: r.deadline
+      deadline: r.deadline,
+      peerAway: status === "reconnecting" && r.peerAway
     };
   };
   const work = async (ctx) => {
@@ -13982,7 +13984,8 @@ async function startDirectReceive(host, opts) {
       totalBytes: 0,
       fileIndex: 0,
       totalFiles: 0,
-      stalled: false
+      stalled: false,
+      peerAway: false
     },
     ownPausing: pausing,
     work,
