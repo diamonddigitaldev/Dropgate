@@ -314,13 +314,17 @@ test.describe('while it runs', () => {
     });
 
     test('a sending page closed mid-transfer ends the receive, telling the receiver the sender closed Dropgate, or (busy sending, on a slow machine) that the connection was lost', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('closed by sender.bin', 8 * MiB, 49));
+        test.setTimeout(240_000);
+        // Big enough that the sender, held to 4 MiB past what's written, can't have sent it all when its page closes.
+        const { receiver } = await underWay(page, otherContext, madeUpFile('closed by sender.bin', 24 * MiB, 49));
         await bytesMoved(receiver);
         await page.close();
         const closed = 'The sender closed Dropgate before the transfer finished.';
-        // A page busy sending doesn't always get its message out before it's gone.
+        // A page busy sending doesn't always get its message out before it's gone: then the receive page reconnects for its
+        // window, 2 minutes, before it says the connection was lost.
         const lost = 'The connection was lost.';
-        await receiverSays(receiver, 'Transfer Failed', new RegExp(`^(${closed.replace(/\./g, '\\.')}|${lost.replace(/\./g, '\\.')})$`));
+        await expect(receiver.locator('#title')).toHaveText('Transfer Failed', { timeout: 180_000 });
+        await expect(receiver.locator('#message')).toHaveText(new RegExp(`^(${closed.replace(/\./g, '\\.')}|${lost.replace(/\./g, '\\.')})$`));
     });
 });
 
