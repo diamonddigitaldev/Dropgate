@@ -236,13 +236,14 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
     // Every block written once: nothing was sent again.
     expect(t.sink.writes).toBe(24);
-    // Restarts: none before either side said `failed`, at least one after the network returned.
+    // Restarts: none before either side said `failed`, and the last at most 2 s before the network returned (its checks
+    // still running then) or after it: werift checks a restart's paths only for a while, so an older one can't bring it back.
     const failedAt = Math.min(...['receiver ice failed', 'receiver connection failed', 'sender ice failed', 'sender connection failed']
       .map((what) => timeline.first(what) ?? Infinity));
     const restartTimes = timeline.events.filter((e) => /^receiver restarts [1-9]/.test(e.what)).map((e) => e.t);
     expect(failedAt, story()).toBeLessThan(OUTAGE_MS);
     expect(restartTimes[0], story()).toBeGreaterThanOrEqual(failedAt);
-    expect(restartTimes.at(-1), story()).toBeGreaterThan(restoredAt);
+    expect(restartTimes.at(-1), story()).toBeGreaterThan(restoredAt - 2000);
     // Back within the backoff's step after the network returned: at most 15 s and its 20%, and the checks' own time.
     expect(backAfter, story()).toBeLessThan(25_000);
     // The same connection all through: the same two peer connections, SCTP associations and data channels, never closed;
