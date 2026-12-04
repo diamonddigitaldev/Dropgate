@@ -826,7 +826,15 @@ describe('what the rendezvous logs', () => {
     });
 
     test('at DEBUG, a room opened again by its owner key logs its close and its opening, and nothing of the key; another key\'s BUSY logs nothing', async () => {
+        const opened = server.mark();
         const room = await openRoom(server);
+        // Its own line logged first, however late the log is to arrive, so it can't count as the reopening's.
+        for (let waited = 0; ; waited += 20) {
+            const { stdout, stderr } = server.since(opened);
+            if ((stdout + stderr).includes("A direct transfer's room opened.")) break;
+            assert.ok(waited < 5000, "the first room's opening was never logged");
+            await sleep(20);
+        }
         let reopened;
         const lines = await loggedBy(async () => {
             reopened = await openRoom(server, { roomId: room.roomId, ownerKey: room.ownerKey });
