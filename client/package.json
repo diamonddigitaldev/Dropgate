@@ -79,7 +79,7 @@
   },
   "dependencies": {
     "bootstrap": "^5.3.8",
-    "electron-store": "^11.0.2",
+    "electron-store": "^12.0.0",
     "electron-updater": "^6.3.9",
     "material-icons": "^1.13.14"
   }
