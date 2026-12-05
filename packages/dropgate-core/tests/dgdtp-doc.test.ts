@@ -32,7 +32,7 @@ import {
   MAX_MANIFEST_BYTES, MAX_MANIFEST_FILES, MAX_MEDIA_TYPE_BYTES, MESSAGE_TYPE, decodeMessage, encodeMessage,
 } from '../src/dgdtp/messages.js';
 import { STATUS_STATE } from '../src/dgdtp/engine.js';
-import { RENDEZVOUS_ERROR, RENDEZVOUS_TYPE } from '../src/dgdtp/rendezvous.js';
+import { BY, RENDEZVOUS_ERROR, RENDEZVOUS_TYPE } from '../src/dgdtp/rendezvous.js';
 import messageVectors from './fixtures/dgdtp-message-vectors.json';
 import {
   MAX_PAUSE_LIMIT_MS, MAX_RECONNECT_WINDOW_MS, MIN_PAUSE_LIMIT_MS, MIN_RECONNECT_WINDOW_MS,
@@ -201,6 +201,19 @@ describe.skipIf(!inRepository())("DGDTP.md's tables of the wire (in the reposito
     expect(markdown()).toContain('at most 8,246 bytes (a `CREATE` with the longest credential)');
     // Each CREATE vector's owner key is where the table puts it.
     for (const v of vectors.filter((x) => x.kind === 'create')) expect(v.message.slice(70, 102), v.name).toBe(v.fields.ownerKey);
+  });
+
+  it("gives JOIN's and ATTEMPT's `by` core's values, and no other: none reserved", () => {
+    const rows = tableAfter(markdown(), /^### 5\.2 Messages$/);
+    // "by (1: 1 link, 2 code)": each value and its name, from the message's body.
+    const byOf = (name: string) => {
+      const body = (rows.find((row) => nameOf(row[1]) === name) as string[])[3];
+      const values = /\bby \(1: ([^)]*)\)/.exec(body)?.[1];
+      expect(values, `${name}'s body gives its by values`).toBeDefined();
+      return (values as string).split(/,\s*/).map((part) => Number(/^(\d+) /.exec(part)?.[1]));
+    };
+    expect(byOf('JOIN')).toEqual([BY.link, BY.code]);
+    expect(byOf('ATTEMPT')).toEqual([BY.link, BY.code]);
   });
 
   it("gives ERROR's codes core's numbers", () => {

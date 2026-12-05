@@ -93,7 +93,8 @@ const TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
 /** A normal close of the socket. */
 const CLOSE_NORMAL = 1000;
 
-const BY = Object.freeze({ link: 1, code: 2 });
+/** JOIN's and ATTEMPT's `by`: a room ID (a link's or a transfer room's) or a code's locator. Nothing else, and nothing reserved. */
+export const BY = Object.freeze({ link: 1, code: 2 });
 
 /** What this needs of a WebSocket: the global one in browsers, Electron and Node 22+. */
 export interface WebSocketLike {

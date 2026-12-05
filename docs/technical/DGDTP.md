@@ -33,7 +33,7 @@ Dropgate 4's own rendezvous on the Dropgate Server is built, and so is core's cl
 - **End-to-end security** — only the two devices can read a transfer or the messages that set up its connection, and a server that tampers with either ends the connection instead of reading it. Dropgate 3's transfers relied on DTLS alone, which a malicious signalling server could get between (see [§19.1](#191-transport-encryption)).
 - **Flow control** — the receiver's credit and the data channel's buffer keep a fast sender from overwhelming a slow receiver, and memory bounded on both ([§10](#10-the-pump-credit-and-the-sink)).
 - **Completion only after the save** — the sender hears a transfer completed only once the receiver has every file checked and saved ([§7](#7-one-transfer-end-to-end)).
-- **Minimal signalling** — the server only relays what sets up the connection, as sealed frames it can't read. Once the data channel is established, the server is no longer involved.
+- **Minimal signalling** — the server only relays what sets up the connection, as sealed frames it can't read. Once the data channel is established, the server carries no more of the transfer: only, from acceptance, the sealed frames that bring a dropped connection back, and a close sent when the data channel has gone ([§16](#16-recovery)).
 - **Human-readable codes** — peers are identified by short, pronounceable codes rather than opaque UUIDs or IP addresses. Only a code's first two letters ever reach the server.
 
 ---
@@ -54,6 +54,12 @@ Dropgate 4's own rendezvous on the Dropgate Server is built, and so is core's cl
 | **Room** | A sender's place on the rendezvous, found by its link's secret or its code's locator. |
 | **Attempt** | One try at connecting to a room, with keys of its own: a receiver's, by link or by code, or a resume. |
 | **Generation** | Which connection of a transfer an attempt makes: 0 for the first, one more for each resume. |
+| **Resume secret** | 32 random bytes the receiver makes as it accepts and gives the sender inside the channel: the transfer room's address, its path's keys and a resume's keys come from it ([§4.9](#49-the-resume-secret)). |
+| **Transfer room** | The two devices' own room on the rendezvous from the receiver's acceptance to the transfer's end, under an address from the resume secret ([§5.4](#54-the-transfer-room)). |
+| **Path** | The receiver's attempt in the transfer room, which carries an ICE restart's sealed frames and the out-of-band close ([§5.4](#54-the-transfer-room)). |
+| **Owner key** | 16 random bytes a sender makes for each room it opens, so it alone can take the room back on a new socket ([§5.3](#53-rooms-and-attempts)). |
+| **Reconnecting** | A transfer whose connection has dropped after acceptance, while it's brought back: by an ICE restart, or by a resume into a new connection ([§16](#16-recovery)). |
+| **Reconnect window** | How long each device lets a transfer stay reconnecting, 2 minutes unless it sets another; the smaller of the two counts ([§16](#16-recovery)). |
 | **Crypto Provider** | What does core's cryptography: the platform's Web Crypto, or core's own JavaScript crypto on `@noble` ([Crypto](../core/crypto.md)). |
 | **Record** | One encrypted message of the engine's over the data channel: a type byte, then fixed fields ([§8](#8-records)). |
 | **List of files** | The manifest: every file's size, name and media type, which the receiver sees before it accepts ([§9](#9-the-list-of-files-and-the-checkpoint-chain)). |
@@ -401,7 +407,7 @@ All of these are built: the connection itself, the rendezvous's rooms and codes,
 - **The data channel:** the receiver makes the one data channel, `dgdtp/4`, ordered and fully reliable, carrying bytes only; anything else on it is refused as a fault. The fingerprints come from the real SDP each device applied.
 - **Record size:** a device's largest record is the smaller of 65,535 bytes and its data channel's max-message-size. A data channel that can't take 16,384 bytes ends the attempt with `CAPABILITY_UNSUPPORTED`. Each device says its own in its hello ([§4.8](#48-bind-and-the-out-of-band-close)), and both send records no larger than the smaller of the two.
 - **Backpressure:** a device sends no more while over 256 KiB waits in the data channel's buffer, going on once it drains, whether or not the `bufferedamountlow` event comes.
-- **Ends:** ICE or the connection failing, or the data channel closing, ends it with `CONNECTION_LOST`.
+- **Ends:** before the data channel opens, ICE or the connection failing ends the attempt with `CONNECTION_LOST`. Once it's open, only the data channel or the peer connection closing ends the connection: `CONNECTION_LOST` before acceptance, and from acceptance a resume takes over ([§16](#16-recovery)). ICE or the connection saying `failed` doesn't end it, since most WebRTC stacks keep the association through it.
 - **The set-up's time:** an attempt's data channel must open within 30 seconds of the attempt starting (ICE), its handshake finish within 15 seconds of that, and the whole set-up, a code's exchange included, within 90 seconds. Running out ends that attempt `TIMED_OUT`, "Couldn't connect to the other device.", with everything it opened closed; a receiver can try again, and the sender's room goes on. A frame the rendezvous drops shows up this way, never as success.
 
 The rendezvous's rooms and codes are built on the Dropgate Server, and core's client speaks to it: its wire, rooms and attempts are [§5](#5-the-rendezvouss-wire), and its codes [§6](#6-codes-and-the-pool). The engine's records are written and read by core, each a type byte then fixed fields at an exact length ([§8](#8-records)), with the list of files and the checkpoint chain ([§9](#9-the-list-of-files-and-the-checkpoint-chain)); the engine sends one transfer over the channel ([§7](#7-one-transfer-end-to-end)): its pump and credit ([§10](#10-the-pump-credit-and-the-sink)), pausing ([§11](#11-pausing-hold)), its timers and liveness ([§12](#12-timers-and-liveness)), one way to end ([§13](#13-close-and-outcomes)) and its fencing ([§14](#14-generation-fencing)).
@@ -838,7 +844,7 @@ Browsers and the Dropgate Client have their own `RTCPeerConnection`. In Node, co
 
 ## 16. Recovery
 
-From acceptance to its end, a direct transfer survives its connection dropping, in two tiers. The **ICE restart**: the same connection, data channel, SCTP association and Noise session carry on, and nothing is sent again. The **resume**: a new connection at the next generation, carrying on from the last block the receiver wrote. Core's [`dgdtp/recovery.ts`](../../packages/dropgate-core/src/dgdtp/recovery.ts) holds both, over [`webrtc.ts`](../../packages/dropgate-core/src/dgdtp/webrtc.ts)' state and restarts and [`channel.ts`](../../packages/dropgate-core/src/dgdtp/channel.ts)' signalling on the transfer room's path; the sender's and receiver's halves are in [`send.ts`](../../packages/dropgate-core/src/dgdtp/send.ts) and [`receive.ts`](../../packages/dropgate-core/src/dgdtp/receive.ts).
+From acceptance to its end, a direct transfer survives its connection dropping, in two tiers. The **ICE restart**: the same connection, data channel, SCTP association and Noise session carry on, and nothing is sent again. The **resume**: a new connection at the next generation, carrying on from the last block the receiver wrote. Core's [`dgdtp/recovery.ts`](../../packages/dropgate-core/src/dgdtp/recovery.ts) holds both, over [`webrtc.ts`](../../packages/dropgate-core/src/dgdtp/webrtc.ts)' state and restarts, [`transfer-room.ts`](../../packages/dropgate-core/src/dgdtp/transfer-room.ts)' rooms and paths ([§5.4](#54-the-transfer-room)) and [`channel.ts`](../../packages/dropgate-core/src/dgdtp/channel.ts)' signalling on the transfer room's path; the sender's and receiver's halves are in [`send.ts`](../../packages/dropgate-core/src/dgdtp/send.ts) and [`receive.ts`](../../packages/dropgate-core/src/dgdtp/receive.ts).
 
 **Reconnecting.** A device's transfer turns `reconnecting` on the first of these: its ICE says `disconnected` or `failed`, or its connection `failed`; nothing has been heard for the liveness window ([§12](#12-timers-and-liveness)); its data channel or peer connection closed; or the other device's restart (type 5) or resume ask (type 6) comes on the path. It's back as soon as a record is heard again on the connection, whether the drop healed by itself or a restart worked, and its status goes back to what it was. While it's reconnecting:
 
@@ -883,7 +889,7 @@ No timer moves a working connection to a resume. The receiver makes it: a `JOIN`
 - **Then the sender sends again** everything after the point, read from its files once more: at most the block the receiver had in memory and what was in flight past it. The receiver drops the block it had in memory and keeps its sink open, so a browser download or a ZIP takes the rest. Nothing written is taken back. If FINISH had gone and the receiver hadn't had it, it goes again too.
 - **A hold survives both tiers.** Who holds the transfer is said again in RESUME and RESUME_OK; a pause made while the old connection was gone takes effect at once on that device, and is told then.
 
-**A lost RESULT.** The receiver completes 2 seconds after its RESULT if no RESULT_ACK comes, as everything is saved. Until RESULT_ACK, the sender's CLOSE or its own reconnect window, it keeps the resume secret, the RESULT and its path. If the connection went before RESULT_ACK, it resumes saying it finished, and the sender takes the RESULT from RESUME, answers RESULT_ACK and completes.
+**A lost RESULT.** The receiver completes 2 seconds after its RESULT if no RESULT_ACK comes, as everything is saved. Until RESULT_ACK, the sender's CLOSE, its own reconnect window or its app closing, it keeps the resume secret, the RESULT and its path. If the connection went before RESULT_ACK, it resumes saying it finished, and the sender takes the RESULT from RESUME, answers RESULT_ACK and completes.
 
 **Each runtime:**
 
@@ -910,6 +916,7 @@ A drop before acceptance ends the transfer `CONNECTION_LOST`, as there's nothing
 |------|---------------------|
 | The sender's socket, its room ID (a hash of the link's secret) and its room's nonce (random, public) | Memory, while the sender's socket is open: the link's room goes as a receiver accepts, once the transfer room is answered |
 | The transfer room: the sender's socket, its ID (a hash of the resume secret) and its nonce, and the receiver's path | Memory, while the sender's socket is open, from acceptance to the transfer's end; nothing ties it to the link's room |
+| A sender's transfer room after it ended while reconnecting, with its close not yet delivered | Memory, up to that sender's reconnect window, its socket answering each attempt with its sealed close ([§16](#16-recovery)) |
 | A socket that has dropped without the server noticing | Memory, until its sender's owner key takes the room back, or 60 seconds silent |
 | The room's owner key, as its SHA-256 | Memory, while the room lives |
 | A room's locator (2 or 3 letters) | Memory, while its code is unused; then 5 minutes' quarantine, with nothing tied to it |
@@ -970,7 +977,15 @@ The two devices tell each other their addresses to connect: local addresses, and
 
 ### 19.7 A Closing Page
 
-A page that closes mid-transfer tells the other device it closed, best effort ([§13.3](#133-an-app-closing)). Where it can't, the other device reads the connection lost, and both end there: nothing is left running either way.
+A page that closes mid-transfer tells the other device it closed, best effort ([§13.3](#133-an-app-closing)). Where it can't, the other device reads the connection lost before acceptance, or from acceptance reconnects for its window and reads `RECOVERY_EXHAUSTED`: nothing is left running either way.
+
+### 19.8 Recovery
+
+- **The server learns when a device is away and when it's back:** its socket closing and opening again, and the sealed frames of a restart or a resume going through the rendezvous. Those frames are sealed under keys from the resume secret, which it never sees.
+- **The transfer room can't be tied to the link's.** Its address comes from the resume secret, and the link's room closes as the transfer room opens, so nothing the server holds links the two ([§5.4](#54-the-transfer-room)). Nobody holding the link reaches the sender after acceptance.
+- **Only a room's creator can take it back.** The owner key goes only in `CREATE`, and the server keeps its SHA-256 while the room lives; a `CREATE` with another key is `BUSY`. A server could drop the sockets anyway, so the key gives it nothing new.
+- **A resume is a new handshake,** with new keys and new fingerprints at the next generation, and the sender checks the receiver's point against the chain it sent ([§16](#16-recovery)): a server can't replay an old connection into a transfer, or move a resume to a point the receiver never reached.
+- **Nothing is kept while a device is away**, by the server or for it, and nothing of a transfer survives a restart, a reload or a crash: both devices hold it in memory only ([§17](#17-what-the-server-holds), [DATA-PROCESSING §3.5](./DATA-PROCESSING.md#35-direct-transfers)).
 
 ---
 
@@ -1042,7 +1057,7 @@ One file, by code, from the sender's room to the receiver's save:
 
 ```
 Receiver                          Rendezvous                          Sender
-   │                                  │◄─── CREATE (room ID, nonce, code wanted)
+   │                                  │◄─── CREATE (room ID, nonce, owner key, code wanted)
    │                                  │──── CREATED (locator) ──────────►│  [shows the code and the link]
    │──── JOIN (by locator) ──────────►│──── ATTEMPT (tag, by code) ─────►│
    │◄─── JOINED (room nonce) ─────────│                                  │
@@ -1053,6 +1068,12 @@ Receiver                          Rendezvous                          Sender
    │◄─────────────────────────────────────────────────────────── MANIFEST    │
    │  ACCEPT ───────────────────────────────────────────────────────────────►│
    │                                  │◄─────────────────────────── LOCK ────│
+   │                                  │◄─── CREATE (transfer room ID, nonce, owner key), a second socket
+   │                                  │──── CREATED ────────────────────►│  [the link's room closed]
+   │──── JOIN (transfer room ID) ────►│──── ATTEMPT (tag, by link) ─────►│
+   │◄─── JOINED (its nonce) ──────────│                                  │
+   │  [sealed: path; then, only if the connection drops, a restart's or a resume's frames]
+   │◄═════════════════════════════════╪═════════════════════════════════►│
    │◄──────────────────────────── DATA × 17, BLOCK_END (each 1 MiB block)    │
    │  CREDIT ───────────────────────────────────────────────────────────────►│
    │◄──────────────────────────────────────────────── FILE_END, FINISH       │
