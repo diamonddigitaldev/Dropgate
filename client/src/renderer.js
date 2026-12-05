@@ -1234,14 +1234,26 @@ document.addEventListener('DOMContentLoaded', async () => {
             const remove = rowButton('Remove', 'btn-outline-danger ms-auto', async () => {
                 const server = saved.servers.find((s) => s.id === id);
                 if (!server) return;
+                // Main refuses one an upload uses, waiting or going, too: one waiting could otherwise be left with nowhere to go.
+                const refusal = `Can't remove ${server.name} while an upload uses it.`;
+                if ([...shown.values()].some(({ view }) => view.server?.id === id && !ENDED.includes(view.state))) {
+                    kit.ui.toast(refusal, { type: 'warning' });
+                    return;
+                }
                 const ok = await kit.ui.confirm({
                     title: 'Remove This Server?',
-                    body: `Uploads already under way to ${server.name} carry on.`,
+                    body: `${server.name} and its settings are removed.`,
                     confirmLabel: 'Remove',
                     variant: 'danger',
                     icon: 'delete',
                 });
-                if (ok) takeList(await api.removeServer(id).catch(() => saved));
+                if (!ok) return;
+                try {
+                    takeList(await api.removeServer(id));
+                } catch (error) {
+                    // An upload added while it asked; any other refusal is one removed meanwhile, with nothing to say.
+                    if (String(error?.message).includes('An upload uses this server.')) kit.ui.toast(refusal, { type: 'warning' });
+                }
             });
             const actions = element('div', 'server-actions');
             actions.append(test, makeDefault, up, down, remove);

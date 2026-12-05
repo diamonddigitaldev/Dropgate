@@ -559,23 +559,31 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     assert.equal(setup.transfers.get(secure).options.encrypt, true);
 });
 
-test('a removed server\'s uploads waiting go to the default, with its settings; so do those made with none saved once one is, and one tried again whose server went', async () => {
+test('server:remove is refused while an upload uses the server, waiting or going; an ended one doesn\'t hold it, and tried again goes to the default; those made with none saved go to the first added', async () => {
     const one = saved({ url: 'https://one.test', name: 'One' });
     const two = saved({ url: 'https://two.test', name: 'Two', maxDownloads: 4 });
     const setup = setUp({ settings: { servers: [one, two], defaultServer: one.id }, check: FOUND });
     const page = setup.main.windowPage();
     const { files: [file] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
     const add = async (server) => (await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [file.handle], server })).id;
-    const [waiting, running, failed] = [await add(two.id), await add(two.id), await add(two.id)];
+    const [waiting, running, failed, onOne] = [await add(two.id), await add(two.id), await add(two.id), await add(one.id)];
     setup.transfers.start(running, SERVER);
     setup.transfers.start(failed, SERVER);
     setup.transfers.ended(failed, { status: 'error', error: 'The server closed the connection.' });
+    const savedIds = () => setup.servers.list().servers.map(({ id }) => id);
 
+    await assert.rejects(setup.main.invoke(IPC.SERVER_REMOVE, page, { id: two.id }), /An upload uses this server\./, 'one waiting and one going');
+    await setup.main.invoke(IPC.TRANSFER_REMOVE, page, { ids: [waiting] });
+    await assert.rejects(setup.main.invoke(IPC.SERVER_REMOVE, page, { id: two.id }), /An upload uses this server\./, 'one going');
+    setup.transfers.ended(running, { status: 'cancelled' });
+    assert.deepEqual(savedIds(), [one.id, two.id], 'kept while it was refused');
+
+    // Ended, they don't hold it; one waiting on another server doesn't either.
     await setup.main.invoke(IPC.SERVER_REMOVE, page, { id: two.id });
-    assert.deepEqual([setup.transfers.get(waiting).savedServer.id, setup.transfers.get(waiting).options.maxDownloads], [one.id, 1], 'waiting: on the default now');
-    assert.equal(setup.transfers.get(running).savedServer.id, two.id, 'under way: it carries on');
+    assert.deepEqual(savedIds(), [one.id]);
+    assert.equal(setup.transfers.get(onOne).savedServer.id, one.id);
     await setup.main.invoke(IPC.TRANSFER_RETRY, page, { id: failed });
-    assert.equal(setup.transfers.get(failed).savedServer.id, one.id, 'tried again: on the default');
+    assert.deepEqual([setup.transfers.get(failed).savedServer.id, setup.transfers.get(failed).options.maxDownloads], [one.id, 1], 'tried again: on the default, with its settings');
 
     const none = setUp({ settings: { servers: [], defaultServer: null }, check: FOUND });
     const nonePage = none.main.windowPage();

@@ -7,7 +7,7 @@ const {
     serverMoveOf, serverOptionsOf, serverToAdd, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
 const { NEW_SERVER, canTake, encryptsBy, serverOf, uploadServerOf } = require('./core/servers');
-const { view } = require('./core/transfers');
+const { ENDED, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
 // Each is answered through kit.ipc.handle(), for the app's own page in the UI
@@ -142,9 +142,13 @@ function answerWindowChannels(main) {
         if (saved(id)) checks.set(id, check);
         return { check, ...listed() };
     });
-    // A removed server's uploads waiting go to the default; those under way carry on.
+    // A server an upload uses, waiting or going, isn't removed: one waiting
+    // left with no server to go to (the last one removed) could never start.
+    // Once its uploads end or are removed, it can go.
     kit.ipc.handle(IPC.SERVER_REMOVE, (_event, request) => {
         const id = savedServerOf(request, saved);
+        const using = transfers.list().some((card) => card.kind === 'upload' && !ENDED.includes(card.state) && card.savedServer?.id === id);
+        if (using) throw new Error('An upload uses this server.');
         servers.remove(id);
         checks.forget(id);
         rehome();

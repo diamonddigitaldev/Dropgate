@@ -20,8 +20,8 @@ import { copySlips } from '../../../client/test/helpers/copy.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
-    ENCRYPTED, NOT_ENCRYPTED, addServerDialog, defaultServerRow, expect, openServers, securityWarning, serverRow, serverRows, serverStatus, setServerOptions, test,
-    uploadsStarted,
+    ENCRYPTED, NOT_ENCRYPTED, addServerDialog, defaultServerRow, expect, holdChunks, openServers, securityWarning, serverRow, serverRows, serverStatus, setServerOptions, test,
+    uploadCards, uploadsStarted,
 } from '../helpers/desktop.mjs';
 
 test.use({
@@ -185,7 +185,7 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await openServers(window);
     await plain.getByRole('button', { name: 'Remove' }).click();
     const asks = window.getByRole('alertdialog', { name: 'Remove This Server?' });
-    await expect(asks).toContainText('Uploads already under way to Share Space carry on.');
+    await expect(asks).toContainText('Share Space and its settings are removed.');
     await asks.getByRole('button', { name: 'Cancel' }).click();
     await expect(serverRows(window)).toHaveCount(2);
     await plain.getByRole('button', { name: 'Remove' }).click();
@@ -199,6 +199,53 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await desktop.upload(window, [madeUpFile('On the secure one.bin', 20_000, 502)], { encrypted: true });
     expect(uploadsStarted(server).at(-1)).toMatchObject({ lifetimeMs: 24 * HOUR, maxDownloads: 1 });
     await expect(securityWarning(window)).toHaveCount(0);
+});
+
+test('Remove is refused while an upload uses the server, waiting or under way, by the window and by main alike; once none does, it asks a general question', async ({ desktop }) => {
+    const app = await desktop.launch();
+    const window = await app.window();
+    await desktop.setUp(window);
+    const [{ id }] = stored(desktop).servers;
+    const row = serverRow(window, desktop.serverUrl);
+    const refusal = window.getByText("Can't remove Share Space while an upload uses it.", { exact: true });
+    const asks = window.getByRole('alertdialog', { name: 'Remove This Server?' });
+    /** Remove, in its row: refused with the toast, asking nothing; and main refuses the bridge's own call too. */
+    const refused = async (why) => {
+        await openServers(window);
+        await row.getByRole('button', { name: 'Remove' }).click();
+        await expect(refusal.last(), why).toBeVisible();
+        await expect(asks, why).toHaveCount(0);
+        const answer = await window.evaluate((server) => window.electronAPI.removeServer(server).then(() => 'removed', () => 'refused'), id);
+        expect(answer, `main, ${why}`).toBe('refused');
+        expect(storedList(desktop).urls, why).toEqual([desktop.serverUrl]);
+        await expect(serverRows(window)).toHaveCount(1);
+        await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
+    };
+
+    // Waiting: its To on the only server.
+    const files = [madeUpFile('Still to send.bin', 3 * 1024 * 1024, 521)];
+    desktop.secrets.addFiles(files, { storedByServer: false });
+    await window.locator('#file-input').setInputFiles(files.map((file) => desktop.addFile(file)));
+    const card = uploadCards(window).last();
+    await expect(card.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+    await refused('with an upload waiting');
+
+    // Under way, its chunks held.
+    const chunks = await holdChunks(await app.transferWindow());
+    await card.getByRole('button', { name: 'Upload', exact: true }).click();
+    await expect.poll(() => chunks.uploads().length, { message: 'its chunks, held' }).toBe(1);
+    await refused('with an upload under way');
+
+    // Finished, it no longer uses the server: Remove asks, in general words, and removes it.
+    chunks.release();
+    await expect(card.locator('.kit-card-status')).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
+    desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
+    await openServers(window);
+    await row.getByRole('button', { name: 'Remove' }).click();
+    await expect(asks.locator('.kit-dialog-text')).toHaveText('Share Space and its settings are removed.');
+    await asks.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(serverRows(window)).toHaveCount(0);
+    expect(storedList(desktop).urls).toEqual([]);
 });
 
 test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not checked yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, server }) => {
