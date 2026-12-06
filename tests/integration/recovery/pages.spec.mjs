@@ -13,7 +13,7 @@
 //   block the receiver saved, so only what follows is sent again.
 // - The window running out: a 10 s reconnect window, the network never back,
 //   the receive page ending "Couldn't reconnect to the sender." and the home
-//   page "Couldn't reconnect to the receiver."
+//   page "Couldn't reconnect to the recipient."
 // - The words: "Reconnecting…" with the time left counting down, "Waiting for
 //   the sender (or receiver) to come back." while the other page has left the
 //   server too, and nothing extra once it's back.
@@ -274,7 +274,7 @@ test('the window running out: a 10 s reconnect window and the network never back
         await expect(receiver.locator('#title')).toHaveText('Transfer Failed', { timeout: 30_000 });
         await expect(receiver.locator('#message')).toHaveText("Couldn't reconnect to the sender.");
         await expect(page.locator('#shareTitle')).toHaveText('Transfer Failed', { timeout: 30_000 });
-        await expect(page.locator('#shareSub')).toHaveText("Couldn't reconnect to the receiver.");
+        await expect(page.locator('#shareSub')).toHaveText("Couldn't reconnect to the recipient.");
     });
 });
 
@@ -325,7 +325,7 @@ test('while reconnecting, a page whose other side has left the server too says "
         await bothReconnecting(page, receiver);
 
         await leaveServer(receiver);
-        await senderSays(page, 'Reconnecting…', new RegExp(`^Waiting for the receiver to come back\\. ${LEFT}$`));
+        await senderSays(page, 'Reconnecting…', new RegExp(`^Waiting for the recipient to come back\\. ${LEFT}$`));
         await countsDown(page.locator('#progressSub'), 120);
         await backOnServer(receiver);
         await senderSays(page, 'Reconnecting…', new RegExp(`^${LEFT}$`), 45_000);

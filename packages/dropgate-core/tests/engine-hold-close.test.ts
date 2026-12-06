@@ -386,7 +386,7 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     expect([said(r), said(s)]).toEqual(['failed RECOVERY_EXHAUSTED', 'failed RECOVERY_EXHAUSTED']);
     const errors = [r, s].map((o) => (o.state === 'failed' ? o.error : undefined));
     expect(errors.map((e) => e?.origin)).toEqual(['local', 'peer']);
-    expect(errors.map((e) => e?.message)).toEqual(["Couldn't reconnect to the sender.", "Couldn't reconnect to the receiver."]);
+    expect(errors.map((e) => e?.message)).toEqual(["Couldn't reconnect to the sender.", "Couldn't reconnect to the recipient."]);
     expect(closesSent(run.rendezvous)).toEqual({ receiver: 1, sender: 0 });
     expect([receiver.reconnecting, run.sender.reconnecting, receiver.deadline, run.sender.deadline]).toEqual([false, false, null, null]);
   }, 30_000);
@@ -565,7 +565,7 @@ describe('pause limits and the deadline (fake clock)', () => {
     expect(await soon(receiver.done)).toBe('pending');
     await clock.advance(15_000, 5000);
     expect(await receiver.done).toMatchObject({ state: 'failed', error: { code: 'PAUSE_LIMIT', message: 'Your app ended the transfer after a 1-minute pause.' } });
-    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PAUSE_LIMIT', message: "The receiver's app ended the transfer after a 1-minute pause." } });
+    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PAUSE_LIMIT', message: "The recipient's app ended the transfer after a 1-minute pause." } });
   });
 });
 
@@ -584,7 +584,7 @@ describe('stalls (fake clock)', () => {
     expect(receiver.stalled).toBe(true);
     await clock.advance(STALL_FAILED_MS - STALL_SHOWN_MS, 5000);
     expect(said(await receiver.done)).toBe('failed OUTPUT_STALLED');
-    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PEER_FAILED', message: "The receiver's device stopped saving the file.", details: { reason: 'OUTPUT_STALLED' } } });
+    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PEER_FAILED', message: "The recipient's device stopped saving the file.", details: { reason: 'OUTPUT_STALLED' } } });
     expect(sink.aborted).toBeTruthy();
   });
 
@@ -979,7 +979,7 @@ describe('CLOSE: one way to end', () => {
       const self = closer === 'sender' ? await run.sender.done : await receiver.done;
       expect(said(self)).toBe('cancelled by self');
       expect(other).toMatchObject({
-        state: 'failed', error: { code: 'PEER_CLOSED', origin: 'peer', message: `The ${closer} closed Dropgate before the transfer finished.` },
+        state: 'failed', error: { code: 'PEER_CLOSED', origin: 'peer', message: `The ${closer === 'receiver' ? 'recipient' : closer} closed Dropgate before the transfer finished.` },
       });
     });
   }
@@ -1162,7 +1162,7 @@ const ROWS: Row[] = [
     },
   },
   {
-    what: "the receiver's app closed", receiver: 'cancelled by self', sender: 'failed PEER_CLOSED: The receiver closed Dropgate before the transfer finished.', closer: 'receiver',
+    what: "the receiver's app closed", receiver: 'cancelled by self', sender: 'failed PEER_CLOSED: The recipient closed Dropgate before the transfer finished.', closer: 'receiver',
     run: async () => {
       const t = await underWay();
       t.receiver.appClosed();
@@ -1171,7 +1171,7 @@ const ROWS: Row[] = [
   },
   {
     what: "the receiver's pause limit", receiver: 'failed PAUSE_LIMIT: Your app ended the transfer after a 1-minute pause.',
-    sender: "failed PAUSE_LIMIT: The receiver's app ended the transfer after a 1-minute pause.", closer: 'receiver',
+    sender: "failed PAUSE_LIMIT: The recipient's app ended the transfer after a 1-minute pause.", closer: 'receiver',
     run: async () => {
       const clock = new FakeClock();
       const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 72))], { clock });
@@ -1201,7 +1201,7 @@ const ROWS: Row[] = [
   },
   {
     what: 'the reconnect window ran out (the receiver\'s first)', receiver: "failed RECOVERY_EXHAUSTED: Couldn't reconnect to the sender.",
-    sender: "failed RECOVERY_EXHAUSTED: Couldn't reconnect to the receiver.", closer: 'receiver',
+    sender: "failed RECOVERY_EXHAUSTED: Couldn't reconnect to the recipient.", closer: 'receiver',
     run: async () => {
       const t = await reconnectingRow(78, { window: 60, senderLater: 5000 });
       await t.clock.advance(60_000, 1000);
@@ -1238,7 +1238,7 @@ const ROWS: Row[] = [
   },
   {
     what: "the receiver's app closed while reconnecting", receiver: 'cancelled by self',
-    sender: 'failed PEER_CLOSED: The receiver closed Dropgate before the transfer finished.', closer: 'receiver',
+    sender: 'failed PEER_CLOSED: The recipient closed Dropgate before the transfer finished.', closer: 'receiver',
     run: async () => {
       const t = await reconnectingRow(82);
       t.receiver.appClosed();
@@ -1256,7 +1256,7 @@ const ROWS: Row[] = [
     },
   },
   {
-    what: "the receiver's output failed", receiver: "failed OUTPUT_WRITE_FAILED: Received data couldn't be written.", sender: "failed PEER_FAILED: The receiver couldn't save the file.", closer: 'receiver',
+    what: "the receiver's output failed", receiver: "failed OUTPUT_WRITE_FAILED: Received data couldn't be written.", sender: "failed PEER_FAILED: The recipient couldn't save the file.", closer: 'receiver',
     run: async () => {
       const sink = new MemorySink();
       sink.failWrite = 2;
@@ -1265,7 +1265,7 @@ const ROWS: Row[] = [
   },
   {
     what: "the receiver's output stalled", receiver: 'failed OUTPUT_STALLED: Saving the received files stopped for 2 minutes, so the transfer ended.',
-    sender: "failed PEER_FAILED: The receiver's device stopped saving the file.", closer: 'receiver',
+    sender: "failed PEER_FAILED: The recipient's device stopped saving the file.", closer: 'receiver',
     run: async () => {
       const clock = new FakeClock();
       const sink = new MemorySink();
@@ -1307,7 +1307,7 @@ const ROWS: Row[] = [
   },
   {
     what: 'a record that isn\'t one', receiver: "failed INVALID_MESSAGE: The other device sent something this version of Dropgate doesn't understand.",
-    sender: "failed PEER_FAILED: The receiver's device couldn't understand what this device sent.", closer: 'receiver',
+    sender: "failed PEER_FAILED: The recipient's device couldn't understand what this device sent.", closer: 'receiver',
     run: async () => {
       const t = await underWay();
       await until(() => t.receiver.canPause, 'transferring');
@@ -1591,7 +1591,7 @@ describe('holds, CLOSEs and timers at their edges', () => {
     await clock.advance(1000);
     expect(await soon(run.sender.done)).toBe('pending');
     receiver.appClosed();
-    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PEER_CLOSED', message: 'The receiver closed Dropgate before the transfer finished.' } });
+    expect(await run.sender.done).toMatchObject({ state: 'failed', error: { code: 'PEER_CLOSED', message: 'The recipient closed Dropgate before the transfer finished.' } });
   });
 
   it('a send that ends tells each receiver through the rendezvous before it closes its room', async () => {

@@ -658,16 +658,17 @@ const PEER_FAILED_WORDS: Readonly<Record<Side, Readonly<Record<string, string>>>
   }),
   // The sender hears these from the receiver.
   sender: Object.freeze({
-    OUTPUT_WRITE_FAILED: "The receiver couldn't save the file.",
-    OUTPUT_STALLED: "The receiver's device stopped saving the file.",
+    OUTPUT_WRITE_FAILED: "The recipient couldn't save the file.",
+    OUTPUT_STALLED: "The recipient's device stopped saving the file.",
     INTEGRITY_FAILED: "The file didn't arrive intact.",
-    INVALID_MANIFEST: "The receiver couldn't read the list of files.",
-    INVALID_MESSAGE: "The receiver's device couldn't understand what this device sent.",
-    other: "The receiver's device reported an error.",
+    INVALID_MANIFEST: "The recipient couldn't read the list of files.",
+    INVALID_MESSAGE: "The recipient's device couldn't understand what this device sent.",
+    other: "The recipient's device reported an error.",
   }),
 });
 
-const OTHER: Readonly<Record<Side, Side>> = Object.freeze({ sender: 'receiver', receiver: 'sender' });
+/** The other side, as a person reads it from this side: a sender's other side is its recipient. */
+const OTHER: Readonly<Record<Side, string>> = Object.freeze({ sender: 'recipient', receiver: 'sender' });
 
 /**
  * A recovery that hadn't worked by the reconnect window's end: this side's own

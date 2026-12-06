@@ -500,7 +500,7 @@ describe("tier 1 in core's snapshots", () => {
   it("\"Reconnecting...\" on both sides; while the other device's socket has gone, waiting for it to come back", () => {
     expect(runningText('sender', 'reconnecting', null)).toBe('Reconnecting...');
     expect(runningText('receiver', 'reconnecting', 'peer')).toBe('Reconnecting...');
-    expect(runningText('sender', 'reconnecting', null, true)).toBe('Waiting for the receiver to come back.');
+    expect(runningText('sender', 'reconnecting', null, true)).toBe('Waiting for the recipient to come back.');
     expect(runningText('receiver', 'reconnecting', null, true)).toBe('Waiting for the sender to come back.');
     // Away matters only while reconnecting.
     expect(runningText('receiver', 'transferring', null, true)).toBe('Receiving...');

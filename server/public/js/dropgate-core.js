@@ -7367,7 +7367,7 @@ function senderHelloOf(bytes, ownMajor) {
   }
 }
 function otherVersion(role, own2, theirs) {
-  const other = role === "receiver" ? "sender" : "receiver";
+  const other = role === "receiver" ? "sender" : "recipient";
   const older = theirs < own2;
   return new DropgateError({
     code: "VERSION_UNSUPPORTED",
@@ -9374,15 +9374,15 @@ var PEER_FAILED_WORDS = Object.freeze({
   }),
   // The sender hears these from the receiver.
   sender: Object.freeze({
-    OUTPUT_WRITE_FAILED: "The receiver couldn't save the file.",
-    OUTPUT_STALLED: "The receiver's device stopped saving the file.",
+    OUTPUT_WRITE_FAILED: "The recipient couldn't save the file.",
+    OUTPUT_STALLED: "The recipient's device stopped saving the file.",
     INTEGRITY_FAILED: "The file didn't arrive intact.",
-    INVALID_MANIFEST: "The receiver couldn't read the list of files.",
-    INVALID_MESSAGE: "The receiver's device couldn't understand what this device sent.",
-    other: "The receiver's device reported an error."
+    INVALID_MANIFEST: "The recipient couldn't read the list of files.",
+    INVALID_MESSAGE: "The recipient's device couldn't understand what this device sent.",
+    other: "The recipient's device reported an error."
   })
 });
-var OTHER = Object.freeze({ sender: "receiver", receiver: "sender" });
+var OTHER = Object.freeze({ sender: "recipient", receiver: "sender" });
 function recoveryExhausted(side, origin) {
   return new DropgateError({ code: "RECOVERY_EXHAUSTED", origin, message: `Couldn't reconnect to the ${OTHER[side]}.` });
 }
@@ -12640,7 +12640,7 @@ var SenderSession = class {
   /** Another receiver was chosen: this one is told TAKEN, and its session ends. */
   taken() {
     if (__privateGet(this, _phase2) === "ended") return;
-    void __privateMethod(this, _SenderSession_instances, end_fn5).call(this, { state: "failed", error: new DropgateError({ code: "REQUEST_REJECTED", message: "Another receiver accepted first." }) }, { reason: "TAKEN" });
+    void __privateMethod(this, _SenderSession_instances, end_fn5).call(this, { state: "failed", error: new DropgateError({ code: "REQUEST_REJECTED", message: "Another recipient accepted first." }) }, { reason: "TAKEN" });
   }
   /** Holds the transfer (HOLD): no more of it is sent until neither side holds it. PAUSE_UNAVAILABLE unless `canPause`. */
   pause() {
@@ -12912,11 +12912,11 @@ consumedAt_fn = function(point) {
   return bytes;
 };
 resume_fn = async function(m) {
-  if (!sameBytes(m.manifestHash, __privateGet(this, _host).manifestHash)) throw integrityFailed("The receiver's files didn't match these.");
+  if (!sameBytes(m.manifestHash, __privateGet(this, _host).manifestHash)) throw integrityFailed("The recipient's files didn't match these.");
   const at = __privateMethod(this, _SenderSession_instances, pointIndex_fn).call(this, m.fileIndex, m.offset);
   if (at === void 0) throw invalidMessage2();
   const point = at < 0 ? __privateGet(this, _confirmed) : __privateGet(this, _ring)[at];
-  if (!sameBytes(point.chain, m.chain)) throw integrityFailed("The receiver's checkpoint didn't match.");
+  if (!sameBytes(point.chain, m.chain)) throw integrityFailed("The recipient's checkpoint didn't match.");
   const consumed = __privateMethod(this, _SenderSession_instances, consumedAt_fn).call(this, point);
   const atEnd = point.fileIndex === __privateGet(this, _host).files.length;
   if (m.creditLimit < consumed || m.creditLimit - consumed > CREDIT_WINDOW_BYTES || m.filesDone < __privateGet(this, _filesDone2) || m.filesDone > point.fileIndex) {
@@ -13634,10 +13634,10 @@ function runningStatus(state, pausedBy, reconnecting) {
 }
 var ENDED = /* @__PURE__ */ new Set(["completed", "cancelled", "failed"]);
 function runningText(side, status, pausedBy, peerAway = false) {
-  const other = side === "sender" ? "receiver" : "sender";
+  const other = side === "sender" ? "recipient" : "sender";
   switch (status) {
     case "waiting":
-      return "Waiting for the receiver to connect.";
+      return "Waiting for the recipient to connect.";
     case "connecting":
       return `Connecting to the ${other}...`;
     case "offered":
@@ -13647,7 +13647,7 @@ function runningText(side, status, pausedBy, peerAway = false) {
     case "paused":
       return pausedBy === "both" ? "Paused by both of you." : pausedBy === "self" ? "You paused the transfer." : `The ${other} paused the transfer.`;
     case "finalising":
-      return side === "sender" ? "Waiting for the receiver to finish saving..." : "Saving the files...";
+      return side === "sender" ? "Waiting for the recipient to finish saving..." : "Saving the files...";
     case "reconnecting":
       return peerAway ? `Waiting for the ${other} to come back.` : "Reconnecting...";
     default:
@@ -13655,14 +13655,14 @@ function runningText(side, status, pausedBy, peerAway = false) {
   }
 }
 function endText(side, outcome) {
-  const other = side === "sender" ? "receiver" : "sender";
+  const other = side === "sender" ? "recipient" : "sender";
   if (outcome.status === "completed") {
-    if (side === "sender") return outcome.value.assurance === "saved" ? "The receiver has the files." : "Delivered to the receiver's browser.";
+    if (side === "sender") return outcome.value.assurance === "saved" ? "The recipient has the files." : "Delivered to the recipient's browser.";
     return outcome.value.assurance === "saved" ? "The files are saved." : "Handed to your browser. Check your downloads.";
   }
   if (outcome.status === "cancelled") {
     if (outcome.cancellation.by !== "peer") return "Transfer cancelled.";
-    return outcome.cancellation.declined ? "The receiver declined the transfer." : `The ${other} cancelled the transfer.`;
+    return outcome.cancellation.declined ? "The recipient declined the transfer." : `The ${other} cancelled the transfer.`;
   }
   return outcome.error.message;
 }

@@ -140,7 +140,7 @@ test.describe("a link's page", () => {
 
         const got = await download(receiver, receiver.locator('#download-button'));
         await receiverSays(receiver, 'Transfer Complete', 'Handed to your browser. Check your downloads.');
-        await senderEnded(page, 'Transfer Complete', "Delivered to the receiver's browser.");
+        await senderEnded(page, 'Transfer Complete', "Delivered to the recipient's browser.");
         expect(got.name).toBe(savedName(file.name));
         expect(summary(got.bytes)).toEqual(summary(file.buffer));
     });
@@ -245,7 +245,7 @@ test.describe('a code after the #', () => {
         await typeIntoCodeBoxes(receiver, fresh.toLowerCase());
         await expect(receiver.locator('#download-button')).toBeVisible({ timeout: 30_000 });
         await receiver.locator('#decline-button').click();
-        await senderEnded(page, 'Transfer Declined', 'The receiver declined the transfer.');
+        await senderEnded(page, 'Transfer Declined', 'The recipient declined the transfer.');
     });
 });
 
@@ -260,7 +260,7 @@ test.describe('while it runs', () => {
 
         await receiver.locator('#pause-button').click();
         await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
-        await senderShows(page, 'Transfer Paused', 'The receiver paused the transfer.');
+        await senderShows(page, 'Transfer Paused', 'The recipient paused the transfer.');
         // Each page offers Resume only for its own hold, and Pause only while it holds nothing.
         await expect(receiver.locator('#resume-button')).toBeVisible();
         await expect(receiver.locator('#pause-button')).toBeHidden();
@@ -281,7 +281,7 @@ test.describe('while it runs', () => {
 
         await page.locator('#resumeStandardUpload').click();
         await receiverSays(receiver, 'Transfer Complete', 'Handed to your browser. Check your downloads.');
-        await senderEnded(page, 'Transfer Complete', "Delivered to the receiver's browser.");
+        await senderEnded(page, 'Transfer Complete', "Delivered to the recipient's browser.");
         const dl = await downloaded;
         expect(await dl.failure()).toBeNull();
         expect(summary(fs.readFileSync(await dl.path()))).toEqual(summary(file.buffer));
@@ -317,18 +317,18 @@ test.describe('while it runs', () => {
         const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', 8 * MiB, 47));
         await receiver.locator('#cancel-button').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'You cancelled the transfer.');
-        await senderEnded(page, 'Transfer Cancelled', 'The receiver cancelled the transfer.');
+        await senderEnded(page, 'Transfer Cancelled', 'The recipient cancelled the transfer.');
         await receivesMore(receiver);
     });
 
     /** Mid-transfer: the receive page's bar has moved, so a block has been saved. */
     const bytesMoved = (receiver) => expect.poll(() => receiver.locator('#bar').evaluate((bar) => bar.style.width), { timeout: 30_000 }).not.toBe('0%');
 
-    test('a receive page closed mid-transfer ends the send, telling the sender the receiver closed Dropgate', async ({ page, otherContext }) => {
+    test('a receive page closed mid-transfer ends the send, telling the sender the recipient closed Dropgate', async ({ page, otherContext }) => {
         const { receiver } = await underWay(page, otherContext, madeUpFile('closed by receiver.bin', 8 * MiB, 48));
         await bytesMoved(receiver);
         await receiver.close();
-        await senderEnded(page, 'Transfer Failed', 'The receiver closed Dropgate before the transfer finished.');
+        await senderEnded(page, 'Transfer Failed', 'The recipient closed Dropgate before the transfer finished.');
     });
 
     test("a sending page closed mid-transfer ends the receive, telling the receiver the sender closed Dropgate, or (busy sending, on a slow machine) that it couldn't reconnect", async ({ page, otherContext }) => {
@@ -378,7 +378,7 @@ test('Decline on the receive page: nothing is downloaded, and the sender reads t
     await expect(receiver.locator('#decline-button')).toBeVisible({ timeout: 30_000 });
     await receiver.locator('#decline-button').click();
     await receiverSays(receiver, 'Transfer Declined', 'You declined the transfer.');
-    await senderEnded(page, 'Transfer Declined', 'The receiver declined the transfer.');
+    await senderEnded(page, 'Transfer Declined', 'The recipient declined the transfer.');
     expect(downloads).toBe(0);
     await receivesMore(receiver);
 });
@@ -454,7 +454,7 @@ function spied(options) {
     await openDirectLink(receiver, sent.link);
     await expect(receiver.locator('#decline-button')).toBeVisible({ timeout: 30_000 });
     await receiver.locator('#decline-button').click();
-    await senderEnded(page, 'Transfer Declined', 'The receiver declined the transfer.');
+    await senderEnded(page, 'Transfer Declined', 'The recipient declined the transfer.');
 
     const sending = await page.evaluate(() => window.__directSpy);
     const receiving = await receiver.evaluate(() => window.__directSpy);
@@ -487,7 +487,7 @@ test.describe('with every code held', () => {
             await expect(receiver.locator('#download-button')).toBeVisible({ timeout: 30_000 });
             const got = await download(receiver, receiver.locator('#download-button'));
             await receiverSays(receiver, 'Transfer Complete');
-            await senderEnded(page, 'Transfer Complete', "Delivered to the receiver's browser.");
+            await senderEnded(page, 'Transfer Complete', "Delivered to the recipient's browser.");
             expect(summary(got.bytes)).toEqual(summary(file.buffer));
         } finally {
             for (const room of rooms) room.sender.close();
@@ -511,7 +511,7 @@ test('nothing that goes through the rendezvous, either way, holds anything of th
     await expect(receiver.locator('#download-button')).toBeVisible({ timeout: 30_000 });
     const got = await download(receiver, receiver.locator('#download-button'));
     await receiverSays(receiver, 'Transfer Complete');
-    await senderEnded(page, 'Transfer Complete', "Delivered to the receiver's browser.");
+    await senderEnded(page, 'Transfer Complete', "Delivered to the recipient's browser.");
     expect(summary(got.bytes)).toEqual(summary(file.buffer));
 
     expect(frames.filter((f) => f.who === 'the receiver').length, "the receiver's frames").toBeGreaterThan(3);

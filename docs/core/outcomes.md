@@ -45,16 +45,16 @@ A direct transfer has an outcome on each device, and the two always agree on how
 
 | What happened | The receiver | The sender |
 | --- | --- | --- |
-| The files were saved | `completed`, `saved` | `completed`, `saved` ("The receiver has the files.") |
-| Handed to a browser to save | `completed`, `handed-off` ("Handed to your browser. Check your downloads.") | `completed`, `handed-off` ("Delivered to the receiver's browser.") |
+| The files were saved | `completed`, `saved` | `completed`, `saved` ("The recipient has the files.") |
+| Handed to a browser to save | `completed`, `handed-off` ("Handed to your browser. Check your downloads.") | `completed`, `handed-off` ("Delivered to the recipient's browser.") |
 | This device cancelled | `cancelled`, `by: 'self'` | the same |
-| The other device cancelled | `cancelled`, `by: 'peer'` ("The sender cancelled the transfer.") | `cancelled`, `by: 'peer'` ("The receiver cancelled the transfer.") |
-| The receiver declined | `cancelled`, `by: 'self'` | `cancelled`, `by: 'peer'`, `declined: true` ("The receiver declined the transfer.") |
+| The other device cancelled | `cancelled`, `by: 'peer'` ("The sender cancelled the transfer.") | `cancelled`, `by: 'peer'` ("The recipient cancelled the transfer.") |
+| The receiver declined | `cancelled`, `by: 'self'` | `cancelled`, `by: 'peer'`, `declined: true` ("The recipient declined the transfer.") |
 | The other device's app closed | `failed`, `PEER_CLOSED` ("The sender closed Dropgate before the transfer finished.") | the mirror |
 | A pause limit ran out | `failed`, `PAUSE_LIMIT`, in the words of whose limit it was | the same |
 | The connection dropped before acceptance | `failed`, `CONNECTION_LOST` ("The connection was lost.") | the same |
 | The connection dropped after acceptance and wasn't back by the reconnect window's end (a drop that comes back is only `reconnecting` for a while: [A dropped connection](api-reference.md#a-dropped-connection)) | `failed`, `RECOVERY_EXHAUSTED` ("Couldn't reconnect to the sender.") | the mirror |
-| The receiver couldn't save, or saving stalled for 2 minutes | `failed`, `OUTPUT_WRITE_FAILED` or `OUTPUT_STALLED` | `failed`, `PEER_FAILED` ("The receiver couldn't save the file.", "The receiver's device stopped saving the file.") |
+| The receiver couldn't save, or saving stalled for 2 minutes | `failed`, `OUTPUT_WRITE_FAILED` or `OUTPUT_STALLED` | `failed`, `PEER_FAILED` ("The recipient couldn't save the file.", "The recipient's device stopped saving the file.") |
 | The sender's file couldn't be read | `failed`, `PEER_FAILED` ("The sender's file couldn't be read.") | `failed`, `SOURCE_UNAVAILABLE` |
 | A block or the checkpoint chain didn't match | `failed`, `INTEGRITY_FAILED` | `failed`, `PEER_FAILED` ("The file didn't arrive intact.") |
 | The other device sent something this version doesn't understand | `failed`, `INVALID_MESSAGE` | the same, or `PEER_FAILED` on the device that didn't find it |

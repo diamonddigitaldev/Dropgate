@@ -154,7 +154,7 @@ describe('the reconnect window, over werift through the real server', () => {
     const origins = [r, s].map((o) => (o.state === 'failed' ? o.error.origin : undefined));
     expect(origins).toContain('local');
     expect(r.state === 'failed' && r.error.message).toBe("Couldn't reconnect to the sender.");
-    expect(s.state === 'failed' && s.error.message).toBe("Couldn't reconnect to the receiver.");
+    expect(s.state === 'failed' && s.error.message).toBe("Couldn't reconnect to the recipient.");
     // Each side let everything go: the room, the path, R.
     await until(() => t.sender.transferRoom?.state === 'closed', "the sender's room closed");
     // The receiver's path lets go once its close has been handed over, just after its outcome.
@@ -321,7 +321,7 @@ describe('a cancel, or an app closing, while reconnecting, over werift through t
     expect(said(await t.sender.done)).toBe('cancelled by self');
   }, 90_000);
 
-  it("the receiver's app closes with its data channel down and the path up: the sender hears APP_CLOSED on the path, \"The receiver closed Dropgate before the transfer finished.\"", async () => {
+  it("the receiver's app closes with its data channel down and the path up: the sender hears APP_CLOSED on the path, \"The recipient closed Dropgate before the transfer finished.\"", async () => {
     const t = await underWay(server, { seed: 38 });
     (relay as UdpRelay).drop(true);
     await pcOf('receiver').close();
@@ -329,7 +329,7 @@ describe('a cancel, or an app closing, while reconnecting, over werift through t
     expect(t.receiver.transferPath?.pathUp).toBe(true);
     t.receiver.appClosed();
     const s = await t.sender.done;
-    expect(s.state === 'failed' && `${s.error.code}: ${s.error.message}`).toBe('PEER_CLOSED: The receiver closed Dropgate before the transfer finished.');
+    expect(s.state === 'failed' && `${s.error.code}: ${s.error.message}`).toBe('PEER_CLOSED: The recipient closed Dropgate before the transfer finished.');
     expect(said(await t.receiver.done)).toBe('cancelled by self');
   }, 90_000);
 });

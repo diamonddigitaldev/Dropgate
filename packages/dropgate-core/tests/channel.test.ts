@@ -419,13 +419,13 @@ describe.each(PROVIDERS)('the secure channel end to end, on %s', (_name, provide
     for (const [what, options, receiverSays, senderSays] of [
       ['a newer receiver', { capabilities: newer },
         'The sender is using an older version of Dropgate. They need to update.',
-        'The receiver is using a newer version of Dropgate. Update this app to send to them.'],
+        'The recipient is using a newer version of Dropgate. Update this app to send to them.'],
       ['a newer sender', { hello: newer },
         'The sender is using a newer version of Dropgate. Update this app to receive from them.',
-        'The receiver is using an older version of Dropgate. They need to update.'],
+        'The recipient is using an older version of Dropgate. They need to update.'],
       ['an older sender', { hello: older },
         'The sender is using an older version of Dropgate. They need to update.',
-        'The receiver is using a newer version of Dropgate. Update this app to send to them.'],
+        'The recipient is using a newer version of Dropgate. Update this app to send to them.'],
     ] as const) {
       const t = await transfer(provider, options);
       const fault = (r: PromiseSettledResult<SecureChannel>) => (r.status === 'rejected' ? r.reason : undefined);

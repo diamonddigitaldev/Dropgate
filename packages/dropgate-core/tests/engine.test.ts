@@ -144,7 +144,7 @@ describe("what Dropgate 3's direct transfer got wrong, each now a plain test of 
       code: 'VERSION_UNSUPPORTED', message: 'The sender is using a newer version of Dropgate. Update this app to receive from them.',
     });
     await until(() => attempts.length === 1, "the sender's attempt ending");
-    expect(attempts).toEqual(['VERSION_UNSUPPORTED: The receiver is using an older version of Dropgate. They need to update.']);
+    expect(attempts).toEqual(['VERSION_UNSUPPORTED: The recipient is using an older version of Dropgate. They need to update.']);
     // Noise's two messages and BIND, nothing more: no list of files, no data.
     const data = run.pairs[0].data as NonNullable<PeerPair['data']>;
     expect(data.sent.receiver.map((m) => m.byteLength)).toEqual([48, 67]);
@@ -481,7 +481,7 @@ describe('one transfer end to end, in memory', () => {
     await receiver.accept({ sink });
     expect(said(await receiver.done)).toBe('failed OUTPUT_WRITE_FAILED');
     const s = await run.sender.done;
-    expect(s).toMatchObject({ state: 'failed', error: { code: 'PEER_FAILED', message: "The receiver couldn't save the file.", details: { reason: 'OUTPUT_WRITE_FAILED' } } });
+    expect(s).toMatchObject({ state: 'failed', error: { code: 'PEER_FAILED', message: "The recipient couldn't save the file.", details: { reason: 'OUTPUT_WRITE_FAILED' } } });
     expect(sink.aborted).toBeTruthy();
   });
 
@@ -1154,17 +1154,17 @@ describe("a CLOSE's words", () => {
     expect(heard({ reason: 'USER_DECLINED' }, 'sender')).toBe('cancelled by peer, declined');
     expect(heard({ reason: 'USER_DECLINED' }, 'receiver')).toBe('cancelled by peer');
     expect(heard({ reason: 'TAKEN' }, 'receiver')).toBe('REQUEST_REJECTED: This transfer is already going to someone else.');
-    expect(heard({ reason: 'TAKEN' }, 'sender')).toBe("PEER_FAILED: The receiver's device reported an error.");
+    expect(heard({ reason: 'TAKEN' }, 'sender')).toBe("PEER_FAILED: The recipient's device reported an error.");
     expect(heard({ reason: 'FAILED', detail: 'TIMED_OUT' }, 'receiver')).toBe("TIMED_OUT: The offer wasn't accepted within 10 minutes.");
     expect(heard({ reason: 'FAILED', detail: 'SOURCE_UNAVAILABLE' }, 'receiver')).toBe("PEER_FAILED SOURCE_UNAVAILABLE: The sender's file couldn't be read.");
-    expect(heard({ reason: 'FAILED', detail: 'OUTPUT_STALLED' }, 'sender')).toBe("PEER_FAILED OUTPUT_STALLED: The receiver's device stopped saving the file.");
+    expect(heard({ reason: 'FAILED', detail: 'OUTPUT_STALLED' }, 'sender')).toBe("PEER_FAILED OUTPUT_STALLED: The recipient's device stopped saving the file.");
     expect(heard({ reason: 'FAILED', detail: 'INTEGRITY_FAILED' }, 'sender')).toBe("PEER_FAILED INTEGRITY_FAILED: The file didn't arrive intact.");
-    expect(heard({ reason: 'FAILED', detail: 'INVALID_MANIFEST' }, 'sender')).toBe("PEER_FAILED INVALID_MANIFEST: The receiver couldn't read the list of files.");
+    expect(heard({ reason: 'FAILED', detail: 'INVALID_MANIFEST' }, 'sender')).toBe("PEER_FAILED INVALID_MANIFEST: The recipient couldn't read the list of files.");
     expect(heard({ reason: 'FAILED', detail: 'INVALID_MESSAGE' }, 'receiver')).toBe("PEER_FAILED INVALID_MESSAGE: The sender's device couldn't understand what this device sent.");
-    expect(heard({ reason: 'FAILED', detail: 'INVALID_MESSAGE' }, 'sender')).toBe("PEER_FAILED INVALID_MESSAGE: The receiver's device couldn't understand what this device sent.");
+    expect(heard({ reason: 'FAILED', detail: 'INVALID_MESSAGE' }, 'sender')).toBe("PEER_FAILED INVALID_MESSAGE: The recipient's device couldn't understand what this device sent.");
     expect(heard({ reason: 'APP_CLOSED' }, 'receiver')).toBe('PEER_CLOSED: The sender closed Dropgate before the transfer finished.');
-    expect(heard({ reason: 'APP_CLOSED' }, 'sender')).toBe('PEER_CLOSED: The receiver closed Dropgate before the transfer finished.');
-    expect(heard({ reason: 'PAUSE_LIMIT' }, 'sender')).toBe("PAUSE_LIMIT peer: The receiver's app ended the transfer after a pause.");
+    expect(heard({ reason: 'APP_CLOSED' }, 'sender')).toBe('PEER_CLOSED: The recipient closed Dropgate before the transfer finished.');
+    expect(heard({ reason: 'PAUSE_LIMIT' }, 'sender')).toBe("PAUSE_LIMIT peer: The recipient's app ended the transfer after a pause.");
     expect(outcomeOfClose({ reason: 'PAUSE_LIMIT' }, 'receiver', 3600)).toMatchObject({
       state: 'failed', error: { code: 'PAUSE_LIMIT', origin: 'peer', message: "The sender's app ended the transfer after a 1-hour pause.", details: { by: 'peer' } },
     });

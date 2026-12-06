@@ -115,7 +115,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     expect(r).toEqual({ status: 'completed', value: { assurance: 'saved', files: 3, totalBytes: MiB + 8, transport: { secure: true } }, transport: { secure: true } });
     expect(s).toEqual({ status: 'completed', value: { assurance: 'saved', files: 3, totalBytes: MiB + 8, transport: { secure: true } }, transport: { secure: true } });
     contents.forEach((bytes, i) => expect(sameAs((files.get(i)?.sink as MemorySink).bytes, bytes)).toBe('the same'));
-    expect(send.snapshot).toMatchObject({ status: 'completed', text: 'The receiver has the files.', percent: 100, processedBytes: MiB + 8 });
+    expect(send.snapshot).toMatchObject({ status: 'completed', text: 'The recipient has the files.', percent: 100, processedBytes: MiB + 8 });
     expect(receive.snapshot).toMatchObject({ status: 'completed', text: 'The files are saved.', percent: 100, processedBytes: MiB + 8 });
     expect(sending.operations.list()).toEqual([]);
     expect(receiving.operations.list()).toEqual([]);
@@ -188,7 +188,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     await receive.pause();
     await until(() => send.snapshot.status === 'paused', 'the sender hearing the hold');
     expect(receive.snapshot).toMatchObject({ status: 'paused', pausedBy: 'self', text: 'You paused the transfer.' });
-    expect(send.snapshot).toMatchObject({ status: 'paused', pausedBy: 'peer', text: 'The receiver paused the transfer.' });
+    expect(send.snapshot).toMatchObject({ status: 'paused', pausedBy: 'peer', text: 'The recipient paused the transfer.' });
     // The sender's own 2 minutes, not its client's hour; the receiver, with no limit, shows the same.
     for (const deadline of [send.snapshot.deadline, receive.snapshot.deadline]) {
       expect(deadline).toBeGreaterThanOrEqual(before + 120_000 - 1000);
@@ -240,7 +240,7 @@ describe('client.direct on handles, through the real server over werift', () => 
         expect(receive.snapshot.text).toBe('The sender cancelled the transfer.');
       } else {
         expect(`${said(r)} / ${said(s)}`).toBe('cancelled by self / cancelled by peer');
-        expect(send.snapshot.text).toBe('The receiver cancelled the transfer.');
+        expect(send.snapshot.text).toBe('The recipient cancelled the transfer.');
       }
       expect(r).toMatchObject({ cancellation: { source: 'direct.receive' } });
       expect(s).toMatchObject({ cancellation: { source: 'direct.send' } });
@@ -273,7 +273,7 @@ describe('client.direct on handles, through the real server over werift', () => 
         expect(receive.snapshot.text).toBe('The sender closed Dropgate before the transfer finished.');
       } else {
         expect(`${said(r)} / ${said(s)}`).toBe('cancelled by self / failed PEER_CLOSED');
-        expect(send.snapshot.text).toBe('The receiver closed Dropgate before the transfer finished.');
+        expect(send.snapshot.text).toBe('The recipient closed Dropgate before the transfer finished.');
       }
       expect(sink.aborted).toBeTruthy();
       expect(closing.operations.list()).toEqual([]);
@@ -330,7 +330,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     await receive.decline();
     const [r, s] = await Promise.all([receive.result, send.result]);
     expect(`${said(r)} / ${said(s)}`).toBe('cancelled by self / cancelled by peer, declined');
-    expect(send.snapshot.text).toBe('The receiver declined the transfer.');
+    expect(send.snapshot.text).toBe('The recipient declined the transfer.');
     await expect(receive.accept({ sink: new MemorySink() })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   }, 60_000);
 
@@ -453,7 +453,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     await receive.accept({ sink: new MemorySink(), handOff: true });
     expect(`${said(await receive.result)} / ${said(await send.result)}`).toBe('completed, handed-off / completed, handed-off');
     expect(receive.snapshot.text).toBe('Handed to your browser. Check your downloads.');
-    expect(send.snapshot.text).toBe("Delivered to the receiver's browser.");
+    expect(send.snapshot.text).toBe("Delivered to the recipient's browser.");
   }, 60_000);
 
   it("a link from another server, or one that isn't a direct link, is refused before anything is sent; so is a code that isn't one", async () => {

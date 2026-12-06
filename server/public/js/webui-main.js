@@ -1178,7 +1178,7 @@ function showDirectProgress(snapshot) {
     sub = deadline ? `${text} The transfer ends at ${formatDeadline(deadline)} unless it's resumed.` : text;
   } else if (reconnecting) {
     const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
-    sub = (peerAway ? `Waiting for the receiver to come back. ${left}` : left).trim();
+    sub = (peerAway ? `Waiting for the recipient to come back. ${left}` : left).trim();
   } else if (status === 'finalising') {
     sub = tidy(text);
   }
@@ -1213,7 +1213,7 @@ function showDirectProgress(snapshot) {
 function pauseWords(pausedBy) {
   if (pausedBy === 'both') return 'Paused by both of you.';
   if (pausedBy === 'self') return 'You paused the transfer.';
-  if (pausedBy === 'peer') return 'The receiver paused the transfer.';
+  if (pausedBy === 'peer') return 'The recipient paused the transfer.';
   return '';
 }
 

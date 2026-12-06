@@ -399,7 +399,7 @@ function senderHelloOf(bytes: Uint8Array, ownMajor: number): Hello {
 
 /** The other side speaks another major of DGDTP: which of the two needs updating, in this side's words. */
 function otherVersion(role: SignalRole, own: number, theirs: number): DropgateError {
-  const other = role === 'receiver' ? 'sender' : 'receiver';
+  const other = role === 'receiver' ? 'sender' : 'recipient';
   const older = theirs < own;
   return new DropgateError({
     code: 'VERSION_UNSUPPORTED',

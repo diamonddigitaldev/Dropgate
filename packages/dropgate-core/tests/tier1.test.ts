@@ -336,7 +336,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
     expect(statuses.filter((x) => x === 'reconnecting')).toHaveLength(1);
   }, 90_000);
 
-  it("in a handle's snapshots, `peerAway` while reconnecting with the other device gone from the server too (\"Waiting for the receiver to come back.\", \"Waiting for the sender to come back.\"), false once it's back, and never outside reconnecting", async () => {
+  it("in a handle's snapshots, `peerAway` while reconnecting with the other device gone from the server too (\"Waiting for the recipient to come back.\", \"Waiting for the sender to come back.\"), false once it's back, and never outside reconnecting", async () => {
     // Each side's rendezvous sockets, told apart by their first message: the sender's CREATE, the receiver's JOIN. A side
     // that has left has its sockets closed, and each new one closed as it first sends, so it can't reach the server.
     const Native = globalThis.WebSocket;
@@ -406,7 +406,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
 
       leave('receiver');
       await until(() => send.snapshot.peerAway, 'the sender told the receiver has gone', 15_000);
-      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Waiting for the receiver to come back.' });
+      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Waiting for the recipient to come back.' });
       expect(receive.snapshot.peerAway).toBe(false);
       left.delete('receiver');
       await until(() => !send.snapshot.peerAway, 'the receiver back on the server', 30_000);

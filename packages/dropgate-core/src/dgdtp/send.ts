@@ -324,7 +324,7 @@ export class SenderSession {
   /** Another receiver was chosen: this one is told TAKEN, and its session ends. */
   taken(): void {
     if (this.#phase === 'ended') return;
-    void this.#end({ state: 'failed', error: new DropgateError({ code: 'REQUEST_REJECTED', message: 'Another receiver accepted first.' }) }, { reason: 'TAKEN' });
+    void this.#end({ state: 'failed', error: new DropgateError({ code: 'REQUEST_REJECTED', message: 'Another recipient accepted first.' }) }, { reason: 'TAKEN' });
   }
 
   /** Holds the transfer (HOLD): no more of it is sent until neither side holds it. PAUSE_UNAVAILABLE unless `canPause`. */
@@ -548,11 +548,11 @@ export class SenderSession {
    * the point sent again; a receiver that had finished completes the send.
    */
   async #resume(m: Extract<Message, { type: 'resume' }>): Promise<void> {
-    if (!sameBytes(m.manifestHash, this.#host.manifestHash)) throw integrityFailed("The receiver's files didn't match these.");
+    if (!sameBytes(m.manifestHash, this.#host.manifestHash)) throw integrityFailed("The recipient's files didn't match these.");
     const at = this.#pointIndex(m.fileIndex, m.offset);
     if (at === undefined) throw invalidMessage();
     const point = at < 0 ? this.#confirmed : this.#ring[at];
-    if (!sameBytes(point.chain, m.chain)) throw integrityFailed("The receiver's checkpoint didn't match.");
+    if (!sameBytes(point.chain, m.chain)) throw integrityFailed("The recipient's checkpoint didn't match.");
     const consumed = this.#consumedAt(point);
     const atEnd = point.fileIndex === this.#host.files.length;
     if (m.creditLimit < consumed || m.creditLimit - consumed > CREDIT_WINDOW_BYTES || m.filesDone < this.#filesDone || m.filesDone > point.fileIndex) {

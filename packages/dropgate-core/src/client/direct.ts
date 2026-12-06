@@ -265,15 +265,15 @@ const ENDED: ReadonlySet<DirectState> = new Set(['completed', 'cancelled', 'fail
 
 /** The words for where a transfer is, on `side`. Never a link, a code or a name. @internal */
 export function runningText(side: 'sender' | 'receiver', status: RunningStatus, pausedBy: PausedBy, peerAway = false): string {
-  const other = side === 'sender' ? 'receiver' : 'sender';
+  const other = side === 'sender' ? 'recipient' : 'sender';
   switch (status) {
-    case 'waiting': return 'Waiting for the receiver to connect.';
+    case 'waiting': return 'Waiting for the recipient to connect.';
     case 'connecting': return `Connecting to the ${other}...`;
     case 'offered': return side === 'sender' ? 'Connected. Waiting for them to accept.' : 'Connected. Waiting for you to accept.';
     case 'transferring': return side === 'sender' ? 'Sending...' : 'Receiving...';
     case 'paused':
       return pausedBy === 'both' ? 'Paused by both of you.' : pausedBy === 'self' ? 'You paused the transfer.' : `The ${other} paused the transfer.`;
-    case 'finalising': return side === 'sender' ? 'Waiting for the receiver to finish saving...' : 'Saving the files...';
+    case 'finalising': return side === 'sender' ? 'Waiting for the recipient to finish saving...' : 'Saving the files...';
     case 'reconnecting': return peerAway ? `Waiting for the ${other} to come back.` : 'Reconnecting...';
     default: return '';
   }
@@ -281,14 +281,14 @@ export function runningText(side: 'sender' | 'receiver', status: RunningStatus, 
 
 /** The last words, from the outcome. */
 function endText(side: 'sender' | 'receiver', outcome: Outcome<DirectResult>): string {
-  const other = side === 'sender' ? 'receiver' : 'sender';
+  const other = side === 'sender' ? 'recipient' : 'sender';
   if (outcome.status === 'completed') {
-    if (side === 'sender') return outcome.value.assurance === 'saved' ? 'The receiver has the files.' : "Delivered to the receiver's browser.";
+    if (side === 'sender') return outcome.value.assurance === 'saved' ? 'The recipient has the files.' : "Delivered to the recipient's browser.";
     return outcome.value.assurance === 'saved' ? 'The files are saved.' : 'Handed to your browser. Check your downloads.';
   }
   if (outcome.status === 'cancelled') {
     if (outcome.cancellation.by !== 'peer') return 'Transfer cancelled.';
-    return outcome.cancellation.declined ? 'The receiver declined the transfer.' : `The ${other} cancelled the transfer.`;
+    return outcome.cancellation.declined ? 'The recipient declined the transfer.' : `The ${other} cancelled the transfer.`;
   }
   return outcome.error.message;
 }
