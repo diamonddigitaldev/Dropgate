@@ -171,8 +171,9 @@ describe('the reconnect window, over werift through the real server', () => {
     expect(`${said(r)} / ${said(s)}`).toBe('failed RECOVERY_EXHAUSTED / failed RECOVERY_EXHAUSTED');
     expect([r, s].map((o) => (o.state === 'failed' ? o.error.origin : undefined))).toEqual(['local', 'local']);
     await until(() => t.sender.transferRoom?.state === 'closed', "the sender's room closed");
+    // The receiver's path lets R go just after its outcome, in no set order with the sender's room.
+    await until(() => t.receiver.transferPath?.holdsResumeSecret === false, "the receiver's path letting R go");
     expect(t.receiver.transferPath?.delivering).toBe(false);
-    expect(t.receiver.transferPath?.holdsResumeSecret).toBe(false);
     t.sockets.blocked.delete('receiver');
   }, 90_000);
 
