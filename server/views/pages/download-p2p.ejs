@@ -25,6 +25,8 @@
           <h5 class="card-title mb-2" id="title">Direct Transfer</h5>
           <%# What follows the message brings its own space above, so none is left under it when nothing does. %>
           <p class="card-text text-body-secondary mb-0" id="message">Opening the transfer…</p>
+          <%# A pause made while reconnecting, under the time left. %>
+          <p class="card-text text-body-secondary small mb-0" id="pause-note" hidden></p>
 
           <button id="connect-button" class="btn btn-primary mt-3" type="button" hidden>Connect</button>
 
@@ -75,6 +77,7 @@
             <button id="resume-button" class="btn btn-primary" type="button" hidden>Resume</button>
             <button id="cancel-button" class="btn btn-secondary" type="button" hidden>Cancel</button>
             <button id="retry-button" class="btn btn-secondary" type="button" hidden>Retry</button>
+            <button id="receive-more-button" class="btn btn-secondary" type="button" hidden>Receive More Files</button>
           </div>
         </div>
       </div>

@@ -71,6 +71,7 @@ test.describe('the home page, on a server without end-to-end encryption', () => 
 
     test('while an upload runs, and paused', async ({ page }) => {
         // Three 5 MiB chunks: the second is held, so the upload is part-way.
+        // The first chunk can take more than 5 s with other tests running alongside.
         const file = madeUpFile('Contrast paused é.bin', 12_000_000, 63);
         let sent = 0;
         await page.route('**/api/v4/upload/chunks/*', (route) => (++sent > 1 ? undefined : route.continue()));
@@ -79,7 +80,7 @@ test.describe('the home page, on a server without end-to-end encryption', () => 
         await page.locator('#fileInput').setInputFiles([file]);
         await page.locator('#startBtn').click();
         await page.locator('#confirmInsecureUpload').click();
-        await expect.poll(() => sent, { message: 'the second chunk should be on its way' }).toBe(2);
+        await expect.poll(() => sent, { message: 'the second chunk should be on its way', timeout: 30_000 }).toBe(2);
         await expect(page.locator('#pauseStandardUpload')).toBeEnabled();
         await expectContrast(page, 'the upload, under way');
 

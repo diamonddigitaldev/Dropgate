@@ -8,7 +8,7 @@ import { deadlineTimes, installClock, nextLocalTime } from '../helpers/clock.mjs
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, expectTone, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
 
 // Three 5 MiB chunks.
 const SIZE = 12_000_000;
@@ -62,6 +62,7 @@ for (const encrypted of [false, true]) {
             await pause.click();
 
             await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
+            await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'warning', 'Upload Paused:');
             await expect(page.locator('#progressSub')).toHaveText(/^Paused\. Kept until .+\.$/);
             const sub = await page.locator('#progressSub').innerText();
             expect([shortly, aMinuteLater].some((time) => sub.includes(`until ${time}.`)), `"${sub}" gives the server's 30 minutes as a local time`).toBe(true);
@@ -73,6 +74,7 @@ for (const encrypted of [false, true]) {
             await page.keyboard.press('Escape');
             await page.waitForTimeout(1_000);
             await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
+            await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'warning', 'Upload Paused:');
             await expect(resume).toBeVisible();
             expect(chunks.sent, 'chunks sent while paused').toHaveLength(2);
 
@@ -80,6 +82,7 @@ for (const encrypted of [false, true]) {
             await resume.click();
             await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
             await expect(page.locator('#shareTitle')).toHaveText(/upload complete/i);
+            await expectTone(page.locator('#shareCard'), page.locator('#shareIcon'), 'success', 'Upload Complete:');
             const link = await page.locator('#shareLink').inputValue();
             secretsOf(page).addLink(link);
 
@@ -97,6 +100,7 @@ for (const encrypted of [false, true]) {
             await expect(page.locator('#file-name')).toHaveText(file.name);
             const got = await download(page, page.locator('#download-button'));
             await expect(page.locator('#status-title')).toHaveText(/download complete/i);
+            await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'success', 'Download Complete:');
             expect(got.name).toBe(savedName(file.name));
             expect(summary(got.bytes)).toEqual(summary(file.buffer));
         });
@@ -158,10 +162,12 @@ test.describe("at the server's deadline", () => {
         await expect.poll(() => chunks.sent.length, { message: 'the second chunk should be on its way' }).toBe(2);
         await page.locator('#pauseStandardUpload').click();
         await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
+        await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'warning', 'Upload Paused:');
 
         await page.clock.fastForward(MINUTE + 5_000);
         await server.advanceClock(MINUTE + 5_000);
         await expect(page.locator('#progressTitle')).toHaveText(/upload failed/i);
+        await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'danger', 'Upload Failed:');
         await expect(page.locator('#progressSub')).toHaveText(/the server dropped this paused upload/i);
         await expect(page.getByRole('button', { name: /pause|resume|cancel/i })).toHaveCount(0);
         expect(chunks.sent, 'chunks sent after the pause').toHaveLength(2);
@@ -213,6 +219,7 @@ test.describe('the download pages', () => {
         await content.release();
         expect(summary((await gotOne).bytes)).toEqual(summary(one.buffer));
         await expect(page.locator('#status-title')).toHaveText(/download complete/i);
+        await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'success', 'Download Complete:');
         await noPause();
 
         await page.unrouteAll({ behavior: 'ignoreErrors' });

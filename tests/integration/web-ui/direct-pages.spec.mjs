@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, openDirectLink, openReceivePage, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
+import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
 import { openRoom } from '../../../server/test/helpers/rendezvous.mjs';
 
 test.use({ localStun: true });
@@ -45,19 +45,34 @@ const MiB = 1024 * 1024;
 const receiverSays = async (receiver, title, message) => {
     await expect(receiver.locator('#title')).toHaveText(title, { timeout: 30_000 });
     if (message) await expect(receiver.locator('#message')).toHaveText(message);
+    // In its colour, where one is pinned (a page that can't receive here is red too).
+    const tone = TONE_OF_TITLE[title] ?? (title === "Can't Save Here" ? 'danger' : null);
+    if (tone) await expectTone(receiver.locator('#status-card'), receiver.locator('#icon-container'), tone, `the receive page's "${title}":`);
 };
 
 /** The sending page's progress card: its heading and the line under it. */
 const senderShows = async (sender, title, sub) => {
     await expect(sender.locator('#progressTitle')).toHaveText(title, { timeout: 30_000 });
     if (sub) await expect(sender.locator('#progressSub')).toHaveText(sub);
+    await expectTone(sender.locator('#progressCard'), sender.locator('#progressIcon'), TONE_OF_TITLE[title], `the sending page's "${title}":`);
 };
 
 /** How the sending page says it ended, on its last card. */
 const senderEnded = async (sender, title, sub) => {
     await expect(sender.locator('#shareTitle')).toHaveText(title, { timeout: 30_000 });
     await expect(sender.locator('#shareSub')).toHaveText(sub);
+    await expectTone(sender.locator('#shareCard'), sender.locator('#shareIcon'), TONE_OF_TITLE[title], `the sending page's "${title}":`);
 };
+
+/** Receive More Files, after an end: it opens the code entry, as Send More Files opens the home page's. */
+async function receivesMore(receiver) {
+    const more = receiver.getByRole('button', { name: 'Receive More Files' });
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect(receiver.locator('#code-card')).toBeVisible();
+    await expect(receiver.locator('#title')).toHaveText('Receive Files');
+    await expect(more).toBeHidden();
+}
 
 /**
  * Send `file` from the home page, open its link as the receiver, Connect, and
@@ -270,6 +285,7 @@ test.describe('while it runs', () => {
         const dl = await downloaded;
         expect(await dl.failure()).toBeNull();
         expect(summary(fs.readFileSync(await dl.path()))).toEqual(summary(file.buffer));
+        await receivesMore(receiver);
     });
 
     // Firefox ends a service worker idle for 30 seconds, and with it StreamSaver's
@@ -292,6 +308,7 @@ test.describe('while it runs', () => {
         const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', 8 * MiB, 46));
         await page.locator('#cancelP2PSend').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'The sender cancelled the transfer.');
+        await receivesMore(receiver);
         await expect(page.locator('#codeCard')).toBeVisible();
         await expect(page.locator('#toast-host')).toContainText('Transfer cancelled.');
     });
@@ -301,6 +318,7 @@ test.describe('while it runs', () => {
         await receiver.locator('#cancel-button').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'You cancelled the transfer.');
         await senderEnded(page, 'Transfer Cancelled', 'The receiver cancelled the transfer.');
+        await receivesMore(receiver);
     });
 
     /** Mid-transfer: the receive page's bar has moved, so a block has been saved. */
@@ -362,6 +380,7 @@ test('Decline on the receive page: nothing is downloaded, and the sender reads t
     await receiverSays(receiver, 'Transfer Declined', 'You declined the transfer.');
     await senderEnded(page, 'Transfer Declined', 'The receiver declined the transfer.');
     expect(downloads).toBe(0);
+    await receivesMore(receiver);
 });
 
 test.describe('with no usable sink', () => {

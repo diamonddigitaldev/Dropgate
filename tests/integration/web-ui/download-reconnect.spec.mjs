@@ -6,7 +6,7 @@
 // which core refuses.
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, expectTone, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
 
 // Just over two 5 MiB chunks.
 const SIZE = 11_000_000;
@@ -60,6 +60,7 @@ for (const encrypted of [false, true]) {
             await expect(page.locator('#file-name')).toHaveText(file.name);
             const got = await download(page, page.locator('#download-button'));
             await expect(page.locator('#status-title')).toHaveText(/download complete/i);
+            await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'success', 'Download Complete:');
             expect(got.name).toBe(savedName(file.name));
             expect(summary(got.bytes)).toEqual(summary(file.buffer));
 

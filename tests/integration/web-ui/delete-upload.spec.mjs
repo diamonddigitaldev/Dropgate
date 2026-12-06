@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { madeUpFile } from '../helpers/files.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { expectGone, uploadFromHomePage } from '../helpers/webui.mjs';
+import { expectGone, expectTone, uploadFromHomePage } from '../helpers/webui.mjs';
 
 const SIZE = 300_000;
 
@@ -34,6 +34,7 @@ for (const encrypted of [false, true]) {
             await page.locator('#deleteUpload').click();
             await page.locator('#confirmDeleteUpload').click();
             await expect(page.locator('#shareTitle')).toHaveText(/upload deleted/i);
+            await expectTone(page.locator('#shareCard'), page.locator('#shareIcon'), 'secondary', 'Upload Deleted:');
             await expect(page.locator('#toast-host')).toContainText(/upload deleted/i);
             await expect(page.locator('#deleteUpload')).toBeHidden();
             await expect(page.locator('#shareLinkGroup')).toBeHidden();
@@ -81,6 +82,7 @@ test("a bundle's result screen has Delete too, which removes the whole upload, o
     await page.locator('#deleteUpload').click();
     await page.locator('#confirmDeleteUpload').click();
     await expect(page.locator('#shareTitle')).toHaveText(/upload deleted/i);
+    await expectTone(page.locator('#shareCard'), page.locator('#shareIcon'), 'secondary', 'Upload Deleted:');
     expect(server.storedFiles(), 'files the server holds').toEqual([]);
 
     const all = requests(server);

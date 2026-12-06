@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import { madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { UdpRelay, relayPeerConnections } from '../helpers/relay.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { describePeers, openDirectLink, peerConnections, recordPeerConnections, sendDirectFromHomePage, slowWrites } from '../helpers/webui.mjs';
+import { TONE_OF_TITLE, describePeers, expectTone, openDirectLink, peerConnections, recordPeerConnections, sendDirectFromHomePage, slowWrites } from '../helpers/webui.mjs';
 
 test.use({ localStun: true });
 
@@ -130,12 +130,14 @@ async function untilReceived(receiver, percent) {
 const receiverSays = async (receiver, title, message, timeout = 30_000) => {
     await expect(receiver.locator('#title')).toHaveText(title, { timeout });
     await expect(receiver.locator('#message')).toHaveText(message, { timeout });
+    await expectTone(receiver.locator('#status-card'), receiver.locator('#icon-container'), TONE_OF_TITLE[title], `the receive page's "${title}":`);
 };
 
 /** The sending page's progress card: its heading and the line under it. */
 const senderSays = async (sender, title, sub, timeout = 30_000) => {
     await expect(sender.locator('#progressTitle')).toHaveText(title, { timeout });
     await expect(sender.locator('#progressSub')).toHaveText(sub, { timeout });
+    await expectTone(sender.locator('#progressCard'), sender.locator('#progressIcon'), TONE_OF_TITLE[title], `the sending page's "${title}":`);
 };
 
 /** The seconds a "1:52 left." line gives. */
@@ -272,6 +274,42 @@ test('the window running out: a 10 s reconnect window and the network never back
         await expect(receiver.locator('#message')).toHaveText("Couldn't reconnect, so the transfer ended.");
         await expect(page.locator('#shareTitle')).toHaveText('Transfer Failed', { timeout: 30_000 });
         await expect(page.locator('#shareSub')).toHaveText("Couldn't reconnect, so the transfer ended.");
+    });
+});
+
+test('a pause made while reconnecting is said in a line under the time left, on each page; once back, both say who holds it; resumed, the file arrives byte for byte', async ({ page, otherContext }) => {
+    test.setTimeout(180_000);
+    await relayed(page, otherContext, { slow: 300 });
+    const file = madeUpFile('Paused while away.bin', 32 * MiB, 75);
+    const { receiver, downloaded } = await underWay(page, otherContext, [file]);
+    await withStory(page, receiver, async () => {
+        await untilReceived(receiver, 12);
+        relay.drop(true);
+        await bothReconnecting(page, receiver);
+        await expect(receiver.locator('#pause-note')).toBeHidden();
+        await expect(page.locator('#progressNote')).toBeHidden();
+
+        // The receiver pauses: its own line says so, under the time left that still counts down.
+        await receiver.locator('#pause-button').click();
+        await expect(receiver.locator('#pause-note')).toHaveText('You paused the transfer.');
+        await receiverSays(receiver, 'Reconnecting…', new RegExp(`^${LEFT}$`));
+        await countsDown(receiver.locator('#message'), 120);
+        // Then the sender: its line says its own.
+        await page.locator('#pauseStandardUpload').click();
+        await expect(page.locator('#progressNote')).toHaveText('You paused the transfer.');
+        await senderSays(page, 'Reconnecting…', new RegExp(`^${LEFT}$`));
+
+        // Back: both held, each page saying so, and no line under it.
+        relay.drop(false);
+        await receiverSays(receiver, 'Transfer Paused', 'Paused by both of you.', 45_000);
+        await senderSays(page, 'Transfer Paused', 'Paused by both of you.', 45_000);
+        await expect(receiver.locator('#pause-note')).toBeHidden();
+        await expect(page.locator('#progressNote')).toBeHidden();
+
+        await receiver.locator('#resume-button').click();
+        await page.locator('#resumeStandardUpload').click();
+        const got = await saved(receiver, downloaded);
+        expect(summary(got.bytes)).toEqual(summary(file.buffer));
     });
 });
 

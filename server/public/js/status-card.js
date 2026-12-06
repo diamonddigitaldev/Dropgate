@@ -5,14 +5,21 @@
  */
 
 /**
- * Status types with their associated styling
+ * Status types, each a colour that says what the card shows: blue for work
+ * going on, yellow for a warning (paused, reconnecting, stalled), red for an
+ * error, green for success, and grey for an end by someone's choice
+ * (cancelled, declined, a deleted upload).
  */
 export const StatusType = {
-  PRIMARY: 'primary',     // In progress, default
+  PRIMARY: 'primary',     // Work going on
   SUCCESS: 'success',     // Completed successfully
-  DANGER: 'danger',       // Error state
-  WARNING: 'warning',     // Disconnection or warning
+  DANGER: 'danger',       // An error
+  WARNING: 'warning',     // Paused, reconnecting or stalled
+  SECONDARY: 'secondary', // Ended by someone's choice
 };
+
+/** Every status's border, to take off before another goes on. */
+const BORDERS = Object.values(StatusType).map((status) => `border-${status}`);
 
 /**
  * Common icons for different states
@@ -31,6 +38,7 @@ export const Icons = {
   UPLOAD: 'cloud_upload',
 
   // Status icons
+  CANCEL: 'cancel',
   SUCCESS: 'check_circle',
   ERROR: 'error',
   WARNING: 'warning',
@@ -61,7 +69,7 @@ export function updateStatusCard({
   if (!card) return;
 
   // Update border color
-  card.classList.remove('border-primary', 'border-success', 'border-danger', 'border-warning');
+  card.classList.remove(...BORDERS);
   card.classList.add('border', `border-${status}`);
 
   // Update icon if container and icon provided
@@ -178,9 +186,33 @@ export function setStatusWarning({
 }
 
 /**
+ * Set status card to ended-by-choice state: cancelled, declined
+ */
+export function setStatusEnded({
+  card,
+  iconContainer,
+  titleEl,
+  messageEl,
+  icon = Icons.CANCEL,
+  title = 'Cancelled',
+  message = '',
+}) {
+  updateStatusCard({
+    card,
+    iconContainer,
+    titleEl,
+    messageEl,
+    status: StatusType.SECONDARY,
+    icon,
+    title,
+    message,
+  });
+}
+
+/**
  * Remove border styling from card (for neutral state)
  */
 export function clearStatusBorder(card) {
   if (!card) return;
-  card.classList.remove('border-primary', 'border-success', 'border-danger', 'border-warning');
+  card.classList.remove(...BORDERS);
 }

@@ -48,6 +48,7 @@ const els = {
   progressIcon: $('progressIcon'),
   progressTitle: $('progressTitle'),
   progressSub: $('progressSub'),
+  progressNote: $('progressNote'),
   progressFill: $('progressFill'),
   progressBytes: $('progressBytes'),
   pauseStandardUpload: $('pauseStandardUpload'),
@@ -761,7 +762,7 @@ function normaliseMaxDownloads() {
   if (els.maxDownloadsValue.value === '') els.maxDownloadsValue.value = '1';
 }
 
-function showProgress({ title, sub, percent, doneBytes, totalBytes, icon, iconColor }) {
+function showProgress({ title, sub, note = '', percent, doneBytes, totalBytes, icon, iconColor }) {
   showPanels('progress');
   if (icon != null) {
     // icon can be a Material icon name or fallback emoji
@@ -775,11 +776,13 @@ function showProgress({ title, sub, percent, doneBytes, totalBytes, icon, iconCo
   }
 
   // Update progress card border color based on iconColor
-  els.progressCard.classList.remove('border-danger', 'border-success', 'border-primary', 'border-warning');
+  els.progressCard.classList.remove('border-danger', 'border-success', 'border-primary', 'border-warning', 'border-secondary');
   els.progressCard.classList.add('border', iconColor ? iconColor.replace('text-', 'border-') : 'border-primary');
 
   if (title) els.progressTitle.textContent = title;
   if (sub) els.progressSub.textContent = sub;
+  els.progressNote.textContent = note;
+  setHidden(els.progressNote, note === '');
   if (typeof percent === 'number') els.progressFill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
   if (Number.isFinite(doneBytes) && Number.isFinite(totalBytes)) {
     els.progressBytes.textContent = `${formatBytes(doneBytes)} / ${formatBytes(totalBytes)}`;
@@ -997,7 +1000,7 @@ async function startStandardUpload() {
       // Paused, the server holds the upload until its deadline, and nothing resumes it but Resume.
       if (paused && text === 'Paused.' && deadline) sub = `Paused. Kept until ${formatDeadline(deadline)}.`;
       const view = paused
-        ? { title: 'Upload Paused', icon: 'pause_circle', iconColor: 'text-secondary' }
+        ? { title: 'Upload Paused', icon: 'pause_circle', iconColor: 'text-warning' }
         : { title: 'Uploading', icon: 'cloud_upload', iconColor: 'text-primary' };
 
       // Update title and store progress for visibility handler
@@ -1180,9 +1183,10 @@ function showDirectProgress(snapshot) {
     sub = tidy(text);
   }
   if (stalled) sub = `Stalled. ${sub}`;
-  let view = { title: 'Sending…', icon: 'sync_alt', iconColor: 'text-primary' };
-  if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-secondary' };
-  else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-secondary' };
+  // Blue while it goes; yellow paused, reconnecting or stalled. A pause made while reconnecting is said under the time left.
+  let view = { title: 'Sending…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };
+  if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-warning' };
+  else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning', note: pauseWords(pausedBy) };
 
   if (paused) document.title = `Paused - ${originalTitle}`;
   else updateTitleProgress(percent);
@@ -1203,6 +1207,14 @@ function showDirectProgress(snapshot) {
   setDisabled(els.resumeStandardUpload, false);
   els.cancelStandardUpload.style.display = 'none';
   els.cancelP2PSend.style.display = 'inline-block';
+}
+
+/** Who holds a pause, in core's words for the sending side; nothing when no one does. */
+function pauseWords(pausedBy) {
+  if (pausedBy === 'both') return 'Paused by both of you.';
+  if (pausedBy === 'self') return 'You paused the transfer.';
+  if (pausedBy === 'peer') return 'The receiver paused the transfer.';
+  return '';
 }
 
 /** Pauses or resumes a direct send. Its snapshots show the result. */

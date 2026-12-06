@@ -665,3 +665,63 @@ export async function describePeers(pages) {
     }
     return lines.join('\n');
 }
+
+/**
+ * Each status card's colour, by its title: blue for work going on, yellow for
+ * a warning (paused, reconnecting, stalled), red for an error, green for
+ * success, grey for an end by someone's choice (cancelled, declined, a
+ * deleted upload). Every page's cards follow it.
+ */
+export const TONE_OF_TITLE = Object.freeze({
+    Uploading: 'primary',
+    'Upload Paused': 'warning',
+    'Upload Failed': 'danger',
+    'Upload Complete': 'success',
+    'Upload Deleted': 'secondary',
+    'Starting…': 'primary',
+    'Connecting…': 'primary',
+    'Sending…': 'primary',
+    'Receiving…': 'primary',
+    'Transfer Paused': 'warning',
+    'Reconnecting…': 'warning',
+    'Transfer Failed': 'danger',
+    'Transfer Complete': 'success',
+    'Transfer Cancelled': 'secondary',
+    'Transfer Declined': 'secondary',
+    Downloading: 'primary',
+    'Downloading & Decrypting': 'primary',
+    'Download Failed': 'danger',
+    'Download Complete': 'success',
+    'Download Started': 'success',
+});
+
+const TONES = ['primary', 'warning', 'danger', 'success', 'secondary'];
+
+/**
+ * A status card is in one colour: its border, and its icon's. The page's
+ * cards: the receive and download pages' #status-card with #icon-container;
+ * the home page's #progressCard with #progressIcon, and #shareCard with
+ * #shareIcon.
+ * @param {import('@playwright/test').Locator} card
+ * @param {import('@playwright/test').Locator} icon
+ * @param {'primary' | 'warning' | 'danger' | 'success' | 'secondary'} tone
+ * @param {string} [why]
+ */
+export async function expectTone(card, icon, tone, why = '') {
+    const borders = () => card.evaluate((el) => [...el.classList].filter((c) => /^border-(primary|warning|danger|success|secondary)$/.test(c)));
+    await expect.poll(borders, { message: `${why} the card's border` }).toEqual([`border-${tone}`]);
+    // The icon's tone is on it or its container; text-body-secondary is grey too.
+    const tones = () => icon.evaluate((el) => {
+        const all = [el, ...el.querySelectorAll('*')].flatMap((node) => [...node.classList]);
+        return [...new Set(all.map((c) => (c === 'text-body-secondary' ? 'text-secondary' : c)).filter((c) => /^text-(primary|warning|danger|success|secondary)$/.test(c)))];
+    });
+    await expect.poll(tones, { message: `${why} the icon's colour` }).toEqual([`text-${tone}`]);
+    expect(TONES).toContain(tone);
+}
+
+/** The colour a status card's title should have it in; it throws for a title no colour is pinned for. */
+export function toneOf(title) {
+    const tone = TONE_OF_TITLE[title];
+    if (!tone) throw new Error(`No colour is pinned for a card titled "${title}": add it to TONE_OF_TITLE.`);
+    return tone;
+}

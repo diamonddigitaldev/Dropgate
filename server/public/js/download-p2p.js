@@ -1,7 +1,7 @@
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { DropgateError, codes, filenames, hosts } from './dropgate-core.js';
 import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, saveStream, showServerVersion } from './page-common.js';
-import { setStatusError, setStatusSuccess, setStatusWarning, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
+import { setStatusEnded, setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
 // A direct transfer's receive page, /p2p. What it receives is after the #,
 // which a browser never sends: a link's secret (43 characters), or a code
@@ -48,6 +48,7 @@ const iconContainer = $('icon-container');
 const elTitle = $('title');
 const elMsg = $('message');
 const elMeta = $('meta');
+const elPauseNote = $('pause-note');
 const elConnect = $('connect-button');
 const elFileDetails = $('file-details');
 const elFileNameLabel = $('file-name-label');
@@ -69,6 +70,7 @@ const elPause = $('pause-button');
 const elResume = $('resume-button');
 const elCancel = $('cancel-button');
 const elRetry = $('retry-button');
+const elReceiveMore = $('receive-more-button');
 const elCodeCard = $('code-card');
 
 const client = pageClient();
@@ -93,7 +95,7 @@ const setTitleProgress = (percent, paused) => {
 
 /** Every button and part that belongs to one step, hidden. */
 function hideSteps() {
-  for (const el of [elConnect, elFileDetails, elOfferActions, elProgress, elPause, elResume, elCancel, elRetry, elCodeCard]) show(el, false);
+  for (const el of [elConnect, elFileDetails, elOfferActions, elProgress, elPause, elResume, elCancel, elRetry, elReceiveMore, elCodeCard, elPauseNote]) show(el, false);
   setText(elMeta, '');
 }
 
@@ -339,18 +341,30 @@ function render(snapshot) {
     const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
     const message = peerAway ? `Waiting for the sender to come back. ${left}` : left;
     updateStatusCard({ card, iconContainer, status: StatusType.WARNING, icon: 'sync_problem', titleEl: elTitle, messageEl: elMsg, title: 'Reconnecting…', message: message.trim() });
-  } else if (status === 'finalising') {
-    showStatus({ icon: Icons.DOWNLOAD, title: 'Receiving…', message: tidy(text) });
   } else {
-    showStatus({ icon: Icons.DOWNLOAD, title: 'Receiving…', message: 'Keep this tab open until the transfer completes.' });
+    // Stalled, nothing has come for a while: a warning, in yellow.
+    const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;
+    showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving…', message: status === 'finalising' ? tidy(text) : 'Keep this tab open until the transfer completes.' });
   }
   setText(elMeta, stalled ? 'Stalled' : '');
+  // A pause made while reconnecting, said under the time left: it holds once the connection is back.
+  const note = reconnecting ? pauseWords(pausedBy) : '';
+  setText(elPauseNote, note);
+  show(elPauseNote, note !== '');
 
   const ownHold = pausedBy === 'self' || pausedBy === 'both';
   show(elPause, status !== 'finalising' && !ownHold);
   elPause.disabled = !snapshot.canPause;
   show(elResume, status !== 'finalising' && ownHold);
   show(elCancel, true);
+}
+
+/** Who holds a pause, in core's words for the receiving side; nothing when no one does. */
+function pauseWords(pausedBy) {
+  if (pausedBy === 'both') return 'Paused by both of you.';
+  if (pausedBy === 'self') return 'You paused the transfer.';
+  if (pausedBy === 'peer') return 'The sender paused the transfer.';
+  return '';
 }
 
 /** Pauses or resumes. The snapshots show the result; a transfer that ends meanwhile shows its outcome. */
@@ -380,13 +394,15 @@ function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
     elBar.style.width = '100%';
     setText(elBytes, `${formatBytes(outcome.value.totalBytes)} / ${formatBytes(outcome.value.totalBytes)}`);
     setText(elMeta, files > 1 ? `${countOf(files, 'file')}, as one ZIP.` : '');
+    showReceiveMore();
     return;
   }
   if (outcome.status === 'cancelled') {
     const by = outcome.cancellation.by;
     const message = by === 'peer' ? 'The sender cancelled the transfer.'
       : declined ? 'You declined the transfer.' : 'You cancelled the transfer.';
-    setStatusWarning({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: declined ? 'Transfer Declined' : 'Transfer Cancelled', message });
+    setStatusEnded({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: declined ? 'Transfer Declined' : 'Transfer Cancelled', message });
+    showReceiveMore();
     return;
   }
   const error = outcome.error;
@@ -404,6 +420,15 @@ function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
       codeEntry.setStatus({ message: 'Ask the sender for the code their page shows now.', error: true });
     }
   }
+}
+
+/** Receive More Files, once a transfer has ended: the code entry, as Send More Files opens the home page's. */
+function showReceiveMore() {
+  show(elReceiveMore, true);
+  elReceiveMore.onclick = () => {
+    askForCode();
+    codeEntry.focus();
+  };
 }
 
 // ---------------------------------------------------------------------------
