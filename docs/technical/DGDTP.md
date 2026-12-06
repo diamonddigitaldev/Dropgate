@@ -346,6 +346,8 @@ In a transfer, the engine adds these ([§4.13](#413-what-the-rendezvous-and-the-
 | Code | Origin | When | Message |
 |------|--------|------|---------|
 | `REQUEST_REJECTED` | `peer` | Another receiver accepted the transfer first: the sender's CLOSE, `TAKEN` | "This transfer is already going to someone else." |
+| `RECEIVE_TOO_LARGE` | `local` | The offer's total is over the receiver's `receiveLimit` (a browser page with no secure context): the receiver sends CLOSE, `RECEIVER_LIMIT`, as the list of files is in | "Without HTTPS, a browser can take up to 1 GB." |
+| `RECEIVER_LIMIT` | `peer` | The receiver's CLOSE, `RECEIVER_LIMIT` | "Too large for the recipient's browser without HTTPS." |
 | `INTEGRITY_FAILED` | `peer` | A block didn't match its hash, or a file's end or FINISH didn't match what arrived | "A block of a file didn't match its hash.", "A file's end didn't match the list of files.", "A file's checkpoint didn't match." or "The transfer's end didn't match what arrived." |
 | `INVALID_MANIFEST` | `peer` | The list of files didn't come whole and in order, or doesn't add up | "The list of files sent didn't add up." |
 | `OUTPUT_WRITE_FAILED` | `local` | The receiver's sink couldn't be had, or a write or a close failed | "Received data couldn't be written." |
@@ -417,7 +419,7 @@ The rendezvous's rooms and codes are built on the Dropgate Server, and core's cl
 Core's `client.direct.send()` and `receive()` run the engine on handles, as hosted transfers are ([API Reference](../core/api-reference.md#clientdirect), [Direct Transfers](../core/p2p.md)). What the protocol shows through them:
 
 - **A send** checks its files and settings, connects to the server (its DGDTP major against core's, and `capabilities.p2p`), asks for a credential only when `capabilities.p2p.credentialRequired` says a send needs one (each `CREATE` carries it, the link's room's and the transfer room's, and nothing else does), then opens its room with a code unless asked not to. Its handle's `share()` gives the link ([§3.6](#36-links)) and the room's code: the code is `null` while none is free, or after an attempt by code until the next comes, so a code someone has typed is never shown again; both are `null` once a receiver has accepted.
-- **A receive** checks its link or code on the device (another server's link, or a code on a server with `codeLetters` 0, is refused before anything is sent), then joins: by the link's room ID, or by the code's locator. Its handle's `offer()` gives the list of files once it's whole and checked; `accept()` opens the sink, then sends ACCEPT, and joins the transfer room ([§5.4](#54-the-transfer-room)); `decline()` sends CLOSE (`USER_DECLINED`). A cancel before the channel is up gives up the join at once and closes what it opened.
+- **A receive** checks its link or code on the device (another server's link, or a code on a server with `codeLetters` 0, is refused before anything is sent), then joins: by the link's room ID, or by the code's locator. Its handle's `offer()` gives the list of files once it's whole and checked, with `tooLarge` true if its total is over the client's `receiveLimit`: then the receive has already sent CLOSE (`RECEIVER_LIMIT`) and ended `RECEIVE_TOO_LARGE`, with nothing to accept; `accept()` opens the sink, then sends ACCEPT, and joins the transfer room ([§5.4](#54-the-transfer-room)); `decline()` sends CLOSE (`USER_DECLINED`). A cancel before the channel is up gives up the join at once and closes what it opened.
 - **The hello** carries the device's `direct` settings in whole seconds: its pause limit (0 for none) and its reconnect window. The settings are client-wide, and each transfer may override any of them; a pause limit is a whole number of seconds from one minute to one week, a reconnect window from 10 seconds to an hour, and anything else is refused before anything is sent. With `stun: false`, the device's peer connection is given no ICE servers at all; otherwise the STUN servers in the server's `iceServers`: its `stun:` and `stuns:` addresses, with no username or credential ([§19.5](#195-ice-candidate-exposure)).
 - **Snapshots** follow each device's engine: a send's `waiting`, `connecting` (a receiver's attempt being set up), `offered`, `transferring`, `finalising`; a receive's `connecting`, `offered`, `transferring`, `finalising`; `paused` whenever either device holds the transfer, with who holds it and the shared deadline; and `reconnecting` while a dropped connection is being recovered ([§16](#16-recovery)), whoever holds it, with `deadline` at the reconnect window's end (or a pause limit's, if sooner) and `peerAway` true while the other device has left the server too ([§5.4](#54-the-transfer-room)'s hint). Progress is the bytes the receiver has written: the sender knows them from CREDIT. No snapshot, outcome or error holds the link, the code, a secret or a file name; the names reach the receiving app only through `offer()`.
 - **Outcomes** are [§4.10](#410-errors)'s, each device's in its own words: a cancel, a decline or a pause limit heard through a CLOSE ends the other device `cancelled` by `peer` (`declined` for a decline) or as the CLOSE says. A completed transfer's value is its assurance (`saved` or `handed-off`, as ACCEPT said the sink would), how many files went and their total size.
@@ -701,6 +703,9 @@ The record size is the smaller of the two hellos' largest records ([§4.13](#413
 | 5 | `RECOVERY_EXHAUSTED` | This device's reconnect window ran out ([§16](#16-recovery)) |
 | 6 | `FAILED` | Something failed: the detail says what |
 | 7 | `TAKEN` | Another receiver accepted first (the sender, to the others) |
+| 8 | `RECEIVER_LIMIT` | The offer is over the most the receiver can take (the receiver, as the list of files is in) |
+
+`RECEIVER_LIMIT` came after 4.0.0-alpha.2: alpha.2 and earlier read it as `FAILED`, with no detail, so their sender ends `PEER_FAILED`, "The recipient's device reported an error." A reason is only ever added at the end, and needs no new protocol version.
 
 **`CLOSE`'s detail,** with `FAILED` (0 otherwise; any other value is read as none):
 
@@ -786,7 +791,7 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 
 ### 13.1 One Way to End
 
-Every end but completion and a fault in the secure channel itself is one CLOSE: a cancel (`USER_CANCELLED`), a decline (`USER_DECLINED`), an app closing (`APP_CLOSED`), a pause limit (`PAUSE_LIMIT`), a reconnect window running out (`RECOVERY_EXHAUSTED`), another receiver chosen (`TAKEN`) or a failure (`FAILED`, with what failed). The device that hears it ends as [§13.4](#134-outcomes) says and answers with CLOSE_ACK; the device that sent it waits up to 2 seconds for that, then closes. A second CLOSE, by either path, is ignored.
+Every end but completion and a fault in the secure channel itself is one CLOSE: a cancel (`USER_CANCELLED`), a decline (`USER_DECLINED`), an app closing (`APP_CLOSED`), a pause limit (`PAUSE_LIMIT`), a reconnect window running out (`RECOVERY_EXHAUSTED`), another receiver chosen (`TAKEN`), an offer too large for the receiver (`RECEIVER_LIMIT`) or a failure (`FAILED`, with what failed). The device that hears it ends as [§13.4](#134-outcomes) says and answers with CLOSE_ACK; the device that sent it waits up to 2 seconds for that, then closes. A second CLOSE, by either path, is ignored.
 
 - **After RESULT,** a CLOSE is answered with CLOSE_ACK holding the RESULT, and the receiver stays completed. One that comes while the receiver is finishing the files is answered once they're finished.
 - **A late cancel:** a sender that cancels once FINISH has gone waits those 2 seconds for the receiver's answer, and if the files were saved already, the send is completed, not cancelled.
@@ -832,6 +837,7 @@ Each device ends once, in its own words, never with the other device's text ([§
 | A block, a file's end or FINISH didn't match | `failed`, `INTEGRITY_FAILED` | `failed`, `PEER_FAILED`: "The file didn't arrive intact." |
 | A record that isn't one | `failed`, `INVALID_MESSAGE` | the same, or `PEER_FAILED` when the other device found it |
 | Another receiver accepted first | `failed`, `REQUEST_REJECTED` | (the send goes on with the one chosen) |
+| The offer is over the receiver's limit (a browser page with no secure context) | `failed`, `RECEIVE_TOO_LARGE`: "Without HTTPS, a browser can take up to 1 GB." | `failed`, `RECEIVER_LIMIT`: "Too large for the recipient's browser without HTTPS." |
 | Nobody accepted in 10 minutes | `failed`, `TIMED_OUT` | the same |
 | A wrong code; a security fault | `CODE_MISMATCH`; `SECURITY_POLICY_MISMATCH` | the same |
 

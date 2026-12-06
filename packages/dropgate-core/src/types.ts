@@ -325,6 +325,14 @@ export interface DropgateClientOptions {
   /** Custom base64 encoder/decoder. */
   base64?: Base64Adapter;
   /**
+   * Lowers the most this client receives on a browser page with no secure
+   * context (`INSECURE_RECEIVE_LIMIT`, 10⁹ bytes): a whole number of bytes,
+   * from 1 to that. It can't be raised: anything else is INVALID_ARGUMENT.
+   * Where there's a secure context, or none to ask (Node, Electron's main
+   * process), nothing is limited. `client.receiveLimit` says what's in force.
+   */
+  insecureReceiveLimit?: number;
+  /**
    * Direct transfers' settings, for every send and receive this client makes;
    * each `send()` and `receive()` can override any of them. Checked here:
    * INVALID_ARGUMENT for a value outside its range.
@@ -810,6 +818,12 @@ export interface DirectOfferedFile {
 export interface DirectOffer {
   readonly files: readonly DirectOfferedFile[];
   readonly totalSize: number;
+  /**
+   * Whether the total is over `client.receiveLimit`: then core has already
+   * refused it, the sender told (it ends RECEIVER_LIMIT), and this receive
+   * ends RECEIVE_TOO_LARGE, so there's nothing to accept.
+   */
+  readonly tooLarge: boolean;
 }
 
 /** Options for a direct receive's `accept()`: where the files go. */
@@ -836,6 +850,8 @@ export interface DirectReceiveHandle extends OperationHandle<DirectResult, Direc
   /**
    * The sender's files, once connected and the whole list is in and checked:
    * the only place their names are given. Rejects if the transfer ends first.
+   * An offer over `client.receiveLimit` resolves with `tooLarge: true`, as the
+   * receive ends RECEIVE_TOO_LARGE.
    */
   offer(): Promise<DirectOffer>;
   /**

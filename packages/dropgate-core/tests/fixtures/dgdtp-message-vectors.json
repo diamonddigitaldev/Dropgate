@@ -1,5 +1,5 @@
 {
-  "about": "DGDTP 4's records, manifest, checkpoint chain and rendezvous messages, made by tests/helpers/reference-messages.mjs, a second implementation on node:crypto written from the format (its header comment), not from core. records: each record from its fields (bytes as hex, 8-byte ids as 16 hex digits). lenient: records read as something other than they say. refused: records that must be refused as INVALID_MESSAGE. manifests: from their files, with the hash; the largest (exactly 1 MiB) by its SHA-256 alone, from largestManifestFiles(). chain: every checkpoint over files of 0, 1, 1 MiB - 1, 1 MiB and 1 MiB + 1 bytes, file f byte k being (k * 7 + f * 13 + 1) mod 256. rendezvous: what a client sends from its fields, and what the server sends, to which socket, and what it says; refused: server messages that must be refused as INVALID_RESPONSE.",
+  "about": "DGDTP 4's records, manifest, checkpoint chain and rendezvous messages, made by tests/helpers/reference-messages.mjs, a second implementation on node:crypto written from the format (its header comment), not from core. records: each record from its fields (bytes as hex, 8-byte ids as 16 hex digits). lenient: records read as something other than they say. olderReaders: records written now, as a version that knows only CLOSE reasons 1 to `knows` reads them. refused: records that must be refused as INVALID_MESSAGE. manifests: from their files, with the hash; the largest (exactly 1 MiB) by its SHA-256 alone, from largestManifestFiles(). chain: every checkpoint over files of 0, 1, 1 MiB - 1, 1 MiB and 1 MiB + 1 bytes, file f byte k being (k * 7 + f * 13 + 1) mod 256. rendezvous: what a client sends from its fields, and what the server sends, to which socket, and what it says; refused: server messages that must be refused as INVALID_RESPONSE.",
   "records": [
     {
       "name": "BIND, a 4.0 hello",
@@ -311,6 +311,15 @@
       "record": "0c262728292a2b2c2d2e2f3031323334350700"
     },
     {
+      "name": "CLOSE, RECEIVER_LIMIT",
+      "fields": {
+        "type": "close",
+        "operationId": "2728292a2b2c2d2e2f30313233343536",
+        "reason": "RECEIVER_LIMIT"
+      },
+      "record": "0c2728292a2b2c2d2e2f303132333435360800"
+    },
+    {
       "name": "CLOSE, FAILED with OUTPUT_WRITE_FAILED",
       "fields": {
         "type": "close",
@@ -547,7 +556,7 @@
   "lenient": [
     {
       "name": "CLOSE, a reason this version does not know, read as FAILED with no detail",
-      "record": "0c505152535455565758595a5b5c5d5e5f0804",
+      "record": "0c505152535455565758595a5b5c5d5e5f0904",
       "reads": {
         "type": "close",
         "operationId": "505152535455565758595a5b5c5d5e5f",
@@ -604,6 +613,18 @@
           "pauseLimitSeconds": 0,
           "reconnectWindowSeconds": 120
         }
+      }
+    }
+  ],
+  "olderReaders": [
+    {
+      "name": "CLOSE, RECEIVER_LIMIT, read by a version that knows reasons 1 to 7 as FAILED with no detail",
+      "knows": 7,
+      "record": "0c5455565758595a5b5c5d5e5f606162630800",
+      "reads": {
+        "type": "close",
+        "operationId": "5455565758595a5b5c5d5e5f60616263",
+        "reason": "FAILED"
       }
     }
   ],
@@ -807,6 +828,14 @@
     {
       "name": "CLOSE, TAKEN: one byte short",
       "record": "0c262728292a2b2c2d2e2f30313233343507"
+    },
+    {
+      "name": "CLOSE, RECEIVER_LIMIT: one byte long",
+      "record": "0c2728292a2b2c2d2e2f30313233343536080000"
+    },
+    {
+      "name": "CLOSE, RECEIVER_LIMIT: one byte short",
+      "record": "0c2728292a2b2c2d2e2f3031323334353608"
     },
     {
       "name": "CLOSE, FAILED with OUTPUT_WRITE_FAILED: one byte long",

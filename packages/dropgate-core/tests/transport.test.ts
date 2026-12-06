@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { DropgateClient, DropgateError } from '../src/index.js';
-import type { DirectPeerConnectionClass, DownloadSink } from '../src/index.js';
+import type { DirectPeerConnectionClass, DownloadSink, DropgateClientOptions } from '../src/index.js';
 import { LoopbackPeerConnection } from './helpers/werift-loopback.js';
 import { CHUNK_SIZE, MANAGE_TOKEN_HASH, MANAGE_TOKEN, fakeV4 } from './helpers/fake-v4.js';
 
@@ -286,7 +286,17 @@ const MODES: Mode[] = [
  * cancelled), giving back every snapshot, result and error it gave.
  */
 /** Makes a client for the mode under test, against a fake server with these options, or this fetch. */
-type Make = (opts?: Parameters<typeof fakeServer>[0], fetchFn?: typeof fetch) => DropgateClient;
+type Make = (opts?: Parameters<typeof fakeServer>[0], fetchFn?: typeof fetch, client?: Partial<DropgateClientOptions>) => DropgateClient;
+
+/** A client made by `make` where `isSecureContext` is false, its receive limit one byte, so every download is over it. */
+function onInsecurePage(make: Make): DropgateClient {
+  vi.stubGlobal('isSecureContext', false);
+  try {
+    return make({}, undefined, { insecureReceiveLimit: 1 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
 
 const OPERATIONS: Record<string, (make: Make) => Promise<Collected>> = {
   'server.connect': async (make) => ({
@@ -334,11 +344,16 @@ const OPERATIONS: Record<string, (make: Make) => Promise<Collected>> = {
     const failing = make({ failing: true }).hosted.download({ id: FILE_ID, sink: nullSink() });
     failing.subscribe((s) => snapshots.push(s));
     const failed = await failing.result;
+    const refusing = onInsecurePage(make).hosted.download({ id: FILE_ID, sink: nullSink() });
+    refusing.subscribe((s) => snapshots.push(s));
+    const refused = await refusing.result;
+    expect(refused.status === 'failed' && refused.error.code).toBe('RECEIVE_TOO_LARGE');
     return {
       snapshots,
-      results: [done, done.status === 'completed' && done.value, failed],
+      results: [done, done.status === 'completed' && done.value, failed, refused],
       errors: [
         failed.status === 'failed' && failed.error,
+        refused.status === 'failed' && refused.error,
         await errorFrom(() => make().hosted.download({ id: FILE_ID } as Parameters<DropgateClient['hosted']['download']>[0])),
       ],
     };
@@ -455,8 +470,10 @@ describe('transport.secure on every snapshot, result and error', () => {
     describe(mode.label, () => {
       for (const [name, run] of Object.entries(OPERATIONS)) {
         it(`${name}: every snapshot, result and error has transport.secure ${mode.secure}`, async () => {
-          const make = (opts: Parameters<typeof fakeServer>[0] = {}, fetchFn = fakeServer(opts).fetchFn) =>
-            new DropgateClient({ server: mode.url, fetchFn, allowInsecure: !mode.secure, RTCPeerConnection: LoopbackPeerConnection as unknown as DirectPeerConnectionClass });
+          const make = (opts: Parameters<typeof fakeServer>[0] = {}, fetchFn = fakeServer(opts).fetchFn, client: Partial<DropgateClientOptions> = {}) =>
+            new DropgateClient({
+              server: mode.url, fetchFn, allowInsecure: !mode.secure, RTCPeerConnection: LoopbackPeerConnection as unknown as DirectPeerConnectionClass, ...client,
+            });
           const collected = await run(make);
           const all = [...collected.snapshots, ...collected.results, ...collected.errors];
           expect(collected.results.length + collected.errors.length, 'something to check').toBeGreaterThan(0);

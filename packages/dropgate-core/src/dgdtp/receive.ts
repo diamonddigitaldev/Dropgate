@@ -1,5 +1,5 @@
 import type { CryptoProvider } from '../crypto/index.js';
-import { DropgateError, toDropgateError } from '../errors.js';
+import { DropgateError, receiveTooLarge, toDropgateError } from '../errors.js';
 import { SinkWriter, isDownloadSink, type DownloadSinkOption } from '../sink.js';
 import { StreamingZipWriter } from '../zip/stream-zip.js';
 import { reconnect, type HelloOptions, type PeerConnection, type ReceiverRendezvous, type SecureChannel } from './channel.js';
@@ -97,6 +97,8 @@ export type OfferedFile = Readonly<ManifestFile>;
 export interface DirectOffer {
   readonly files: readonly OfferedFile[];
   readonly totalSize: number;
+  /** Over this receiver's limit: refused as it came (CLOSE, RECEIVER_LIMIT), so the receive has ended RECEIVE_TOO_LARGE. */
+  readonly tooLarge: boolean;
 }
 
 export interface AcceptOptions {
@@ -116,6 +118,8 @@ export interface DirectReceiveOptions {
   /** Where this device's network changes are heard: the browser's `online` event by default. */
   network?: NetworkWatch;
   timers?: EngineTimers;
+  /** The most this receiver takes, in bytes: an offer over it is refused as it comes. None or null: no limit. */
+  limit?: number | null;
 }
 
 type Phase = 'offer' | 'offered' | 'accepting' | 'receiving' | 'finalising' | 'result' | 'ended';
@@ -158,6 +162,8 @@ export class DirectReceiver {
   readonly #holds: Holds;
   readonly #stall: StallWatch;
   readonly #peerPauseLimit: number;
+  /** The most an offer may total, or null for no limit. */
+  readonly #receiveLimit: number | null;
   #phase: Phase = 'offer';
   #state: DirectState = 'connecting';
   #outcome: DirectOutcome | undefined;
@@ -216,6 +222,7 @@ export class DirectReceiver {
     this.#network = options.network;
     this.#peer = typeof options.peer === 'function' ? options.peer : undefined;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
+    this.#receiveLimit = options.limit ?? null;
     this.#generation = channel.generation;
     const g = this.#generation;
     this.#peerPauseLimit = channel.peerHello.pauseLimitSeconds;
@@ -639,13 +646,24 @@ export class DirectReceiver {
     this.#files = manifest.files;
     this.#totalSize = manifest.totalSize;
     this.#manifestHash = hash;
+    const limit = this.#receiveLimit;
+    const tooLarge = limit !== null && manifest.totalSize > limit;
+    const offer: DirectOffer = Object.freeze({
+      files: Object.freeze(manifest.files.map((file) => Object.freeze({ ...file }))),
+      totalSize: manifest.totalSize,
+      tooLarge,
+    });
+    if (tooLarge) {
+      // Refused as it comes, never offered for an answer: the offer says why, and the sender is told at once
+      // (CLOSE, RECEIVER_LIMIT, from closeFor()).
+      this.#offer.resolve(offer);
+      this.#fail(receiveTooLarge(limit), g);
+      return;
+    }
     this.#phase = 'offered';
     this.#offerTimer = this.#timers.setTimeout(() => this.#fail(offerTimedOut(), g), OFFER_TIMEOUT_MS);
     this.#setState('offered');
-    this.#offer.resolve(Object.freeze({
-      files: Object.freeze(manifest.files.map((file) => Object.freeze({ ...file }))),
-      totalSize: manifest.totalSize,
-    }));
+    this.#offer.resolve(offer);
   }
 
   #data(m: Extract<Message, { type: 'data' }>, g: bigint): Promise<void> | undefined {

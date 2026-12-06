@@ -60,6 +60,7 @@ A direct transfer has an outcome on each device, and the two always agree on how
 | The other device sent something this version doesn't understand | `failed`, `INVALID_MESSAGE` | the same, or `PEER_FAILED` on the device that didn't find it |
 | A wrong code; a connection that couldn't be secured | `failed`, `CODE_MISMATCH`; `SECURITY_POLICY_MISMATCH` | the same (a wrong code fails only that receive: the send carries on, with a new code) |
 | Nobody accepted within 10 minutes | `failed`, `TIMED_OUT` | the same |
+| The offer was over the receiver's [limit](api-reference.md#the-receive-limit) (a browser page with no secure context) | `failed`, `RECEIVE_TOO_LARGE` ("Without HTTPS, a browser can take up to 1 GB."), and `offer()` says `tooLarge: true` | `failed`, `RECEIVER_LIMIT` ("Too large for the recipient's browser without HTTPS.") |
 
 A cancel that comes once all the data has been sent waits up to 2 seconds for the other device: if the receiver had already saved the files, both are `completed`, since a save can't be undone. `PEER_FAILED` says what failed in `details.reason`, never in the other device's own words. Nothing in a direct transfer's outcome, snapshot or error holds the link, the code, a secret or a file name.
 

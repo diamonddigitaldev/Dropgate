@@ -87,15 +87,20 @@ const MAX_U64 = (1n << 64n) - 1n;
 
 /**
  * Why a CLOSE ends a transfer. TAKEN is the sender's to a receiver it didn't
- * choose: another receiver accepted first. An unknown reason is read as FAILED.
+ * choose: another receiver accepted first. RECEIVER_LIMIT is the receiver's,
+ * refusing an offer over the most it can take. An unknown reason is read as
+ * FAILED. A new reason is only ever added at the end.
  */
-export type CloseReason = 'USER_CANCELLED' | 'USER_DECLINED' | 'APP_CLOSED' | 'PAUSE_LIMIT' | 'RECOVERY_EXHAUSTED' | 'FAILED' | 'TAKEN';
+export type CloseReason =
+  | 'USER_CANCELLED' | 'USER_DECLINED' | 'APP_CLOSED' | 'PAUSE_LIMIT' | 'RECOVERY_EXHAUSTED' | 'FAILED' | 'TAKEN' | 'RECEIVER_LIMIT';
 /** What failed, with FAILED. An unknown detail is read as none. */
 export type CloseDetail =
   | 'OUTPUT_WRITE_FAILED' | 'OUTPUT_STALLED' | 'SOURCE_UNAVAILABLE' | 'INTEGRITY_FAILED' | 'INVALID_MANIFEST' | 'INVALID_MESSAGE'
   | 'TIMED_OUT' | 'CAPABILITY_UNSUPPORTED';
 
-export const CLOSE_REASONS: readonly CloseReason[] = ['USER_CANCELLED', 'USER_DECLINED', 'APP_CLOSED', 'PAUSE_LIMIT', 'RECOVERY_EXHAUSTED', 'FAILED', 'TAKEN'];
+export const CLOSE_REASONS: readonly CloseReason[] = [
+  'USER_CANCELLED', 'USER_DECLINED', 'APP_CLOSED', 'PAUSE_LIMIT', 'RECOVERY_EXHAUSTED', 'FAILED', 'TAKEN', 'RECEIVER_LIMIT',
+];
 export const CLOSE_DETAILS: readonly CloseDetail[] = [
   'OUTPUT_WRITE_FAILED', 'OUTPUT_STALLED', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILED', 'INVALID_MANIFEST', 'INVALID_MESSAGE',
   'TIMED_OUT', 'CAPABILITY_UNSUPPORTED',
@@ -439,18 +444,20 @@ function flag(value: number): boolean {
  * one this version uses, its length isn't its type's, or a field is outside
  * what its type allows. Each field is read in turn, a record too short for
  * them refused as it runs out, and one with anything after its last refused
- * at the end: so every type's length is exact.
+ * at the end: so every type's length is exact. `closeReasons` is the CLOSE
+ * reasons the reader knows, by wire value: an earlier version's shorter list
+ * reads a reason added since as FAILED, as that version does.
  */
-export function decodeMessage(record: Uint8Array): Message {
+export function decodeMessage(record: Uint8Array, closeReasons: readonly CloseReason[] = CLOSE_REASONS): Message {
   if (!(record instanceof Uint8Array) || record.byteLength < 1) throw invalidMessage();
   const r = new Reader(record, 1, invalidMessage);
-  const message = read(record[0], r);
+  const message = read(record[0], r, closeReasons);
   // Every byte is a field's: nothing after the last.
   if (r.left !== 0) throw invalidMessage();
   return message;
 }
 
-function read(type: number, r: Reader): Message {
+function read(type: number, r: Reader, closeReasons: readonly CloseReason[]): Message {
   switch (type) {
     case MESSAGE_TYPE.BIND:
       return { type: 'bind', closeSecret: r.raw(CLOSE_SECRET_BYTES), hello: readHello(r) };
@@ -504,7 +511,7 @@ function read(type: number, r: Reader): Message {
     case MESSAGE_TYPE.CLOSE: {
       const operationId = r.raw(ID_BYTES);
       // A reason this version doesn't know is read as FAILED, with no detail.
-      const reason = CLOSE_REASONS[r.u8() - 1];
+      const reason = closeReasons[r.u8() - 1];
       const detail = CLOSE_DETAILS[r.u8() - 1];
       if (!reason) return { type: 'close', operationId, reason: 'FAILED' };
       return reason === 'FAILED' && detail ? { type: 'close', operationId, reason, detail } : { type: 'close', operationId, reason };

@@ -1,5 +1,5 @@
-import { DEFAULT_CHUNK_SIZE } from '../constants.js';
-import { DropgateError, errorFromStatus, toDropgateError, withTransport } from '../errors.js';
+import { DEFAULT_CHUNK_SIZE, INSECURE_RECEIVE_LIMIT } from '../constants.js';
+import { DropgateError, errorFromStatus, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
 import { guardedFetch, insecureTransportNotAllowed, isSecureServerUrl } from '../transport.js';
 import type { Transport } from '../transport.js';
 import { CORE_VERSION, PROTOCOLS, checkProtocol } from '../version.js';
@@ -269,6 +269,25 @@ export interface LinksApi {
 /**
  * Resolve a server option (URL string or ServerTarget) to a base URL string.
  */
+/**
+ * The most a client receives here: on a page with no secure context
+ * (`isSecureContext` false: plain `http://` from another machine), the
+ * constant or the lower limit given; anywhere else, including Node and
+ * Electron's main and utility processes (which have no `isSecureContext`),
+ * none.
+ * @throws {DropgateError} INVALID_ARGUMENT for a limit that isn't a whole number from 1 to the constant.
+ */
+function receiveLimitHere(given: unknown): number | null {
+  if (given !== undefined && !(Number.isSafeInteger(given) && (given as number) >= 1 && (given as number) <= INSECURE_RECEIVE_LIMIT)) {
+    throw new DropgateError({
+      code: 'INVALID_ARGUMENT',
+      message: `insecureReceiveLimit is a whole number of bytes from 1 to ${INSECURE_RECEIVE_LIMIT}: it can lower the limit, not raise it.`,
+    });
+  }
+  if ((globalThis as { isSecureContext?: unknown }).isSecureContext !== false) return null;
+  return (given as number | undefined) ?? INSECURE_RECEIVE_LIMIT;
+}
+
 function resolveServerToBaseUrl(server: string | ServerTarget): string {
   if (typeof server === 'string') {
     return buildBaseUrl(parseServerUrl(server));
@@ -497,6 +516,12 @@ export class DropgateClient {
   readonly fetchFn: FetchFn;
   /** Base64 encoder/decoder for binary data. */
   readonly base64: Base64Adapter;
+  /**
+   * The most this client receives, in bytes, in a hosted download or a direct
+   * receive: on a browser page with no secure context, `INSECURE_RECEIVE_LIMIT`
+   * (10⁹) or the lower `insecureReceiveLimit`; anywhere else `null`, for none.
+   */
+  readonly receiveLimit: number | null;
 
   /** Uploads to the server, and downloads from it. */
   readonly hosted: HostedApi;
@@ -584,6 +609,12 @@ export class DropgateClient {
     this.#auth = opts.auth;
 
     this.base64 = opts.base64 || getDefaultBase64();
+
+    try {
+      this.receiveLimit = receiveLimitHere(opts.insecureReceiveLimit);
+    } catch (err) {
+      throw withTransport(err, this.transport);
+    }
 
     try {
       this.#direct = directSettings(opts.direct, DEFAULT_DIRECT_SETTINGS);
@@ -1639,6 +1670,8 @@ export class DropgateClient {
       if (several && !zipped && typeof sink !== 'function') {
         throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'Several files downloaded apart need a function giving a sink for each file.' });
       }
+      // Over the limit here, refused from the metadata alone: no lease taken, no content asked for, no sink opened.
+      if (this.receiveLimit !== null && totalSize > this.receiveLimit) throw receiveTooLarge(this.receiveLimit);
       progress({ status: 'downloading', totalBytes: totalSize, ...(several ? { totalFiles: indexes.length } : {}) });
 
       // How long the server holds the lease for a download that has stopped: every answer, and every byte, moves it on.
@@ -2034,6 +2067,7 @@ export class DropgateClient {
       registry: this._registry,
       settings: this.#direct,
       RTCPeerConnection: this.#RTCPeerConnection,
+      receiveLimit: this.receiveLimit,
       connect: (o: RequestOptions) => this._connect(o),
       requireDirect: (compat: ServerConnection) => this._requireCompatible(compat, 'dgdtp'),
       appClosers: new Set<() => void>(),

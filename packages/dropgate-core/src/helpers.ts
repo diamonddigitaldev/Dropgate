@@ -75,8 +75,6 @@ export const codes = Object.freeze({
 export const hosts = Object.freeze({
   /** Whether a hostname is this machine (`localhost`, `127.0.0.1` or `::1`, also as `[::1]`). */
   isLocalhost: isLocalhostHostname,
-  /** Whether a direct transfer can run here: a secure context, or this machine. */
-  isSecureForDirect: (hostname?: string, isSecureContext?: boolean): boolean => Boolean(isSecureContext) || isLocalhostHostname(hostname || ''),
 });
 
 /** ZIP archives, written as they stream. */

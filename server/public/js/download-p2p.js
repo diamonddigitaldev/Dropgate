@@ -114,7 +114,8 @@ function cannotReceive(title, message) {
 
 /** Why this browser can't receive a direct transfer here, or null if it can. */
 function whyNotHere() {
-  if (!hosts.isSecureForDirect(location.hostname, window.isSecureContext)) {
+  // This page doesn't receive over plain HTTP from another machine yet.
+  if (!window.isSecureContext && !hosts.isLocalhost(location.hostname)) {
     return ['Secure Connection Required', 'Direct transfers need this page to be opened over HTTPS.'];
   }
   if (typeof window.RTCPeerConnection !== 'function') {

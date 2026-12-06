@@ -35,7 +35,7 @@ describe('a direct transfer on node-datachannel', () => {
     const bytes = patterned(32 * MiB + 5, 41);
     const send = await new DropgateClient(options).direct.send({ files: memoryFile('large.bin', bytes) });
     const receive = await new DropgateClient(options).direct.receive({ code: send.share().code as string });
-    expect(await receive.offer()).toEqual({ files: [{ name: 'large.bin', size: 32 * MiB + 5, type: 'application/octet-stream' }], totalSize: 32 * MiB + 5 });
+    expect(await receive.offer()).toEqual({ files: [{ name: 'large.bin', size: 32 * MiB + 5, type: 'application/octet-stream' }], totalSize: 32 * MiB + 5, tooLarge: false });
     const sink = new MemorySink();
     await receive.accept({ sink });
     const [r, s] = await Promise.all([receive.result, send.result]);

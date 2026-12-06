@@ -26,6 +26,7 @@ export const ERROR_CODES = {
   SOURCE_UNAVAILABLE: { origin: 'local', retryable: false, message: "A file couldn't be read." },
   OUTPUT_WRITE_FAILED: { origin: 'local', retryable: false, message: "Received data couldn't be written." },
   OUTPUT_STALLED: { origin: 'local', retryable: false, message: 'Saving the received files stopped for 2 minutes, so the transfer ended.' },
+  RECEIVE_TOO_LARGE: { origin: 'local', retryable: false, message: 'Without HTTPS, a browser can take up to 1 GB.' },
   ENCRYPT_FAILED: { origin: 'local', retryable: false, message: "The upload couldn't be encrypted." },
   KEY_REQUIRED: { origin: 'local', retryable: false, message: 'This upload is encrypted, and the link has no key.' },
   DECRYPT_FAILED: { origin: 'local', retryable: false, message: "This upload couldn't be decrypted. The key may be wrong." },
@@ -57,6 +58,7 @@ export const ERROR_CODES = {
   CODE_MISMATCH: { origin: 'peer', retryable: false, message: "The code didn't match, so the connection was closed." },
   PEER_FAILED: { origin: 'peer', retryable: false, message: 'The other device reported an error.' },
   PEER_CLOSED: { origin: 'peer', retryable: false, message: 'The other device closed Dropgate before the transfer finished.' },
+  RECEIVER_LIMIT: { origin: 'peer', retryable: false, message: "Too large for the recipient's browser without HTTPS." },
   PAUSE_LIMIT: { origin: 'local', retryable: false, message: 'The transfer was paused for too long.' },
   RECOVERY_EXHAUSTED: { origin: 'local', retryable: false, message: "Couldn't reconnect to the other device." },
   INVALID_MESSAGE: { origin: 'peer', retryable: false, message: "The other device sent something this version of Dropgate doesn't understand." },
@@ -185,6 +187,11 @@ export function errorFromStatus(status: number, json: unknown, fallback?: string
             : status >= 500 ? 'SERVER_ERROR'
               : 'REQUEST_REJECTED';
   return new DropgateError({ code, status, message: serverMessage ?? fallback });
+}
+
+/** The error for a hosted download or direct receive over the client's `receiveLimit`, in bytes. */
+export function receiveTooLarge(limit: number): DropgateError {
+  return new DropgateError({ code: 'RECEIVE_TOO_LARGE', details: { limit } });
 }
 
 /** The error for a server with direct transfer turned off. */

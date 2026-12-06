@@ -623,7 +623,8 @@ const CLOSE_DETAILS = new Set<string>([
 /**
  * The CLOSE that tells the other side how this side ended: a cancel
  * USER_CANCELLED; this side's own pause limit PAUSE_LIMIT; this side's own
- * reconnect window RECOVERY_EXHAUSTED; a failure FAILED, with the failure as
+ * reconnect window RECOVERY_EXHAUSTED; an offer over the receiver's limit
+ * RECEIVER_LIMIT; a failure FAILED, with the failure as
  * its detail when it's one CLOSE names. None when the channel itself has gone
  * or failed, or the end was the other side's (it has its CLOSE_ACK).
  */
@@ -640,6 +641,10 @@ export function closeFor(err: DropgateError): CloseWhy | undefined {
       return err.details?.by === 'peer' ? undefined : { reason: 'PAUSE_LIMIT' };
     case 'RECOVERY_EXHAUSTED':
       return err.origin === 'peer' ? undefined : { reason: 'RECOVERY_EXHAUSTED' };
+    case 'RECEIVE_TOO_LARGE':
+      return { reason: 'RECEIVER_LIMIT' };
+    case 'RECEIVER_LIMIT':
+      return undefined;
     default:
       if (err.origin === 'peer' && err.code === 'REQUEST_REJECTED') return undefined;
       return CLOSE_DETAILS.has(err.code) ? { reason: 'FAILED', detail: err.code as CloseDetail } : { reason: 'FAILED' };
@@ -726,6 +731,10 @@ export function outcomeOfClose(close: CloseWhy, side: Side, peerPauseLimitSecond
         };
       }
       break;
+    case 'RECEIVER_LIMIT':
+      // The receiver's alone: a sender's is read as any other failure of its.
+      if (side === 'sender') return { state: 'failed', error: new DropgateError({ code: 'RECEIVER_LIMIT' }) };
+      break;
     case 'FAILED':
       if (close.detail === 'TIMED_OUT') {
         return { state: 'failed', error: new DropgateError({ code: 'TIMED_OUT', origin: 'peer', message: "The offer wasn't accepted within 10 minutes." }) };
@@ -734,7 +743,7 @@ export function outcomeOfClose(close: CloseWhy, side: Side, peerPauseLimitSecond
     default:
       break;
   }
-  const reason = close.reason === 'FAILED' ? close.detail : close.reason === 'TAKEN' ? undefined : close.reason;
+  const reason = close.reason === 'FAILED' ? close.detail : close.reason === 'TAKEN' || close.reason === 'RECEIVER_LIMIT' ? undefined : close.reason;
   const words = PEER_FAILED_WORDS[side];
   return {
     state: 'failed',

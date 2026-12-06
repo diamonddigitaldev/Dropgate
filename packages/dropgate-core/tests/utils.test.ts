@@ -5,7 +5,6 @@ import { parseServerUrl, buildBaseUrl } from '../src/utils/network.js';
 
 const lifetimeToMs = lifetime.toMs;
 const isLocalhostHostname = hosts.isLocalhost;
-const isSecureContextForP2P = hosts.isSecureForDirect;
 const isP2PCodeLike = codes.isLike;
 import { DropgateError } from '../src/errors.js';
 
@@ -89,18 +88,9 @@ describe('P2P utilities', () => {
     });
   });
 
-  describe('hosts.isSecureForDirect', () => {
-    it('returns true for secure context', () => {
-      expect(isSecureContextForP2P('drop.example.com', true)).toBe(true);
-    });
-
-    it('returns true for localhost even without secure context', () => {
-      expect(isSecureContextForP2P('localhost', false)).toBe(true);
-      expect(isSecureContextForP2P('127.0.0.1', false)).toBe(true);
-    });
-
-    it('returns false for non-localhost without secure context', () => {
-      expect(isSecureContextForP2P('drop.example.com', false)).toBe(false);
+  describe('hosts', () => {
+    it('has isLocalhost only: a direct transfer on plain HTTP needs allowInsecure, as a hosted one does', () => {
+      expect(Object.keys(hosts)).toEqual(['isLocalhost']);
     });
   });
 

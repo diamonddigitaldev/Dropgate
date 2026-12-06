@@ -540,7 +540,8 @@ function confirmWithModal(modalEl, confirmEl, withoutModal, opener) {
 }
 
 function updateCapabilitiesUI() {
-  state.p2pSecureOk = hosts.isSecureForDirect(location.hostname, window.isSecureContext);
+  // This page doesn't send direct transfers over plain HTTP from another machine yet.
+  state.p2pSecureOk = Boolean(window.isSecureContext) || hosts.isLocalhost(location.hostname);
 
   // Upload
   if (state.uploadEnabled) {

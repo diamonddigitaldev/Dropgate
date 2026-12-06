@@ -17,10 +17,11 @@ The client for one Dropgate server.
 | `fetchFn` | `FetchFn` | No | Custom fetch implementation. Every request is made with `credentials: 'omit'`, so no cookies are sent, and `redirect: 'manual'`: a redirect is never followed, and fails with `REDIRECT_NOT_FOLLOWED`. |
 | `auth` | `CredentialProvider` | No | Gives a credential, for a server that asks for one ([below](#credentials)). Without it, nothing is sent |
 | `base64` | `Base64Adapter` | No | Custom base64 encoder/decoder |
+| `insecureReceiveLimit` | `number` | No | Lowers the most a browser page with no secure context receives, in bytes: a whole number from 1 to `INSECURE_RECEIVE_LIMIT` (10⁹). It can't raise it ([below](#the-receive-limit)) |
 | `direct` | `{ pauseLimitMs?, reconnectWindowMs?, stun? }` | No | Direct transfers' settings, for every send and receive; each transfer can override any of them ([below](#the-direct-option)) |
 | `RTCPeerConnection` | `RTCPeerConnection` class | No | The WebRTC class direct transfers use: the global one in browsers and Electron. In Node, pass a library's ([Direct Transfers](p2p.md#in-node)) |
 
-The constructor throws a [`DropgateError`](errors.md): `INVALID_ARGUMENT` for a missing or invalid `server`, `appInfo`, `auth`, `direct` or `RTCPeerConnection`, `INSECURE_TRANSPORT_NOT_ALLOWED` for an insecure server without `allowInsecure`, and `RUNTIME_UNSUPPORTED` where there's no `fetch()` or no secure random numbers (`crypto.getRandomValues()`).
+The constructor throws a [`DropgateError`](errors.md): `INVALID_ARGUMENT` for a missing or invalid `server`, `appInfo`, `auth`, `insecureReceiveLimit`, `direct` or `RTCPeerConnection`, `INSECURE_TRANSPORT_NOT_ALLOWED` for an insecure server without `allowInsecure`, and `RUNTIME_UNSUPPORTED` where there's no `fetch()` or no secure random numbers (`crypto.getRandomValues()`).
 
 Core does its own encryption: there's no option for it. It uses the Web Crypto API wherever that can do everything core needs, and its own JavaScript crypto, on `@noble`, where it can't: a page with no `crypto.subtle` (one served over plain HTTP from another machine), or a Web Crypto with no X25519. Both give the same bytes, so encrypting and decrypting work in both ([Crypto](crypto.md)).
 
@@ -33,6 +34,7 @@ Core does its own encryption: there's no option for it. It uses the Web Crypto A
 | `chunkSize` | The upload chunk size it falls back on, in bytes |
 | `fetchFn` | The fetch it makes every request with: yours or the global one, always with `credentials: 'omit'` and `redirect: 'manual'` |
 | `base64` | Its base64 encoder and decoder |
+| `receiveLimit` | The most it receives, in bytes, in a hosted download or a direct receive: a number on a browser page with no secure context, `null` anywhere else ([below](#the-receive-limit)) |
 
 ### Versions
 
@@ -54,6 +56,17 @@ A server on plain `http://` on another machine is **insecure**: anyone on the ne
 * `http://localhost`, `http://127.0.0.1` and `http://[::1]` never leave the machine, so they're secure, with no opt-in. Only these names count: another name is another machine, even if it resolves to this one or to a private address.
 
 With `allowInsecure`, every snapshot, result, outcome and error says so, with `transport: { secure: false }` (it's `{ secure: true }` otherwise), and `client.server.on('insecure-transport', listener)` fires as the client connects. Tell the people using it that the connection isn't secure.
+
+Hosted and direct transfers both need only `allowInsecure` on plain HTTP: there's no separate check for direct transfers.
+
+### The Receive Limit
+
+A browser page with no secure context (`isSecureContext` is `false`: plain `http://` from another machine) can't write to disk as bytes arrive, so whatever it receives is kept whole in memory. On such a page, core receives at most `INSECURE_RECEIVE_LIMIT`, 10⁹ bytes (1 GB), exported by the package. The client's `insecureReceiveLimit` lowers it; it can't be raised. `client.receiveLimit` is the limit in force, or `null` where there's none: a secure page (HTTPS, or `localhost`), and anywhere with no `isSecureContext` to ask, such as Node and Electron's main and utility processes.
+
+Over the limit, core refuses before any file bytes, with `RECEIVE_TOO_LARGE`, "Without HTTPS, a browser can take up to 1 GB.":
+
+* **A hosted download** (`download()`, or an opened upload's) is refused once its metadata is in, before its lease is taken or any of its content is asked for, when the files it would download (one, or a ZIP's) come to more than the limit.
+* **A direct receive** is refused as its list of files comes in: core sends the sender a CLOSE with the reason `RECEIVER_LIMIT` at once, and the receive ends `RECEIVE_TOO_LARGE`. `offer()` resolves with `tooLarge: true`, so the page can say why with no Accept. The sender ends with `RECEIVER_LIMIT`, "Too large for the recipient's browser without HTTPS." A sender on 4.0.0-alpha.2 or earlier reads that reason as a failure, with no detail ([DGDTP §8.2](../technical/DGDTP.md#82-the-fields-values)).
 
 ### Credentials
 
@@ -222,7 +235,7 @@ A receive's handle also has:
 
 | Method | Description |
 | --- | --- |
-| `offer()` | A promise of the sender's files, once connected and their whole list is in and checked: `{ files: [{ name, size, type }], totalSize }`. The only place a receive gives the names. It rejects if the transfer ends first |
+| `offer()` | A promise of the sender's files, once connected and their whole list is in and checked: `{ files: [{ name, size, type }], totalSize, tooLarge }`. The only place a receive gives the names. `tooLarge` is `true` when the total is over [`receiveLimit`](#the-receive-limit): the receive has already refused it and ended `RECEIVE_TOO_LARGE`, so there's nothing to accept. It rejects if the transfer ends first |
 | `accept({ sink, asZip?, handOff? })` | Accept the offer into a [sink](#download-sinks): one sink, or a function giving one for each file (`{ name, size, index }`); several files apart take a function, and several as one ZIP (`asZip: true`) take one sink. `handOff: true` says the sink hands the files to a browser to save, as StreamSaver does: the transfer can't know they were saved, so both sides' result is `handed-off`. Resolves once accepted |
 | `decline()` | Decline it: the sender is told, this receive ends `cancelled` `by: 'self'`, and the send `cancelled` `by: 'peer'`, `declined: true` |
 
@@ -426,7 +439,6 @@ A FileSource of your own that reads files on disk should refuse a file that has 
 | `filenames.unique(name, taken)` | `name` if it isn't taken, or else `name (1).ext`, `name (2).ext` and so on. `taken` is the names already used, compared without regard to case, or a function that says whether a name is |
 | `codes.isLike(value)` | Whether a value is a direct transfer code as someone might type it: spaces anywhere and lower case are fine, and the dash may be left out (`abcd 1234` is `ABCD-1234`); an I or an O, or any other character, isn't. `codes` makes no codes: a code is made by a send, its first letters from the server |
 | `hosts.isLocalhost(hostname)` | Whether a hostname is this machine (`localhost`, `127.0.0.1` or `::1`, also as `[::1]`) |
-| `hosts.isSecureForDirect(hostname, isSecureContext)` | Whether a direct transfer can run here: a secure context, or this machine |
 | `zip.writer(onData)` | A streaming ZIP writer (below) |
 
 ## zip.writer()

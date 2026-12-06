@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { open, mkdtemp, writeFile, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DropgateClient, DropgateError, sources } from '../src/index.js';
+import { DropgateClient, DropgateError, INSECURE_RECEIVE_LIMIT, sources } from '../src/index.js';
 import type { DownloadOutcome, DownloadSink, DownloadSnapshot, FileSource, Outcome, UploadHandle, UploadSnapshot } from '../src/index.js';
 import { newOperationId } from '../src/operation.js';
 import { cryptoProvider } from '../src/crypto/index.js';
@@ -367,6 +367,48 @@ describe('DropgateClient', () => {
       server.requests.filter((r) => r.credentials !== 'omit').map((r) => `${r.method} ${new URL(r.url).pathname}: ${r.credentials}`),
       'requests that could carry cookies'
     ).toEqual([]);
+  });
+});
+
+describe('The receive limit', () => {
+  /** A client made where `isSecureContext` is `value` (left out: there's none, as in Node). */
+  const clientWhere = (value: boolean | undefined, insecureReceiveLimit?: number) => {
+    if (value !== undefined) vi.stubGlobal('isSecureContext', value);
+    try {
+      return new DropgateClient({ server: BASE_URL, fetchFn: async () => new Response(null, { status: 404 }), insecureReceiveLimit });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('is 10⁹ bytes, exported, and in force on a page with no secure context', () => {
+    expect(INSECURE_RECEIVE_LIMIT).toBe(1_000_000_000);
+    expect(clientWhere(false).receiveLimit).toBe(1_000_000_000);
+  });
+
+  it('is lowered by insecureReceiveLimit, down to one byte, and never raised: anything else is INVALID_ARGUMENT, with the transport', () => {
+    expect(clientWhere(false, 999_999_999).receiveLimit).toBe(999_999_999);
+    expect(clientWhere(false, 1_000_000_000).receiveLimit).toBe(1_000_000_000);
+    expect(clientWhere(false, 1).receiveLimit).toBe(1);
+    for (const bad of [1_000_000_001, 2 ** 53, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '5', null]) {
+      for (const secure of [false, true, undefined]) {
+        let thrown: unknown;
+        try {
+          clientWhere(secure, bad as number);
+        } catch (err) {
+          thrown = err;
+        }
+        expect(thrown, `${String(bad)}, isSecureContext ${String(secure)}`).toMatchObject({ code: 'INVALID_ARGUMENT', transport: { secure: true } });
+      }
+    }
+  });
+
+  it('is none where there is a secure context, or none to ask (Node, Electron\'s main and utility processes), even with insecureReceiveLimit', () => {
+    expect('isSecureContext' in globalThis).toBe(false);
+    expect(clientWhere(undefined).receiveLimit).toBe(null);
+    expect(clientWhere(undefined, 10).receiveLimit).toBe(null);
+    expect(clientWhere(true).receiveLimit).toBe(null);
+    expect(clientWhere(true, 10).receiveLimit).toBe(null);
   });
 });
 

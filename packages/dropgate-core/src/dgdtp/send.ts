@@ -1088,9 +1088,9 @@ export class DirectSender implements SessionHost {
       this.#finish(outcome);
       return;
     }
-    // A receiver that declines, or an offer no one accepted in time, ends the send.
+    // A receiver that declines, or refuses the offer as too large for it, or an offer no one accepted in time, ends the send.
     if ((outcome.state === 'cancelled' && outcome.by === 'peer' && outcome.declined)
-      || (outcome.state === 'failed' && outcome.error.code === 'TIMED_OUT')) {
+      || (outcome.state === 'failed' && (outcome.error.code === 'TIMED_OUT' || outcome.error.code === 'RECEIVER_LIMIT'))) {
       this.#finish(outcome);
       return;
     }

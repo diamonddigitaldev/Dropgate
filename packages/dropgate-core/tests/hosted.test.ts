@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -314,6 +314,97 @@ describe('A download\'s requests, against the real server', { timeout: 60_000 },
         const released = server.requests().slice(before).find((r) => r.method === 'DELETE' && r.url === '/api/v4/lease')!;
         expect(released.headers['dropgate-lease']).toMatch(/^[A-Za-z0-9_-]{43}$/);
       }
+    });
+  });
+});
+
+describe('A download over the receive limit, on a page with no secure context, against the real server', { timeout: 60_000 }, () => {
+  /** A client made where `isSecureContext` is false, its limit `limit`, every request it makes written down. */
+  const insecurePageClient = (server: Server, limit: number) => {
+    const asked: string[] = [];
+    const fetchFn: typeof fetch = async (input, init = {}) => {
+      asked.push(`${init.method ?? 'GET'} ${new URL(String(input)).pathname}`);
+      return fetch(input, init);
+    };
+    vi.stubGlobal('isSecureContext', false);
+    try {
+      return { client: new DropgateClient({ server: server.baseUrl, fetchFn, insecureReceiveLimit: limit }), asked };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  /** A sink that fails the test if it's ever opened or written. */
+  const untouched = () => {
+    const touched: string[] = [];
+    const sink: DownloadSink = { write: () => { touched.push('write'); }, close: () => { touched.push('close'); }, abort: () => { touched.push('abort'); } };
+    return { sink, touched };
+  };
+
+  it('is refused from the metadata, RECEIVE_TOO_LARGE in its words: no content request, no lease, no sink', async () => {
+    await withServer({}, async (server) => {
+      const uploader = new DropgateClient({ server: server.baseUrl });
+      const bytes = fileBytes(CHUNK + 1, 40);
+      for (const encrypt of [true, false]) {
+        const value = await upload(uploader, new File([bytes], 'big.bin'), { encrypt });
+        const secret = encrypt ? new URL(value.downloadUrl).hash.slice(1) : undefined;
+        const { client, asked } = insecurePageClient(server, CHUNK);
+        expect(client.receiveLimit).toBe(CHUNK);
+        const before = server.requests().length;
+        const { sink, touched } = untouched();
+        const outcome = await client.hosted.download({ id: value.id, secret, sink }).result;
+        expect(outcome.status === 'failed' && outcome.error, `encrypted: ${encrypt}`).toMatchObject({
+          code: 'RECEIVE_TOO_LARGE', origin: 'local', retryable: false, message: 'Without HTTPS, a browser can take up to 1 GB.',
+          details: { limit: CHUNK }, transport: { secure: true },
+        });
+        expect(asked, `encrypted: ${encrypt}: the info and the metadata, nothing else`).toEqual(['GET /api/info', `GET /api/v4/objects/${value.id}`]);
+        expect(routes(server).slice(before), `encrypted: ${encrypt}: the server saw the same`).toEqual(['GET /api/info', `GET /api/v4/objects/${value.id}`]);
+        expect(touched, `encrypted: ${encrypt}`).toEqual([]);
+      }
+    });
+  });
+
+  it("counts each hand-over's own files: a bundle's ZIP over it refused, one of its files under it downloaded, an opened upload's downloads the same", async () => {
+    await withServer({ UPLOAD_MAX_FILE_DOWNLOADS: '0' }, async (server) => {
+      const uploader = new DropgateClient({ server: server.baseUrl });
+      const first = fileBytes(CHUNK, 41);
+      const second = fileBytes(CHUNK + 5, 42);
+      const outcome = await uploader.hosted.upload({ files: [new File([first], 'a.bin'), new File([second], 'b.bin')], lifetimeMs: 60 * 60 * 1000, maxDownloads: 0 }).result;
+      if (outcome.status !== 'completed') throw new Error('The upload failed.');
+      const { id } = outcome.value;
+      const secret = new URL(outcome.value.downloadUrl).hash.slice(1);
+      const total = first.byteLength + second.byteLength;
+
+      // Both files as one ZIP: refused one byte under their total, from the metadata alone.
+      const under = insecurePageClient(server, total - 1);
+      const zip = untouched();
+      const refused = await under.client.hosted.download({ id, secret, sink: zip.sink, asZip: true }).result;
+      expect(refused.status === 'failed' && refused.error.code).toBe('RECEIVE_TOO_LARGE');
+      expect(under.asked.filter((route) => route.includes('/content') || route.includes('/lease'))).toEqual([]);
+      expect(zip.touched).toEqual([]);
+      // The first file alone fits.
+      const got = keeping();
+      const one = await under.client.hosted.download({ id, secret, files: [0], sink: got.sink }).result;
+      expect(one.status).toBe('completed');
+      expect(got.bytes().equals(Buffer.from(first))).toBe(true);
+
+      // An opened upload: the second file alone is over a limit of the first's size, and refused before any content request.
+      const tight = insecurePageClient(server, first.byteLength);
+      const opened = await tight.client.hosted.open({ id, secret });
+      const before = tight.asked.length;
+      const secondSink = untouched();
+      const over = await opened.download({ files: [1], sink: secondSink.sink }).result;
+      expect(over.status === 'failed' && over.error).toMatchObject({ code: 'RECEIVE_TOO_LARGE', transport: { secure: true } });
+      expect(tight.asked.slice(before)).toEqual([]);
+      expect(secondSink.touched).toEqual([]);
+      const kept = keeping();
+      expect((await opened.download({ files: [0], sink: kept.sink }).result).status).toBe('completed');
+      expect(kept.bytes().equals(Buffer.from(first))).toBe(true);
+      await opened.close();
+
+      // At exactly the total, the ZIP is taken.
+      const exact = insecurePageClient(server, total);
+      const whole = keeping();
+      expect((await exact.client.hosted.download({ id, secret, sink: whole.sink, asZip: true }).result).status).toBe('completed');
     });
   });
 });

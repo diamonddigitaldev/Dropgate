@@ -394,7 +394,7 @@ describe('one transfer end to end, in memory', () => {
       const run = await directInMemory([memoryFile('one.bin', bytes)]);
       const { receiver } = await run.receive();
       const offer = await receiver.offer();
-      expect(offer).toEqual({ files: [{ name: 'one.bin', size, type: 'application/octet-stream' }], totalSize: size });
+      expect(offer).toEqual({ files: [{ name: 'one.bin', size, type: 'application/octet-stream' }], totalSize: size, tooLarge: false });
       const sink = new MemorySink();
       await receiver.accept({ sink, handOff: size === 1 });
       const [r, s] = await Promise.all([receiver.done, run.sender.done]);

@@ -137,6 +137,8 @@ export interface DirectHost {
   readonly settings: DirectSettings;
   /** The client's `RTCPeerConnection` option, if it was given one. */
   readonly RTCPeerConnection: DirectPeerConnectionClass | undefined;
+  /** The most a receive takes, in bytes, or null for no limit: the client's `receiveLimit`. */
+  readonly receiveLimit: number | null;
   /** The server's info and compatibility, as client.server.connect() gives them. */
   connect(opts: RequestOptions): Promise<{ serverInfo: ServerInfo; dgdtp: { compatible: boolean } }>;
   /** Throws VERSION_UNSUPPORTED if the server's DGDTP major isn't this client's. */
@@ -582,7 +584,7 @@ export async function startDirectReceive(host: DirectHost, opts: DirectReceiveOp
       const channel = await untilAborted(connecting, ctx.signal);
       rendezvous.connected();
       // From acceptance, the transfer room's path is joined through the same rendezvous, and a resume's new connection too.
-      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient, peer: newPeer });
+      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient, peer: newPeer, limit: host.receiveLimit });
     } finally {
       channelSecret?.fill(0);
       // eslint-disable-next-line no-useless-assignment -- zeroed, and let go of too

@@ -48,6 +48,7 @@ var __privateWrapper = (obj, member, setter, getter) => ({
 // src/constants.ts
 var DEFAULT_CHUNK_SIZE = 5 * 1024 * 1024;
 var AES_GCM_IV_BYTES = 12;
+var INSECURE_RECEIVE_LIMIT = 1e9;
 
 // src/errors.ts
 var ERROR_CODES = {
@@ -58,6 +59,7 @@ var ERROR_CODES = {
   SOURCE_UNAVAILABLE: { origin: "local", retryable: false, message: "A file couldn't be read." },
   OUTPUT_WRITE_FAILED: { origin: "local", retryable: false, message: "Received data couldn't be written." },
   OUTPUT_STALLED: { origin: "local", retryable: false, message: "Saving the received files stopped for 2 minutes, so the transfer ended." },
+  RECEIVE_TOO_LARGE: { origin: "local", retryable: false, message: "Without HTTPS, a browser can take up to 1 GB." },
   ENCRYPT_FAILED: { origin: "local", retryable: false, message: "The upload couldn't be encrypted." },
   KEY_REQUIRED: { origin: "local", retryable: false, message: "This upload is encrypted, and the link has no key." },
   DECRYPT_FAILED: { origin: "local", retryable: false, message: "This upload couldn't be decrypted. The key may be wrong." },
@@ -89,6 +91,7 @@ var ERROR_CODES = {
   CODE_MISMATCH: { origin: "peer", retryable: false, message: "The code didn't match, so the connection was closed." },
   PEER_FAILED: { origin: "peer", retryable: false, message: "The other device reported an error." },
   PEER_CLOSED: { origin: "peer", retryable: false, message: "The other device closed Dropgate before the transfer finished." },
+  RECEIVER_LIMIT: { origin: "peer", retryable: false, message: "Too large for the recipient's browser without HTTPS." },
   PAUSE_LIMIT: { origin: "local", retryable: false, message: "The transfer was paused for too long." },
   RECOVERY_EXHAUSTED: { origin: "local", retryable: false, message: "Couldn't reconnect to the other device." },
   INVALID_MESSAGE: { origin: "peer", retryable: false, message: "The other device sent something this version of Dropgate doesn't understand." },
@@ -163,6 +166,9 @@ function errorFromStatus(status, json, fallback) {
   const serverMessage = typeof said === "string" && said.trim() && said.length <= 200 ? said.trim() : void 0;
   const code = typeof named === "string" && Object.prototype.hasOwnProperty.call(SERVER_CODES, named) ? SERVER_CODES[named] : status === 404 || status === 410 ? "NOT_FOUND" : status === 413 ? "FILE_TOO_LARGE" : status === 429 ? "RATE_LIMITED" : status === 507 ? "SERVER_FULL" : status >= 500 ? "SERVER_ERROR" : "REQUEST_REJECTED";
   return new DropgateError({ code, status, message: serverMessage ?? fallback });
+}
+function receiveTooLarge(limit) {
+  return new DropgateError({ code: "RECEIVE_TOO_LARGE", details: { limit } });
 }
 function directTransferDisabled() {
   return new DropgateError({
@@ -6257,7 +6263,16 @@ var CHAIN_BLOCK = 1;
 var CHAIN_FILE_END = 2;
 var MAX_U32 = 4294967295;
 var MAX_U64 = (1n << 64n) - 1n;
-var CLOSE_REASONS = ["USER_CANCELLED", "USER_DECLINED", "APP_CLOSED", "PAUSE_LIMIT", "RECOVERY_EXHAUSTED", "FAILED", "TAKEN"];
+var CLOSE_REASONS = [
+  "USER_CANCELLED",
+  "USER_DECLINED",
+  "APP_CLOSED",
+  "PAUSE_LIMIT",
+  "RECOVERY_EXHAUSTED",
+  "FAILED",
+  "TAKEN",
+  "RECEIVER_LIMIT"
+];
 var CLOSE_DETAILS = [
   "OUTPUT_WRITE_FAILED",
   "OUTPUT_STALLED",
@@ -6548,14 +6563,14 @@ function flag(value) {
   if (value > 1) throw invalidMessage();
   return value === 1;
 }
-function decodeMessage(record) {
+function decodeMessage(record, closeReasons = CLOSE_REASONS) {
   if (!(record instanceof Uint8Array) || record.byteLength < 1) throw invalidMessage();
   const r = new Reader(record, 1, invalidMessage);
-  const message = read(record[0], r);
+  const message = read(record[0], r, closeReasons);
   if (r.left !== 0) throw invalidMessage();
   return message;
 }
-function read(type, r) {
+function read(type, r, closeReasons) {
   switch (type) {
     case MESSAGE_TYPE.BIND:
       return { type: "bind", closeSecret: r.raw(CLOSE_SECRET_BYTES), hello: readHello(r) };
@@ -6610,7 +6625,7 @@ function read(type, r) {
       return { type: "hold", held: flag(r.u8()), reason: r.u8() === 2 ? "app" : "person" };
     case MESSAGE_TYPE.CLOSE: {
       const operationId = r.raw(ID_BYTES);
-      const reason = CLOSE_REASONS[r.u8() - 1];
+      const reason = closeReasons[r.u8() - 1];
       const detail = CLOSE_DETAILS[r.u8() - 1];
       if (!reason) return { type: "close", operationId, reason: "FAILED" };
       return reason === "FAILED" && detail ? { type: "close", operationId, reason, detail } : { type: "close", operationId, reason };
@@ -9360,6 +9375,10 @@ function closeFor(err) {
       return err.details?.by === "peer" ? void 0 : { reason: "PAUSE_LIMIT" };
     case "RECOVERY_EXHAUSTED":
       return err.origin === "peer" ? void 0 : { reason: "RECOVERY_EXHAUSTED" };
+    case "RECEIVE_TOO_LARGE":
+      return { reason: "RECEIVER_LIMIT" };
+    case "RECEIVER_LIMIT":
+      return void 0;
     default:
       if (err.origin === "peer" && err.code === "REQUEST_REJECTED") return void 0;
       return CLOSE_DETAILS2.has(err.code) ? { reason: "FAILED", detail: err.code } : { reason: "FAILED" };
@@ -9422,6 +9441,9 @@ function outcomeOfClose(close2, side, peerPauseLimitSeconds = 0) {
         };
       }
       break;
+    case "RECEIVER_LIMIT":
+      if (side === "sender") return { state: "failed", error: new DropgateError({ code: "RECEIVER_LIMIT" }) };
+      break;
     case "FAILED":
       if (close2.detail === "TIMED_OUT") {
         return { state: "failed", error: new DropgateError({ code: "TIMED_OUT", origin: "peer", message: "The offer wasn't accepted within 10 minutes." }) };
@@ -9430,7 +9452,7 @@ function outcomeOfClose(close2, side, peerPauseLimitSeconds = 0) {
     default:
       break;
   }
-  const reason = close2.reason === "FAILED" ? close2.detail : close2.reason === "TAKEN" ? void 0 : close2.reason;
+  const reason = close2.reason === "FAILED" ? close2.detail : close2.reason === "TAKEN" || close2.reason === "RECEIVER_LIMIT" ? void 0 : close2.reason;
   const words = PEER_FAILED_WORDS[side];
   return {
     state: "failed",
@@ -10781,7 +10803,7 @@ var helloOptions = (hello) => ({
   pauseLimitSeconds: hello.pauseLimitSeconds,
   reconnectWindowSeconds: hello.reconnectWindowSeconds
 });
-var _provider9, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
+var _provider9, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _receiveLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
 var DirectReceiver = class {
   constructor(provider, channel, options = {}) {
     __privateAdd(this, _DirectReceiver_instances);
@@ -10812,6 +10834,8 @@ var DirectReceiver = class {
     __privateAdd(this, _holds);
     __privateAdd(this, _stall);
     __privateAdd(this, _peerPauseLimit);
+    /** The most an offer may total, or null for no limit. */
+    __privateAdd(this, _receiveLimit);
     __privateAdd(this, _phase, "offer");
     __privateAdd(this, _state3, "connecting");
     __privateAdd(this, _outcome);
@@ -10865,6 +10889,7 @@ var DirectReceiver = class {
     __privateSet(this, _network, options.network);
     __privateSet(this, _peer2, typeof options.peer === "function" ? options.peer : void 0);
     __privateSet(this, _timers10, options.timers ?? GLOBAL_TIMERS);
+    __privateSet(this, _receiveLimit, options.limit ?? null);
     __privateSet(this, _generation2, channel.generation);
     const g = __privateGet(this, _generation2);
     __privateSet(this, _peerPauseLimit, channel.peerHello.pauseLimitSeconds);
@@ -11096,6 +11121,7 @@ _maxData = new WeakMap();
 _holds = new WeakMap();
 _stall = new WeakMap();
 _peerPauseLimit = new WeakMap();
+_receiveLimit = new WeakMap();
 _phase = new WeakMap();
 _state3 = new WeakMap();
 _outcome = new WeakMap();
@@ -11375,13 +11401,22 @@ manifest_fn = async function(m, g) {
   __privateSet(this, _files, manifest.files);
   __privateSet(this, _totalSize, manifest.totalSize);
   __privateSet(this, _manifestHash, hash);
+  const limit = __privateGet(this, _receiveLimit);
+  const tooLarge = limit !== null && manifest.totalSize > limit;
+  const offer = Object.freeze({
+    files: Object.freeze(manifest.files.map((file) => Object.freeze({ ...file }))),
+    totalSize: manifest.totalSize,
+    tooLarge
+  });
+  if (tooLarge) {
+    __privateGet(this, _offer2).resolve(offer);
+    __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, receiveTooLarge(limit), g);
+    return;
+  }
   __privateSet(this, _phase, "offered");
   __privateSet(this, _offerTimer, __privateGet(this, _timers10).setTimeout(() => __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, offerTimedOut(), g), OFFER_TIMEOUT_MS));
   __privateMethod(this, _DirectReceiver_instances, setState_fn).call(this, "offered");
-  __privateGet(this, _offer2).resolve(Object.freeze({
-    files: Object.freeze(manifest.files.map((file) => Object.freeze({ ...file }))),
-    totalSize: manifest.totalSize
-  }));
+  __privateGet(this, _offer2).resolve(offer);
 };
 data_fn = function(m, g) {
   const file = __privateGet(this, _files)[__privateGet(this, _fileIndex)];
@@ -13393,7 +13428,7 @@ var DirectSender = class {
       __privateMethod(this, _DirectSender_instances, finish_fn2).call(this, outcome);
       return;
     }
-    if (outcome.state === "cancelled" && outcome.by === "peer" && outcome.declined || outcome.state === "failed" && outcome.error.code === "TIMED_OUT") {
+    if (outcome.state === "cancelled" && outcome.by === "peer" && outcome.declined || outcome.state === "failed" && (outcome.error.code === "TIMED_OUT" || outcome.error.code === "RECEIVER_LIMIT")) {
       __privateMethod(this, _DirectSender_instances, finish_fn2).call(this, outcome);
       return;
     }
@@ -13910,7 +13945,7 @@ async function startDirectReceive(host, opts) {
       }, () => void 0);
       const channel = await untilAborted(connecting, ctx.signal);
       rendezvous.connected();
-      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient, peer: newPeer });
+      receiver = receiveDirect(provider, channel, { rendezvous: rendezvousClient, peer: newPeer, limit: host.receiveLimit });
     } finally {
       channelSecret?.fill(0);
       channelSecret = void 0;
@@ -14491,6 +14526,16 @@ function dropgate3DirectCall(opts) {
     message: "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives."
   });
 }
+function receiveLimitHere(given) {
+  if (given !== void 0 && !(Number.isSafeInteger(given) && given >= 1 && given <= INSECURE_RECEIVE_LIMIT)) {
+    throw new DropgateError({
+      code: "INVALID_ARGUMENT",
+      message: `insecureReceiveLimit is a whole number of bytes from 1 to ${INSECURE_RECEIVE_LIMIT}: it can lower the limit, not raise it.`
+    });
+  }
+  if (globalThis.isSecureContext !== false) return null;
+  return given ?? INSECURE_RECEIVE_LIMIT;
+}
 function resolveServerToBaseUrl(server) {
   if (typeof server === "string") {
     return buildBaseUrl(parseServerUrl(server));
@@ -14612,6 +14657,12 @@ var DropgateClient = class {
     __publicField(this, "fetchFn");
     /** Base64 encoder/decoder for binary data. */
     __publicField(this, "base64");
+    /**
+     * The most this client receives, in bytes, in a hosted download or a direct
+     * receive: on a browser page with no secure context, `INSECURE_RECEIVE_LIMIT`
+     * (10⁹) or the lower `insecureReceiveLimit`; anywhere else `null`, for none.
+     */
+    __publicField(this, "receiveLimit");
     /** Uploads to the server, and downloads from it. */
     __publicField(this, "hosted");
     /** Direct transfers, from one device to another. */
@@ -14675,6 +14726,11 @@ var DropgateClient = class {
     }
     __privateSet(this, _auth, opts.auth);
     this.base64 = opts.base64 || getDefaultBase64();
+    try {
+      this.receiveLimit = receiveLimitHere(opts.insecureReceiveLimit);
+    } catch (err) {
+      throw withTransport(err, this.transport);
+    }
     try {
       __privateSet(this, _direct, directSettings(opts.direct, DEFAULT_DIRECT_SETTINGS));
     } catch (err) {
@@ -15593,6 +15649,7 @@ var DropgateClient = class {
       if (several && !zipped && typeof sink !== "function") {
         throw new DropgateError({ code: "INVALID_ARGUMENT", message: "Several files downloaded apart need a function giving a sink for each file." });
       }
+      if (this.receiveLimit !== null && totalSize > this.receiveLimit) throw receiveTooLarge(this.receiveLimit);
       progress({ status: "downloading", totalBytes: totalSize, ...several ? { totalFiles: indexes.length } : {} });
       const window = new RetryWindow();
       const pausing = ctx.pausing;
@@ -15944,6 +16001,7 @@ var DropgateClient = class {
       registry: this._registry,
       settings: __privateGet(this, _direct),
       RTCPeerConnection: __privateGet(this, _RTCPeerConnection),
+      receiveLimit: this.receiveLimit,
       connect: (o) => this._connect(o),
       requireDirect: (compat) => this._requireCompatible(compat, "dgdtp"),
       appClosers: /* @__PURE__ */ new Set(),
@@ -16092,9 +16150,7 @@ var codes = Object.freeze({
 });
 var hosts = Object.freeze({
   /** Whether a hostname is this machine (`localhost`, `127.0.0.1` or `::1`, also as `[::1]`). */
-  isLocalhost: isLocalhostHostname,
-  /** Whether a direct transfer can run here: a secure context, or this machine. */
-  isSecureForDirect: (hostname, isSecureContext) => Boolean(isSecureContext) || isLocalhostHostname(hostname || "")
+  isLocalhost: isLocalhostHostname
 });
 var zip = Object.freeze({
   /**
@@ -16110,6 +16166,7 @@ export {
   DropgateClient,
   DropgateError,
   ERROR_CODES,
+  INSECURE_RECEIVE_LIMIT,
   codes,
   filenames,
   hosts,

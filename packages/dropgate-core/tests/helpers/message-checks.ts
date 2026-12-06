@@ -10,7 +10,7 @@
 import vectors from '../fixtures/dgdtp-message-vectors.json';
 import type { CryptoProvider } from '../../src/crypto/index.js';
 import {
-  blockCount, chainBlock, chainFileEnd, chainStart, decodeManifest, decodeMessage, encodeManifest, encodeMessage, manifestHash,
+  CLOSE_REASONS, blockCount, chainBlock, chainFileEnd, chainStart, decodeManifest, decodeMessage, encodeManifest, encodeMessage, manifestHash,
   type ManifestFile, type Message,
 } from '../../src/dgdtp/messages.js';
 import { readServerMessage, rendezvousMessage } from '../../src/dgdtp/rendezvous.js';
@@ -120,6 +120,9 @@ export async function messageVectorChecks(provider: CryptoProvider): Promise<Vec
   }
   for (const { name, record, reads } of vectors.lenient) {
     await check(name, canonical(reads), () => canonical(decodeMessage(fromHex(record))));
+  }
+  for (const { name, knows, record, reads } of vectors.olderReaders) {
+    await check(name, canonical(reads), () => canonical(decodeMessage(fromHex(record), CLOSE_REASONS.slice(0, knows))));
   }
   for (const { name, record } of vectors.refused) {
     await check(`refused: ${name}`, 'INVALID_MESSAGE', refusal(() => decodeMessage(fromHex(record))));

@@ -102,6 +102,7 @@ describe('client.direct on handles, through the real server over werift', () => 
         { name: 'photo-2.jpg', size: 7, type: 'image/jpeg' },
       ],
       totalSize: MiB + 8,
+      tooLarge: false,
     });
     expect(receive.snapshot).toMatchObject({ status: 'offered', totalBytes: MiB + 8, totalFiles: 3 });
     await until(() => send.snapshot.status === 'offered', 'the sender offered');
@@ -333,6 +334,55 @@ describe('client.direct on handles, through the real server over werift', () => 
     expect(send.snapshot.text).toBe('The recipient declined the transfer.');
     await expect(receive.accept({ sink: new MemorySink() })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   }, 60_000);
+
+  describe('a receiver on a page with no secure context, its limit lowered to 10 bytes', () => {
+    /** A receiving client made where `isSecureContext` is false, as on a plain-HTTP page from another machine. */
+    const insecurePageClient = () => {
+      vi.stubGlobal('isSecureContext', false);
+      try {
+        return clientOf(server, { insecureReceiveLimit: 10 });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it('refuses an offer over it as it comes, with no Accept: offer() says tooLarge, the receiver ends RECEIVE_TOO_LARGE and the sender RECEIVER_LIMIT, each in its words', async () => {
+      const receiving = insecurePageClient();
+      expect(receiving.receiveLimit).toBe(10);
+      const send = await clientOf(server).direct.send({ files: memoryFile('a.bin', patterned(11, 21)) });
+      const sent = recorded<DirectSendSnapshot>(send);
+      const receive = await receiving.direct.receive({ link: send.share().link as string });
+      const seen = recorded<DirectReceiveSnapshot>(receive);
+      const offer = await receive.offer();
+      expect(offer).toEqual({ files: [{ name: 'a.bin', size: 11, type: 'application/octet-stream' }], totalSize: 11, tooLarge: true });
+      const [r, s] = await Promise.all([receive.result, send.result]);
+      expect(r.status === 'failed' && r.error).toMatchObject({
+        code: 'RECEIVE_TOO_LARGE', origin: 'local', retryable: false, message: 'Without HTTPS, a browser can take up to 1 GB.', transport: { secure: true },
+      });
+      // Only the receiver's CLOSE, RECEIVER_LIMIT, gives the sender this: any other end is PEER_FAILED or CONNECTION_LOST.
+      expect(s.status === 'failed' && s.error).toMatchObject({
+        code: 'RECEIVER_LIMIT', origin: 'peer', retryable: false, message: "Too large for the recipient's browser without HTTPS.", transport: { secure: true },
+      });
+      expect(receive.snapshot).toMatchObject({ status: 'failed', text: 'Without HTTPS, a browser can take up to 1 GB.' });
+      expect(send.snapshot).toMatchObject({ status: 'failed', text: "Too large for the recipient's browser without HTTPS." });
+      // Never offered for an answer, and nothing to accept now; the sender never saw it accepted.
+      expect(seen.map((x) => x.status)).not.toContain('offered');
+      expect(sent.map((x) => x.status)).not.toContain('transferring');
+      await expect(receive.accept({ sink: new MemorySink() })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }, 60_000);
+
+    it('takes an offer of exactly the limit as any other: tooLarge false, and both complete', async () => {
+      const contents = patterned(10, 22);
+      const send = await clientOf(server).direct.send({ files: memoryFile('a.bin', contents) });
+      const receive = await insecurePageClient().direct.receive({ link: send.share().link as string });
+      expect(await receive.offer()).toMatchObject({ totalSize: 10, tooLarge: false });
+      const sink = new MemorySink();
+      await receive.accept({ sink });
+      const [r, s] = await Promise.all([receive.result, send.result]);
+      expect(`${said(r)} / ${said(s)}`).toBe('completed, saved / completed, saved');
+      expect(sameAs(sink.bytes, contents)).toBe('the same');
+    }, 60_000);
+  });
 
   it('client.operations.cancelAll() cancels every direct handle, by its parent; a signal cancels by signal; a cancel while connecting ends at once', async () => {
     const client = clientOf(server);

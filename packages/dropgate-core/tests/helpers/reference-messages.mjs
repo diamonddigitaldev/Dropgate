@@ -30,7 +30,8 @@
 // The hello: major (1) || minor (1) || features (4) || maxRecord (4: 16,384 to 65,535)
 //   || pauseLimit seconds (4) || reconnectWindow seconds (4).
 // CLOSE's reasons 1 USER_CANCELLED, 2 USER_DECLINED, 3 APP_CLOSED, 4 PAUSE_LIMIT,
-// 5 RECOVERY_EXHAUSTED, 6 FAILED, 7 TAKEN (another receiver accepted first); its detail (with FAILED, else 0) 1 OUTPUT_WRITE_FAILED,
+// 5 RECOVERY_EXHAUSTED, 6 FAILED, 7 TAKEN (another receiver accepted first), 8 RECEIVER_LIMIT (the offer is over the most the
+// receiver can take; a version that knows only 1 to 7 reads it as FAILED); its detail (with FAILED, else 0) 1 OUTPUT_WRITE_FAILED,
 // 2 OUTPUT_STALLED, 3 SOURCE_UNAVAILABLE, 4 INTEGRITY_FAILED, 5 INVALID_MANIFEST,
 // 6 INVALID_MESSAGE, 7 TIMED_OUT, 8 CAPABILITY_UNSUPPORTED. A value not listed: FAILED, no detail.
 // 64-bit sizes are at most 2^53 - 1.
@@ -74,7 +75,7 @@ const hello = (h) => Buffer.concat([
 ]);
 const assurance = { saved: 1, 'handed-off': 2 };
 const resultBody = (r) => Buffer.concat([field.hex(r.commitId), field.u8(assurance[r.assurance]), field.u32(r.fileCount), field.u64(r.totalSize), field.hex(r.chain)]);
-const REASONS = ['USER_CANCELLED', 'USER_DECLINED', 'APP_CLOSED', 'PAUSE_LIMIT', 'RECOVERY_EXHAUSTED', 'FAILED', 'TAKEN'];
+const REASONS = ['USER_CANCELLED', 'USER_DECLINED', 'APP_CLOSED', 'PAUSE_LIMIT', 'RECOVERY_EXHAUSTED', 'FAILED', 'TAKEN', 'RECEIVER_LIMIT'];
 const DETAILS = ['OUTPUT_WRITE_FAILED', 'OUTPUT_STALLED', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILED', 'INVALID_MANIFEST', 'INVALID_MESSAGE', 'TIMED_OUT', 'CAPABILITY_UNSUPPORTED'];
 const PHASES = ['receiving', 'finalising', 'finished'];
 
@@ -172,12 +173,18 @@ const RECORDS = [
 
 /** Records read as something else than they say: what a receiver makes of them. */
 const LENIENT = [
-  ['CLOSE, a reason this version does not know, read as FAILED with no detail', Buffer.concat([field.u8(12), pattern(16, 0x50), field.u8(8), field.u8(4)]), { type: 'close', operationId: hexOf(16, 0x50), reason: 'FAILED' }],
+  ['CLOSE, a reason this version does not know, read as FAILED with no detail', Buffer.concat([field.u8(12), pattern(16, 0x50), field.u8(9), field.u8(4)]), { type: 'close', operationId: hexOf(16, 0x50), reason: 'FAILED' }],
   ['CLOSE, reason 0, read as FAILED', Buffer.concat([field.u8(12), pattern(16, 0x51), field.u8(0), field.u8(0)]), { type: 'close', operationId: hexOf(16, 0x51), reason: 'FAILED' }],
   ['CLOSE, FAILED with a detail this version does not know, read as none', Buffer.concat([field.u8(12), pattern(16, 0x52), field.u8(6), field.u8(9)]), { type: 'close', operationId: hexOf(16, 0x52), reason: 'FAILED' }],
   ['CLOSE, a detail with a reason other than FAILED, ignored', Buffer.concat([field.u8(12), pattern(16, 0x53), field.u8(1), field.u8(4)]), { type: 'close', operationId: hexOf(16, 0x53), reason: 'USER_CANCELLED' }],
   ['HOLD, a reason this version does not know, read as the person', Buffer.concat([field.u8(11), field.u8(1), field.u8(7)]), { type: 'hold', held: true, reason: 'person' }],
   ['BIND, feature bits this version does not know, kept', record({ type: 'bind', closeSecret: hexOf(32, 1), hello: { ...sampleHello, features: 0x80000001 } }), { type: 'bind', closeSecret: hexOf(32, 1), hello: { ...sampleHello, features: 0x80000001 } }],
+];
+
+/** Records written now, as a version that knows only CLOSE reasons 1 to `knows` reads them (4.0.0-alpha.2 and earlier: 7). */
+const OLDER_READERS = [
+  ['CLOSE, RECEIVER_LIMIT, read by a version that knows reasons 1 to 7 as FAILED with no detail', 7,
+    { type: 'close', operationId: hexOf(16, 0x54), reason: 'RECEIVER_LIMIT' }, { type: 'close', operationId: hexOf(16, 0x54), reason: 'FAILED' }],
 ];
 
 /** Records that aren't: each must be refused as INVALID_MESSAGE. */
@@ -412,12 +419,14 @@ export function vectors() {
     about: "DGDTP 4's records, manifest, checkpoint chain and rendezvous messages, made by tests/helpers/reference-messages.mjs, a "
       + 'second implementation on node:crypto written from the format (its header comment), not from core. records: each record '
       + 'from its fields (bytes as hex, 8-byte ids as 16 hex digits). lenient: records read as something other than they say. '
+      + 'olderReaders: records written now, as a version that knows only CLOSE reasons 1 to `knows` reads them. '
       + 'refused: records that must be refused as INVALID_MESSAGE. manifests: from their files, with the hash; the largest (exactly '
       + '1 MiB) by its SHA-256 alone, from largestManifestFiles(). chain: every checkpoint over files of 0, 1, 1 MiB - 1, 1 MiB and '
       + '1 MiB + 1 bytes, file f byte k being (k * 7 + f * 13 + 1) mod 256. rendezvous: what a client sends from its fields, and '
       + 'what the server sends, to which socket, and what it says; refused: server messages that must be refused as INVALID_RESPONSE.',
     records: RECORDS.map(([name, fields]) => ({ name, fields, record: record(fields).toString('hex') })),
     lenient: LENIENT.map(([name, bytes, reads]) => ({ name, record: bytes.toString('hex'), reads })),
+    olderReaders: OLDER_READERS.map(([name, knows, fields, reads]) => ({ name, knows, record: record(fields).toString('hex'), reads })),
     refused: refusedRecords(),
     manifests: MANIFESTS.map(([name, files]) => {
       const bytes = manifest(files);

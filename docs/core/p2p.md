@@ -17,8 +17,9 @@ showShare(send.share()); // { link: 'https://files.example.com/p2p#…', code: '
 
 // The receiver: the files first, then the choice.
 const receive = await client.direct.receive({ link }); // or { code }
-const offer = await receive.offer();                  // { files: [{ name, size, type }], totalSize }
-if (await askToAccept(offer)) await receive.accept({ sink: (file) => sinkFor(file.name) });
+const offer = await receive.offer();                  // { files: [{ name, size, type }], totalSize, tooLarge }
+if (offer.tooLarge) showTooLarge();                   // over client.receiveLimit: already refused
+else if (await askToAccept(offer)) await receive.accept({ sink: (file) => sinkFor(file.name) });
 else await receive.decline();
 
 const outcome = await receive.result; // completed, cancelled or failed: it never rejects
