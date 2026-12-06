@@ -123,8 +123,8 @@ test('18.13 and 18.15: each state says what it means, naming the OS and the adap
     assert.deepEqual(healthOf(base, 'Windows'), { tone: 'success', text: 'Connected', short: 'Connected', title: 'Connected. Windows chooses the adapter.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: true }, 'Windows'), { tone: 'success', text: 'Connected through wg0', short: 'wg0', title: 'Connected. Dropgate uses only wg0.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: null }, 'Windows'), { tone: 'running', text: 'Checking…', short: 'Checking…', title: 'Finding out whether wg0 is connected.' });
-    assert.deepEqual(healthOf({ ...base, on: true }, 'Windows'), { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not checked yet', title: "Your External IP hasn't been checked since the app started." });
-    assert.deepEqual(healthOf({ ...base, on: true, result: { ok: false, reason: 'Why.' } }, 'Windows'), { tone: 'warning', text: 'Connected · External IP Unavailable', short: 'External IP unavailable', title: 'Why.' });
+    assert.deepEqual(healthOf({ ...base, on: true }, 'Windows'), { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not Checked Yet', title: "Your External IP hasn't been checked since the app started." });
+    assert.deepEqual(healthOf({ ...base, on: true, result: { ok: false, reason: 'Why.' } }, 'Windows'), { tone: 'warning', text: 'Connected · External IP Unavailable', short: 'External IP Unavailable', title: 'Why.' });
     assert.deepEqual(healthOf({ ...base, on: true, checking: true, stun: 'stun.example' }, 'Windows'), { tone: 'running', text: 'Checking your External IP…', short: 'Checking…', title: 'Asking stun.example for your address.' });
     assert.deepEqual(healthOf({ ...base, name: 'wg0', present: true, on: true, result: { ok: true } }, 'Linux'), { tone: 'success', text: 'Connected through wg0', short: 'wg0', title: 'Connected. Dropgate uses only wg0.' });
 });

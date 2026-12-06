@@ -108,8 +108,8 @@ function healthOf({ online, name, present, on, checking, result, stun = null }, 
     }
     if (name !== null && present === null) return { tone: 'running', text: 'Checking…', short: 'Checking…', title: `Finding out whether ${name} is connected.` };
     if (on && checking) return { tone: 'running', text: 'Checking your External IP…', short: 'Checking…', title: stun ? `Asking ${stun} for your address.` : 'Asking for your address.' };
-    if (on && !result) return { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not checked yet', title: "Your External IP hasn't been checked since the app started." };
-    if (on && !result.ok) return { tone: 'warning', text: 'Connected · External IP Unavailable', short: 'External IP unavailable', title: result.reason };
+    if (on && !result) return { tone: 'warning', text: 'Connected · External IP Not Checked Yet', short: 'Not Checked Yet', title: "Your External IP hasn't been checked since the app started." };
+    if (on && !result.ok) return { tone: 'warning', text: 'Connected · External IP Unavailable', short: 'External IP Unavailable', title: result.reason };
     if (name !== null) return { tone: 'success', text: `Connected through ${name}`, short: name, title: `Connected. Dropgate uses only ${name}.` };
     return { tone: 'success', text: 'Connected', short: 'Connected', title: `Connected. ${os} chooses the adapter.` };
 }

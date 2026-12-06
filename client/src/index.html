@@ -36,6 +36,15 @@
          the kit's cards in its card grid), the bulk bar over them, and the
          action bar under them. -->
     <div id="upload-view" class="upload-view">
+        <!-- First run, while no server is saved: Add Server opens its form here. -->
+        <div id="first-run" class="first-run" role="region" aria-labelledby="first-run-title" hidden>
+            <div class="first-run-icon"><span class="material-icons-round" aria-hidden="true">dns</span></div>
+            <div class="first-run-text">
+                <p class="first-run-title" id="first-run-title">Add a Server to Start</p>
+                <p class="first-run-line">Uploads go to a Dropgate server. Add its address to start.</p>
+            </div>
+            <button id="first-run-add" class="btn btn-sm btn-primary" type="button">Add Server</button>
+        </div>
         <div id="upload-bulk"></div>
         <!-- Files dropped anywhere here make an upload, or join the waiting one they're dropped on. -->
         <div id="upload-area" class="upload-area">

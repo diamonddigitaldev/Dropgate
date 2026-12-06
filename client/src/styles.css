@@ -31,6 +31,55 @@ textarea,
     flex: 1 1 auto;
 }
 
+/* First run, while no server is saved: a card at the top of Upload in the
+   accent's wash, its glyph in a circle, then Add Server. */
+.first-run {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid rgba(var(--accent-rgb), var(--wash-semantic-border));
+    border-radius: var(--radius-card);
+    background-color: rgba(var(--accent-rgb), var(--wash-semantic-fill));
+}
+
+.first-run[hidden] {
+    display: none;
+}
+
+.first-run-icon {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background-color: rgba(var(--accent-rgb), 0.14);
+    color: var(--accent-text);
+}
+
+.first-run-icon .material-icons-round {
+    font-size: 22px;
+}
+
+.first-run-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.first-run-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.first-run-line {
+    margin: 0.1rem 0 0;
+    font-size: 0.85rem;
+    color: var(--bs-secondary-color);
+}
+
+.upload-view > .first-run,
 .upload-view > #upload-bulk,
 .upload-view > #action-bar,
 .upload-view > #download-bulk,
@@ -169,16 +218,65 @@ textarea,
     opacity: var(--opacity-disabled);
 }
 
-/* How it will be sent: shown, never a control. */
+/* Advanced Options' rows evenly spaced: the kit's form puts its gap between
+   them, and a label sits close to its control. */
+.options-field > .form-label {
+    margin-bottom: 0.3rem;
+}
+
+/* What it's for: the kind's glyph, then the name, cut off with an ellipsis. */
+.options-for {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--bs-secondary-color);
+}
+
+.options-for .material-icons-round {
+    flex-shrink: 0;
+    font-size: 18px;
+}
+
+.options-for-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* How it will be sent: shown, never a control, in the web UI's security
+   card: green end-to-end encrypted, yellow a server that doesn't support it,
+   red plain HTTP. */
 .options-encryption {
     display: flex;
-    gap: 0.45rem;
-    align-items: flex-start;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--radius-card);
     font-size: 0.85rem;
 }
 
 .options-encryption .material-icons-round {
-    font-size: 18px;
+    flex-shrink: 0;
+    font-size: 22px;
+}
+
+.options-encryption.security-green {
+    background-color: rgba(var(--bs-success-rgb), 0.1);
+    border-color: rgba(var(--bs-success-rgb), 0.3);
+}
+
+.options-encryption.security-yellow {
+    background-color: rgba(var(--bs-warning-rgb), 0.1);
+    border-color: rgba(var(--bs-warning-rgb), 0.3);
+}
+
+.options-encryption.security-red {
+    background-color: rgba(var(--bs-danger-rgb), 0.1);
+    border-color: rgba(var(--bs-danger-rgb), 0.3);
 }
 
 /* ── Settings > Servers ──────────────────────────────────────────────────── */

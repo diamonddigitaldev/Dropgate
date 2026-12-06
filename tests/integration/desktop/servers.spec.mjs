@@ -223,7 +223,8 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     };
 
     // Waiting: its To on the only server.
-    const files = [madeUpFile('Still to send.bin', 3 * 1024 * 1024, 521)];
+    // Big enough for several chunks: the first goes through, and the rest are held.
+    const files = [madeUpFile('Still to send.bin', 12_000_000, 521)];
     desktop.secrets.addFiles(files, { storedByServer: false });
     await window.locator('#file-input').setInputFiles(files.map((file) => desktop.addFile(file)));
     const card = uploadCards(window).last();
@@ -248,7 +249,7 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     expect(storedList(desktop).urls).toEqual([]);
 });
 
-test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not checked yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, server }) => {
+test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, server }) => {
     let app = await desktop.launch();
     let window = await app.window();
     await desktop.setUp(window);
@@ -288,7 +289,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     secure = serverRow(window, desktop.serverUrl);
     plain = serverRow(window, server.baseUrl);
     await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
-    await expect(serverStatus(plain)).toHaveText('Not checked yet');
+    await expect(serverStatus(plain)).toHaveText('Not Checked Yet');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-muted\b/);
     await expect(plain.locator('.server-limits')).toBeHidden();
     await plain.getByRole('button', { name: 'Show Settings' }).click();
@@ -319,7 +320,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await transfer.unroute('**/api/info');
     await transfer.route('**/api/info', (route) => route.abort());
     await plain.getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(serverStatus(plain)).toHaveText("Can't connect");
+    await expect(serverStatus(plain)).toHaveText("Can't Connect");
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-danger\b/);
     await expect(serverStatus(plain).locator('.kit-status-text')).toHaveAttribute('title', /^Couldn't connect to the server\. Check the address, and that it's running\./);
     await expect(plain.locator('.server-limits')).toBeHidden();

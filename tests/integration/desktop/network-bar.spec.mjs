@@ -274,7 +274,7 @@ test.describe('with an adapter chosen, and both addresses', () => {
 test.describe('a STUN server that doesn\'t answer', () => {
     test.use({ localStun: { address: '127.0.0.2', silent: true } });
 
-    test('checking, then "External IP unavailable", its tooltip saying why, and the details the same', async ({ desktop }) => {
+    test('checking, then "External IP Unavailable", its tooltip saying why, and the details the same', async ({ desktop }) => {
         const app = await desktop.launch();
         const window = await app.window();
         await desktop.setUp(window);
@@ -283,7 +283,7 @@ test.describe('a STUN server that doesn\'t answer', () => {
         await checkSwitch(window).check();
         await expect(itemLine(window)).toHaveText('Checking…');
         await expect(itemTone(window)).toHaveClass(/kit-tone-running/);
-        await expect(itemLine(window)).toHaveText('External IP unavailable', { timeout: 10_000 });
+        await expect(itemLine(window)).toHaveText('External IP Unavailable', { timeout: 10_000 });
         await expect(itemLine(window)).toHaveAttribute('title', "127.0.0.2 didn't answer within 5 seconds.");
         await expect(itemTone(window)).toHaveClass(/kit-tone-warning/);
         await item(window).click();

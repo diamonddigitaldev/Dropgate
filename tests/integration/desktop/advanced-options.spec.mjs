@@ -54,7 +54,7 @@ test.describe('on a server that keeps files up to 24 hours and allows up to 5 do
         await card.getByRole('button', { name: 'Advanced Options' }).click();
         const dialog = advancedOptions(window);
         await expect(dialog).toBeVisible();
-        await expect(dialog.locator('.kit-dialog-text')).toHaveText('3 files');
+        await expect(dialog.locator('.options-for-name')).toHaveText('3 files');
         const lifetime = dialog.getByLabel('File lifetime');
         const unit = dialog.getByRole('combobox', { name: 'Unit' });
         const downloads = dialog.getByLabel('Max downloads');
@@ -71,6 +71,9 @@ test.describe('on a server that keeps files up to 24 hours and allows up to 5 do
 
         // The encryption is shown, and nothing switches it off.
         await expect(dialog.locator('.options-encryption')).toHaveText(`verifiedEnd-to-end encrypted. ${host} can't read your files or their names.`);
+        // In the web UI's security card: green.
+        await expect(dialog.locator('.options-encryption')).toHaveClass(/\bsecurity-green\b/);
+        await expect(dialog.locator('.options-encryption .material-icons-round')).toHaveClass(/\btext-success\b/);
         // Its one switch is Allow Fallback: none is the encryption's.
         await expect(dialog.getByRole('switch'), 'a switch in Advanced Options').toHaveCount(1);
         await expect(dialog.getByRole('switch'), 'its one switch').toHaveAccessibleName('Allow Fallback');
@@ -216,7 +219,7 @@ test.describe('on a server with no time limit and any number of downloads', () =
         await named(window, 'Edited two.bin').locator('.kit-card-meta').click({ modifiers: ['Control'] });
         await bulk.getByRole('button', { name: 'Bulk Edit', exact: true }).click();
         const dialog = advancedOptions(window);
-        await expect(dialog.locator('.kit-dialog-text')).toHaveText('For the 2 uploads selected.');
+        await expect(dialog.locator('.options-for-name')).toHaveText('For the 2 uploads selected.');
         await expect(dialog.getByRole('list', { name: 'Files' }), 'no files to choose for several').toHaveCount(0);
         const unit = dialog.getByRole('combobox', { name: 'Unit' });
         expect((await optionsOf(unit)).at(-1), 'Unlimited, allowed').toEqual(['unlimited', 'Unlimited', false]);

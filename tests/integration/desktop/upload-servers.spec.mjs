@@ -127,6 +127,9 @@ test('a new upload starts on the default with its settings; its "To" lists every
     await expect(dialog.locator('#options-downloads-help')).toHaveText(`${plainHost} allows up to 2 downloads.`);
     await expect(dialog.getByLabel('Max downloads')).toHaveAttribute('max', '2');
     await expect(dialog.locator('.options-encryption')).toHaveText(`gpp_badNot encrypted: ${plainHost} is plain HTTP, so the server can read your files.`);
+    // In the web UI's security card: red, for plain HTTP.
+    await expect(dialog.locator('.options-encryption')).toHaveClass(/\bsecurity-red\b/);
+    await expect(dialog.locator('.options-encryption .material-icons-round')).toHaveClass(/\btext-danger\b/);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
 
     // Upload: the Upload Security Warning first, then it goes to the plain address, with its settings.
@@ -210,7 +213,7 @@ test('at launch only the default server is asked anything; another only once an 
     await tightenPlain(app, server);
     await openServers(window);
     await expect(serverStatus(serverRow(window, desktop.serverUrl))).toHaveText(ENCRYPTED);
-    await expect(serverStatus(serverRow(window, server.baseUrl))).toHaveText('Not checked yet');
+    await expect(serverStatus(serverRow(window, server.baseUrl))).toHaveText('Not Checked Yet');
     expect(requestsAt(server, since).secure.map(({ url }) => url), 'the default, checked as the window opened').toEqual(['/api/info']);
     expect(requestsAt(server, since).plain, 'the other, asked nothing').toEqual([]);
 

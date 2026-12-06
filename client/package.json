@@ -34,7 +34,7 @@
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
-    "@diamonddigitaldev/electron-kit": "^0.1.0-beta.12",
+    "@diamonddigitaldev/electron-kit": "^0.1.0-beta.13",
     "bootstrap": "^5.3.9",
     "electron-store": "^12.0.0",
     "electron-updater": "^6.8.11",

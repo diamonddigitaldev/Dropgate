@@ -46,7 +46,7 @@
 // Settings > Servers (below, "--- Settings > Servers ---") is a row for each
 // saved server, in order, as main keeps them: its name, its address, its
 // status (what its last check this run found, which main holds in memory, or
-// "Not checked yet"), its limits once checked, its settings for new uploads
+// "Not Checked Yet"), its limits once checked, its settings for new uploads
 // (bounded by its limits), Test, Set as Default, Move Up, Move Down and
 // Remove; Add Server checks an address before it's added. The page changes
 // none of it itself: main does, as it asks.
@@ -92,10 +92,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         const uploadView = $('upload-view');
         const uploadArea = $('upload-area');
         const emptyState = $('empty-state');
+        const firstRun = $('first-run');
         const gridElement = $('upload-grid');
         const fileInput = $('file-input');
         const addFilesBtn = $('add-files-btn');
-        const { countOf, formatBytes, plural } = kit.format;
+        const { countOf, formatBytes, groupDigits, plural } = kit.format;
 
         // Share with Dropgate is Windows' right-click entry: elsewhere, the Servers tab doesn't mention it.
         if (!navigator.userAgent.includes('Windows')) {
@@ -193,7 +194,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         $('upload-bulk').append(bulk.element);
 
         const actions = kit.ui.actionBar({
-            run: { label: 'Upload All', onClick: () => startUploads(scope().filter(({ view }) => startable(view)).map(({ view }) => view.id)) },
+            run: { label: 'Upload All', onClick: () => startUploads(runScope().map((view) => view.id)) },
             // Each upload has its own Cancel, so the bar never swaps to its abort.
             abort: { onClick: () => {} },
             clear: { label: 'Clear Finished', onClick: () => removeUploads([...shown.values()].filter(({ view }) => ENDED.includes(view.state))) },
@@ -207,6 +208,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         const startable = (view) => view.state === 'waiting' && !asking.has(view.id) && !view.asking;
         /** Whether its options can be changed here: the same, as its options are sealed once it starts. */
         const editable = (view) => Boolean(view) && startable(view);
+
+        /**
+         * Why an upload waiting can't go, as its status says it, or null when
+         * it can: no server yet, or one whose last check says it never takes
+         * uploads (not a Dropgate server, uploads off, or a version this app
+         * can't work with). One allowing fallback moves on, so it can go; so
+         * can one on a server not reached or not checked yet, as Upload checks
+         * it again.
+         */
+        function blockedOf(view) {
+            const server = savedById(view.server?.id);
+            if (!server) return 'No Server Yet';
+            const check = checkOf(server.id);
+            if (view.options?.allowFallback || !check?.ok) return null;
+            const { compatible, message } = compatibilityOf(server, check);
+            return compatible ? null : `Can't Upload: ${message}`;
+        }
+        /** Whether Upload, or Upload All, starts it now. */
+        const canGo = (view) => startable(view) && blockedOf(view) === null;
+        /** What the run button starts: those selected that can go, or, with none selected, every one that can. */
+        const runScope = () => scope().map(({ view }) => view).filter(canGo);
 
         // Files dropped on Upload: onto a waiting upload's card they join it;
         // anywhere else they're a new upload. The drop zone reads the files'
@@ -261,7 +283,8 @@ document.addEventListener('DOMContentLoaded', async () => {
          * Fill a "To" select: every saved server, in order, by name, with
          * `chosen` (a server's ID) chosen, or the default. An upload's server
          * removed since it started (`gone`, as its card names it) is shown
-         * for it too; with none saved, "No server".
+         * for it too. With none saved it's empty: a card hides its "To", and
+         * the bulk bar its "Upload all to", until one is added.
          * @param {HTMLSelectElement} select
          * @param {string | null} chosen
          * @param {{ id: string, name: string } | null} [gone]
@@ -274,9 +297,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             };
             const options = saved.servers.map((server) => option(server.id, serverLabel(server)));
             if (gone && !savedById(gone.id)) options.push(option(gone.id, gone.name));
-            if (options.length === 0) options.push(option('', 'No server'));
             select.replaceChildren(...options);
-            select.value = [...select.options].some((o) => o.value === chosen) ? chosen : defaultSaved()?.id ?? select.options[0].value;
+            if (options.length > 0) select.value = options.some((o) => o.value === chosen) ? chosen : defaultSaved()?.id ?? options[0].value;
         }
 
         /**
@@ -317,7 +339,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Its status line: what it's doing, in the tone of its dot. */
         function statusOf(view) {
             switch (view.state) {
-                case 'waiting': return { text: 'Ready', tone: 'ready' };
+                case 'waiting': {
+                    const blocked = blockedOf(view);
+                    return blocked ? { text: blocked, tone: 'warning' } : { text: 'Ready', tone: 'ready' };
+                }
                 case 'queued': return { text: 'Queued.', tone: 'muted' };
                 case 'paused':
                     return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
@@ -396,7 +421,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const { id } = view;
             switch (view.state) {
                 case 'waiting':
-                    return startable(view) ? [{ label: 'Upload', variant: 'primary', onClick: () => startUploads([id]) }] : [];
+                    // Shown greyed out while it can't go: its status says why.
+                    return startable(view) ? [{ label: 'Upload', variant: 'primary', disabled: !canGo(view), onClick: () => startUploads([id]) }] : [];
                 case 'running': {
                     // Pause, while core says it can be now, on a server that lets uploads pause (its pause length is 0 when its operator turned pausing off).
                     const pausable = (uploadsOf(checkOf(view.server?.id))?.maxPauseMinutes ?? 0) > 0 && view.canPause && ['initializing', 'uploading'].includes(view.status);
@@ -547,6 +573,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
                 locked: !editable(view),
                 canRemove: removable(view),
+                // No "To" until there's a server to send it to.
+                route: entry.select.options.length > 0,
             });
             drawBars();
         }
@@ -582,20 +610,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** The drop zone while there are no uploads; the bars' counts, progress and buttons. */
         function drawBars() {
             const views = [...shown.values()].map(({ view }) => view);
+            firstRun.hidden = saved.servers.length > 0;
             emptyState.hidden = views.length > 0;
             gridElement.hidden = views.length === 0;
             const count = (state) => views.filter((view) => view.state === state).length;
             const running = views.filter((view) => view.state === 'running');
-            const parts = [[running.length, 'Running'], [count('paused'), 'Paused'], [count('queued'), 'Queued'], [count('waiting'), 'Ready']]
-                .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`);
+            const parts = [[running.length, 'Running'], [count('paused'), 'Paused'], [count('queued'), 'Queued'], [views.filter(canGo).length, 'Ready']]
+                .filter(([n]) => n > 0).map(([n, word]) => `${groupDigits(n)} ${word}`);
             const percents = running.map((view) => view.percent).filter((percent) => typeof percent === 'number');
+            const going = runScope().length;
             actions.update({
-                // With nothing to upload yet, the line says why uploads can't start on the default, if they can't.
-                summary: views.length > 0 ? countOf(views.length, 'upload') : defaultCompatibility().compatible ? '' : defaultCompatibility().message,
+                // With nothing to upload yet, the line says why uploads can't start on the default, if they can't (with none saved, the first-run card says it).
+                summary: views.length > 0 ? countOf(views.length, 'Upload') : !defaultSaved() || defaultCompatibility().compatible ? '' : defaultCompatibility().message,
                 detail: parts.join(' · '),
                 percent: percents.length ? percents.reduce((sum, percent) => sum + percent, 0) / percents.length : 0,
                 running: false,
-                canRun: views.some(startable),
+                canRun: going > 0,
+                // Every one that can go, or those selected that can.
+                runLabel: grid.selection.length === 0 ? 'Upload All' : going > 0 ? `Upload ${groupDigits(going)} Selected` : 'Upload Selected',
                 canClear: views.some((view) => ENDED.includes(view.state)),
             });
             bulk.refresh();
@@ -914,12 +946,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             const parts = [[running.length, 'Running'], [count('paused'), 'Paused'], [count('queued'), 'Queued'], [count('waiting'), 'Ready']]
                 .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`);
             const percents = running.map((view) => view.percent).filter((percent) => typeof percent === 'number');
+            const going = downloadScope().filter(({ view }) => view.state === 'waiting').length;
             downloadActions.update({
-                summary: views.length > 0 ? countOf(views.length, 'download') : '',
+                summary: views.length > 0 ? countOf(views.length, 'Download') : '',
                 detail: parts.join(' · '),
                 percent: percents.length ? percents.reduce((sum, percent) => sum + percent, 0) / percents.length : 0,
                 running: false,
-                canRun: views.some((view) => view.state === 'waiting'),
+                canRun: going > 0,
+                // Every one waiting, or those selected that are, as Upload's.
+                runLabel: downloadGrid.selection.length === 0 ? 'Download All' : going > 0 ? `Download ${groupDigits(going)} Selected` : 'Download Selected',
                 canClear: views.some((view) => ENDED.includes(view.state)),
             });
             downloadBulk.refresh();
@@ -939,7 +974,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (waiting.length === 0) return;
             const bundles = waiting.filter(choosable);
             const many = waiting.length > 1;
-            const body = [element('p', 'kit-dialog-text', many ? `For the ${countOf(waiting.length, 'download')} selected.` : downloadName(waiting[0]))];
+            const body = [optionsFor('download', many ? `For the ${countOf(waiting.length, 'download')} selected.` : downloadName(waiting[0]))];
 
             if (bundles.length === 0) {
                 body.push(element('p', 'kit-dialog-detail', many
@@ -1109,10 +1144,10 @@ document.addEventListener('DOMContentLoaded', async () => {
          * @returns {{ items: string[], tone: string, detail?: string }}
          */
         function serverState(server, check) {
-            if (!check) return { items: ['Not checked yet'], tone: 'muted' };
-            if (!check.ok) return { items: ["Can't connect"], tone: 'danger', detail: connectionFailedText(server.url, check) };
+            if (!check) return { items: ['Not Checked Yet'], tone: 'muted' };
+            if (!check.ok) return { items: ["Can't Connect"], tone: 'danger', detail: connectionFailedText(server.url, check) };
             const info = check.serverInfo;
-            if (!info?.version || !info?.capabilities) return { items: ['Not a Dropgate server'], tone: 'danger' };
+            if (!info?.version || !info?.capabilities) return { items: ['Not a Dropgate Server'], tone: 'danger' };
             const online = ['Online', `Dropgate ${check.serverVersion ?? info.version}`];
             if (!check.dgup?.compatible) return { items: [...online, 'Needs an Update'], tone: 'danger', detail: check.dgup?.message };
             if (info.capabilities.upload?.enabled === false) return { items: [...online, 'Uploads Off'], tone: 'warning', detail: 'File uploads are disabled on this server.' };
@@ -1175,7 +1210,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const head = element('div', 'server-head');
             head.append(icon, name, pill, toggle);
             const address = element('div', 'server-address selectable');
-            const status = kit.ui.statusLine({ text: 'Not checked yet', tone: 'muted' });
+            const status = kit.ui.statusLine({ text: 'Not Checked Yet', tone: 'muted' });
             const limitsLine = element('div', 'server-limits');
 
             // Its settings for new uploads: no unit allows more than it does, and Unlimited only where it has no limit.
@@ -1968,6 +2003,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         $('add-server-btn').addEventListener('click', () => openAddServer());
+        // First run's, on Upload: the same form, opened where it's asked for.
+        $('first-run-add').addEventListener('click', () => openAddServer());
 
         // --- IPC Listeners (Communication from Main Process) ---
 
@@ -2281,7 +2318,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const downloadsBy = tightest('downloads');
             const limits = { hours: lifetimeBy.limits.hours, downloads: downloadsBy.limits.downloads };
 
-            const body = [element('p', 'kit-dialog-text', many ? `For the ${countOf(views.length, 'upload')} selected.` : nameOf(first))];
+            const body = [optionsFor(many || first.files.length > 1 ? 'file_copy' : 'upload_file', many ? `For the ${countOf(views.length, 'upload')} selected.` : nameOf(first))];
 
             // The files of one upload of several: each can be taken out, but the last.
             let kept = first.files.map((file, index) => ({ ...file, index }));
@@ -2345,16 +2382,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             downloads.disabled = limits.downloads === 1;
             const downloadsField = formField('Max downloads', downloads, 'options-downloads');
 
-            // How it will be sent: shown, and never switched off here. Going to several servers, the first that won't encrypt is named.
-            const encryption = element('div', 'options-encryption');
+            // How it will be sent: shown, and never switched off here, in the web UI's security card. Going to several servers, the first that won't encrypt is named.
             const plainOn = allowing.find(({ server }) => !encryptsBy(checkOf(server.id)));
-            const encrypts = !plainOn;
             const who = servers.length > 1 ? 'Their servers' : allowing[0].host;
-            encryption.append(glyph(encrypts ? 'verified' : 'gpp_bad', encrypts ? 'text-success-emphasis' : 'text-danger-emphasis'), element('span', '', encrypts
-                ? `End-to-end encrypted. ${who} can't read your files or their names.`
-                : isPlainHttp(checkOf(plainOn.server.id)?.baseUrl ?? plainOn.server.url)
-                    ? `Not encrypted: ${plainOn.host} is plain HTTP, so the server can read your files.`
-                    : `Not encrypted: ${plainOn.host} doesn't support end-to-end encryption, so the server can read your files.`));
+            const plainHttp = plainOn && isPlainHttp(checkOf(plainOn.server.id)?.baseUrl ?? plainOn.server.url);
+            const [kind, icon, tone, says] = !plainOn ? ['green', 'verified', 'text-success', `End-to-end encrypted. ${who} can't read your files or their names.`]
+                : plainHttp ? ['red', 'gpp_bad', 'text-danger', `Not encrypted: ${plainOn.host} is plain HTTP, so the server can read your files.`]
+                    : ['yellow', 'warning', 'text-warning', `Not encrypted: ${plainOn.host} doesn't support end-to-end encryption, so the server can read your files.`];
+            const encryption = element('div', `options-encryption security-${kind}`);
+            encryption.append(glyph(icon, tone), element('span', '', says));
             // Allow Fallback, for these: its server's to start with. Several start on if every one has it.
             const fallback = kit.ui.switchField({
                 id: 'options-fallback',
@@ -2368,6 +2404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     off: `This upload goes to ${allowing[0].host} only.`,
                 },
             });
+            for (const field of [lifetimeField, downloadsField]) field.wrap.classList.add('options-field');
             body.push(lifetimeField.wrap, downloadsField.wrap, encryption, fallback.element);
 
             const dialog = kit.ui.dialog({
@@ -2460,6 +2497,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             icon.setAttribute('aria-hidden', 'true');
             icon.textContent = name;
             return icon;
+        }
+
+        /** Advanced Options' first line: what it's for, after its kind's glyph. A file's name is never recased. */
+        function optionsFor(icon, text) {
+            const line = element('p', 'options-for');
+            line.append(glyph(icon), element('span', 'options-for-name', text));
+            return line;
         }
 
         /** A form row: its label above, the control, and its help line with its height kept, which describes it. */

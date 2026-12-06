@@ -235,7 +235,7 @@ test.describe('when the chosen adapter goes', () => {
             await openServers(window);
             const row = serverRow(window, url);
             await row.getByRole('button', { name: 'Test' }).click();
-            await expect(serverStatus(row)).toHaveText("Can't connect");
+            await expect(serverStatus(row)).toHaveText("Can't Connect");
             await expect(serverStatus(row).locator('.kit-status-text')).toHaveAttribute('title', REASON);
             expect(server.requests().length, 'requests during the test').toBe(asked);
 
@@ -376,7 +376,7 @@ test.describe('a launch with the chosen adapter gone', () => {
         await openServers(window);
         const row = serverRow(window, server.baseUrl);
         await row.getByRole('button', { name: 'Test' }).click();
-        await expect(serverStatus(row)).toHaveText("Can't connect");
+        await expect(serverStatus(row)).toHaveText("Can't Connect");
         await expect(serverStatus(row).locator('.kit-status-text')).toHaveAttribute('title', REASON);
     });
 });
@@ -430,7 +430,7 @@ test.describe('when the network service stops', () => {
         await openServers(silent);
         const row = serverRow(silent, server.baseUrl);
         await row.getByRole('button', { name: 'Test' }).click();
-        await expect(serverStatus(row)).toHaveText("Can't connect");
+        await expect(serverStatus(row)).toHaveText("Can't Connect");
 
         // The page's own request, by a route nothing guards: refused by the proxy setting alone.
         const transfer = await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().endsWith('/transfer.html')));

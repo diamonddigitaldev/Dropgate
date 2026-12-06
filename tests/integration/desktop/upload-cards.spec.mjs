@@ -79,7 +79,7 @@ test('files picked together are one upload; dropped on a waiting one they join i
     await expect(window.getByText('That upload has already started, so this file is a new upload.')).toBeVisible();
     await expect(names(window)).toHaveText(['4 files', 'Dropped loose.bin', 'Held big.bin', 'Dropped on started.bin']);
     expect((await transfersIn(window)).map(({ files }) => files.length), 'how many files each upload has').toEqual([4, 1, 1, 1]);
-    await expect(actionLine(window)).toHaveText(/^4 uploads\s*1 Running · 3 Ready$/);
+    await expect(actionLine(window)).toHaveText(/^4 Uploads\s*1 Running · 3 Ready$/);
 
     // Upload All starts every one waiting, and they finish with the held one.
     await uploadAll(window).click();

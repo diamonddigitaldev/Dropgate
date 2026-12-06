@@ -14,8 +14,9 @@ test('starts with no server and the default options, then remembers the server a
     let app = await desktop.launch();
     let window = await app.window();
 
-    // A new profile has no server, so it asks nothing of any.
-    await expect(actionLine(window)).toHaveText(/^No server\. Add one in Settings › Servers\.$/);
+    // A new profile has no server, so it asks nothing of any: Upload says to add one, and the bar under it nothing.
+    await expect(window.getByRole('region', { name: 'Add a Server to Start' })).toBeVisible();
+    await expect(actionLine(window)).toHaveText('');
     await openServers(window);
     await expect(window.locator('#servers-count')).toHaveText('No servers yet');
     await expect(serverRows(window)).toHaveCount(0);
