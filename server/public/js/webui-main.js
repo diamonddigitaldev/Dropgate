@@ -1,6 +1,6 @@
-import { DropgateError, hosts, lifetime, sizes } from './dropgate-core.js';
+import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
-import { countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient } from './page-common.js';
+import { acceptPlainHttp, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,6 +38,8 @@ const els = {
   insecureUploadModal: $('insecureUploadModal'),
   insecureModalBody: $('insecureModalBody'),
   confirmInsecureUpload: $('confirmInsecureUpload'),
+  plainHttpModal: $('plainHttpModal'),
+  confirmPlainHttp: $('confirmPlainHttp'),
 
   p2pInfo: $('p2pInfo'),
   startBtn: $('startBtn'),
@@ -102,7 +104,6 @@ const state = {
   e2ee: false,
   // The direct send under way: its handle, while it runs.
   direct: null,
-  p2pSecureOk: true,
   upload: null,
   // The upload just finished, with the manage token that deletes it: held in
   // this page's memory only, so a reload or "Send More Files" drops it.
@@ -347,8 +348,7 @@ function updateStartEnabled() {
     const canUpload = state.uploadEnabled && !state.fileTooLargeForStandard && lifetimeOk && maxDownloadsOk;
     setDisabled(els.startBtn, !(hasFile && canUpload));
   } else {
-    const canP2P = state.p2pEnabled && state.p2pSecureOk;
-    setDisabled(els.startBtn, !(hasFile && canP2P));
+    setDisabled(els.startBtn, !(hasFile && state.p2pEnabled));
   }
 }
 
@@ -374,7 +374,7 @@ function handleFileSelection(files) {
   state.fileTooLargeForStandard = false;
   if (state.files.length && state.mode === 'standard' && areFilesTooLargeForStandard(state.files)) {
     state.fileTooLargeForStandard = true;
-    if (state.p2pEnabled && state.p2pSecureOk) {
+    if (state.p2pEnabled) {
       setMode('p2p');
       showToast('Over the upload limit. Switched to direct transfer.');
     } else {
@@ -405,7 +405,7 @@ function setMode(mode) {
 
   state.fileTooLargeForStandard = Boolean(state.files.length && areFilesTooLargeForStandard(state.files));
   if (state.fileTooLargeForStandard && isStandard) {
-    if (state.p2pEnabled && state.p2pSecureOk) {
+    if (state.p2pEnabled) {
       showToast('Over the upload limit. Switched to direct transfer.');
       state.fileTooLargeForStandard = false;
       setMode('p2p');
@@ -435,10 +435,16 @@ function updateSecurityStatus() {
   card.style.display = 'flex'; // Ensure it's visible otherwise
 
   const isHttps = location.protocol === 'https:';
-  const hasE2EE = state.uploadEnabled && state.e2ee && window.isSecureContext;
+  const hasE2EE = state.uploadEnabled && state.e2ee;
 
   // In the desktop app's words (its Advanced Options), with this server's address.
-  if (hasE2EE) {
+  if (hasE2EE && plainHttp) {
+    // Amber: encrypted, but over plain HTTP from another machine, so the page could be changed.
+    icon.textContent = 'warning';
+    icon.className = 'material-icons-round text-warning';
+    text.textContent = `End-to-end encrypted, but ${location.host} is plain HTTP.`;
+    card.className = 'security-status-card security-yellow mb-3';
+  } else if (hasE2EE) {
     // Green: Full E2EE
     icon.textContent = 'verified';
     icon.className = 'material-icons-round text-success';
@@ -466,6 +472,19 @@ function updateSecurityStatus() {
 function showInsecureUploadModal() {
   // If the modal doesn't exist, proceed anyway.
   return confirmWithModal(els.insecureUploadModal, els.confirmInsecureUpload, true, els.startBtn);
+}
+
+/**
+ * Before the page's first upload or direct send over plain HTTP from another
+ * machine: "Connection Not Secure", with the transfer's own button.
+ * @param {'upload' | 'send'} transfer
+ * @returns {Promise<boolean>} Whether the transfer may go ahead.
+ */
+function acceptPlainHttpFor(transfer) {
+  return acceptPlainHttp(transfer, (button) => {
+    els.confirmPlainHttp.textContent = button;
+    return confirmWithModal(els.plainHttpModal, els.confirmPlainHttp, false, els.startBtn);
+  });
 }
 
 /** The modal open now, which Escape closes: `{ modal, shown, closing }`. */
@@ -506,7 +525,8 @@ function showModal(modalEl, opener = document.activeElement) {
 }
 
 /**
- * Show a modal asking to confirm, and return a promise.
+ * Show a modal asking to confirm, and return a promise. It settles once the
+ * modal has gone, so another can open straight after.
  * @returns {Promise<boolean>} True if `confirmEl` was clicked, false if the modal closed otherwise.
  */
 function confirmWithModal(modalEl, confirmEl, withoutModal, opener) {
@@ -517,32 +537,22 @@ function confirmWithModal(modalEl, confirmEl, withoutModal, opener) {
     }
 
     const modal = showModal(modalEl, opener);
-
-    const cleanup = () => {
-      confirmEl?.removeEventListener('click', onConfirm);
-      modalEl.removeEventListener('hidden.bs.modal', onHide);
-    };
+    let confirmed = false;
 
     const onConfirm = () => {
-      cleanup();
+      confirmed = true;
       modal.hide();
-      resolve(true);
-    };
-
-    const onHide = () => {
-      cleanup();
-      resolve(false);
     };
 
     confirmEl?.addEventListener('click', onConfirm, { once: true });
-    modalEl.addEventListener('hidden.bs.modal', onHide, { once: true });
+    modalEl.addEventListener('hidden.bs.modal', () => {
+      confirmEl?.removeEventListener('click', onConfirm);
+      resolve(confirmed);
+    }, { once: true });
   });
 }
 
 function updateCapabilitiesUI() {
-  // This page doesn't send direct transfers over plain HTTP from another machine yet.
-  state.p2pSecureOk = Boolean(window.isSecureContext) || hosts.isLocalhost(location.hostname);
-
   // Upload
   if (state.uploadEnabled) {
     const maxText = (state.maxSizeMB === 0)
@@ -550,13 +560,11 @@ function updateCapabilitiesUI() {
       // The server's limit counts in 1024s, as every size the page shows does.
       : `Max upload size: ${formatBytes(state.maxSizeMB * 1024 * 1024)}.`;
 
-    const p2pAvailable = state.p2pEnabled && state.p2pSecureOk;
-    els.maxUploadHint.textContent = p2pAvailable && state.maxSizeMB > 0
+    els.maxUploadHint.textContent = state.p2pEnabled && state.maxSizeMB > 0
       ? `${maxText} Larger files go by direct transfer.`
       : maxText;
   } else {
-    const p2pAvailable = state.p2pEnabled && state.p2pSecureOk;
-    els.maxUploadHint.textContent = p2pAvailable
+    els.maxUploadHint.textContent = state.p2pEnabled
       ? 'This server takes direct transfers only.'
       : 'File uploads are disabled on this server.';
   }
@@ -575,18 +583,17 @@ function updateCapabilitiesUI() {
     }
   }
 
-  // Security status (auto-enable encryption based on server capabilities)
-  const canEncrypt = state.uploadEnabled && state.e2ee && window.isSecureContext;
-  state.encrypt = canEncrypt; // Auto-set encryption based on capability
+  // Encrypted wherever the server allows it: over plain HTTP from another
+  // machine too, where core encrypts on its own JavaScript crypto.
+  state.encrypt = state.uploadEnabled && state.e2ee;
   updateSecurityStatus();
 
   // Mode toggle availability
-  const p2pAvailable = state.p2pEnabled && state.p2pSecureOk;
-  setDisabled(els.modeP2P, !p2pAvailable);
+  setDisabled(els.modeP2P, !state.p2pEnabled);
 
   if (!state.uploadEnabled) {
     setDisabled(els.modeStandard, true);
-    if (p2pAvailable) setMode('p2p');
+    if (state.p2pEnabled) setMode('p2p');
   } else {
     setDisabled(els.modeStandard, false);
   }
@@ -936,14 +943,8 @@ async function startStandardUpload() {
   normaliseLifetimeValue();
   normaliseMaxDownloads();
 
-  // Check if E2EE is available - show warning if not
-  const hasE2EE = state.uploadEnabled && state.e2ee && window.isSecureContext;
-  if (!hasE2EE) {
-    const confirmed = await showInsecureUploadModal();
-    if (!confirmed) return;
-  }
-
-  const encrypt = hasE2EE; // Auto-set encryption based on capability
+  // Encrypted wherever the server allows it, plain HTTP included.
+  const encrypt = state.uploadEnabled && state.e2ee;
   // The server's limit counts in 1024s.
   const maxBytes = Number.isFinite(state.maxSizeMB) && state.maxSizeMB > 0
     ? state.maxSizeMB * 1024 * 1024
@@ -954,7 +955,7 @@ async function startStandardUpload() {
       encrypted: encrypt, chunkSize: state.info?.capabilities?.upload?.chunkSize, maxBytes,
     });
     if (totalEstimated > maxBytes) {
-      if (state.p2pEnabled && state.p2pSecureOk) {
+      if (state.p2pEnabled) {
         setMode('p2p');
         showToast('Over the upload limit. Switched to direct transfer.');
         return startP2PSendFlow();
@@ -970,6 +971,12 @@ async function startStandardUpload() {
     showToast(lifetimeTooLong(state.maxLifetimeHours), 'danger');
     return;
   }
+
+  // Asked once nothing else stops the upload. Over plain HTTP from another
+  // machine, the page could be changed: asked first. Then, unencrypted, the
+  // server could read the files.
+  if (!(await acceptPlainHttpFor('upload'))) return;
+  if (!encrypt && !(await showInsecureUploadModal())) return;
 
   const lifetimeMs = lifetimeMsFromUI();
   els.tagline.textContent = 'Standard Upload';
@@ -1254,14 +1261,11 @@ async function startP2PSendFlow() {
     showToast('Direct transfer is disabled on this server.', 'warning');
     return;
   }
-  if (!state.p2pSecureOk) {
-    showToast('Direct transfers need this page to be opened over HTTPS.', 'warning');
-    return;
-  }
   if (!state.files.length) {
     showToast('Select a file first.', 'warning');
     return;
   }
+  if (!(await acceptPlainHttpFor('send'))) return;
 
   const files = [...state.files];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
@@ -1498,10 +1502,6 @@ async function init() {
   // If standard is disabled, updateCapabilitiesUI will force P2P mode.
   updateCapabilitiesUI();
   updateStartEnabled();
-
-  if (state.p2pEnabled && !state.p2pSecureOk) {
-    showToast('Direct transfers need this page to be opened over HTTPS.', 'warning');
-  }
 }
 
 init();

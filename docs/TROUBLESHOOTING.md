@@ -93,8 +93,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 
 ## 4) Encryption / HTTPS issues
 
-- Browsers only provide some features Dropgate relies on in a **secure context** (HTTPS or localhost), notably the Web Crypto API used for end-to-end encryption. The Web UI also only enables direct transfer (P2P) in a secure context.
-- If you see missing buttons or “blocked” errors in the Web UI, run the server behind HTTPS.
+- **"This server isn't using HTTPS. Use it only on a network you trust."** on every page, and **"Connection Not Secure"** before the first upload or direct send: the page came over plain HTTP from another machine. It still encrypts, on core's own JavaScript crypto, as the browser gives such a page no Web Crypto, but someone on the network could change the page. Run the server behind HTTPS and neither shows. On `localhost` or `127.0.0.1` neither shows either, since browsers count those as secure.
 - An encrypted upload's download page over plain HTTP from another machine says it needs HTTPS, for one file or several: the browser gives the page no Web Crypto there. On `localhost` or `127.0.0.1` it works, since browsers count those as secure. (In 3.x, an encrypted bundle's page said **"Secure Connection Required"** on localhost too; that's fixed in 4.0.)
 - An unencrypted upload's page over plain HTTP from another machine hands each file to the browser to download itself, so several files come as separate downloads, with no ZIP.
 - **A link that says it's from an older version** was made by Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. A Dropgate 4 server can't open it: the sender needs to update and send the files again.

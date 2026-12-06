@@ -213,7 +213,8 @@ export async function expectNothingStored(context, origin, which) {
     }))));
     const shared = await pages[0].evaluate(async () => ({
         indexedDB: (await indexedDB.databases()).map((db) => db.name),
-        cacheStorage: await caches.keys(),
+        // A page with no secure context (plain HTTP from another machine) has no Cache Storage to keep anything in.
+        cacheStorage: globalThis.caches ? await caches.keys() : [],
         serviceWorkers: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope) : [],
     }));
 

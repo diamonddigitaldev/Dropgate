@@ -12,6 +12,7 @@
 import { test as base, expect } from '@playwright/test';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { expectNoSecretsSent, expectNothingStored, keepSecretsFor, Secrets } from './privacy.mjs';
+import { lanAddress, NO_LAN_ADDRESS } from './lan.mjs';
 import { startStunServer } from './stun.mjs';
 
 export { expect };
@@ -91,8 +92,11 @@ async function webkitSavesSpacesAsUnderscores(webkit) {
  * the server's own origin, and every WebSocket message its pages send.
  */
 function watchContext(context, server, secrets) {
-    const origin = new URL(server.baseUrl).origin;
-    const sameOrigin = new Set([origin, origin.replace(/^http/, 'ws')]);
+    const { origin, port } = new URL(server.baseUrl);
+    // The same server at this machine's LAN address is its own origin too (lanOrigin).
+    const lan = lanAddress();
+    const origins = lan ? [origin, `http://${lan}:${port}`] : [origin];
+    const sameOrigin = new Set(origins.flatMap((o) => [o, o.replace(/^http/, 'ws')]));
     const elsewhere = [];
     const check = (url) => {
         const { protocol, origin: to } = new URL(url);
@@ -175,6 +179,21 @@ export const test = base.extend({
         } finally {
             await server.stop();
         }
+    },
+
+    // The server's own pages at this machine's LAN address (helpers/lan.mjs):
+    // plain HTTP, with no secure context, as another machine opens them. With
+    // no such address the test fails in CI, and is skipped elsewhere with a
+    // note. What the browser keeps for that origin is checked after it too.
+    lanOrigin: async ({ server, context }, use, testInfo) => {
+        const address = lanAddress();
+        if (!address) {
+            if (process.env.CI) throw new Error(NO_LAN_ADDRESS);
+            testInfo.skip(true, NO_LAN_ADDRESS);
+        }
+        const origin = `http://${address}:${new URL(server.baseUrl).port}`;
+        await use(origin);
+        if (passed(testInfo)) await expectNothingStored(context, origin, 'the browser');
     },
 
     baseURL: async ({ server }, use) => {

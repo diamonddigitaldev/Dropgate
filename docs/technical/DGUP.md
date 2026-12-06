@@ -183,9 +183,16 @@ Where the server has E2EE off, or an upload chose not to encrypt, the object is 
 
 The client makes 32 more random bytes for each upload. Only their SHA-256 goes with the start (`manageTokenHash`); the client keeps the token for the uploader's delete ([§7](#7-the-uploaders-delete)), and gives it nowhere else.
 
-### 4.10 Secure Context Requirement
+### 4.10 Plain HTTP
 
-The Web UI only encrypts and decrypts in a secure context (HTTPS, or `localhost`), where the browser gives it the Web Crypto API. (Core itself can do both without it, with its own JavaScript crypto: [Crypto](../core/crypto.md).) On a page that isn't one, the Web UI doesn't encrypt, and says so, with its server's address ("Not encrypted: drop.example.com is plain HTTP, so the server can read your files."), and asks before it sends anything (the Upload Security Warning); its download page says an encrypted upload can't be downloaded there ([§9.2](#92-the-download-page)).
+A page served over plain HTTP from another machine (such as `http://192.168.1.10`) isn't a secure context, so the browser gives it no Web Crypto API. The Web UI encrypts there all the same, on core's own JavaScript crypto ([Crypto](../core/crypto.md)), but someone on the network could change the page itself, so it says so:
+
+- **Every page** shows a banner under its title: "This server isn't using HTTPS. Use it only on a network you trust."
+- **The home page's security card** is amber: "End-to-end encrypted, but drop.example.com is plain HTTP."
+- **Before the first upload or direct send** on each page load, it asks: "Connection Not Secure", "Someone on this network could change this page to read your files.", with **Upload Anyway** or **Send Anyway**, and **Cancel**. Cancel leaves the page as it was, and asks again next time. Once answered it isn't asked again until the page reloads. Nothing is kept.
+- **On a server with end-to-end encryption off,** the card is red ("Not encrypted: drop.example.com is plain HTTP, so the server can read your files."), and the home page asks this first, then the Upload Security Warning.
+
+HTTPS, and `http://localhost`, `127.0.0.1` and `[::1]`, are secure contexts: no banner, no question, and the card is green. The page decides for itself, so the server sends the same page either way. An encrypted upload's download page there still says it can't be downloaded ([§9.2](#92-the-download-page)).
 
 ---
 
@@ -732,7 +739,7 @@ Dropgate 4 works with no Dropgate 3 client, link or upload. Each gets a clear "u
 
 ### 15.1 Server Deployment
 
-- **Always deploy behind a reverse proxy that terminates TLS.** The Web UI only encrypts and decrypts in a secure context. Self-signed certificates are acceptable for private deployments but reduce trust for external users.
+- **Always deploy behind a reverse proxy that terminates TLS.** Over plain HTTP the Web UI still encrypts, but someone on the network could change its pages, so it warns on every page ([§4.10](#410-plain-http)), and the server says so as it starts. Self-signed certificates are acceptable for private deployments but reduce trust for external users.
 - **Set `UPLOAD_MAX_FILE_SIZE_MB` and `UPLOAD_MAX_STORAGE_GB` to sensible values.** Unbounded storage invites abuse.
 - **Set `UPLOAD_MAX_FILE_LIFETIME_HOURS` conservatively.** Shorter lifetimes reduce exposure if a server is compromised.
 - **Keep `UPLOAD_PRESERVE_UPLOADS=false` unless persistence is specifically required.** Default mode starts clean at each restart, minimising the time uploaded data is at rest.

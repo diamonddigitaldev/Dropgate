@@ -218,12 +218,14 @@ if (process.env.PEERJS_DEBUG !== undefined) {
 const uploadEnableE2EE = process.env.UPLOAD_ENABLE_E2EE !== 'false';
 if (enableUpload) log('info', `Upload End-to-End Encryption (E2EE) Enabled: ${uploadEnableE2EE}`);
 
-if (enableUpload && uploadEnableE2EE) {
-    log('warn', 'Upload E2EE is enabled. Serve it over HTTPS, or browsers can\'t encrypt or decrypt.');
+// The server can't tell whether a TLS proxy is in front of it, so it says this
+// whenever a browser's page would encrypt: one opened over plain HTTP from
+// another machine still does, but shows a warning first.
+if ((enableUpload && uploadEnableE2EE) || enableP2P) {
+    log('warn', 'Plain HTTP: browsers on other machines will show a warning. Serve it over HTTPS.');
 }
 
 if (enableP2P) {
-    log('warn', 'P2P is enabled. Serve it over HTTPS, or browsers can\'t make direct transfers.');
     log('info', `P2P_STUN_SERVERS: ${p2pStunUrls.length ? p2pStunUrls.join(', ') : 'none'}`);
     log('info', `P2P_LOCATOR_LETTERS: ${p2pLocatorLetters} (${(24 ** p2pLocatorLetters).toLocaleString('en-US')} codes at once)`);
     log('info', `P2P_MAX_CODES_PER_IP: ${p2pMaxCodesPerIp === 0 ? '0 (codes off)' : p2pMaxCodesPerIp}`);

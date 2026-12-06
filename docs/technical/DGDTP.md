@@ -1034,7 +1034,7 @@ The secure channel's, the rendezvous client's and the engine's constants are in 
 
 ### 23.1 Server Deployment
 
-- **Deploy the Dropgate Server behind HTTPS.** Browsers allow direct transfers only in a secure context, and the rendezvous MUST be reached over HTTPS and WSS (or `localhost` for development). A reverse proxy has to pass WebSocket upgrades on `/api/v4/rendezvous`.
+- **Deploy the Dropgate Server behind HTTPS.** The rendezvous SHOULD be reached over HTTPS and WSS (or `localhost` for development). Over plain HTTP from another machine, the Web UI's home page still sends, after it warns that someone on the network could change the page ([DGUP §4.10](DGUP.md#410-plain-http)); its receive page needs HTTPS. A reverse proxy has to pass WebSocket upgrades on `/api/v4/rendezvous`.
 - **Say how many proxies are in front** with `TRUST_PROXY` (`TRUST_PROXY=1` behind one), so the code count counts each device's own address, not the proxy's for all of them; and leave it unset for a server reached directly, so no device can name an address of its choosing ([§5.1](#51-the-connection)).
 - **A server can stop a transfer, not read it.** Everything the rendezvous relays is sealed, and both devices' certificates are checked inside the encrypted handshake, so a server that changes anything ends the connection ([§4.1](#41-what-it-protects-and-what-it-doesnt)).
 - **Choose the STUN server.** Cloudflare's is the default and suits most servers. For privacy, offer one you run, or none (`P2P_STUN_SERVERS=none`), for devices that reach each other directly.

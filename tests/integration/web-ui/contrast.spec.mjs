@@ -1,12 +1,15 @@
 // Every text pairing on every web UI page meets WCAG 2.2 AA, in the light theme
 // and the dark one, in each state a person sees: the home page as it opens, with
 // files and a field in error, mid-upload, paused, the result screen and its
-// modals, a direct transfer's card, the toasts; the download page for one file
+// modals, a direct transfer's card, the toasts; over plain HTTP from another
+// machine, its banner, amber security card and warning (axe clean in full,
+// too); the download page for one file
 // and several; the direct receive page; the not-found and older-version pages.
 // axe-core's color-contrast checks each (helpers/contrast.mjs), as electron-kit
 // checks the desktop app's. Where the keyboard's focus goes, the ring it shows is
 // solid, at least 2px, and 3:1 against the page in both themes.
-import { expectContrast, expectFocusRings, settled } from '../helpers/contrast.mjs';
+import AxeBuilder from '@axe-core/playwright';
+import { THEMES, expectContrast, expectFocusRings, settled, useTheme } from '../helpers/contrast.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
@@ -239,4 +242,40 @@ test("the not-found page, a Dropgate 3 link, the older-version page, and the rec
         await expect(page.locator('#title')).not.toHaveText(/connecting/i, { timeout: 30_000 });
         await expectContrast(page, "the receive page, for a code that isn't there");
     }
+});
+
+test.describe('over plain HTTP from another machine', () => {
+    /** axe's every rule on `selector`, in both themes. */
+    async function expectAxeClean(page, selector, what) {
+        const found = [];
+        for (const theme of THEMES) {
+            await useTheme(page, theme);
+            const { violations } = await new AxeBuilder({ page }).include(selector).analyze();
+            for (const v of violations) found.push(`${theme}: ${v.id} on ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+        }
+        await useTheme(page, 'light');
+        expect(found, `axe on ${what}`).toEqual([]);
+    }
+
+    test("the banner and the amber security card on the home page, Connection Not Secure, and the not-found page's banner", async ({ page, lanOrigin }) => {
+        await page.goto(`${lanOrigin}/`);
+        await expect(page.locator('#securityText')).toHaveText(/plain HTTP/);
+        await expect(page.locator('#insecure-banner')).toBeVisible();
+        await expectContrast(page, 'the home page over plain HTTP');
+        await expectAxeClean(page, '#insecure-banner', 'the banner');
+
+        const file = madeUpFile('Contrast LAN é.bin', 1_000, 80);
+        secretsOf(page).addFiles([file], { storedByServer: false });
+        await page.locator('#fileInput').setInputFiles([file]);
+        await page.locator('#startBtn').click();
+        await expect(page.locator('#plainHttpModal')).toBeVisible();
+        await expectContrast(page, 'Connection Not Secure');
+        await expectAxeClean(page, '#plainHttpModal', 'Connection Not Secure');
+
+        // Not closed first: headless Firefox crashes on a click in a modal axe has just been over.
+        // Cancel is checked in plain-http-lan.spec.mjs.
+        await page.goto(`${lanOrigin}/no-such-page`);
+        await expect(page.locator('#insecure-banner')).toBeVisible();
+        await expectContrast(page, 'the not-found page over plain HTTP');
+    });
 });

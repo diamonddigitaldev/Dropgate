@@ -270,6 +270,25 @@ test("with direct transfer off, its settings aren't read, so none of them stops 
     });
 });
 
+test('a server whose browsers would encrypt says once that plain HTTP shows a warning on other machines; one that never encrypts says nothing of HTTPS', async () => {
+    const LINE = '[WARN] Plain HTTP: browsers on other machines will show a warning. Serve it over HTTPS.';
+    const httpsLines = (server) => linesNaming(server, 'HTTPS').map((l) => l.replace(/^\[[^\]]*\] /, ''));
+    for (const env of [
+        { ...UPLOADS, ENABLE_P2P: 'false' },
+        { ...UPLOADS, UPLOAD_ENABLE_E2EE: 'false', ENABLE_P2P: 'true' },
+        { ...UPLOADS, ENABLE_P2P: 'true' },
+        { ENABLE_UPLOAD: 'false', ENABLE_P2P: 'true' },
+    ]) {
+        await withServer(env, async (server) => {
+            assert.deepEqual(httpsLines(server), [LINE], `with ${JSON.stringify(env)}`);
+        });
+    }
+    // Uploads without end-to-end encryption, and no direct transfers: the only server that never encrypts.
+    await withServer({ ...UPLOADS, UPLOAD_ENABLE_E2EE: 'false', ENABLE_P2P: 'false' }, async (server) => {
+        assert.deepEqual(httpsLines(server), []);
+    });
+});
+
 test('PEERJS_DEBUG set to anything starts the server with one warning that it was removed, and nothing else about it', async () => {
     for (const value of ['true', 'false', '']) {
         await withServer({ PEERJS_DEBUG: value }, async (server) => {

@@ -12,6 +12,43 @@ export function pageClient() {
 }
 
 /**
+ * Whether this page came over plain HTTP from another machine, so it has no
+ * secure context: http://localhost and 127.0.0.1 are secure contexts, as
+ * HTTPS is. Core still encrypts here, on its own JavaScript crypto, but
+ * someone on the network could change the page itself. So every page says so
+ * in its banner, and asks before its first transfer.
+ */
+export const plainHttp = location.protocol === 'http:' && !window.isSecureContext;
+
+// Every page loads this module, so every page shows the banner.
+if (plainHttp) document.getElementById('insecure-banner')?.removeAttribute('hidden');
+
+/** The warning's button, for each transfer it comes before. */
+export const PLAIN_HTTP_BUTTONS = Object.freeze({
+  upload: 'Upload Anyway',
+  send: 'Send Anyway',
+  download: 'Download Anyway',
+  connect: 'Connect Anyway',
+});
+
+let plainHttpAccepted = false;
+
+/**
+ * Before a transfer on a plain-HTTP page, the "Connection Not Secure"
+ * warning, once per page load: `ask(button)` shows it with the button for
+ * `transfer` and says whether that button was pressed. Cancel asks again next
+ * time. Nothing is kept, so a reload asks again. Elsewhere it never asks.
+ * @param {keyof typeof PLAIN_HTTP_BUTTONS} transfer
+ * @param {(button: string) => Promise<boolean>} ask
+ * @returns {Promise<boolean>} Whether the transfer may go ahead.
+ */
+export async function acceptPlainHttp(transfer, ask) {
+  if (!plainHttp || plainHttpAccepted) return true;
+  plainHttpAccepted = await ask(PLAIN_HTTP_BUTTONS[transfer]);
+  return plainHttpAccepted;
+}
+
+/**
  * The name a bundle's ZIP is saved under, for when it's saved, in local time:
  * "dropgate-bundle-20261010-143205.zip" (YYYYMMDD-HHMMSS), as the desktop app
  * names its own. It says nothing of the files, the upload or the code.
