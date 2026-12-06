@@ -224,7 +224,7 @@ export class SenderSession {
       this.#fail(new DropgateError({ code: 'SOURCE_UNAVAILABLE', message: 'Reading a file stopped for 2 minutes, so the transfer ended.' }), g);
     });
     this.#window = new RecoveryWindow(timers, channel.hello.reconnectWindowSeconds, channel.peerHello.reconnectWindowSeconds, () => {
-      if (this.reconnecting) this.#fail(recoveryExhausted('local'), this.#generation);
+      if (this.reconnecting) this.#fail(recoveryExhausted('sender', 'local'), this.#generation);
     });
     this.#link = this.#makeLink(channel);
     this.#maxData = dataBytes(this.#link.recordBytes);

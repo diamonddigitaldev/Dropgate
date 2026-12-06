@@ -58,7 +58,7 @@ export const ERROR_CODES = {
   PEER_FAILED: { origin: 'peer', retryable: false, message: 'The other device reported an error.' },
   PEER_CLOSED: { origin: 'peer', retryable: false, message: 'The other device closed Dropgate before the transfer finished.' },
   PAUSE_LIMIT: { origin: 'local', retryable: false, message: 'The transfer was paused for too long.' },
-  RECOVERY_EXHAUSTED: { origin: 'local', retryable: false, message: "Couldn't reconnect, so the transfer ended." },
+  RECOVERY_EXHAUSTED: { origin: 'local', retryable: false, message: "Couldn't reconnect to the other device." },
   INVALID_MESSAGE: { origin: 'peer', retryable: false, message: "The other device sent something this version of Dropgate doesn't understand." },
   UNEXPECTED_ERROR: { origin: 'local', retryable: false, message: 'Something unexpected went wrong.' },
 } as const satisfies Record<string, ErrorCodeInfo>;

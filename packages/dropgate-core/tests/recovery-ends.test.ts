@@ -153,7 +153,8 @@ describe('the reconnect window, over werift through the real server', () => {
     expect(`${said(r)} / ${said(s)}`).toBe('failed RECOVERY_EXHAUSTED / failed RECOVERY_EXHAUSTED');
     const origins = [r, s].map((o) => (o.state === 'failed' ? o.error.origin : undefined));
     expect(origins).toContain('local');
-    for (const o of [r, s]) expect(o.state === 'failed' && o.error.message).toBe("Couldn't reconnect, so the transfer ended.");
+    expect(r.state === 'failed' && r.error.message).toBe("Couldn't reconnect to the sender.");
+    expect(s.state === 'failed' && s.error.message).toBe("Couldn't reconnect to the receiver.");
     // Each side let everything go: the room, the path, R.
     await until(() => t.sender.transferRoom?.state === 'closed', "the sender's room closed");
     // The receiver's path lets go once its close has been handed over, just after its outcome.

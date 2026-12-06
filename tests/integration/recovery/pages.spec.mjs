@@ -12,7 +12,8 @@
 //   StreamSaver and into a ZIP: a new connection carries on from the last
 //   block the receiver saved, so only what follows is sent again.
 // - The window running out: a 10 s reconnect window, the network never back,
-//   both pages ending "Couldn't reconnect, so the transfer ended."
+//   the receive page ending "Couldn't reconnect to the sender." and the home
+//   page "Couldn't reconnect to the receiver."
 // - The words: "Reconnecting…" with the time left counting down, "Waiting for
 //   the sender (or receiver) to come back." while the other page has left the
 //   server too, and nothing extra once it's back.
@@ -261,7 +262,7 @@ for (const several of [false, true]) {
     });
 }
 
-test('the window running out: a 10 s reconnect window and the network never back, both pages count it down from 0:10, then end "Couldn\'t reconnect, so the transfer ended."', async ({ page, otherContext }) => {
+test('the window running out: a 10 s reconnect window and the network never back, both pages count it down from 0:10, then each end saying it couldn\'t reconnect to the other', async ({ page, otherContext }) => {
     test.setTimeout(120_000);
     await relayed(page, otherContext, { windowMs: 10_000, slow: 300 });
     const file = madeUpFile('Never back.bin', 32 * MiB, 73);
@@ -271,9 +272,9 @@ test('the window running out: a 10 s reconnect window and the network never back
         relay.drop(true);
         await bothReconnecting(page, receiver, 10);
         await expect(receiver.locator('#title')).toHaveText('Transfer Failed', { timeout: 30_000 });
-        await expect(receiver.locator('#message')).toHaveText("Couldn't reconnect, so the transfer ended.");
+        await expect(receiver.locator('#message')).toHaveText("Couldn't reconnect to the sender.");
         await expect(page.locator('#shareTitle')).toHaveText('Transfer Failed', { timeout: 30_000 });
-        await expect(page.locator('#shareSub')).toHaveText("Couldn't reconnect, so the transfer ended.");
+        await expect(page.locator('#shareSub')).toHaveText("Couldn't reconnect to the receiver.");
     });
 });
 

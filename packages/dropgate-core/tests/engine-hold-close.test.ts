@@ -386,7 +386,7 @@ describe('a long pause, and a peer gone quiet (fake clock)', () => {
     expect([said(r), said(s)]).toEqual(['failed RECOVERY_EXHAUSTED', 'failed RECOVERY_EXHAUSTED']);
     const errors = [r, s].map((o) => (o.state === 'failed' ? o.error : undefined));
     expect(errors.map((e) => e?.origin)).toEqual(['local', 'peer']);
-    expect(errors.map((e) => e?.message)).toEqual(["Couldn't reconnect, so the transfer ended.", "Couldn't reconnect, so the transfer ended."]);
+    expect(errors.map((e) => e?.message)).toEqual(["Couldn't reconnect to the sender.", "Couldn't reconnect to the receiver."]);
     expect(closesSent(run.rendezvous)).toEqual({ receiver: 1, sender: 0 });
     expect([receiver.reconnecting, run.sender.reconnecting, receiver.deadline, run.sender.deadline]).toEqual([false, false, null, null]);
   }, 30_000);
@@ -1200,8 +1200,8 @@ const ROWS: Row[] = [
     },
   },
   {
-    what: 'the reconnect window ran out (the receiver\'s first)', receiver: "failed RECOVERY_EXHAUSTED: Couldn't reconnect, so the transfer ended.",
-    sender: "failed RECOVERY_EXHAUSTED: Couldn't reconnect, so the transfer ended.", closer: 'receiver',
+    what: 'the reconnect window ran out (the receiver\'s first)', receiver: "failed RECOVERY_EXHAUSTED: Couldn't reconnect to the sender.",
+    sender: "failed RECOVERY_EXHAUSTED: Couldn't reconnect to the receiver.", closer: 'receiver',
     run: async () => {
       const t = await reconnectingRow(78, { window: 60, senderLater: 5000 });
       await t.clock.advance(60_000, 1000);

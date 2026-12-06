@@ -226,7 +226,7 @@ export class DirectReceiver {
       this.#fail(new DropgateError({ code: 'OUTPUT_STALLED' }), g);
     });
     this.#window = new RecoveryWindow(this.#timers, channel.hello.reconnectWindowSeconds, channel.peerHello.reconnectWindowSeconds, () => {
-      if (this.reconnecting) this.#fail(recoveryExhausted('local'), this.#generation);
+      if (this.reconnecting) this.#fail(recoveryExhausted('receiver', 'local'), this.#generation);
     });
     this.#noProgress = new Deadline(this.#timers, () => this.#noProgressDue(), () => {
       this.#lastDataAt = this.#timers.now();

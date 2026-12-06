@@ -340,7 +340,7 @@ test.describe('while it runs', () => {
         const closed = 'The sender closed Dropgate before the transfer finished.';
         // A page busy sending doesn't always get its message out before it's gone: then the receive page reconnects for its
         // window, 2 minutes, before it says it couldn't reconnect.
-        const lost = "Couldn't reconnect, so the transfer ended.";
+        const lost = "Couldn't reconnect to the sender.";
         await expect(receiver.locator('#title')).toHaveText('Transfer Failed', { timeout: 180_000 });
         await expect(receiver.locator('#message')).toHaveText(new RegExp(`^(${closed.replace(/\./g, '\\.')}|${lost.replace(/\./g, '\\.')})$`));
     });

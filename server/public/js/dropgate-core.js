@@ -90,7 +90,7 @@ var ERROR_CODES = {
   PEER_FAILED: { origin: "peer", retryable: false, message: "The other device reported an error." },
   PEER_CLOSED: { origin: "peer", retryable: false, message: "The other device closed Dropgate before the transfer finished." },
   PAUSE_LIMIT: { origin: "local", retryable: false, message: "The transfer was paused for too long." },
-  RECOVERY_EXHAUSTED: { origin: "local", retryable: false, message: "Couldn't reconnect, so the transfer ended." },
+  RECOVERY_EXHAUSTED: { origin: "local", retryable: false, message: "Couldn't reconnect to the other device." },
   INVALID_MESSAGE: { origin: "peer", retryable: false, message: "The other device sent something this version of Dropgate doesn't understand." },
   UNEXPECTED_ERROR: { origin: "local", retryable: false, message: "Something unexpected went wrong." }
 };
@@ -9337,7 +9337,6 @@ function sameBytes(a, b) {
 var invalidMessage2 = () => new DropgateError({ code: "INVALID_MESSAGE" });
 var integrityFailed = (message) => new DropgateError({ code: "INTEGRITY_FAILED", origin: "peer", message });
 var offerTimedOut = () => new DropgateError({ code: "TIMED_OUT", origin: "local", message: "The offer wasn't accepted within 10 minutes." });
-var recoveryExhausted = (origin) => new DropgateError({ code: "RECOVERY_EXHAUSTED", origin });
 var CLOSE_DETAILS2 = /* @__PURE__ */ new Set([
   "OUTPUT_WRITE_FAILED",
   "OUTPUT_STALLED",
@@ -9384,6 +9383,9 @@ var PEER_FAILED_WORDS = Object.freeze({
   })
 });
 var OTHER = Object.freeze({ sender: "receiver", receiver: "sender" });
+function recoveryExhausted(side, origin) {
+  return new DropgateError({ code: "RECOVERY_EXHAUSTED", origin, message: `Couldn't reconnect to the ${OTHER[side]}.` });
+}
 function pauseLimitWords(seconds) {
   const [n, unit] = seconds % 86400 === 0 ? [seconds / 86400, "day"] : seconds % 3600 === 0 ? [seconds / 3600, "hour"] : seconds % 60 === 0 ? [seconds / 60, "minute"] : [seconds, "second"];
   return `${n}-${unit}`;
@@ -9411,7 +9413,7 @@ function outcomeOfClose(close2, side, peerPauseLimitSeconds = 0) {
     case "PAUSE_LIMIT":
       return { state: "failed", error: pauseLimitReached(side, "peer", peerPauseLimitSeconds) };
     case "RECOVERY_EXHAUSTED":
-      return { state: "failed", error: recoveryExhausted("peer") };
+      return { state: "failed", error: recoveryExhausted(side, "peer") };
     case "TAKEN":
       if (side === "receiver") {
         return {
@@ -10873,7 +10875,7 @@ var DirectReceiver = class {
       __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, new DropgateError({ code: "OUTPUT_STALLED" }), g);
     }));
     __privateSet(this, _window, new RecoveryWindow(__privateGet(this, _timers10), channel.hello.reconnectWindowSeconds, channel.peerHello.reconnectWindowSeconds, () => {
-      if (this.reconnecting) __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, recoveryExhausted("local"), __privateGet(this, _generation2));
+      if (this.reconnecting) __privateMethod(this, _DirectReceiver_instances, fail_fn).call(this, recoveryExhausted("receiver", "local"), __privateGet(this, _generation2));
     }));
     __privateSet(this, _noProgress, new Deadline(__privateGet(this, _timers10), () => __privateMethod(this, _DirectReceiver_instances, noProgressDue_fn).call(this), () => {
       __privateSet(this, _lastDataAt, __privateGet(this, _timers10).now());
@@ -12542,7 +12544,7 @@ var SenderSession = class {
       __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, new DropgateError({ code: "SOURCE_UNAVAILABLE", message: "Reading a file stopped for 2 minutes, so the transfer ended." }), g);
     }));
     __privateSet(this, _window2, new RecoveryWindow(timers, channel.hello.reconnectWindowSeconds, channel.peerHello.reconnectWindowSeconds, () => {
-      if (this.reconnecting) __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, recoveryExhausted("local"), __privateGet(this, _generation3));
+      if (this.reconnecting) __privateMethod(this, _SenderSession_instances, fail_fn2).call(this, recoveryExhausted("sender", "local"), __privateGet(this, _generation3));
     }));
     __privateSet(this, _link2, __privateMethod(this, _SenderSession_instances, makeLink_fn2).call(this, channel));
     __privateSet(this, _maxData2, dataBytes(__privateGet(this, _link2).recordBytes));

@@ -615,9 +615,6 @@ export const integrityFailed = (message: string) => new DropgateError({ code: 'I
 /** No one accepted the offer in time. */
 export const offerTimedOut = () => new DropgateError({ code: 'TIMED_OUT', origin: 'local', message: "The offer wasn't accepted within 10 minutes." });
 
-/** A recovery that hadn't worked by the reconnect window's end: this side's own (`local`), or the other side's, told by its CLOSE. */
-export const recoveryExhausted = (origin: 'local' | 'peer') => new DropgateError({ code: 'RECOVERY_EXHAUSTED', origin });
-
 const CLOSE_DETAILS = new Set<string>([
   'OUTPUT_WRITE_FAILED', 'OUTPUT_STALLED', 'SOURCE_UNAVAILABLE', 'INTEGRITY_FAILED', 'INVALID_MANIFEST', 'INVALID_MESSAGE', 'TIMED_OUT',
   'CAPABILITY_UNSUPPORTED',
@@ -672,6 +669,14 @@ const PEER_FAILED_WORDS: Readonly<Record<Side, Readonly<Record<string, string>>>
 
 const OTHER: Readonly<Record<Side, Side>> = Object.freeze({ sender: 'receiver', receiver: 'sender' });
 
+/**
+ * A recovery that hadn't worked by the reconnect window's end: this side's own
+ * (`local`), or the other side's, told by its CLOSE. It names the other device.
+ */
+export function recoveryExhausted(side: Side, origin: 'local' | 'peer'): DropgateError {
+  return new DropgateError({ code: 'RECOVERY_EXHAUSTED', origin, message: `Couldn't reconnect to the ${OTHER[side]}.` });
+}
+
 /** A pause limit as words: "1-hour", "90-minute", "2-day". */
 export function pauseLimitWords(seconds: number): string {
   const [n, unit] = seconds % 86400 === 0 ? [seconds / 86400, 'day']
@@ -711,7 +716,7 @@ export function outcomeOfClose(close: CloseWhy, side: Side, peerPauseLimitSecond
     case 'PAUSE_LIMIT':
       return { state: 'failed', error: pauseLimitReached(side, 'peer', peerPauseLimitSeconds) };
     case 'RECOVERY_EXHAUSTED':
-      return { state: 'failed', error: recoveryExhausted('peer') };
+      return { state: 'failed', error: recoveryExhausted(side, 'peer') };
     case 'TAKEN':
       if (side === 'receiver') {
         return {
