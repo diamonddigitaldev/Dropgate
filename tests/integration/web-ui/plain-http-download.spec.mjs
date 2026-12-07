@@ -23,7 +23,7 @@ import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs'
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, expectTone, lowerReceiveLimit, toneOf } from '../helpers/webui.mjs';
+import { download, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
 
 const WARNING_TITLE = 'Connection Not Secure';
 const TOO_LARGE = ['Download Too Large', 'Without HTTPS, a browser can take up to 1 GB.'];
@@ -52,35 +52,6 @@ async function upload(page, server, origin, files, { encrypt = true, maxDownload
     const { link } = await uploadWithCore(server, files, { encrypt, maxDownloads });
     secretsOf(page).addLink(link);
     return at(origin, link);
-}
-
-/**
- * Every object URL the context's pages make and let go, as `{ made, revoked }`
- * lists of blob: addresses, kept here in the test so a page that's gone has
- * still told it. And what the pages copy, in `copied`.
- */
-async function watchPages(context) {
-    const seen = { made: [], revoked: [], copied: [] };
-    await context.exposeBinding('__seen', (_, kind, value) => seen[kind].push(value));
-    await context.addInitScript(() => {
-        const create = URL.createObjectURL.bind(URL);
-        const revoke = URL.revokeObjectURL.bind(URL);
-        URL.createObjectURL = (object) => {
-            const url = create(object);
-            window.__seen('made', url);
-            return url;
-        };
-        URL.revokeObjectURL = (url) => {
-            window.__seen('revoked', url);
-            revoke(url);
-        };
-        const exec = document.execCommand.bind(document);
-        document.execCommand = (command, ...rest) => {
-            if (command === 'copy') window.__seen('copied', document.activeElement?.value ?? String(getSelection()));
-            return exec(command, ...rest);
-        };
-    });
-    return seen;
 }
 
 /** The requests for an upload's bytes the server has had: content, by lease, or by range, and leases taken. */

@@ -93,7 +93,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 
 ## 4) Encryption / HTTPS issues
 
-- **"This server isn't using HTTPS. Use it only on a network you trust."** on every page, and **"Connection Not Secure"** before the first upload, direct send or download: the page came over plain HTTP from another machine. It still encrypts, on core's own JavaScript crypto, as the browser gives such a page no Web Crypto, but someone on the network could change the page. Run the server behind HTTPS and neither shows. On `localhost` or `127.0.0.1` neither shows either, since browsers count those as secure.
+- **"This server isn't using HTTPS. Use it only on a network you trust."** on every page, and **"Connection Not Secure"** before the first upload, direct send, download or direct receive: the page came over plain HTTP from another machine. It still encrypts, on core's own JavaScript crypto, as the browser gives such a page no Web Crypto, but someone on the network could change the page. Run the server behind HTTPS and neither shows. On `localhost` or `127.0.0.1` neither shows either, since browsers count those as secure.
 - **"Download Too Large"** / **"Without HTTPS, a browser can take up to 1 GB."** on an encrypted upload's download page over plain HTTP from another machine: there, the page can't write to disk as the file comes, so it keeps the file in memory and hands it to the browser at the end, and 1 GB is the most it takes (a ZIP of several files counts their total; each file that fits can still be downloaded on its own). Use **Copy Link** to open it over HTTPS or in the desktop app, or run the server behind HTTPS.
 - **"Download Handed Over"** / **"Check your browser's downloads."**: the encrypted file was kept in memory, checked, and handed to the browser to save. Look in the browser's list of downloads; it's saved under its own name.
 - **"Download Failed"** / **"Your browser may have run out of memory."** after an encrypted download over plain HTTP: reading the file back from memory failed, so it wasn't handed over. Close other tabs and press **Try Again**, or use HTTPS or the desktop app, which write to disk as they go.
@@ -102,7 +102,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 
 ## 5) P2P issues (Direct transfer)
 
-- P2P generally requires **HTTPS** (localhost is the usual exception).
+- Over plain HTTP from another machine, direct transfers work after "Connection Not Secure", and a browser receives up to 1 GB (the receive page, below). HTTPS takes any size.
 - If peers can’t connect or get stuck “connecting”:
   - Try a different network (mobile hotspot is a quick test).
   - Confirm `ENABLE_P2P=true`.
@@ -127,7 +127,10 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **"No transfer has that code or link. It may have ended, or the code was used.":** the sender's page was closed or the transfer ended, or the code was typed once already. Ask the sender to send again. A link's page offers Retry, for when the sender's page was only reloading.
 - **"Too many codes tried from this network. Try again in a few minutes.":** the server allows each address 5 tries by code in 10 minutes that don't work out (a wrong code, or a receive left before it connected), so nobody can guess at codes quickly. Wait until the oldest of those tries is 10 minutes old, or open the sender's link, which isn't counted. A right code never counts. On a network many people share (an office, a school), behind a reverse proxy check `TRUST_PROXY` is set, or everyone counts as the proxy's one address.
 - **"This browser can't save the download here.":** the page couldn't load what saves the download (StreamSaver), or the browser refused it, such as in some private windows. Nothing was accepted: a link's page never connected, and a code wasn't spent. Try another browser, or a normal window. If it comes at Download, the sender's page waits for another receiver, and the link still works.
-- **"Secure Connection Required":** direct transfers need the page over HTTPS (or `localhost`).
+- **"Connection Not Secure" at Connect:** the page came over plain HTTP from another machine, where someone on the network could change it. **Connect Anyway** connects; **Cancel** leaves the page as it was. A code opened in the address waits for Connect there, as a link does.
+- **"Transfer Too Large"** / **"Without HTTPS, a browser can take up to 1 GB.":** over plain HTTP the page keeps what it receives in memory, and the sender's files came to more than 1 GB in all. Nothing was received, and the sender's page reads "Too large for the recipient's browser without HTTPS." Ask them to send again, and open the link over HTTPS.
+- **"Transfer Handed Over"** / **"Check your browser's downloads.":** over plain HTTP, the files were kept in memory, checked, and handed to the browser to save (several as one ZIP). Look in the browser's list of downloads.
+- **"Transfer Failed"** / **"Your browser may have run out of memory."** after a receive over plain HTTP: reading the files back from memory failed, so they weren't handed over. The sender's transfer has ended: close other tabs and ask them to send again, or receive it over HTTPS.
 - **"Someone entered the wrong code. Here's a new one." on the sending page:** a code takes one try. The receiver who typed it wrong sees the transfer fail; give them the new code. **"No code is free yet…":** every code the server can hand out is held by other senders. The link works; a code shows by itself once one frees.
 
 **When the connection drops mid-transfer**

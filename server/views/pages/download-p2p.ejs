@@ -9,6 +9,8 @@
   <script src="/vendor/streamsaver/streamsaver.js"></script>
   <script nonce="<%= nonce %>">if (window.streamSaver) streamSaver.mitm = '/vendor/streamsaver/mitm.html';</script>
   <script src="/js/theme.js" defer></script>
+  <%# For "Connection Not Secure", over plain HTTP from another machine. %>
+  <script src="/vendor/bootstrap/bootstrap.min.js" defer></script>
   <%# The page asks the server nothing until someone connects: download-p2p.js says when. %>
   <script type="module" src="/js/download-p2p.js"></script>
 </head>
@@ -22,7 +24,7 @@
       <div id="status-card" class="card shadow-sm border border-primary">
         <div class="card-body p-4">
           <div id="icon-container" class="mb-3 text-primary"><span class="material-icons-round">sync_alt</span></div>
-          <h5 class="card-title mb-2" id="title">Direct Transfer</h5>
+          <h2 class="card-title h5 mb-2" id="title">Direct Transfer</h2>
           <%# What follows the message brings its own space above, so none is left under it when nothing does. %>
           <p class="card-text text-body-secondary mb-0" id="message">Opening the transfer…</p>
           <%# A pause made while reconnecting, under the time left. %>
@@ -96,6 +98,8 @@
       </div>
     </div>
   </main>
+
+  <%- include('../partials/plain-http-warning') %>
 
   <%- include('../partials/footer') %>
 </body>

@@ -3,7 +3,9 @@
 //
 // - A link's page (/p2p#<secret>) asks nothing of anyone until Connect, even
 //   left open, and the sender learns someone is there only then; the files'
-//   names and sizes show only once connected.
+//   names and sizes show only once connected. Over plain HTTP from another
+//   machine, Connect asks first ("Connection Not Secure"), and nothing is
+//   asked of anyone until Connect Anyway.
 // - A code after the # (/p2p#<code>: typed on the home page, or opened as it is)
 //   is out of the address before the page asks anything, and connects with
 //   no click; it never reaches the server, but for its locator.
@@ -30,7 +32,7 @@ import fs from 'node:fs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
+import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, recordPeerConnections, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
 import { openRoom } from '../../../server/test/helpers/rendezvous.mjs';
 
 test.use({ localStun: true });
@@ -97,8 +99,9 @@ test.describe("a link's page", () => {
     const PAGE_FILES = new Set([
         '/p2p', '/css/bootstrap-base.css', '/css/download-common.css', '/css/code-input.css', '/vendor/bootstrap/bootstrap.min.css',
         '/vendor/material-icons/round.css', '/vendor/material-icons/material-icons-round.woff2', '/vendor/material-icons/material-icons-round.woff',
-        '/vendor/streamsaver/streamsaver.js', '/js/theme.js', '/js/download-p2p.js', '/js/dropgate-core.js', '/js/page-common.js',
-        '/js/status-card.js', '/js/code-input.js', '/assets/icon.png', '/assets/favicon.ico', '/manifest.json',
+        '/vendor/streamsaver/streamsaver.js', '/vendor/bootstrap/bootstrap.min.js', '/js/theme.js', '/js/download-p2p.js', '/js/dropgate-core.js',
+        '/js/page-common.js', '/js/status-card.js', '/js/code-input.js', '/js/modals.js', '/js/blob-sink.js', '/assets/icon.png',
+        '/assets/favicon.ico', '/manifest.json',
     ]);
 
     test('asks nothing of anyone until Connect, even 30 s on, shows nothing of the files, and the sender learns of the receiver only after Connect', async ({ page, otherContext, server }) => {
@@ -141,6 +144,76 @@ test.describe("a link's page", () => {
         const got = await download(receiver, receiver.locator('#download-button'));
         await receiverSays(receiver, 'Transfer Complete', 'Handed to your browser. Check your downloads.');
         await senderEnded(page, 'Transfer Complete', "Delivered to the recipient's browser.");
+        expect(got.name).toBe(savedName(file.name));
+        expect(summary(got.bytes)).toEqual(summary(file.buffer));
+    });
+
+    test('over plain HTTP from another machine, the same, and Connect asks first: nothing connects until Connect Anyway, and Cancel leaves the page as it was', async ({ page, otherContext, lanOrigin, server, browserName }) => {
+        const file = madeUpFile('Holiday plans over the LAN.pdf', 200_000, 41);
+        // WebKit hides its addresses behind mDNS names, which the other WebKit would look up on the network.
+        for (const context of [page.context(), otherContext]) await recordPeerConnections(context, { dropMdnsNames: browserName === 'webkit' });
+        const sender = await otherContext.newPage();
+        const sent = await sendDirectFromHomePage(sender, [file]);
+        const { pathname, hash } = new URL(sent.link);
+        const link = `${lanOrigin}${pathname}${hash}`;
+
+        const requests = [];
+        const sockets = [];
+        page.context().on('request', (request) => requests.push(request.url()));
+        page.on('websocket', (ws) => sockets.push(ws.url()));
+        await page.clock.install();
+        const before = server.requests().length;
+        const nothingAsked = (when) => {
+            const asked = requests.map((url) => new URL(url));
+            expect(asked.filter((url) => url.origin !== lanOrigin).map(String), `${when}: requests elsewhere`).toEqual([]);
+            expect(asked.map((url) => url.pathname).filter((path) => !PAGE_FILES.has(path)), `${when}: requests that aren't the page's own files`).toEqual([]);
+            expect(asked.filter((url) => url.search || url.hash).map(String), `${when}: requests with a query or a fragment`).toEqual([]);
+            expect(sockets, `${when}: WebSockets opened`).toEqual([]);
+            expect(server.requests().slice(before).map((r) => r.url).filter((url) => url.startsWith('/api')), `${when}: what the server was asked`).toEqual([]);
+        };
+
+        await openDirectLink(page, link, { connect: false });
+        expect(await page.evaluate(() => window.isSecureContext), 'a secure context').toBe(false);
+        await page.clock.runFor(30_000);
+        nothingAsked('before Connect');
+        expect(await page.locator('body').innerText()).not.toContain(file.name);
+
+        // Connect asks first, and nothing connects while it's open, however long.
+        const connect = page.locator('#connect-button');
+        const warning = page.locator('#plainHttpModal');
+        for (const how of ['Cancel', 'Escape', 'Escape as it opens']) {
+            await connect.click();
+            if (how === 'Escape as it opens') {
+                // Before the warning has the focus: the page closes it all the same.
+                await page.keyboard.press('Escape');
+            } else {
+                await expect(page.getByRole('dialog', { name: 'Connection Not Secure' })).toBeVisible();
+                await expect(warning.locator('#plainHttpText')).toHaveText('Someone on this network could change this page to read your files.');
+                await expect(warning.locator('.modal-footer button')).toHaveText(['Cancel', 'Connect Anyway'], { useInnerText: true });
+                await page.clock.runFor(30_000);
+                nothingAsked(`with the warning open, before ${how}`);
+                if (how === 'Cancel') await warning.getByRole('button', { name: 'Cancel' }).click();
+                else await page.keyboard.press('Escape');
+            }
+            // The page as it was: Ready to Connect, the secret still in the address.
+            await expect(warning, how).toBeHidden();
+            await expect(page.locator('#title'), how).toHaveText('Ready to Connect');
+            await expect(connect, how).toBeEnabled();
+            await expect(connect, how).toBeFocused();
+            expect(new URL(page.url()).hash, how).toBe(hash);
+        }
+        nothingAsked('after Cancel and Escape');
+        await expect(sender.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
+
+        // Connect Anyway: now it connects, and the file comes byte for byte, kept in memory and handed over.
+        await connect.click();
+        await page.locator('#confirmPlainHttp').click();
+        await expect.poll(() => page.evaluate(() => location.href)).toBe(`${lanOrigin}/p2p`);
+        await expect(page.locator('#file-name')).toHaveText(file.name, { timeout: 30_000 });
+        expect(sockets.map((url) => new URL(url).pathname)).toEqual(['/api/v4/rendezvous']);
+        const got = await download(page, page.locator('#download-button'));
+        await receiverSays(page, 'Transfer Handed Over', "Check your browser's downloads.");
+        await senderEnded(sender, 'Transfer Complete', "Delivered to the recipient's browser.");
         expect(got.name).toBe(savedName(file.name));
         expect(summary(got.bytes)).toEqual(summary(file.buffer));
     });

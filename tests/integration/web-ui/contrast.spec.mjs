@@ -3,7 +3,8 @@
 // files and a field in error, mid-upload, paused, the result screen and its
 // modals, a direct transfer's card, the toasts; over plain HTTP from another
 // machine, its banner, amber security card and warning (axe clean in full,
-// too), and the download page's Download Too Large and Download Handed Over;
+// too), the download page's Download Too Large and Download Handed Over, and
+// the receive page's Transfer Too Large and Transfer Handed Over;
 // the download page for one file
 // and several; the direct receive page; the not-found and older-version pages.
 // axe-core's color-contrast checks each (helpers/contrast.mjs), as electron-kit
@@ -15,7 +16,7 @@ import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
-import { download, lowerReceiveLimit, openDirectLink, openLink, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, lowerReceiveLimit, openDirectLink, openLink, recordPeerConnections, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
 
 /** Open the home page, once it has the server's settings. */
 async function openHome(page) {
@@ -316,5 +317,47 @@ test.describe('over plain HTTP from another machine', () => {
         await download(other, other.locator('#confirmPlainHttp'));
         await expect(other.locator('#status-title')).toHaveText('Download Handed Over');
         await expectContrast(other, 'Download Handed Over');
+    });
+
+    test.describe('direct transfer', () => {
+        test.use({ localStun: true });
+        test.beforeEach(({ browserName }) => {
+            test.skip(browserName === 'webkit' && process.platform === 'win32', "Playwright's WebKit on Windows has no RTCPeerConnection");
+        });
+
+        test('the receive page: Connection Not Secure, Transfer Too Large, and Transfer Handed Over', async ({ page, context, otherContext, lanOrigin, browserName }) => {
+            for (const c of [context, otherContext]) await recordPeerConnections(c, { dropMdnsNames: browserName === 'webkit' });
+            const file = madeUpFile('Contrast direct é.bin', 3_000, 82);
+            const sender = await otherContext.newPage();
+            const { link } = await sendDirectFromHomePage(sender, [file]);
+            const { pathname, hash } = new URL(link);
+            const lan = `${lanOrigin}${pathname}${hash}`;
+
+            await openDirectLink(page, lan, { connect: false });
+            await expectContrast(page, 'the receive page over plain HTTP, ready to connect');
+            await page.locator('#connect-button').click();
+            await expect(page.locator('#plainHttpModal')).toBeVisible();
+            await expectContrast(page, 'Connection Not Secure, on the receive page');
+            await expectAxeClean(page, '#plainHttpModal', 'Connection Not Secure, on the receive page');
+
+            // Not closed first: headless Firefox crashes on a click in a modal axe has just been over.
+            await page.reload();
+            await page.locator('#connect-button').click();
+            await page.locator('#confirmPlainHttp').click();
+            await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
+            await download(page, page.locator('#download-button'));
+            await expect(page.locator('#title')).toHaveText('Transfer Handed Over');
+            await expectContrast(page, 'Transfer Handed Over');
+
+            // A byte under the next file, so it's too large.
+            await lowerReceiveLimit(context, file.buffer.length - 1);
+            const next = await sendDirectFromHomePage(sender, [file]);
+            const refused = await context.newPage();
+            await openDirectLink(refused, `${lanOrigin}${new URL(next.link).pathname}${new URL(next.link).hash}`);
+            await refused.locator('#confirmPlainHttp').click();
+            await expect(refused.locator('#title')).toHaveText('Transfer Too Large', { timeout: 30_000 });
+            await expectContrast(refused, 'Transfer Too Large');
+            await expectAxeClean(refused, '#status-card', 'Transfer Too Large');
+        });
     });
 });

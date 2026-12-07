@@ -3,6 +3,7 @@
 // Checks on page text match loosely (case-insensitive, on the key words), so a
 // copy edit doesn't break a test about behaviour.
 import fs from 'node:fs';
+import path from 'node:path';
 import { secretsOf } from './privacy.mjs';
 import { expect, skipNavigationCheckForThisTest } from './test.mjs';
 
@@ -304,12 +305,12 @@ export const DIRECT_LINK = /^https?:\/\/[^/]+\/p2p#[A-Za-z0-9_-]{43}$/;
  * Start a direct transfer from the home page, and return the code and link it
  * gives. The page has to stay open until the receiver has everything.
  * @param {import('@playwright/test').Page} page
- * @param {{ name: string, mimeType: string, buffer: Buffer }[]} files
+ * @param {({ name: string, mimeType: string, buffer: Buffer } | string)[]} files - Each made up, or a file on disk by its path (over 50 MB, Playwright takes only a path).
  * @param {{ code?: boolean }} [opts] - With `code: false`, expect no code: none free, or codes off.
  */
 export async function sendDirectFromHomePage(page, files, { code = true } = {}) {
     // The names only ever go to the other browser.
-    secretsOf(page).addFiles(files);
+    secretsOf(page).addFiles(files.map((f) => (typeof f === 'string' ? { name: path.basename(f) } : f)));
     await page.goto('/');
     // The security note changes once the page has the server's settings.
     await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
@@ -688,6 +689,8 @@ export const TONE_OF_TITLE = Object.freeze({
     'Transfer Complete': 'success',
     'Transfer Cancelled': 'secondary',
     'Transfer Declined': 'secondary',
+    'Transfer Handed Over': 'success',
+    'Transfer Too Large': 'danger',
     Downloading: 'primary',
     'Downloading & Decrypting': 'primary',
     'Download Failed': 'danger',
@@ -726,6 +729,50 @@ export function toneOf(title) {
     const tone = TONE_OF_TITLE[title];
     if (!tone) throw new Error(`No colour is pinned for a card titled "${title}": add it to TONE_OF_TITLE.`);
     return tone;
+}
+
+/**
+ * Every object URL the context's pages make and let go, as `{ made, revoked }`
+ * lists of blob: addresses, kept here in the test so a page that's gone has
+ * still told it. What the pages copy, in `copied`. And every status title the
+ * pages show, in `titles`, in order.
+ * @param {import('@playwright/test').BrowserContext} context
+ */
+export async function watchPages(context) {
+    const seen = { made: [], revoked: [], copied: [], titles: [] };
+    await context.exposeBinding('__seen', (_, kind, value) => seen[kind].push(value));
+    await context.addInitScript(() => {
+        const create = URL.createObjectURL.bind(URL);
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.createObjectURL = (object) => {
+            const url = create(object);
+            window.__seen('made', url);
+            return url;
+        };
+        URL.revokeObjectURL = (url) => {
+            window.__seen('revoked', url);
+            revoke(url);
+        };
+        const exec = document.execCommand.bind(document);
+        document.execCommand = (command, ...rest) => {
+            if (command === 'copy') window.__seen('copied', document.activeElement?.value ?? String(getSelection()));
+            return exec(command, ...rest);
+        };
+        // The receive page's #title, and the download page's #status-title, each time it changes.
+        document.addEventListener('DOMContentLoaded', () => {
+            const title = document.getElementById('title') ?? document.getElementById('status-title');
+            if (!title) return;
+            // The page's own script has run by now: what it shows first, then each change.
+            let last = title.textContent;
+            window.__seen('titles', last);
+            new MutationObserver(() => {
+                if (title.textContent === last) return;
+                last = title.textContent;
+                window.__seen('titles', last);
+            }).observe(title, { childList: true, characterData: true, subtree: true });
+        });
+    });
+    return seen;
 }
 
 /**

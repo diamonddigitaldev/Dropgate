@@ -1,6 +1,8 @@
+import { COULDNT_KEEP, TOO_LARGE, couldntKeep, handOver, keepInMemory } from './blob-sink.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
-import { DropgateError, codes, filenames, hosts } from './dropgate-core.js';
-import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, saveStream, showServerVersion } from './page-common.js';
+import { DropgateError, codes, filenames } from './dropgate-core.js';
+import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
+import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, saveStream, showServerVersion } from './page-common.js';
 import { setStatusEnded, setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
 // A direct transfer's receive page, /p2p. What it receives is after the #,
@@ -15,6 +17,13 @@ import { setStatusEnded, setStatusError, setStatusSuccess, StatusType, Icons, up
 // Then the files and their size, Download (into StreamSaver, which hands the
 // file to the browser's own downloads; several files as one ZIP) or Decline,
 // Pause and Resume, Cancel, and how it ended, in core's words.
+//
+// Over plain HTTP from another machine, the page has no service worker, so no
+// StreamSaver. It asks before it connects ("Connection Not Secure"), once per
+// page load, and a code connects only once Connect is clicked, as a link does.
+// What arrives is kept in memory, read back, and handed to the browser
+// (blob-sink.js). Over the most it can keep, core refuses the offer as it
+// comes, so there's nothing to accept: "Transfer Too Large".
 
 const DIRECT_LINK_SECRET = /^[A-Za-z0-9_-]{43}$/;
 
@@ -114,14 +123,11 @@ function cannotReceive(title, message) {
 
 /** Why this browser can't receive a direct transfer here, or null if it can. */
 function whyNotHere() {
-  // This page doesn't receive over plain HTTP from another machine yet.
-  if (!window.isSecureContext && !hosts.isLocalhost(location.hostname)) {
-    return ['Secure Connection Required', 'Direct transfers need this page to be opened over HTTPS.'];
-  }
   if (typeof window.RTCPeerConnection !== 'function') {
     return ["Browser Can't Connect", "This browser can't make direct transfers. Try another browser."];
   }
-  if (!window.streamSaver?.createWriteStream) {
+  // Over plain HTTP from another machine, what arrives is kept in memory instead.
+  if (!plainHttp && !window.streamSaver?.createWriteStream) {
     return ["Can't Save Here", "This browser can't save the download here."];
   }
   return null;
@@ -130,19 +136,41 @@ function whyNotHere() {
 // ---------------------------------------------------------------------------
 // Each way in.
 
-/** A link: "Ready to Connect", and nothing more until Connect. */
-function readyToConnect(secret) {
+/**
+ * A link's secret, or a code over plain HTTP: "Ready to Connect", and nothing
+ * more until Connect. Over plain HTTP, Connect asks first; Cancel leaves the
+ * page as it was.
+ * @param {{ secret: string } | { code: string }} by
+ */
+function readyToConnect(by) {
   hideSteps();
   clearStatusBorder(card);
   showStatus({ icon: Icons.WIFI_TETHERING, title: 'Ready to Connect', message: 'Connect to the sender to see the files they are sending.' });
   show(elConnect, true);
   elConnect.disabled = false;
-  elConnect.onclick = () => {
+  let asking = false;
+  elConnect.onclick = async () => {
+    if (asking) return;
+    asking = true;
+    const go = await askBeforePlainHttp('connect', elConnect);
+    asking = false;
+    if (!go) return;
     elConnect.disabled = true;
+    if ('code' in by) {
+      void receive({ code: by.code });
+      return;
+    }
     // The secret leaves the address now, kept in this page's memory for Retry.
     clearAddress();
-    void receive({ link: `${location.origin}${location.pathname}#${secret}` }, { retry: () => receive({ link: `${location.origin}${location.pathname}#${secret}` }) });
+    const link = `${location.origin}${location.pathname}#${by.secret}`;
+    void receive({ link }, { retry: () => receive({ link }) });
   };
+}
+
+/** A code typed here connects, once asked over plain HTTP; Cancel leaves it in the boxes, and Enter sends it again. */
+async function receiveCode(code) {
+  if (!(await askBeforePlainHttp('connect', $('codeInput')))) return;
+  void receive({ code });
 }
 
 /** No code or link: the code entry. */
@@ -167,7 +195,7 @@ async function openPastedLink(link) {
     const target = new URL(result.target, location.origin);
     if (target.pathname === location.pathname && DIRECT_LINK_SECRET.test(target.hash.slice(1))) {
       history.replaceState(null, '', target.href);
-      readyToConnect(target.hash.slice(1));
+      readyToConnect({ secret: target.hash.slice(1) });
       return;
     }
     window.location.href = target.href;
@@ -202,7 +230,8 @@ async function receive(by, { retry } = {}) {
     showEnded({ status: 'failed', error: err }, { retry });
     return;
   }
-  const transfer = { handle, offer: null, declined: false, files: 0, retry };
+  // `kept`: what arrives, kept in memory over plain HTTP, and `name`, what it's handed to the browser as.
+  const transfer = { handle, offer: null, declined: false, files: 0, retry, kept: null, name: '' };
   current = transfer;
 
   elCancel.onclick = () => {
@@ -222,10 +251,33 @@ async function receive(by, { retry } = {}) {
     if (current === transfer && handle.snapshot.status === 'offered') showOffer(transfer, offer);
   }, () => undefined);
 
-  const outcome = await handle.result;
+  let outcome = await handle.result;
+  if (transfer.kept) outcome = await handOverKept(transfer, outcome);
   if (current !== transfer) return;
   current = null;
   showEnded(outcome, { declined: transfer.declined, retry, files: transfer.files });
+}
+
+/**
+ * What was kept in memory, once the transfer has ended: read back and handed
+ * to the browser if it completed, and dropped either way. Gives the outcome to
+ * show: completed with `handedOver`, or failed as the browser couldn't keep it.
+ */
+async function handOverKept({ kept, name }, outcome) {
+  try {
+    if (outcome.status !== 'completed') return outcome;
+    let blob;
+    try {
+      blob = await kept.finish();
+    } catch (err) {
+      console.error(err);
+      return { status: 'failed', error: Object.assign(new Error(COULDNT_KEEP), { keptInMemory: true }) };
+    }
+    handOver(blob, name);
+    return { ...outcome, handedOver: true };
+  } finally {
+    kept.drop();
+  }
 }
 
 /** The files and their size, Download and Decline. */
@@ -287,23 +339,31 @@ elToggleList.addEventListener('click', () => {
  * Download: StreamSaver is the sink, handing what arrives to the browser's
  * own downloads (several files as one ZIP). Without one there's nothing to
  * save into, so nothing is accepted: the transfer is cancelled instead.
+ * Over plain HTTP, what arrives is kept in memory, and handed to the browser
+ * once it's all in.
  */
 async function download(transfer) {
   elDownload.disabled = true;
   elDecline.disabled = true;
   const { offer, handle } = transfer;
   const several = offer.files.length > 1;
+  const name = several ? bundleZipName() : filenames.sanitize(offer.files[0].name);
   let sink;
-  try {
-    if (!window.streamSaver?.createWriteStream) throw new Error('StreamSaver is not here.');
-    const name = several ? bundleZipName() : filenames.sanitize(offer.files[0].name);
-    sink = saveStream(name, several ? {} : { size: offer.totalSize }).getWriter();
-  } catch (err) {
-    console.error(err);
-    current = null;
-    handle.cancel();
-    cannotReceive("Can't Save Here", "This browser can't save the download here.");
-    return;
+  if (plainHttp) {
+    transfer.kept = keepInMemory();
+    transfer.name = name;
+    sink = transfer.kept.sink;
+  } else {
+    try {
+      if (!window.streamSaver?.createWriteStream) throw new Error('StreamSaver is not here.');
+      sink = saveStream(name, several ? {} : { size: offer.totalSize }).getWriter();
+    } catch (err) {
+      console.error(err);
+      current = null;
+      handle.cancel();
+      cannotReceive("Can't Save Here", "This browser can't save the download here.");
+      return;
+    }
   }
   try {
     await handle.accept({ sink, asZip: several, handOff: true });
@@ -389,8 +449,13 @@ function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
   hideSteps();
   setTitleProgress(0, false);
   if (outcome.status === 'completed') {
-    const message = outcome.value.assurance === 'handed-off' ? 'Handed to your browser. Check your downloads.' : 'Download complete.';
-    setStatusSuccess({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Complete', message });
+    if (outcome.handedOver) {
+      // Kept in memory and handed over: the browser saves it, not the page.
+      setStatusSuccess({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Handed Over', message: "Check your browser's downloads." });
+    } else {
+      const message = outcome.value.assurance === 'handed-off' ? 'Handed to your browser. Check your downloads.' : 'Download complete.';
+      setStatusSuccess({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Complete', message });
+    }
     show(elProgress, true);
     elBar.style.width = '100%';
     setText(elBytes, `${formatBytes(outcome.value.totalBytes)} / ${formatBytes(outcome.value.totalBytes)}`);
@@ -407,7 +472,18 @@ function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
     return;
   }
   const error = outcome.error;
-  setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Failed', message: error?.message || 'The transfer stopped.' });
+  if (DropgateError.is(error, 'RECEIVE_TOO_LARGE')) {
+    // Over the most this page can keep: refused as the offer came, so there's nothing to try again.
+    setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Too Large', message: TOO_LARGE.message });
+    return;
+  }
+  // The browser couldn't keep what arrived: the sender has finished, so there's nothing to try again either.
+  const memory = plainHttp && couldntKeep(error);
+  setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Failed', message: memory ? COULDNT_KEEP : error?.message || 'The transfer stopped.' });
+  if (memory) {
+    showReceiveMore();
+    return;
+  }
   if (retry) {
     // A link can be tried again: its transfer may still be there.
     show(elRetry, true);
@@ -436,9 +512,12 @@ function showReceiveMore() {
 
 // The code entry: once all eight are in, the code connects here; a pasted link opens.
 const codeEntry = mountCodeInput($('code-entry'), {
-  onGo: (code) => void receive({ code }),
+  onGo: (code) => void receiveCode(code),
   onLink: (link) => void openPastedLink(link),
 });
+
+// Escape closes "Connection Not Secure", as Cancel.
+escapeClosesModals();
 
 // Closing the page, or leaving it, ends the transfer, and tells the sender so (best effort).
 window.addEventListener('pagehide', () => client.direct.appClosing());
@@ -458,7 +537,9 @@ function start() {
     cannotReceive(...why);
     return;
   }
-  if (arrived.kind === 'link') readyToConnect(arrived.secret);
+  if (arrived.kind === 'link') readyToConnect({ secret: arrived.secret });
+  // Over plain HTTP, a code waits for Connect too, which asks first.
+  else if (arrived.kind === 'code' && plainHttp) readyToConnect({ code: arrived.code });
   else if (arrived.kind === 'code') void receive({ code: arrived.code });
   else if (why) cannotReceive(...why);
   else askForCode();
