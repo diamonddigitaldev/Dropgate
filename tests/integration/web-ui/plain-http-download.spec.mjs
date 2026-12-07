@@ -404,7 +404,7 @@ test.describe('at full size', () => {
         const dl = await started;
         await expectStatus(page, ['Download Started', `"${name}" is downloading. Check your browser's downloads.`]);
         expect(await dl.failure(), 'download failure').toBeNull();
-        expect(dl.suggestedFilename()).toBe(name);
+        expect(dl.suggestedFilename()).toBe(savedName(name));
         await expectSaved(dl, size);
         expect(seen.made, 'nothing kept in memory').toEqual([]);
         expect(byteRequests(server).filter((r) => r.startsWith('GET ')).map((r) => r.replace(/[A-Za-z0-9_-]{43}/, '<lease>')), 'by the browser, under its lease')
