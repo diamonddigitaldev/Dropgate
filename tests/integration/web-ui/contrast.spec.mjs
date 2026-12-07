@@ -3,7 +3,8 @@
 // files and a field in error, mid-upload, paused, the result screen and its
 // modals, a direct transfer's card, the toasts; over plain HTTP from another
 // machine, its banner, amber security card and warning (axe clean in full,
-// too); the download page for one file
+// too), and the download page's Download Too Large and Download Handed Over;
+// the download page for one file
 // and several; the direct receive page; the not-found and older-version pages.
 // axe-core's color-contrast checks each (helpers/contrast.mjs), as electron-kit
 // checks the desktop app's. Where the keyboard's focus goes, the ring it shows is
@@ -13,7 +14,8 @@ import { THEMES, expectContrast, expectFocusRings, settled, useTheme } from '../
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { download, openDirectLink, openLink, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { uploadWithCore } from '../helpers/hosted.mjs';
+import { download, lowerReceiveLimit, openDirectLink, openLink, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
 
 /** Open the home page, once it has the server's settings. */
 async function openHome(page) {
@@ -277,5 +279,35 @@ test.describe('over plain HTTP from another machine', () => {
         await page.goto(`${lanOrigin}/no-such-page`);
         await expect(page.locator('#insecure-banner')).toBeVisible();
         await expectContrast(page, 'the not-found page over plain HTTP');
+    });
+
+    test('the download page: Download Too Large, Connection Not Secure, and Download Handed Over', async ({ page, otherContext, lanOrigin, server }) => {
+        const file = madeUpFile('Contrast kept é.bin', 300_000, 81);
+        secretsOf(page).addFiles([file]);
+        const { link } = await uploadWithCore(server, [file]);
+        secretsOf(page).addLink(link);
+        const { pathname, hash } = new URL(link);
+        const lan = `${lanOrigin}${pathname}${hash}`;
+
+        // A byte under the file, so it's too large.
+        await lowerReceiveLimit(page.context(), file.buffer.length - 1);
+        await page.goto(lan);
+        await expect(page.locator('#status-title')).toHaveText('Download Too Large');
+        await expectContrast(page, 'Download Too Large');
+        await expectAxeClean(page, '#status-card', 'Download Too Large');
+
+        const other = await otherContext.newPage();
+        await other.goto(lan);
+        await other.locator('#download-button').click();
+        await expect(other.locator('#plainHttpModal')).toBeVisible();
+        await expectContrast(other, 'Connection Not Secure, on the download page');
+        await expectAxeClean(other, '#plainHttpModal', 'Connection Not Secure, on the download page');
+
+        // Not closed first: headless Firefox crashes on a click in a modal axe has just been over.
+        await other.reload();
+        await other.locator('#download-button').click();
+        await download(other, other.locator('#confirmPlainHttp'));
+        await expect(other.locator('#status-title')).toHaveText('Download Handed Over');
+        await expectContrast(other, 'Download Handed Over');
     });
 });

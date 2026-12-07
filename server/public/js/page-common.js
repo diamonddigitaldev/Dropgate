@@ -23,6 +23,14 @@ export const plainHttp = location.protocol === 'http:' && !window.isSecureContex
 // Every page loads this module, so every page shows the banner.
 if (plainHttp) document.getElementById('insecure-banner')?.removeAttribute('hidden');
 
+/**
+ * Whether this page can stream a download to disk through core: a secure
+ * context, with StreamSaver. Where it can't, an encrypted download is kept in
+ * memory and handed to the browser (blob-sink.js), and an unencrypted one is
+ * downloaded by the browser itself.
+ */
+export const canStream = () => window.isSecureContext && Boolean(window.streamSaver?.createWriteStream);
+
 /** The warning's button, for each transfer it comes before. */
 export const PLAIN_HTTP_BUTTONS = Object.freeze({
   upload: 'Upload Anyway',
@@ -46,6 +54,29 @@ export async function acceptPlainHttp(transfer, ask) {
   if (!plainHttp || plainHttpAccepted) return true;
   plainHttpAccepted = await ask(PLAIN_HTTP_BUTTONS[transfer]);
   return plainHttpAccepted;
+}
+
+/**
+ * Copies `value`. A page with no secure context has no navigator.clipboard,
+ * so it's copied from a hidden text box there, or when the clipboard refuses.
+ * @param {string} value
+ * @returns {Promise<void>}
+ */
+export function copyToClipboard(value) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(value).catch(() => copyFromTextBox(value));
+  copyFromTextBox(value);
+  return Promise.resolve();
+}
+
+function copyFromTextBox(value) {
+  const ta = document.createElement('textarea');
+  ta.value = value;
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
 }
 
 /**

@@ -1,6 +1,7 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
-import { acceptPlainHttp, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
+import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
+import { copyToClipboard, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,8 +39,6 @@ const els = {
   insecureUploadModal: $('insecureUploadModal'),
   insecureModalBody: $('insecureModalBody'),
   confirmInsecureUpload: $('confirmInsecureUpload'),
-  plainHttpModal: $('plainHttpModal'),
-  confirmPlainHttp: $('confirmPlainHttp'),
 
   p2pInfo: $('p2pInfo'),
   startBtn: $('startBtn'),
@@ -481,75 +480,7 @@ function showInsecureUploadModal() {
  * @returns {Promise<boolean>} Whether the transfer may go ahead.
  */
 function acceptPlainHttpFor(transfer) {
-  return acceptPlainHttp(transfer, (button) => {
-    els.confirmPlainHttp.textContent = button;
-    return confirmWithModal(els.plainHttpModal, els.confirmPlainHttp, false, els.startBtn);
-  });
-}
-
-/** The modal open now, which Escape closes: `{ modal, shown, closing }`. */
-let openModal = null;
-
-/**
- * Closes the open modal, as Cancel. Bootstrap ignores hide() while a modal is
- * still opening, so one asked to close then closes as soon as it's open.
- */
-function closeOpenModal() {
-  if (!openModal) return;
-  if (openModal.shown) openModal.modal.hide();
-  else openModal.closing = true;
-}
-
-/**
- * Show a modal. Its close button, its backdrop and Escape close it, each as
- * Cancel, and the focus then goes back to what opened it, as electron-kit's
- * prompts do. The opener is the button that was pressed: WebKit doesn't focus
- * a button that's clicked.
- * @returns The modal's Bootstrap instance.
- */
-function showModal(modalEl, opener = document.activeElement) {
-  const modal = window.bootstrap.Modal.getOrCreateInstance(modalEl);
-  const open = { modal, shown: false, closing: false };
-  openModal = open;
-  modalEl.addEventListener('shown.bs.modal', () => {
-    open.shown = true;
-    if (open.closing) modal.hide();
-  }, { once: true });
-  modalEl.addEventListener('hidden.bs.modal', () => {
-    if (openModal === open) openModal = null;
-    // Unless it's gone or been turned off meanwhile, such as Delete once it's deleted.
-    if (opener instanceof HTMLElement && opener !== document.body) opener.focus();
-  }, { once: true });
-  modal.show();
-  return modal;
-}
-
-/**
- * Show a modal asking to confirm, and return a promise. It settles once the
- * modal has gone, so another can open straight after.
- * @returns {Promise<boolean>} True if `confirmEl` was clicked, false if the modal closed otherwise.
- */
-function confirmWithModal(modalEl, confirmEl, withoutModal, opener) {
-  return new Promise((resolve) => {
-    if (!modalEl) {
-      resolve(withoutModal);
-      return;
-    }
-
-    const modal = showModal(modalEl, opener);
-    let confirmed = false;
-
-    const onConfirm = () => {
-      confirmed = true;
-      modal.hide();
-    };
-
-    confirmEl?.addEventListener('click', onConfirm, { once: true });
-    modalEl.addEventListener('hidden.bs.modal', () => {
-      confirmEl?.removeEventListener('click', onConfirm);
-      resolve(confirmed);
-    }, { once: true });
-  });
+  return askBeforePlainHttp(transfer, els.startBtn);
 }
 
 function updateCapabilitiesUI() {
@@ -903,29 +834,6 @@ function showQRModal(url, opener) {
   qrCode.append(els.qrCanvas);
 
   showModal(els.qrModal, opener);
-}
-
-function copyToClipboard(value) {
-  if (navigator.clipboard) {
-    return navigator.clipboard.writeText(value).catch(() => {
-      // fallback
-      copyToClipboardFallback(value);
-    });
-  }
-  // navigator.clipboard unavailable (insecure context)
-  copyToClipboardFallback(value);
-  return Promise.resolve();
-}
-
-function copyToClipboardFallback(value) {
-  const ta = document.createElement('textarea');
-  ta.value = value;
-  ta.style.position = 'fixed';
-  ta.style.left = '-9999px';
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand('copy');
-  ta.remove();
 }
 
 async function startStandardUpload() {
@@ -1463,21 +1371,12 @@ function wireUI() {
   // Back from the back-forward cache, the page it opened was left: the code can be used again.
   window.addEventListener('pageshow', (event) => { if (event.persisted) codeEntry.setStatus(null); });
 
-  // Escape closes the modal that's open, as Cancel, wherever the focus is,
-  // and does nothing else; it's caught first, so Bootstrap's own handler on
-  // the modal never sees it. With no modal, Escape resets the page, but
-  // never under an upload or a direct send, whose card (and, paused, its
-  // Resume) would go while it carries on: Cancel ends a direct send.
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (openModal) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeOpenModal();
-      return;
-    }
+  // Escape closes the modal that's open, as Cancel. With no modal, it resets
+  // the page, but never under an upload or a direct send, whose card (and,
+  // paused, its Resume) would go while it carries on: Cancel ends a direct send.
+  escapeClosesModals(() => {
     if (!state.upload && !state.direct) resetToMain();
-  }, true);
+  });
 
   // Closing the page, or leaving it, ends a direct send, and tells its receiver so (best effort).
   window.addEventListener('pagehide', () => coreClient.direct.appClosing());

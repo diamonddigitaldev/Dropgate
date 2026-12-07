@@ -22,3 +22,16 @@ test('a test gets its own server, even when another server already has the port 
     const info = await (await fetch(`${second.baseUrl}/api/info`)).json();
     assert.equal(info.name, 'Second Server');
 });
+
+test('requests() has each request\'s body, or with { requestBodies: false } none, and its method and headers either way', async (t) => {
+    const body = 'a body to write down';
+    for (const requestBodies of [true, false]) {
+        const server = await startServer({ requests: true, requestBodies });
+        t.after(server.stop);
+        await fetch(`${server.baseUrl}/api/v4/uploads`, { method: 'POST', headers: { 'Content-Type': 'text/plain', 'X-Test': 'kept' }, body });
+        const [sent] = server.requests().filter((r) => r.url === '/api/v4/uploads');
+        assert.equal(sent.method, 'POST');
+        assert.equal(sent.headers['x-test'], 'kept');
+        assert.equal(sent.body.toString(), requestBodies ? body : '', `the body, with requestBodies ${requestBodies}`);
+    }
+});

@@ -1,5 +1,7 @@
 import { DropgateError, filenames } from './dropgate-core.js';
-import { formatBytes, pageClient, saveStream } from './page-common.js';
+import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
+import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
+import { canStream, copyToClipboard, formatBytes, pageClient, saveStream } from './page-common.js';
 import { showBundle } from './download-bundle.js';
 import { setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
 
@@ -18,6 +20,9 @@ const iconContainer = document.getElementById('icon-container');
 const card = document.getElementById('status-card');
 const trustStatement = document.getElementById('trust-statement');
 const encryptionStatement = document.getElementById('encryption-statement');
+const tooLargeActions = document.getElementById('too-large-actions');
+const copyLinkButton = document.getElementById('copy-link-button');
+const copyLinkStatus = document.getElementById('copy-link-status');
 
 const client = pageClient();
 
@@ -57,7 +62,24 @@ function showError(title, message) {
   progressContainer.style.display = 'none';
 }
 
+/**
+ * Over the most this page can keep in memory, as the upload's details say: no
+ * download, but the link to copy and the desktop app, which can take it.
+ */
+function showTooLarge() {
+  showError(TOO_LARGE.title, TOO_LARGE.message);
+  tooLargeActions.hidden = false;
+}
+
+copyLinkButton.addEventListener('click', async () => {
+  await copyToClipboard(window.location.href);
+  copyLinkStatus.textContent = 'Link copied.';
+});
+
 async function startDownload() {
+  // Over plain HTTP from another machine, it asks first. Cancel leaves the page as it was.
+  if (!(await askBeforePlainHttp('download', downloadButton))) return;
+
   downloadButton.style.display = 'none';
   progressContainer.style.display = 'block';
   progressBar.style.width = '0%';
@@ -71,18 +93,10 @@ async function startDownload() {
     icon: downloadState.isEncrypted ? Icons.DOWNLOAD_ENCRYPTED : Icons.DOWNLOAD,
   });
 
-  // For encrypted files, require secure context with streamSaver
-  if (downloadState.isEncrypted) {
-    if (!window.isSecureContext || !window.streamSaver?.createWriteStream) {
-      showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
-      return;
-    }
-  }
-
   // For plain files in non-secure context, the browser downloads the file
   // itself, under a lease the page takes first: the lease is in that one URL,
   // so the browser's own resume stays under it, and counts once.
-  if (!downloadState.isEncrypted && (!window.isSecureContext || !window.streamSaver?.createWriteStream)) {
+  if (!downloadState.isEncrypted && !canStream()) {
     let lease;
     try {
       lease = await takeLease(downloadState.id);
@@ -104,44 +118,70 @@ async function startDownload() {
     return;
   }
 
+  const showProgress = ({ percent, processedBytes, totalBytes }, streaming) => {
+    updateTitleProgress(Math.round(percent));
+    progressBar.style.width = `${percent}%`;
+    progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
+    if (!streaming) return;
+    statusMessage.textContent = totalBytes
+      ? `Streaming directly to file… (${Math.round(percent)}%)`
+      : `Streaming directly to file… (${formatBytes(processedBytes)})`;
+  };
+  const start = (sink) => client.hosted.download({
+    id: downloadState.id,
+    secret: downloadState.secret,
+    timeoutMs: 0, // No timeout for large file downloads
+    sink,
+  });
+
   try {
     statusTitle.textContent = downloadState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
-    statusMessage.textContent = 'Streaming directly to file…';
 
-    // The file's writer is the download's sink: core writes each piece to it,
-    // closes it once the whole file is in, and aborts it if the download fails.
-    const download = client.hosted.download({
-      id: downloadState.id,
-      secret: downloadState.secret,
-      timeoutMs: 0, // No timeout for large file downloads
-      sink: saveStream(downloadState.fileName).getWriter(),
-    });
-    download.subscribe(({ percent, processedBytes, totalBytes }) => {
-      updateTitleProgress(Math.round(percent));
-      progressBar.style.width = `${percent}%`;
-      progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-      statusMessage.textContent = totalBytes
-        ? `Streaming directly to file… (${Math.round(percent)}%)`
-        : `Streaming directly to file… (${formatBytes(processedBytes)})`;
-    });
-    const outcome = await download.result;
-    if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+    if (canStream()) {
+      // The file's writer is the download's sink: core writes each piece to it,
+      // closes it once the whole file is in, and aborts it if the download fails.
+      statusMessage.textContent = 'Streaming directly to file…';
+      const download = start(saveStream(downloadState.fileName).getWriter());
+      download.subscribe((snapshot) => showProgress(snapshot, true));
+      const outcome = await download.result;
+      if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+      resetTitleProgress();
+      progressBar.style.width = '100%';
+      setStatusSuccess({
+        card,
+        iconContainer,
+        titleEl: statusTitle,
+        messageEl: statusMessage,
+        title: 'Download Complete',
+        message: `Saved as "${downloadState.fileName}".`,
+      });
+      return;
+    }
 
+    // No way to write to disk as it comes: kept in memory, then handed to the browser.
+    statusMessage.textContent = '';
+    await downloadIntoMemory(start, downloadState.fileName, (snapshot) => showProgress(snapshot, false));
     resetTitleProgress();
     progressBar.style.width = '100%';
+    progressContainer.style.display = 'none';
     setStatusSuccess({
       card,
       iconContainer,
       titleEl: statusTitle,
       messageEl: statusMessage,
-      title: 'Download Complete',
-      message: `Saved as "${downloadState.fileName}".`,
+      title: 'Download Handed Over',
+      message: "Check your browser's downloads.",
     });
   } catch (error) {
     if (error) console.error(error);
     resetTitleProgress();
     progressContainer.style.display = 'none';
-    downloadButton.textContent = 'Retry';
+    if (DropgateError.is(error, 'RECEIVE_TOO_LARGE')) {
+      showTooLarge();
+      return;
+    }
+    const memory = !canStream() && couldntKeep(error);
+    downloadButton.textContent = memory ? 'Try Again' : 'Retry';
     downloadButton.style.display = 'inline-block';
     downloadButton.disabled = false;
 
@@ -151,7 +191,7 @@ async function startDownload() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Download Failed',
-      message: error.message || 'The download failed. The link may be wrong or expired.',
+      message: memory ? COULDNT_KEEP : error.message || 'The download failed. The link may be wrong or expired.',
     });
   }
 }
@@ -202,24 +242,22 @@ async function loadMetadata() {
     try {
       opened = await client.hosted.open({ id, secret: secret || undefined });
     } catch (error) {
-      // Only an encrypted file needs the secret, and Web Crypto to read it.
-      if (DropgateError.is(error, 'KEY_REQUIRED') || DropgateError.is(error, 'RUNTIME_UNSUPPORTED')) {
+      // Only an encrypted file needs the secret.
+      if (DropgateError.is(error, 'KEY_REQUIRED')) {
         fileEncryptionEl.textContent = 'End-to-End Encrypted';
         trustStatement.style.display = 'block';
         encryptionStatement.style.display = 'block';
-        if (!window.isSecureContext) {
-          showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
-        } else {
-          showError('Missing Decryption Key', 'This link has no key. Check that the whole link was copied.');
-        }
+        showError('Missing Decryption Key', 'This link has no key. Check that the whole link was copied.');
         return;
       }
       throw error;
     }
 
     const { metadata } = opened;
+    // Downloads into memory have a most this page can take (core's receive limit); others don't.
+    const limit = metadata.encrypted && !canStream() ? client.receiveLimit : null;
     if (metadata.files.length > 1) {
-      showBundle({ id, opened, format: formatBytes, takeLease });
+      showBundle({ id, opened, format: formatBytes, takeLease, limit });
       return;
     }
     // One file is downloaded on its own lease, released as soon as it's saved, so
@@ -233,20 +271,18 @@ async function loadMetadata() {
     downloadState.fileName = filenames.sanitize(file.name);
     fileEncryptionEl.textContent = metadata.encrypted ? 'End-to-End Encrypted' : 'Not Encrypted';
     fileSizeEl.textContent = formatBytes(file.size);
-
-    trustStatement.style.display = 'block';
-
-    if (metadata.encrypted) {
-      encryptionStatement.style.display = 'block';
-
-      if (!window.isSecureContext) {
-        showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
-        return;
-      }
-    }
-
     fileNameEl.textContent = downloadState.fileName || 'Unknown';
     fileDetails.style.display = 'block';
+
+    trustStatement.style.display = 'block';
+    if (metadata.encrypted) encryptionStatement.style.display = 'block';
+
+    // Too large to keep in memory: said now, before anything is downloaded.
+    if (limit !== null && file.size > limit) {
+      showTooLarge();
+      return;
+    }
+
     downloadButton.style.display = 'inline-block';
     downloadButton.addEventListener('click', startDownload);
     statusTitle.textContent = 'Ready to Download';
@@ -261,11 +297,16 @@ async function loadMetadata() {
       showError('Not the Encrypted Upload', error.message);
     } else if (DropgateError.is(error, 'NOT_FOUND')) {
       showError('File Not Found', 'This file may have expired, been downloaded, or been deleted.');
+    } else if (DropgateError.is(error, 'RUNTIME_UNSUPPORTED')) {
+      showError('Download Error', error.message);
     } else {
       showError('Download Error', "The file's details couldn't be loaded. Try again later.");
     }
   }
 }
+
+// Escape closes "Connection Not Secure", as Cancel.
+escapeClosesModals();
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', loadMetadata);

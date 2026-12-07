@@ -41,10 +41,12 @@ const freePort = () => new Promise((resolve, reject) => {
  * @param {Record<string, string>} [opts.env] - Server settings for this run.
  * @param {boolean} [opts.clock] - Load the test clock so advanceClock() works.
  * @param {boolean} [opts.requests] - Write down every request the server receives, for requests().
+ * @param {boolean} [opts.requestBodies] - With `requests`, their bodies too (the default). Without them,
+ *   a test that uploads a large file doesn't wait while every byte is written down twice.
  * @param {boolean} [opts.held] - Let the test ask what the rendezvous holds, for rendezvousHeld().
  * @param {number} [opts.port] - Try this port first. Another is used if it's taken.
  */
-export async function startServer({ env = {}, clock = false, requests = false, held = false, port: firstPort } = {}) {
+export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, port: firstPort } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dropgate-server-test-'));
     for (const file of ['server.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
     fs.copyFileSync(path.join(SERVER_DIR, 'package.json'), path.join(dir, 'package.json'));
@@ -66,6 +68,7 @@ export async function startServer({ env = {}, clock = false, requests = false, h
     const launch = (port) => {
         const childEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_ENV.test(k)));
         Object.assign(childEnv, { SERVER_PORT: String(port) }, settings);
+        if (requests) childEnv.DROPGATE_TEST_REQUEST_BODIES = requestBodies ? '1' : '0';
         const child = spawn(process.execPath, [...preloads, 'server.js'], {
             cwd: dir,
             env: childEnv,
@@ -191,7 +194,8 @@ export async function startServer({ env = {}, clock = false, requests = false, h
         /**
          * Every request the server has received so far, in order, as { at, method, url, headers, body },
          * with `answer: { at, status, finished }` once the server is done with it (see requests.cjs).
-         * WebSocket upgrades are included, with an empty body and no answer. Needs { requests: true }.
+         * WebSocket upgrades are included, with an empty body and no answer. Needs { requests: true };
+         * with { requestBodies: false }, every body is empty.
          */
         requests: () => {
             if (!requests) throw new Error('Start the server with { requests: true } to use requests().');

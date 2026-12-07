@@ -1,5 +1,7 @@
-import { filenames } from './dropgate-core.js';
-import { bundleZipName, countOf, saveStream } from './page-common.js';
+import { DropgateError, filenames } from './dropgate-core.js';
+import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
+import { askBeforePlainHttp } from './modals.js';
+import { bundleZipName, canStream, countOf, saveStream } from './page-common.js';
 import { setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
 
 // The download page's half for an upload of several files. Every download it
@@ -28,6 +30,7 @@ const card = document.getElementById('status-card');
 const encryptionStatement = document.getElementById('encryption-statement');
 const encryptionStatementTitle = document.getElementById('encryption-statement-title');
 const encryptionStatementText = document.getElementById('encryption-statement-text');
+const tooLargeActions = document.getElementById('too-large-actions');
 
 // How often the page renews the lease its browser downloads are under: well
 // inside the 5 minutes the server holds one with no request.
@@ -39,6 +42,8 @@ const bundleState = {
   isEncrypted: false,
   filenames: [],
   files: [],
+  // The most this page can keep in memory of a download, or null: core's receive limit.
+  limit: null,
   // The lease the browser's own downloads are under, on a page with no secure context.
   lease: null,
   leaseTaking: null,
@@ -49,8 +54,8 @@ let fileListVisible = false;
 let formatBytes = (bytes) => `${bytes} bytes`;
 let takeLease = async () => { throw new Error("The download couldn't start."); };
 
-/** Whether this page can stream a download through core: a secure context, with StreamSaver. */
-const canStream = () => window.isSecureContext && Boolean(window.streamSaver?.createWriteStream);
+/** Whether a download of `bytes` fits in what this page can keep in memory. */
+const fits = (bytes) => bundleState.limit === null || bytes <= bundleState.limit;
 
 function showError(title, message) {
   setStatusError({
@@ -100,8 +105,8 @@ function buildFileList() {
     sizeSpan.textContent = formatBytes(size);
     rightSide.appendChild(sizeSpan);
 
-    // An encrypted file needs streaming, to decrypt it here; without it there's no button.
-    if (!bundleState.isEncrypted || canStream()) {
+    // A file over the most this page can keep in memory has no button.
+    if (fits(size)) {
       const dlBtn = document.createElement('button');
       dlBtn.className = 'btn btn-sm btn-outline-primary d-inline-flex align-items-center justify-content-center';
       dlBtn.title = `Download ${name}`;
@@ -180,13 +185,16 @@ async function downloadSingleFile(index, dlBtn) {
     }
   };
 
+  // Over plain HTTP from another machine, it asks first. Cancel leaves the page as it was.
+  if (!(await askBeforePlainHttp('download', dlBtn))) return;
+
   if (dlBtn) dlBtn.disabled = true;
   if (fileProgressEl) fileProgressEl.style.display = 'block';
   if (fileProgressBar) fileProgressBar.style.width = '0%';
   if (fileProgressText) fileProgressText.textContent = 'Starting…';
 
   // With no secure context, an unencrypted file goes to the browser itself.
-  if (!canStream()) {
+  if (!bundleState.isEncrypted && !canStream()) {
     try {
       browserDownload(await pageLease(), index);
       if (fileProgressBar) fileProgressBar.style.width = '100%';
@@ -200,34 +208,48 @@ async function downloadSingleFile(index, dlBtn) {
     return;
   }
 
-  // Streamed through core, under the page's one lease: only this file's chunks are asked for.
-  try {
-    const download = bundleState.opened.download({
-      files: [index],
-      timeoutMs: 0,
-      sink: () => saveStream(name, size ? { size } : undefined).getWriter(),
-    });
-    download.subscribe(({ percent, processedBytes, totalBytes }) => {
-      if (fileProgressBar) fileProgressBar.style.width = `${percent}%`;
-      if (fileProgressText) fileProgressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-    });
-    const outcome = await download.result;
-    if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+  // Through core, under the page's one lease: only this file's chunks are asked for.
+  const showProgress = ({ percent, processedBytes, totalBytes }) => {
+    if (fileProgressBar) fileProgressBar.style.width = `${percent}%`;
+    if (fileProgressText) fileProgressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
+  };
+  const succeeded = (message) => {
     if (fileProgressBar) fileProgressBar.style.width = '100%';
     if (fileProgressText) {
-      fileProgressText.textContent = 'Download complete.';
+      fileProgressText.textContent = message;
       fileProgressText.classList.remove('text-danger-emphasis');
       fileProgressText.classList.add('text-success-emphasis');
     }
+  };
+  try {
+    if (canStream()) {
+      const download = bundleState.opened.download({
+        files: [index],
+        timeoutMs: 0,
+        sink: () => saveStream(name, size ? { size } : undefined).getWriter(),
+      });
+      download.subscribe(showProgress);
+      const outcome = await download.result;
+      if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+      succeeded('Download complete.');
+    } else {
+      // No way to write to disk as it comes: kept in memory, then handed to the browser.
+      await downloadIntoMemory((sink) => bundleState.opened.download({ files: [index], timeoutMs: 0, sink }), name, showProgress);
+      succeeded("Download handed over. Check your browser's downloads.");
+    }
   } catch (error) {
     console.error('Single file download failed:', error);
-    failed(error.message || `Couldn't download "${name}".`);
+    if (!canStream() && couldntKeep(error)) failed(`Download failed. ${COULDNT_KEEP}`);
+    else failed(error.message || `Couldn't download "${name}".`);
   } finally {
     if (dlBtn) dlBtn.disabled = false;
   }
 }
 
 async function downloadAllAsZip() {
+  // Over plain HTTP from another machine, it asks first. Cancel leaves the page as it was.
+  if (!(await askBeforePlainHttp('download', downloadAllButton))) return;
+
   downloadAllButton.style.display = 'none';
   progressContainer.style.display = 'block';
   progressBar.style.width = '0%';
@@ -240,8 +262,8 @@ async function downloadAllAsZip() {
     icon: bundleState.isEncrypted ? Icons.DOWNLOAD_ENCRYPTED : Icons.DOWNLOAD,
   });
 
-  // With no secure context, each file goes to the browser itself, one after another, under the page's lease.
-  if (!canStream()) {
+  // With no secure context, each unencrypted file goes to the browser itself, one after another, under the page's lease.
+  if (!bundleState.isEncrypted && !canStream()) {
     progressContainer.style.display = 'none';
     statusTitle.textContent = 'Downloading Files…';
     statusMessage.textContent = 'Your browser downloads them one by one.';
@@ -269,44 +291,55 @@ async function downloadAllAsZip() {
     return;
   }
 
+  // Core's snapshots never name a file, so the name comes from this page's own list.
+  const showProgress = ({ percent, processedBytes, totalBytes, fileIndex }) => {
+    progressBar.style.width = `${percent}%`;
+    progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
+    if (Number.isInteger(fileIndex) && bundleState.filenames[fileIndex] !== undefined) {
+      progressFileName.textContent = bundleState.filenames[fileIndex];
+    }
+  };
+  const done = (title, message) => {
+    progressBar.style.width = '100%';
+    progressFileName.textContent = '';
+    progressContainer.style.display = 'none';
+    setStatusSuccess({ card, iconContainer, titleEl: statusTitle, messageEl: statusMessage, title, message });
+  };
+
   try {
     const zipName = bundleZipName();
     statusTitle.textContent = bundleState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
-    statusMessage.textContent = `Your browser will ask you where to save "${zipName}".`;
 
-    const download = bundleState.opened.download({
-      asZip: true,
-      timeoutMs: 0,
-      sink: saveStream(zipName).getWriter(),
-    });
-    // Core's snapshots never name a file, so the name comes from this page's own list.
-    download.subscribe(({ percent, processedBytes, totalBytes, fileIndex }) => {
-      progressBar.style.width = `${percent}%`;
-      progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-      if (Number.isInteger(fileIndex) && bundleState.filenames[fileIndex] !== undefined) {
-        progressFileName.textContent = bundleState.filenames[fileIndex];
-      }
-    });
-    const outcome = await download.result;
-    if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+    if (canStream()) {
+      statusMessage.textContent = `Your browser will ask you where to save "${zipName}".`;
+      const download = bundleState.opened.download({
+        asZip: true,
+        timeoutMs: 0,
+        sink: saveStream(zipName).getWriter(),
+      });
+      download.subscribe(showProgress);
+      const outcome = await download.result;
+      if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+      done('Download Complete', `All ${countOf(bundleState.files.length, 'file')} saved as "${zipName}".`);
+      return;
+    }
 
-    progressBar.style.width = '100%';
-    progressFileName.textContent = '';
-    setStatusSuccess({
-      card,
-      iconContainer,
-      titleEl: statusTitle,
-      messageEl: statusMessage,
-      title: 'Download Complete',
-      message: `All ${countOf(bundleState.files.length, 'file')} saved as "${zipName}".`,
-    });
+    // No way to write to disk as it comes: the ZIP is kept in memory, then handed to the browser.
+    statusMessage.textContent = '';
+    await downloadIntoMemory((sink) => bundleState.opened.download({ asZip: true, timeoutMs: 0, sink }), zipName, showProgress);
+    done('Download Handed Over', "Check your browser's downloads.");
   } catch (error) {
     if (error) console.error(error);
     progressContainer.style.display = 'none';
     progressFileName.textContent = '';
+    if (DropgateError.is(error, 'RECEIVE_TOO_LARGE')) {
+      showTooLarge();
+      return;
+    }
+    const memory = !canStream() && couldntKeep(error);
     downloadActions.style.display = 'block';
     downloadAllButton.style.display = 'inline-block';
-    downloadAllButton.textContent = 'Retry';
+    downloadAllButton.textContent = memory ? 'Try Again' : 'Retry';
 
     setStatusError({
       card,
@@ -314,17 +347,30 @@ async function downloadAllAsZip() {
       titleEl: statusTitle,
       messageEl: statusMessage,
       title: 'Download Failed',
-      message: error?.message || 'The download failed. The upload may have expired.',
+      message: memory ? COULDNT_KEEP : error?.message || 'The download failed. The upload may have expired.',
     });
   }
 }
 
 /**
+ * The files together are over the most this page can keep in memory, so
+ * there's no ZIP: the link to copy, and the desktop app, which can take it.
+ * Each file that fits on its own keeps its button.
+ */
+function showTooLarge() {
+  setStatusError({ card, iconContainer, titleEl: statusTitle, messageEl: statusMessage, ...TOO_LARGE });
+  downloadActions.style.display = 'none';
+  progressContainer.style.display = 'none';
+  tooLargeActions.hidden = false;
+}
+
+/**
  * Shows an upload of several files, opened with core: its list, a button for
  * each file, and Download All. `takeLease` takes a lease for the browser's
- * own downloads, on a page with no secure context.
+ * own downloads, on a page with no secure context. `limit` is the most the
+ * page can keep in memory of one download (a file, or the ZIP), or null.
  */
-export function showBundle({ id, opened, format, takeLease: take }) {
+export function showBundle({ id, opened, format, takeLease: take, limit = null }) {
   const meta = opened.metadata;
   bundleState.id = id;
   bundleState.opened = opened;
@@ -332,6 +378,7 @@ export function showBundle({ id, opened, format, takeLease: take }) {
   bundleState.files = meta.files.map(({ size }) => ({ size }));
   // Shown and saved under their safe names: the one file name rule.
   bundleState.filenames = meta.files.map(({ name }) => filenames.sanitize(name));
+  bundleState.limit = limit;
   formatBytes = format;
   takeLease = take;
 
@@ -356,23 +403,23 @@ export function showBundle({ id, opened, format, takeLease: take }) {
   bundleTotalSize.textContent = formatBytes(meta.totalSize);
   bundleEncryption.textContent = meta.encrypted ? 'End-to-End Encrypted' : 'Not Encrypted';
 
-  if (meta.encrypted) {
-    encryptionStatement.style.display = 'block';
-    if (!window.isSecureContext) {
-      showError('Secure Connection Required', 'Encrypted files can only be downloaded over HTTPS.');
-      return;
-    }
-  }
+  if (meta.encrypted) encryptionStatement.style.display = 'block';
 
   bundleDetails.style.display = 'block';
   fileListContainer.style.display = 'block';
-  downloadActions.style.display = 'block';
-  if (!canStream()) downloadAllButton.textContent = 'Download All';
+  if (!bundleState.isEncrypted && !canStream()) downloadAllButton.textContent = 'Download All';
 
   buildFileList();
   toggleFileListBtn.addEventListener('click', toggleFileList);
   downloadAllButton.addEventListener('click', downloadAllAsZip);
 
+  // Too large together to keep in memory: said now, before anything is downloaded.
+  if (!fits(meta.totalSize)) {
+    showTooLarge();
+    return;
+  }
+
+  downloadActions.style.display = 'block';
   statusTitle.textContent = 'Ready to Download';
   statusMessage.textContent = `${countOf(meta.files.length, 'file')} ready.`;
 }

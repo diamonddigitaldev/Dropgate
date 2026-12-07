@@ -693,6 +693,8 @@ export const TONE_OF_TITLE = Object.freeze({
     'Download Failed': 'danger',
     'Download Complete': 'success',
     'Download Started': 'success',
+    'Download Handed Over': 'success',
+    'Download Too Large': 'danger',
 });
 
 const TONES = ['primary', 'warning', 'danger', 'success', 'secondary'];
@@ -724,4 +726,19 @@ export function toneOf(title) {
     const tone = TONE_OF_TITLE[title];
     if (!tone) throw new Error(`No colour is pinned for a card titled "${title}": add it to TONE_OF_TITLE.`);
     return tone;
+}
+
+/**
+ * The page's client made with a lower receive limit, `limit` bytes, as an
+ * integrator may: core's insecureReceiveLimit, added where page-common.js
+ * makes the client.
+ */
+export async function lowerReceiveLimit(context, limit) {
+    await context.route('**/js/page-common.js', async (route) => {
+        const res = await route.fetch();
+        const source = await res.text();
+        const made = "allowInsecure: location.protocol === 'http:' }";
+        if (!source.includes(made)) throw new Error("page-common.js doesn't make its client as this test expects.");
+        await route.fulfill({ response: res, body: source.replace(made, `allowInsecure: location.protocol === 'http:', insecureReceiveLimit: ${limit} }`) });
+    });
 }

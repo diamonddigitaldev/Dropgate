@@ -123,6 +123,13 @@ export const test = base.extend({
     // Set it with test.use({ serverHeld: true }).
     serverHeld: [false, { option: true }],
 
+    // Write down the body of every request the server receives, as well as the
+    // rest of it. A test with a large upload turns it off, with
+    // test.use({ serverRequestBodies: false }): writing every byte down slows
+    // the upload, and the browser's pages with it. File names and keys are then
+    // looked for in the requests' addresses and headers only.
+    serverRequestBodies: [true, { option: true }],
+
     // Have the server offer the tests' own STUN server, on this machine, as its only
     // ICE server. Set it with test.use({ localStun: true }), or to startStunServer()'s options.
     localStun: [false, { option: true }],
@@ -165,12 +172,13 @@ export const test = base.extend({
         await use(new Secrets());
     },
 
-    server: async ({ serverEnv, serverClock, serverHeld, stun, secrets }, use, testInfo) => {
+    server: async ({ serverEnv, serverClock, serverHeld, serverRequestBodies, stun, secrets }, use, testInfo) => {
         const server = await startServer({
             env: { ENABLE_UPLOAD: 'true', P2P_STUN_SERVERS: stun?.url ?? NO_ICE_SERVERS, ...serverEnv },
             clock: serverClock,
             held: serverHeld,
             requests: true,
+            requestBodies: serverRequestBodies,
         });
         try {
             await use(server);

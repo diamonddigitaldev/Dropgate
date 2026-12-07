@@ -94,8 +94,11 @@ test.describe('a page with no secure context', () => {
             await expect(other.locator('#file-name')).toHaveText(file.name);
 
             const before = server.requests().length;
-            const started = other.waitForEvent('download');
+            // Asked first, as the page has no secure context.
             await other.locator('#download-button').click();
+            await expect(other.locator('#plainHttpModal')).toBeVisible();
+            const started = other.waitForEvent('download');
+            await other.locator('#confirmPlainHttp').click();
             const dl = await started;
             expect(await dl.failure(), 'download failure').toBeNull();
             expect(dl.suggestedFilename()).toBe(file.name);
@@ -145,8 +148,11 @@ test.describe('a page with no secure context', () => {
             };
 
             await other.locator('#toggle-file-list').click();
-            for (const file of files) {
-                const [got] = await downloadsOf(1, () => other.getByTitle(`Download ${file.name}`, { exact: true }).click());
+            // Asked before the first, as the page has no secure context; once answered, not again.
+            await other.getByTitle(`Download ${files[0].name}`, { exact: true }).click();
+            await expect(other.locator('#plainHttpModal')).toBeVisible();
+            for (const [i, file] of files.entries()) {
+                const [got] = await downloadsOf(1, () => (i === 0 ? other.locator('#confirmPlainHttp') : other.getByTitle(`Download ${file.name}`, { exact: true })).click());
                 expect(got.name).toBe(file.name);
                 expect(summary(got.bytes), file.name).toEqual(summary(file.buffer));
             }

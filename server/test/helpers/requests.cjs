@@ -15,11 +15,14 @@
 //                                     if the connection closed first). Not for upgrades.
 // `at` is the time in ms since 1970, from the real clock even when the test
 // clock (clock.cjs) has moved Date.now(), so it lines up with the test's own times.
+// With DROPGATE_TEST_REQUEST_BODIES=0 (the harness's { requestBodies: false }),
+// no body is written down.
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
 const LOG = path.join(process.cwd(), 'requests.jsonl');
+const BODIES = process.env.DROPGATE_TEST_REQUEST_BODIES !== '0';
 fs.writeFileSync(LOG, '');
 
 const write = (entry) => fs.appendFileSync(LOG, `${JSON.stringify(entry)}\n`);
@@ -32,11 +35,13 @@ http.Server.prototype.emit = function emit(event, req, ...rest) {
         const n = ++count;
         write({ n, at: now(), method: req.method, url: req.url, headers: req.headers, source: req.socket?.remoteAddress ?? null });
         // The body arrives after this event, and push() is how it reaches the request stream.
-        const realPush = req.push;
-        req.push = function push(chunk, encoding) {
-            if (chunk && chunk.length) write({ n, body: Buffer.from(chunk, encoding).toString('base64') });
-            return realPush.call(this, chunk, encoding);
-        };
+        if (BODIES) {
+            const realPush = req.push;
+            req.push = function push(chunk, encoding) {
+                if (chunk && chunk.length) write({ n, body: Buffer.from(chunk, encoding).toString('base64') });
+                return realPush.call(this, chunk, encoding);
+            };
+        }
         if (event === 'request') {
             const [res] = rest;
             res.once('close', () => write({ n, at: now(), status: res.headersSent ? res.statusCode : null, finished: res.writableFinished }));

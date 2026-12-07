@@ -5,17 +5,17 @@
 // encrypted or not.
 import { DropgateClient } from '../../../client/src/dropgate-core.js';
 
-/** A file core can upload: its name, its size, and its bytes by range. */
-const sourceOf = ({ name, buffer }) => ({
-    name,
-    size: buffer.length,
-    read: async (start, end) => new Uint8Array(buffer.subarray(start, end)),
+/** A file core can upload: its name, its size, and its bytes by range. One that has them already is used as it is. */
+const sourceOf = (file) => (typeof file.read === 'function' ? file : {
+    name: file.name,
+    size: file.buffer.length,
+    read: async (start, end) => new Uint8Array(file.buffer.subarray(start, end)),
 });
 
 /**
  * Upload files to the server as one upload, and give its link and ID.
  * @param {{ baseUrl: string }} server - The test's server (plain HTTP, on this machine).
- * @param {{ name: string, buffer: Buffer }[]} files
+ * @param {({ name: string, buffer: Buffer } | { name: string, size: number, read: (start: number, end: number) => Promise<Uint8Array> })[]} files
  * @param {object} [opts]
  * @param {boolean} [opts.encrypt] - End-to-end encrypted (default), or not.
  * @param {number} [opts.maxDownloads]
