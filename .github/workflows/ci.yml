@@ -223,9 +223,10 @@ jobs:
   integration:
     name: Integration tests (Chromium, Firefox, WebKit)
     runs-on: ubuntu-latest
-    # Its tests take 15 to 22 minutes, depending on the runner: recovery's run
-    # in real time, with the network cut for up to a minute.
-    timeout-minutes: 30
+    # Its tests take 25 to 30 minutes, depending on the runner: recovery's run
+    # in real time, with the network cut for up to a minute, and the plain-HTTP
+    # downloads and receives at full size (1 GB, and 2 GB) in each browser.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: tests/integration

@@ -30,7 +30,10 @@ const TOO_LARGE = ['Transfer Too Large', 'Without HTTPS, a browser can take up t
 const COULDNT_KEEP = ['Transfer Failed', 'Your browser may have run out of memory.'];
 const MIB = 1024 * 1024;
 
-test.use({ localStun: true });
+// Every receive page here is at the one LAN address, and a test opens up to four in under a minute, each
+// loading the page, asking the server's info and opening its rendezvous sockets: the rate limiter, which
+// counts by address, isn't what's tested.
+test.use({ localStun: true, serverEnv: { RATE_LIMIT_MAX_REQUESTS: '0' } });
 
 test.beforeEach(async ({ browserName, page, otherContext }) => {
     test.skip(browserName === 'webkit' && process.platform === 'win32', "Playwright's WebKit on Windows has no RTCPeerConnection");
