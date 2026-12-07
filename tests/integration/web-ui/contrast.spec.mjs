@@ -247,12 +247,19 @@ test("the not-found page, a Dropgate 3 link, the older-version page, and the rec
 });
 
 test.describe('over plain HTTP from another machine', () => {
-    /** axe's every rule on `selector`, in both themes. */
+    /**
+     * axe's every rule on `selector`, in both themes. Headless Firefox on Linux crashes the page in most runs of
+     * aria-dialog-name or hidden-content on an open modal in the dark theme, so Firefox leaves those two out: they
+     * read only the markup, which is the same in every engine, and Chromium and WebKit run them.
+     */
     async function expectAxeClean(page, selector, what) {
+        const firefox = page.context().browser().browserType().name() === 'firefox';
         const found = [];
         for (const theme of THEMES) {
             await useTheme(page, theme);
-            const { violations } = await new AxeBuilder({ page }).include(selector).analyze();
+            const axe = new AxeBuilder({ page }).include(selector);
+            if (firefox) axe.disableRules(['aria-dialog-name', 'hidden-content']);
+            const { violations } = await axe.analyze();
             for (const v of violations) found.push(`${theme}: ${v.id} on ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
         }
         await useTheme(page, 'light');
