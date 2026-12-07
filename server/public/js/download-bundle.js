@@ -302,7 +302,6 @@ async function downloadAllAsZip() {
   const done = (title, message) => {
     progressBar.style.width = '100%';
     progressFileName.textContent = '';
-    progressContainer.style.display = 'none';
     setStatusSuccess({ card, iconContainer, titleEl: statusTitle, messageEl: statusMessage, title, message });
   };
 

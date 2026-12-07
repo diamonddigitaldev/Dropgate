@@ -163,7 +163,6 @@ async function startDownload() {
     await downloadIntoMemory(start, downloadState.fileName, (snapshot) => showProgress(snapshot, false));
     resetTitleProgress();
     progressBar.style.width = '100%';
-    progressContainer.style.display = 'none';
     setStatusSuccess({
       card,
       iconContainer,
