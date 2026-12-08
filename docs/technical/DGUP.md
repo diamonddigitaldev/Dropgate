@@ -187,7 +187,7 @@ The client makes 32 more random bytes for each upload. Only their SHA-256 goes w
 
 A page served over plain HTTP from another machine (such as `http://192.168.1.10`) isn't a secure context, so the browser gives it no Web Crypto API. The Web UI encrypts there all the same, on core's own JavaScript crypto ([Crypto](../core/crypto.md)), but someone on the network could change the page itself, so it says so:
 
-- **Every page** shows a banner under its title: "This server isn't using HTTPS. Use it only on a network you trust."
+- **Every page** shows a banner under its lead line, above its card: "This server isn't using HTTPS. Use it only on a network you trust."
 - **The home page's security card** is amber: "End-to-end encrypted, but drop.example.com is plain HTTP."
 - **Before the first upload, direct send, download or direct receive** on each page load, it asks: "Connection Not Secure", "Someone on this network could change this page to read your files.", with **Upload Anyway**, **Send Anyway**, **Download Anyway** or **Connect Anyway**, and **Cancel**. Cancel leaves the page as it was, and asks again next time. Once answered it isn't asked again until the page reloads. Nothing is kept.
 - **On a server with end-to-end encryption off,** the card is red ("Not encrypted: drop.example.com is plain HTTP, so the server can read your files."), and the home page asks this first, then the Upload Security Warning.

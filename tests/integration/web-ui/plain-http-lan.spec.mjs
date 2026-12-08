@@ -39,13 +39,14 @@ async function expectNoWebCrypto(page) {
         .toEqual({ secure: false, subtle: 'undefined' });
 }
 
-/** The banner, shown above the page's card, in the exact words. */
+/** The banner, shown under the page's lead line and above its card, in the exact words. */
 async function expectBanner(page, card, what) {
     const banner = page.locator('#insecure-banner');
     await expect(banner, what).toBeVisible();
     await expect(banner, what).toHaveText(BANNER, { useInnerText: true });
     await expect(banner, what).toHaveAttribute('role', 'note');
-    const [b, c] = [await banner.boundingBox(), await page.locator(card).first().boundingBox()];
+    const [l, b, c] = [await page.locator('p.lead').first().boundingBox(), await banner.boundingBox(), await page.locator(card).first().boundingBox()];
+    expect(l.y + l.height, `${what}: the banner is under the lead line`).toBeLessThanOrEqual(b.y);
     expect(b.y + b.height, `${what}: the banner is above the card`).toBeLessThanOrEqual(c.y);
 }
 
@@ -62,12 +63,13 @@ async function expectWarning(page, button) {
 /** The upload requests the server has had. */
 const uploadRequests = (server) => server.requests().filter((r) => r.url.startsWith('/api/v4/upload'));
 
-test('every page shows the banner over plain HTTP from another machine, above its card, and none does on 127.0.0.1', async ({ page, lanOrigin, baseURL }) => {
+test('every page shows the banner over plain HTTP from another machine, under its lead line and above its card, and none does on 127.0.0.1', async ({ page, lanOrigin, baseURL }) => {
     const one = await uploadFromHomePage(page, [madeUpFile('Banner one.bin', 1_000, 1)], { encrypted: true });
     const several = await uploadFromHomePage(page, [madeUpFile('Banner two.bin', 1_000, 2), madeUpFile('Banner three.bin', 1_000, 3)], { encrypted: true });
 
     const pages = [
-        { path: '/', card: '#panels', what: 'the home page' },
+        // The panels, not their row: Bootstrap's row starts a gutter above them.
+        { path: '/', card: '#panels > *', what: 'the home page' },
         { path: new URL(one).pathname, card: '#status-card', what: 'the download page for one file' },
         { path: new URL(several).pathname, card: '#status-card', what: 'the download page for several files' },
         { path: '/p2p', card: '#status-card', what: 'the direct transfer page' },

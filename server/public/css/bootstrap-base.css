@@ -31,11 +31,11 @@ main {
   border: 2px solid var(--bs-border-color);
 }
 
-/* A page opened over plain HTTP from another machine says so under the title,
-   in the warning tone, on every page (page-common.js). Bootstrap's warning
-   shades meet AA in both themes. */
+/* A page opened over plain HTTP from another machine says so under its lead
+   line, above its card, in the warning tone, on every page (page-common.js).
+   Bootstrap's warning shades meet AA in both themes. */
 .insecure-banner {
-  margin: 1rem auto;
+  margin: 0 auto 1.5rem;
   padding: 0.5rem 1rem;
   border-radius: 0.5rem;
   text-align: center;
