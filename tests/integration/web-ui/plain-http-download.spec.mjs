@@ -14,14 +14,15 @@
 //   bytes, is "Download Failed", never handed over; Try Again goes ahead.
 // - The address the browser saves from is let go a minute after, or as the
 //   page goes; nothing is left in the browser's storage.
-// - An unencrypted download has no limit: the browser downloads it itself.
+// - An unencrypted download has no limit: the browser downloads it itself,
+//   after "Download Waiting" while someone else is downloading it.
 // - At full size: 1 GB less a byte encrypted, and 2 GB unencrypted, in each
 //   browser, once.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
-import { secretsOf } from '../helpers/privacy.mjs';
+import { expectNothingStored, secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
 import { download, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
 
@@ -287,6 +288,20 @@ test('the address saved from is let go a minute after the hand-over, and as the 
     expect(seen.made, 'nothing more made').toHaveLength(2);
 });
 
+test("a download kept in memory leaves nothing in the browser's storage, and the warning's answer lasts the page load only", async ({ page, context, lanOrigin, server }) => {
+    const file = madeUpFile('Kept nowhere.bin', 1 * MIB, 10);
+    const link = await upload(page, server, lanOrigin, [file]);
+    await page.goto(link);
+    const got = await downloadAnyway(page, page.locator('#download-button'));
+    await expectStatus(page, HANDED_OVER);
+    expect(summary(got.bytes)).toEqual(summary(file.buffer));
+    await expectNothingStored(context, lanOrigin, 'the browser');
+    // A reload asks again: the answer was in the page's memory alone.
+    await page.reload();
+    await page.locator('#download-button').click();
+    await expectWarning(page);
+});
+
 test.describe('an unencrypted upload', () => {
     test('has no limit: asked first, the browser downloads it itself under a lease, and nothing is kept in memory', async ({ page, context, lanOrigin, server }) => {
         const seen = await watchPages(context);
@@ -307,6 +322,24 @@ test.describe('an unencrypted upload', () => {
         expect(byteRequests(server).map((r) => r.replace(/[A-Za-z0-9_-]{43}/, '<lease>').replace(/[0-9a-f-]{36}/, '<id>')))
             .toEqual(['POST /api/v4/objects/<id>/leases', 'GET /api/v4/leases/<lease>']);
         expect(seen.made, 'nothing kept in memory').toEqual([]);
+    });
+
+    test('while someone else is downloading it, says "Download Waiting", then goes on by itself', async ({ page, lanOrigin, server }) => {
+        const file = madeUpFile('Wait for it.bin', 4_000, 72);
+        const link = await upload(page, server, lanOrigin, [file], { encrypt: false });
+        let refused = 0;
+        await page.route('**/api/v4/objects/*/leases', async (route) => {
+            if (refused > 0) return route.fallback();
+            refused += 1;
+            return route.fulfill({ status: 423, headers: { 'Retry-After': '2' }, json: { code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' } });
+        });
+        await page.goto(link);
+        const downloaded = downloadAnyway(page, page.locator('#download-button'));
+        await expect(page.locator('#status-title')).toHaveText('Download Waiting');
+        await expect(page.locator('#status-message')).toHaveText('Someone is downloading this right now.');
+        const got = await downloaded;
+        expect(summary(got.bytes)).toEqual(summary(file.buffer));
+        expect(refused, 'the lease refused once').toBe(1);
     });
 });
 

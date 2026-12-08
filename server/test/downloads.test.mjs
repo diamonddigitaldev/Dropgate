@@ -101,7 +101,7 @@ describe('the download page', () => {
         const res = await fetch(server.baseUrl + route, { redirect: 'manual' });
         const html = await res.text();
         const which = html.includes('src="/js/download.js"') ? 'download'
-            : html.includes('File Not Found') ? '404'
+            : html.includes('Download Not Found') ? '404'
                 : html.includes('Link From an Older Version') ? 'older version' : 'something else';
         return { status: res.status, which };
     };
@@ -133,7 +133,7 @@ describe("a direct transfer's receive page", () => {
         const res = await fetch(server.baseUrl + route, { redirect: 'manual' });
         const html = await res.text();
         const which = html.includes('src="/js/download-p2p.js"') ? 'receive'
-            : html.includes('File Not Found') ? '404'
+            : html.includes('Download Not Found') ? '404'
                 : html.includes('Link From an Older Version') ? 'older version' : 'something else';
         return { status: res.status, which, html };
     };
@@ -163,12 +163,12 @@ describe("a direct transfer's receive page", () => {
         try {
             const res = await fetch(`${off.baseUrl}/p2p`);
             assert.equal(res.status, 404);
-            assert.match(await res.text(), /File Not Found/);
+            assert.match(await res.text(), /Download Not Found/);
             const old = await fetch(`${off.baseUrl}/p2p/ABCD-1234`);
             assert.equal(old.status, 410);
             const html = await old.text();
             assert.match(html, /Link From an Older Version/);
-            assert.doesNotMatch(html, /File Not Found/);
+            assert.doesNotMatch(html, /Download Not Found/);
         } finally {
             await off.stop();
         }

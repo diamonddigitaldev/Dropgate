@@ -141,7 +141,7 @@ test('an offer of exactly the limit is kept in memory and handed over byte for b
     expect(await buttonsShown(refused), 'no buttons').toEqual([]);
     await expect(refused.locator('#code-card')).toBeHidden();
     await expect(refused.locator('#file-details')).toBeHidden();
-    expect(seen.titles, 'never offered').not.toContain('Ready to Download');
+    expect(seen.titles, 'never offered').not.toContain('Transfer Ready');
     // Core's words for the CLOSE its receiver sent, with the reason only a receiver over its limit gives.
     await senderEnded(second.sender, 'Transfer Failed', "Too large for the recipient's browser without HTTPS.");
     expect(seen.made, 'nothing more to save from').toHaveLength(1);
@@ -184,7 +184,7 @@ test("a code in the address waits for Connect, which asks first; one typed into 
     await expect(warning(typed)).toBeVisible();
     await warning(typed).getByRole('button', { name: 'Cancel' }).click();
     await expect(warning(typed)).toBeHidden();
-    await expect(typed.locator('#title')).toHaveText('Receive Files');
+    await expect(typed.locator('#title')).toHaveText('Receive a Transfer');
     await expect(typed.locator('#codeInput')).toBeFocused();
     expect(await typed.locator('#codeInput').inputValue(), 'the code left in the boxes').toMatch(new RegExp(next.code.split('-').join('-?')));
     expect(sockets.length, 'nothing connected').toBe(before);

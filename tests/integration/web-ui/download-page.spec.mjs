@@ -4,7 +4,7 @@
 import { chromium } from '@playwright/test';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { uploadFromHomePage } from '../helpers/webui.mjs';
+import { expectTone, toneOf, uploadFromHomePage } from '../helpers/webui.mjs';
 
 const UPLOAD_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
@@ -61,7 +61,7 @@ test.describe('a link with a key, to an upload the server holds unencrypted', ()
             let downloads = 0;
             page.on('download', () => { downloads += 1; });
             await page.goto(keyed);
-            await expect(page.locator('#status-title')).toHaveText('Not the Encrypted Upload');
+            await expect(page.locator('#status-title')).toHaveText('Download Not Encrypted');
             await expect(page.locator('#status-message')).toHaveText(
                 'This link is for an encrypted upload, but the server has an unencrypted one in its place. Nothing was downloaded.');
             await expect(page.locator('#download-button')).toBeHidden();
@@ -174,5 +174,27 @@ test.describe('a page with no secure context', () => {
         } finally {
             await browser.close();
         }
+    });
+});
+
+test.describe("the page's titles name it a download", () => {
+    test("a link with no key, the wrong key or nothing after its last slash, and an upload gone since the page loaded, each say so in red, with nothing to download", async ({ page }) => {
+        const link = await uploadFromHomePage(page, [madeUpFile('Titled é.bin', 4_000, 71)], { encrypted: true });
+        const { origin, pathname } = new URL(link);
+        const opens = async (address, title, message) => {
+            // From elsewhere, so a change after the # loads the page again.
+            await page.goto('about:blank');
+            await page.goto(address);
+            await expect(page.locator('#status-title')).toHaveText(title);
+            await expect(page.locator('#status-message')).toHaveText(message);
+            await expectTone(page.locator('#status-card'), page.locator('#icon-container'), title === 'Download Not Found' ? 'danger' : toneOf(title), `"${title}":`);
+            await expect(page.locator('#download-button')).toBeHidden();
+        };
+        await opens(`${origin}${pathname}`, 'Download Key Missing', 'This link has no key. Check that the whole link was copied.');
+        await opens(`${origin}${pathname}#${Buffer.alloc(32, 9).toString('base64url')}`, 'Download Key Wrong',
+            "This link's key doesn't open the upload. Check that the whole link was copied.");
+        await opens(`${origin}${pathname}/`, 'Download Link Invalid', 'The file ID is missing from this link.');
+        await page.route(`**/api/v4/objects${pathname}`, (route) => route.fulfill({ status: 404, json: { code: 'NOT_FOUND', error: 'The server has no such upload.' } }));
+        await opens(link, 'Download Not Found', 'This file may have expired, been downloaded, or been deleted.');
     });
 });

@@ -211,14 +211,14 @@ test('the home page with end-to-end encryption, and the download page for one fi
     // The same upload's link with another secret.
     const { origin, pathname } = new URL(one);
     await openLink(page, `${origin}${pathname}#${'A'.repeat(43)}`);
-    await expect(page.locator('#status-title')).toHaveText(/wrong link|not found/i);
+    await expect(page.locator('#status-title')).toHaveText(/^Download (Key Wrong|Not Found)$/);
     await expectContrast(page, 'the download page, for a wrong link');
 });
 
 test("the not-found page, a Dropgate 3 link, the older-version page, and the receive page asking for a code and for a code that isn't there", async ({ page }) => {
     const id = '00000000-0000-4000-8000-000000000000';
     await page.goto(`/${id}`);
-    await expect(page.locator('#status-title')).toHaveText(/file not found/i);
+    await expect(page.locator('#status-title')).toHaveText('Download Not Found');
     await expectContrast(page, 'the not-found page');
 
     await openLink(page, `/${id}#${'A'.repeat(43)}=`);

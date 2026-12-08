@@ -115,7 +115,7 @@ async function underWay(page, otherContext, files) {
     // A test whose transfer fails never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await expect(receiver.locator('#title')).toHaveText('Receiving…', { timeout: 30_000 });
+    await expect(receiver.locator('#title')).toHaveText('Receiving Transfer…', { timeout: 30_000 });
     return { receiver, downloaded };
 }
 
@@ -170,8 +170,8 @@ async function bothReconnecting(sender, receiver, most = 120) {
 
 /** Back on both pages: the words they show while the transfer runs, nothing extra. */
 async function bothBack(sender, receiver) {
-    await receiverSays(receiver, 'Receiving…', 'Keep this tab open until the transfer completes.', 45_000);
-    await senderSays(sender, 'Sending…', 'Keep this tab open until the transfer completes.', 45_000);
+    await receiverSays(receiver, 'Receiving Transfer…', 'Keep this tab open until the transfer completes.', 45_000);
+    await senderSays(sender, 'Sending Transfer…', 'Keep this tab open until the transfer completes.', 45_000);
 }
 
 /** The bytes the download saved, once it's complete, with its name. */

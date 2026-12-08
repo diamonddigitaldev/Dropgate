@@ -679,10 +679,10 @@ export const TONE_OF_TITLE = Object.freeze({
     'Upload Failed': 'danger',
     'Upload Complete': 'success',
     'Upload Deleted': 'secondary',
-    'Starting…': 'primary',
+    'Transfer Starting…': 'primary',
     'Connecting…': 'primary',
-    'Sending…': 'primary',
-    'Receiving…': 'primary',
+    'Sending Transfer…': 'primary',
+    'Receiving Transfer…': 'primary',
     'Transfer Paused': 'warning',
     'Reconnecting…': 'warning',
     'Transfer Failed': 'danger',
@@ -691,6 +691,7 @@ export const TONE_OF_TITLE = Object.freeze({
     'Transfer Declined': 'secondary',
     'Transfer Handed Over': 'success',
     'Transfer Too Large': 'danger',
+    'Transfer Link Invalid': 'danger',
     Downloading: 'primary',
     'Downloading & Decrypting': 'primary',
     'Download Failed': 'danger',
@@ -698,6 +699,10 @@ export const TONE_OF_TITLE = Object.freeze({
     'Download Started': 'success',
     'Download Handed Over': 'success',
     'Download Too Large': 'danger',
+    'Download Link Invalid': 'danger',
+    'Download Key Missing': 'danger',
+    'Download Key Wrong': 'danger',
+    'Download Not Encrypted': 'danger',
 });
 
 const TONES = ['primary', 'warning', 'danger', 'success', 'secondary'];

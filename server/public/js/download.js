@@ -209,7 +209,7 @@ async function takeLease(id) {
     });
     const body = await res.json().catch(() => null);
     if (res.status === 423) {
-      statusTitle.textContent = 'Waiting';
+      statusTitle.textContent = 'Download Waiting';
       statusMessage.textContent = 'Someone is downloading this right now.';
       const seconds = Number(res.headers.get('Retry-After'));
       await new Promise((resolve) => setTimeout(resolve, (Number.isFinite(seconds) ? Math.min(seconds, 60) : 5) * 1000));
@@ -225,7 +225,7 @@ async function takeLease(id) {
 async function loadMetadata() {
   const id = window.location.pathname.split('/').pop();
   if (!id) {
-    showError('Invalid Link', 'The file ID is missing from this link.');
+    showError('Download Link Invalid', 'The file ID is missing from this link.');
     return;
   }
 
@@ -246,7 +246,7 @@ async function loadMetadata() {
         fileEncryptionEl.textContent = 'End-to-End Encrypted';
         trustStatement.style.display = 'block';
         encryptionStatement.style.display = 'block';
-        showError('Missing Decryption Key', 'This link has no key. Check that the whole link was copied.');
+        showError('Download Key Missing', 'This link has no key. Check that the whole link was copied.');
         return;
       }
       throw error;
@@ -290,12 +290,12 @@ async function loadMetadata() {
     console.error(error);
     resetTitleProgress();
     if (DropgateError.is(error, 'DECRYPT_FAILED')) {
-      showError('Wrong Link', "This link's key doesn't open the upload. Check that the whole link was copied.");
+      showError('Download Key Wrong', "This link's key doesn't open the upload. Check that the whole link was copied.");
     } else if (DropgateError.is(error, 'INTEGRITY_FAILED') && error.details?.encrypted === false) {
       // A link with a key is for an encrypted upload: the server answering it with an unencrypted one is refused, in core's words.
-      showError('Not the Encrypted Upload', error.message);
+      showError('Download Not Encrypted', error.message);
     } else if (DropgateError.is(error, 'NOT_FOUND')) {
-      showError('File Not Found', 'This file may have expired, been downloaded, or been deleted.');
+      showError('Download Not Found', 'This file may have expired, been downloaded, or been deleted.');
     } else if (DropgateError.is(error, 'RUNTIME_UNSUPPORTED')) {
       showError('Download Error', error.message);
     } else {

@@ -83,7 +83,7 @@ test("any other link to an upload that isn't there says it isn't there", async (
         secretsOf(page).addLink(server.baseUrl + link);
         const response = await openLink(page, link);
         expect(response?.status(), link).toBe(404);
-        await expect(page.locator('#status-title'), link).toHaveText(/file not found/i);
+        await expect(page.locator('#status-title'), link).toHaveText('Download Not Found');
         await expect(page.getByText(/older version/i), link).toHaveCount(0);
     }
 });

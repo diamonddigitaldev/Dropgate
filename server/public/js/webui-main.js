@@ -1041,7 +1041,7 @@ function showDirectWaiting(send, snapshot, shown) {
   const { link, code } = send.share();
 
   if (connected) {
-    els.p2pWaitTitle.textContent = 'Connected';
+    els.p2pWaitTitle.textContent = 'Transfer Connected';
     els.p2pWaitSub.textContent = 'Connected. Waiting for them to accept.';
   } else if (status === 'connecting') {
     els.p2pWaitTitle.textContent = 'Connecting…';
@@ -1100,7 +1100,7 @@ function showDirectProgress(snapshot) {
   }
   if (stalled) sub = `Stalled. ${sub}`;
   // Blue while it goes; yellow paused, reconnecting or stalled. A pause made while reconnecting is said under the time left.
-  let view = { title: 'Sending…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };
+  let view = { title: 'Sending Transfer…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };
   if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-warning' };
   else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning', note: pauseWords(pausedBy) };
 
@@ -1178,7 +1178,7 @@ async function startP2PSendFlow() {
   const files = [...state.files];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
   els.tagline.textContent = 'Direct Transfer (P2P)';
-  showProgress({ title: 'Starting…', sub: 'Opening the transfer…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'sync_alt', iconColor: 'text-primary' });
+  showProgress({ title: 'Transfer Starting…', sub: 'Opening the transfer…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'sync_alt', iconColor: 'text-primary' });
   hidePauseControls();
 
   let send;

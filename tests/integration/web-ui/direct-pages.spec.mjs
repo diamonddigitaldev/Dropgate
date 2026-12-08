@@ -72,7 +72,7 @@ async function receivesMore(receiver) {
     await expect(more).toBeVisible();
     await more.click();
     await expect(receiver.locator('#code-card')).toBeVisible();
-    await expect(receiver.locator('#title')).toHaveText('Receive Files');
+    await expect(receiver.locator('#title')).toHaveText('Receive a Transfer');
     await expect(more).toBeHidden();
 }
 
@@ -90,7 +90,7 @@ async function underWay(page, otherContext, file) {
     // A test that cancels or closes a page never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await receiverSays(receiver, 'Receiving…');
+    await receiverSays(receiver, 'Receiving Transfer…');
     return { sent, receiver, downloaded };
 }
 
@@ -138,7 +138,9 @@ test.describe("a link's page", () => {
         await expect.poll(() => receiver.evaluate(() => location.href)).toBe(`${origin}/p2p`);
         await expect(receiver.locator('#file-name')).toHaveText(file.name, { timeout: 30_000 });
         await expect(receiver.locator('#file-size')).toHaveText('195 KB');
+        await receiverSays(receiver, 'Transfer Ready', 'The sender is waiting.');
         expect(sockets.map((url) => new URL(url).pathname)).toEqual(['/api/v4/rendezvous']);
+        await expect(page.locator('#p2pWaitTitle')).toHaveText('Transfer Connected');
         await expect(page.locator('#p2pWaitSub')).toHaveText('Connected. Waiting for them to accept.');
 
         const got = await download(receiver, receiver.locator('#download-button'));
@@ -440,6 +442,25 @@ test("a receiver with the right code who leaves before accepting spends the code
     await receiverSays(guesser, 'Transfer Failed');
     await nextCode(page, fresh);
     await expect(page.locator('#p2pCodeNote')).toHaveText("Someone entered the wrong code. Here's a new one.");
+});
+
+test("a link that isn't a whole one says so as a transfer's, in red, and offers the code boxes", async ({ page }) => {
+    await page.goto('/p2p#not-a-whole-link');
+    await expect(page.locator('#title')).toHaveText('Transfer Link Invalid');
+    await expect(page.locator('#message')).toHaveText("This isn't a complete Dropgate link. Check that the whole link was copied.");
+    await expectTone(page.locator('#status-card'), page.locator('#icon-container'), TONE_OF_TITLE['Transfer Link Invalid'], 'the receive page\'s "Transfer Link Invalid":');
+    await expect(page.locator('#code-card')).toBeVisible();
+});
+
+test('a direct send says "Transfer Starting…" while it opens the transfer', async ({ page }) => {
+    // The rendezvous never answers, so the send stays where it starts.
+    await page.routeWebSocket('**/api/v4/rendezvous', () => {});
+    await page.goto('/');
+    await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
+    await page.locator('#modeP2P').click();
+    await page.locator('#fileInput').setInputFiles([madeUpFile('Not yet.bin', 1_000, 70)]);
+    await page.locator('#startBtn').click();
+    await senderShows(page, 'Transfer Starting…', 'Opening the transfer…');
 });
 
 test('Decline on the receive page: nothing is downloaded, and the sender reads that the receiver declined', async ({ page, otherContext }) => {

@@ -177,7 +177,7 @@ async function receiveCode(code) {
 function askForCode(message) {
   hideSteps();
   clearStatusBorder(card);
-  showStatus({ icon: Icons.WIFI_TETHERING, title: 'Receive Files', message: message ?? 'Enter the sharing code the sender gave you.' });
+  showStatus({ icon: Icons.WIFI_TETHERING, title: 'Receive a Transfer', message: message ?? 'Enter the sharing code the sender gave you.' });
   show(elCodeCard, true);
   codeEntry.clear();
 }
@@ -287,7 +287,7 @@ function showOffer(transfer, offer) {
   const several = offer.files.length > 1;
   hideSteps();
   clearStatusBorder(card);
-  showStatus({ icon: Icons.DOWNLOAD, title: 'Ready to Download', message: 'The sender is waiting.' });
+  showStatus({ icon: Icons.DOWNLOAD, title: 'Transfer Ready', message: 'The sender is waiting.' });
   // Shown and saved under its safe name: the one file name rule.
   setText(elFileNameLabel, several ? 'Files' : 'File name');
   setText(elFileName, several ? countOf(offer.files.length, 'file') : filenames.sanitize(offer.files[0].name));
@@ -405,7 +405,7 @@ function render(snapshot) {
   } else {
     // Stalled, nothing has come for a while: a warning, in yellow.
     const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;
-    showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving…', message: status === 'finalising' ? tidy(text) : 'Keep this tab open until the transfer completes.' });
+    showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving Transfer…', message: status === 'finalising' ? tidy(text) : 'Keep this tab open until the transfer completes.' });
   }
   setText(elMeta, stalled ? 'Stalled' : '');
   // A pause made while reconnecting, said under the time left: it holds once the connection is back.
@@ -530,7 +530,7 @@ function start() {
   const why = whyNotHere();
   if (arrived.kind === 'invalid') {
     askForCode();
-    setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Invalid Link', message: "This isn't a complete Dropgate link. Check that the whole link was copied." });
+    setStatusError({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Link Invalid', message: "This isn't a complete Dropgate link. Check that the whole link was copied." });
     return;
   }
   if (why && arrived.kind !== 'none') {
