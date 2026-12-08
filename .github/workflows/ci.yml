@@ -293,7 +293,8 @@ jobs:
   desktop:
     name: Desktop app tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Windows takes about 25 minutes, its tests about 20.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
