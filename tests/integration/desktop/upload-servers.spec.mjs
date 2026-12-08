@@ -11,11 +11,13 @@
 //
 // Two saved servers are the test's one server at two addresses: the TLS
 // proxy's (https://, so uploads are end-to-end encrypted, the default) and
-// the server's own (http://, plain). The proxy tells the server a request
-// came through it (X-Forwarded-Proto), so the server's record says which
-// address each request reached. The plain address's limits are made tighter
-// than the server's own in the transfer window (its /api/info answer), so
-// each upload's bounds can be told apart.
+// this machine's LAN address (http://, plain HTTP to another machine, saved
+// with Save Anyway). The proxy tells the server a request came through it
+// (X-Forwarded-Proto), so the server's record says which address each request
+// reached. The plain address's limits are made tighter than the server's own
+// in the transfer window (its /api/info answer), and it says it has no
+// end-to-end encryption, so each upload's bounds, and the Upload Security
+// Warning, can be told apart.
 import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile } from '../helpers/files.mjs';
@@ -30,8 +32,8 @@ test.use({
 
 const HOUR = 3_600_000;
 
-/** The plain address's limits, as its /api/info is answered in the transfer window: tighter than the server's own. */
-const PLAIN_LIMITS = { maxLifetimeHours: 6, maxFileDownloads: 2 };
+/** The plain address's limits, as its /api/info is answered in the transfer window: tighter than the server's own, and no end-to-end encryption. */
+const PLAIN_LIMITS = { maxLifetimeHours: 6, maxFileDownloads: 2, e2ee: false };
 
 /** Whether a request the server received came through the TLS proxy (the https:// address), or straight to its own. */
 const viaProxy = ({ headers }) => headers['x-forwarded-proto'] === 'https';
@@ -51,8 +53,8 @@ const startsAt = (server) => server.requests().filter(({ method, url }) => metho
  * window of this run: the transfer window, where checks run, closes when it
  * has had nothing to do for a while, and a new one opens for the next.
  */
-async function tightenPlain(app, server) {
-    await app.app.context().route(`${server.baseUrl}/api/info`, async (route) => {
+async function tightenPlain(app, plainUrl) {
+    await app.app.context().route(`${plainUrl}/api/info`, async (route) => {
         const response = await route.fetch();
         const info = await response.json();
         Object.assign(info.capabilities.upload, PLAIN_LIMITS);
@@ -61,10 +63,10 @@ async function tightenPlain(app, server) {
 }
 
 /** Both addresses saved, the https:// one first (the default); the plain one's settings for new uploads 2 hours and 2 downloads. */
-async function saveBoth(desktop, app, window, server) {
-    await tightenPlain(app, server);
+async function saveBoth(desktop, app, window, plainUrl) {
+    await tightenPlain(app, plainUrl);
     await desktop.setUp(window);
-    await desktop.setUp(window, { url: server.baseUrl, lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
+    await desktop.setUp(window, { url: plainUrl, lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
 }
 
 /** The saved servers' IDs, by address, as the app wrote them. */
@@ -96,12 +98,12 @@ async function registry(window) {
     return Object.fromEntries((await transfersIn(window)).map(({ files: [{ name }], server, options }) => [name, { server: server?.id, lifetime: options.lifetime, maxDownloads: options.maxDownloads }]));
 }
 
-test('a new upload starts on the default with its settings; its "To" lists every saved server and moves it, with that server\'s settings, line, bounds, encryption and warning, and Upload sends it there; started, it\'s locked', async ({ desktop, server }) => {
+test('a new upload starts on the default with its settings; its "To" lists every saved server and moves it, with that server\'s settings, line, bounds, encryption and warning, and Upload sends it there; started, it\'s locked', async ({ desktop, server, lanUrl }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    await saveBoth(desktop, app, window, server);
+    await saveBoth(desktop, app, window, lanUrl);
     const ids = savedIds(desktop);
-    const [secureHost, plainHost] = [new URL(desktop.serverUrl).host, new URL(server.baseUrl).host];
+    const [secureHost, plainHost] = [new URL(desktop.serverUrl).host, new URL(lanUrl).host];
 
     // A new upload: on the default, with its settings (24 hours, 1 download); nothing differs, so no settings line.
     const [moved] = filesFor(desktop, ['Moved to the plain one.bin'], 600, { storedByServer: true });
@@ -115,10 +117,10 @@ test('a new upload starts on the default with its settings; its "To" lists every
     expect((await registry(window))['Moved to the plain one.bin']).toEqual({ server: ids[desktop.serverUrl], lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1 });
 
     // Moved: it takes the plain one's settings, and its line says it won't be encrypted.
-    await toOf(card).selectOption(ids[server.baseUrl]);
+    await toOf(card).selectOption(ids[lanUrl]);
     await expect(card.locator('.kit-card-settings')).toHaveText('Not encrypted: This server is plain HTTP.');
     await expect.poll(async () => (await registry(window))['Moved to the plain one.bin'], { message: 'its server and settings in main' })
-        .toEqual({ server: ids[server.baseUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
+        .toEqual({ server: ids[lanUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
 
     // Its Advanced Options: bounded by the plain one's limits, which it names, and its encryption.
     await card.getByRole('button', { name: 'Advanced Options' }).click();
@@ -151,10 +153,10 @@ test('a new upload starts on the default with its settings; its "To" lists every
     await expect(securityWarning(window)).toHaveCount(0);
 });
 
-test('"Upload all to" moves every upload waiting, and "Upload selected to" those selected; Upload All sends each to its own, asking the Upload Security Warning once for the plain one', async ({ desktop, server }) => {
+test('"Upload all to" moves every upload waiting, and "Upload selected to" those selected; Upload All sends each to its own, asking the Upload Security Warning once for the plain one', async ({ desktop, server, lanUrl }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    await saveBoth(desktop, app, window, server);
+    await saveBoth(desktop, app, window, lanUrl);
     const ids = savedIds(desktop);
     const bulk = window.locator('#upload-bulk');
     const target = bulk.locator('select');
@@ -166,11 +168,11 @@ test('"Upload all to" moves every upload waiting, and "Upload selected to" those
     expect((await shownOf(target)).value, 'the bulk bar starts on the default').toBe(ids[desktop.serverUrl]);
 
     // Upload all to: every one waiting moves, with the plain one's settings.
-    await target.selectOption(ids[server.baseUrl]);
+    await target.selectOption(ids[lanUrl]);
     await expect.poll(async () => Object.values(await registry(window)).map(({ server: id }) => id), { message: 'each one\'s server in main' })
-        .toEqual([ids[server.baseUrl], ids[server.baseUrl], ids[server.baseUrl]]);
+        .toEqual([ids[lanUrl], ids[lanUrl], ids[lanUrl]]);
     for (const name of ['Bulk one.bin', 'Bulk two.bin', 'Bulk three.bin']) {
-        await expect(toOf(named(window, name)), name).toHaveValue(ids[server.baseUrl]);
+        await expect(toOf(named(window, name)), name).toHaveValue(ids[lanUrl]);
     }
 
     // Upload selected to: only the one selected moves back, with the default's settings.
@@ -178,9 +180,9 @@ test('"Upload all to" moves every upload waiting, and "Upload selected to" those
     await expect(bulk.getByText('Upload selected to')).toBeVisible();
     await target.selectOption(ids[desktop.serverUrl]);
     await expect.poll(async () => registry(window), { message: 'each one\'s server and settings in main' }).toEqual({
-        'Bulk one.bin': { server: ids[server.baseUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 },
+        'Bulk one.bin': { server: ids[lanUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 },
         'Bulk two.bin': { server: ids[desktop.serverUrl], lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1 },
-        'Bulk three.bin': { server: ids[server.baseUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 },
+        'Bulk three.bin': { server: ids[lanUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 },
     });
     await window.keyboard.press('Escape');
 
@@ -200,20 +202,20 @@ test('"Upload all to" moves every upload waiting, and "Upload selected to" those
     await expect(target, 'with none left waiting, the bulk bar still shows').toBeVisible();
 });
 
-test('at launch only the default server is asked anything; another only once an upload picks it (not again while this run found it) or starts on it; what was found is kept in memory only', async ({ desktop, server }) => {
+test('at launch only the default server is asked anything; another only once an upload picks it (not again while this run found it) or starts on it; what was found is kept in memory only', async ({ desktop, server, lanUrl }) => {
     let app = await desktop.launch();
     let window = await app.window();
-    await saveBoth(desktop, app, window, server);
+    await saveBoth(desktop, app, window, lanUrl);
     await app.quit();
 
     // Launched again: only the default is checked.
     const since = server.requests().length;
     app = await desktop.launch();
     window = await app.window();
-    await tightenPlain(app, server);
+    await tightenPlain(app, lanUrl);
     await openServers(window);
     await expect(serverStatus(serverRow(window, desktop.serverUrl))).toHaveText(ENCRYPTED);
-    await expect(serverStatus(serverRow(window, server.baseUrl))).toHaveText('Not Checked Yet');
+    await expect(serverStatus(serverRow(window, lanUrl))).toHaveText('Not Checked Yet');
     expect(requestsAt(server, since).secure.map(({ url }) => url), 'the default, checked as the window opened').toEqual(['/api/info']);
     expect(requestsAt(server, since).plain, 'the other, asked nothing').toEqual([]);
 
@@ -226,14 +228,14 @@ test('at launch only the default server is asked anything; another only once an 
 
     // Picked: it's checked now, and its row says what it found.
     const ids = savedIds(desktop);
-    await toOf(named(window, 'Picked first.bin')).selectOption(ids[server.baseUrl]);
+    await toOf(named(window, 'Picked first.bin')).selectOption(ids[lanUrl]);
     await expect.poll(() => requestsAt(server, since).plain.map(({ url }) => url), { message: 'the plain one, checked as it was picked' }).toEqual(['/api/info']);
     await expect(named(window, 'Picked first.bin').locator('.kit-card-settings')).toHaveText('Not encrypted: This server is plain HTTP.');
 
     // Picked again by another upload: this run found it already, so it isn't asked again.
     await window.locator('#file-input').setInputFiles([second]);
-    await toOf(named(window, 'Picked second.bin')).selectOption(ids[server.baseUrl]);
-    await expect.poll(async () => (await registry(window))['Picked second.bin'].server).toBe(ids[server.baseUrl]);
+    await toOf(named(window, 'Picked second.bin')).selectOption(ids[lanUrl]);
+    await expect.poll(async () => (await registry(window))['Picked second.bin'].server).toBe(ids[lanUrl]);
     await window.waitForTimeout(500);
     expect(requestsAt(server, since).plain.map(({ url }) => url), 'not asked again').toEqual(['/api/info']);
 
@@ -245,19 +247,19 @@ test('at launch only the default server is asked anything; another only once an 
     const plain = requestsAt(server, since).plain.map(({ method, url }) => `${method} ${url}`);
     expect(plain.slice(0, 3), 'the plain one: picked, then checked again as the upload started on it, then the upload').toEqual(['GET /api/info', 'GET /api/info', 'POST /api/v4/uploads']);
     await openServers(window);
-    await expect(serverStatus(serverRow(window, server.baseUrl))).toHaveText(NOT_ENCRYPTED);
+    await expect(serverStatus(serverRow(window, lanUrl))).toHaveText(NOT_ENCRYPTED);
 
     // Nothing a check found is written down.
     await window.evaluate(() => window.kitAPI.getSettings());
     expect(fs.readFileSync(path.join(desktop.profile, 'config.json'), 'utf8'), 'what the checks found, in the settings').not.toMatch(/maxLifetimeHours|maxFileDownloads|capabilities|"version"/);
 });
 
-test('Share with Dropgate stays on the default server, with its settings for new uploads, and asks nothing of the other', async ({ desktop, server }) => {
+test('Share with Dropgate stays on the default server, with its settings for new uploads, and asks nothing of the other', async ({ desktop, server, lanUrl }) => {
     const setUp = await desktop.launch();
     const window = await setUp.window();
-    await tightenPlain(setUp, server);
+    await tightenPlain(setUp, lanUrl);
     await desktop.setUp(window, { lifetime: { value: 30, unit: 'minutes' } });
-    await desktop.setUp(window, { url: server.baseUrl, lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
+    await desktop.setUp(window, { url: lanUrl, lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
     await setUp.quit();
 
     const file = madeUpFile('Shared to the default.bin', 30_000, 660);

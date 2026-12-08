@@ -8,9 +8,11 @@ const { countOf } = require('@diamonddigitaldev/electron-kit/format');
 // which a new upload and Share with Dropgate start on. Each is kept in the
 // kit's settings as { id, url, name, lifetime: { value, unit }, maxDownloads,
 // allowFallback }: its ID (a UUID made here), its address as the client reads
-// it, its name, and its settings for new uploads. Nothing a check found
-// (whether it was there, its version, its limits) is ever kept: that's in
-// memory only. Main alone changes the list: the page asks it to.
+// it, its name, and its settings for new uploads. A plain-HTTP server the
+// person said to use anyway also keeps plainHttpAccepted: true, and nothing
+// more. Nothing a check found (whether it was there, its version, its limits)
+// is ever kept: that's in memory only. Main alone changes the list: the page
+// asks it to.
 //
 // Kept apart from Electron, so the client's tests can drive it.
 
@@ -24,8 +26,29 @@ const NEW_SERVER = Object.freeze({ lifetime: Object.freeze({ value: 24, unit: 'h
 /** The longest name a server may give itself: one longer is shown by its host. */
 const MAX_NAME = 100;
 
-/** A saved server's keys: nothing else is ever kept. */
+/** A saved server's keys: nothing else is ever kept, but plainHttpAccepted, where it's true. */
 const SERVER_KEYS = Object.freeze(['id', 'url', 'name', 'lifetime', 'maxDownloads', 'allowFallback']);
+
+/** Loopback by name: the machine itself, which browsers and core count as secure over plain HTTP. */
+const LOOPBACK_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Whether an address is plain HTTP to another machine: typed with http://, and
+ * not loopback by name. One with no scheme is HTTPS, as core reads it.
+ * @param {string} url
+ */
+function plainHttpOf(url) {
+    if (typeof url !== 'string' || !/^http:\/\//i.test(url)) return false;
+    try {
+        // The URL parser lowercases an http: host.
+        return !LOOPBACK_HOSTS.includes(new URL(url).hostname);
+    } catch {
+        return true;
+    }
+}
+
+/** Whether a saved server is plain HTTP to another machine, and not yet said to be used anyway (one saved by an earlier version). */
+const unacceptedOf = (server) => Boolean(server) && plainHttpOf(server.url) && server.plainHttpAccepted !== true;
 
 /** A server's name, until it gives its own: its address's host, as typed (one with no scheme is HTTPS). */
 function hostOf(url) {
@@ -111,19 +134,38 @@ class Servers {
     /**
      * Add a server, checked first (its address as the client read it, and
      * what the check found). One already saved, by its address, is given back
-     * as it is, never twice. The first saved is the default.
+     * as it is, never twice. The first saved is the default. A plain-HTTP one
+     * the person said to use anyway (plainHttpAccepted) is kept as so, one
+     * already saved too.
      * @param {string} url
      * @param {object | null} serverInfo
+     * @param {{ plainHttpAccepted?: boolean }} [opts]
      * @returns {{ server: object, added: boolean }}
      */
-    add(url, serverInfo) {
+    add(url, serverInfo, { plainHttpAccepted = false } = {}) {
         const same = (server) => server.url.toLowerCase() === url.toLowerCase();
         const { servers, defaultServer } = this.list();
         const saved = servers.find(same);
-        if (saved) return { server: saved, added: false };
-        const server = newServer(url, serverInfo);
+        if (saved) {
+            if (plainHttpAccepted) this.accept(saved.id);
+            return { server: this.get(saved.id), added: false };
+        }
+        const server = { ...newServer(url, serverInfo), ...(plainHttpAccepted && plainHttpOf(url) ? { plainHttpAccepted: true } : {}) };
         this.#save([...servers, server], defaultServer ?? server.id);
         return { server, added: true };
+    }
+
+    /**
+     * A plain-HTTP server, said to be used anyway: kept as so. Nothing changes
+     * for any other.
+     * @returns {boolean} whether it's kept as accepted now
+     */
+    accept(id) {
+        const { servers, defaultServer } = this.list();
+        const server = servers.find((s) => s.id === id);
+        if (!server || !plainHttpOf(server.url)) return false;
+        if (server.plainHttpAccepted !== true) this.#save(servers.map((s) => (s.id === id ? { ...s, plainHttpAccepted: true } : s)), defaultServer);
+        return true;
     }
 
     /**
@@ -182,7 +224,10 @@ class Servers {
 
     /** Write the list back whole: each server's own keys only, never anything a check found. */
     #save(servers, defaultServer) {
-        const kept = servers.map((server) => Object.fromEntries(SERVER_KEYS.map((key) => [key, server[key]])));
+        const kept = servers.map((server) => ({
+            ...Object.fromEntries(SERVER_KEYS.map((key) => [key, server[key]])),
+            ...(server.plainHttpAccepted === true && plainHttpOf(server.url) ? { plainHttpAccepted: true } : {}),
+        }));
         this.settings.set({ servers: kept, defaultServer });
     }
 }
@@ -233,8 +278,15 @@ const serverOf = (url) => ({ url, allowInsecure: /^http:\/\//i.test(url) });
 /** A saved server as an upload knows it, for the window to name: its ID, its name and its address's host. */
 const uploadServerOf = (server) => ({ id: server.id, name: server.name, host: hostOf(server.url) });
 
-/** Whether uploads go end-to-end encrypted to a server, as a check found it: it has it, and was reached over HTTPS. */
-const encryptsBy = (check) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee) && typeof check.baseUrl === 'string' && check.baseUrl.startsWith('https://');
+/**
+ * Whether uploads go end-to-end encrypted to a server, as a check found it:
+ * it has it, and was reached over HTTPS, at loopback, or over plain HTTP on a
+ * saved server the person said to use anyway.
+ * @param {object | null} check
+ * @param {{ plainHttpAccepted?: boolean } | null} [server] - The saved server checked.
+ */
+const encryptsBy = (check, server = null) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee) && typeof check.baseUrl === 'string'
+    && /^https?:\/\//i.test(check.baseUrl) && (!plainHttpOf(check.baseUrl) || server?.plainHttpAccepted === true);
 
 // --- The fallback ---
 // An upload that allows it (its Allow Fallback, from its server's) and that
@@ -313,25 +365,27 @@ function canTake(check, upload, { limits = false } = {}) {
 
 /**
  * How moving an upload from its server to another would be a step down, as
- * each one's check found it: plain HTTP after HTTPS; not end-to-end encrypted,
- * where it would have been (its encrypt isn't the person's own false, said to
- * the Upload Security Warning); and the other's limits, where they're less
- * than the upload asks for. None of them: it moves without asking.
+ * each one's check found it: plain HTTP after HTTPS (or loopback), or plain
+ * HTTP not yet said to be used anyway (accept: the question is the answer);
+ * not end-to-end encrypted, where it would have been (its encrypt isn't the
+ * person's own false, said to the Upload Security Warning); and the other's
+ * limits, where they're less than the upload asks for. None of them: it moves
+ * without asking.
  * @param {{ url: string }} from - The saved server it was going to.
- * @param {{ url: string }} to - The one below.
+ * @param {{ url: string, plainHttpAccepted?: boolean }} to - The one below.
  * @param {object} check - The one below's check.
  * @param {{ options: { lifetime: object, maxDownloads: number, encrypt?: boolean } }} upload
- * @returns {{ plain: boolean, unencrypted: boolean, lifetime: number | null, downloads: number | null }}
+ * @returns {{ plain: boolean, accept: boolean, unencrypted: boolean, lifetime: number | null, downloads: number | null }}
  *   lifetime and downloads: the other's limit, where the upload asks for more.
  */
 function stepDowns(from, to, check, upload) {
-    // An address with no scheme is HTTPS, as core reads it: only one typed with http:// is plain.
-    const insecure = (url) => /^http:\/\//i.test(url);
-    const plain = !insecure(from.url) && insecure(to.url);
+    const accept = unacceptedOf(to);
+    const plain = (!plainHttpOf(from.url) && plainHttpOf(to.url)) || accept;
     const limits = limitsBy(uploadsBy(check) ?? {});
     return {
         plain,
-        unencrypted: upload.options.encrypt !== false && !encryptsBy(check),
+        accept,
+        unencrypted: upload.options.encrypt !== false && !encryptsBy(check, accept ? { plainHttpAccepted: true } : to),
         lifetime: lifetimeOutside(upload.options.lifetime, limits) ? limits.hours : null,
         downloads: downloadsOutside(upload.options.maxDownloads, limits) ? limits.downloads : null,
     };
@@ -366,6 +420,6 @@ function serversBelow(servers, from) {
 }
 
 module.exports = {
-    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, movesOn, newServer, serverOf, serversBelow, serversFrom,
-    stepDowns, uploadServerOf,
+    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, movesOn, newServer, plainHttpOf, serverOf, serversBelow,
+    serversFrom, stepDowns, unacceptedOf, uploadServerOf,
 };

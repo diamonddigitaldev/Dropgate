@@ -42,6 +42,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from '@playwright/test';
 import { expect, passed, test as base } from './test.mjs';
+import { lanAddress, NO_LAN_ADDRESS } from './lan.mjs';
 import { describeNetLog, outsideLookups, proxyLookups, proxySettings, requestedUrls } from './netlog.mjs';
 import { startTlsProxy } from './tls.mjs';
 
@@ -243,6 +244,8 @@ class Desktop {
     dbIp = null;
     /** Other addresses the app may ask in this test, each as an origin: by default, only the test's server's and its TLS proxy's. */
     alsoAllowed = [];
+    /** The test's server at this machine's LAN address, once a test asks for it (lanUrl), or null. */
+    lanUrl = null;
     /**
      * The next launch's language, such as 'en-GB': none, the machine's. Given as --lang, which Linux's
      * Chromium ignores, reading it from the environment instead, so as LANGUAGE and LANG too.
@@ -409,7 +412,8 @@ class Desktop {
      */
     async upload(window, files, { encrypted }) {
         this.secrets.addFiles(files, { storedByServer: !encrypted });
-        await expect(serverStatus(defaultServerRow(window)), 'how uploads go to the default server, as its row says').toHaveText(encrypted ? ENCRYPTED : NOT_ENCRYPTED);
+        const plain = plainHttpOf(await defaultServerRow(window).locator('.server-address').textContent());
+        await expect(serverStatus(defaultServerRow(window)), 'how uploads go to the default server, as its row says').toHaveText(encrypted ? (plain ? PLAIN_HTTP : ENCRYPTED) : NOT_ENCRYPTED);
         const before = await uploadCards(window).count();
         await window.locator('#file-input').setInputFiles(files.map((file) => this.addFile(file)));
         await expect(uploadCards(window), 'the upload of the files picked').toHaveCount(before + 1);
@@ -457,7 +461,7 @@ class Desktop {
      * @param {DesktopApp} run
      */
     netLogOf(run) {
-        const origins = [new URL(this.server.baseUrl).origin, ...(this.proxy ? [this.proxy.url] : [])];
+        const origins = [new URL(this.server.baseUrl).origin, ...(this.proxy ? [this.proxy.url] : []), ...(this.lanUrl ? [this.lanUrl] : [])];
         return describeNetLog(run.netLog, this.started, origins);
     }
 
@@ -561,7 +565,10 @@ function phases(request, ms) {
 function expectNoLookups(desktop) {
     for (const { label, file, handsOn } of desktop.netLogs) {
         expect.soft(proxyLookups(file), `the times ${label} of the app looked for a proxy by itself (its net log)`).toEqual([]);
-        expect.soft(outsideLookups(file), `the names ${label} of the app looked up beyond this machine (its net log)`).toEqual([]);
+        // The machine's own LAN address (lanUrl) is this machine too: a lookup of it, an address already, never leaves.
+        const own = desktop.lanUrl ? new URL(desktop.lanUrl).host : null;
+        const outside = outsideLookups(file).filter((line) => !own || !(line.endsWith(` a DNS lookup of ${own}`) || line.endsWith(` a DNS lookup of http://${own}`)));
+        expect.soft(outside, `the names ${label} of the app looked up beyond this machine (its net log)`).toEqual([]);
         const askedAServer = requestedUrls(file).some((url) => /^(https?|wss?):/.test(url));
         if (!handsOn && askedAServer) expect.soft(proxySettings(file), `the proxy settings ${label} of the app found (its net log)`).not.toEqual([]);
     }
@@ -594,16 +601,41 @@ export const defaultServerRow = (window) => serverRows(window).filter({ has: win
 /** A server row's status line: what its last check found ("Online · Dropgate 4.0.0 · End-to-End Encrypted"), or "Not Checked Yet". */
 export const serverStatus = (row) => row.locator('.kit-card-status');
 
-/** How a server's status line ends when uploads there are end-to-end encrypted, and when they aren't. */
+/**
+ * How a server's status line ends when uploads there are end-to-end encrypted
+ * (over HTTPS or at loopback, and on plain HTTP to another machine), and when they aren't.
+ */
 export const ENCRYPTED = /^Online · Dropgate \S+ · End-to-End Encrypted$/;
+export const PLAIN_HTTP = /^Online · Dropgate \S+ · Plain HTTP$/;
 export const NOT_ENCRYPTED = /^Online · Dropgate \S+ · (Plain HTTP · )?Not Encrypted$/;
+
+/** Whether an address is plain HTTP to another machine, as the app reads it: loopback by name is as HTTPS. */
+export const plainHttpOf = (url) => /^http:\/\//i.test(url) && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
 
 /** Add Server's dialog. */
 export const addServerDialog = (window) => window.getByRole('dialog', { name: 'Add Server' });
 
+/** "Connection Not Secure": the kit's prompt, before a plain-HTTP server is saved, or first used if an earlier version saved it. */
+export const plainHttpQuestion = (window) => window.getByRole('alertdialog', { name: 'Connection Not Secure' });
+
+/** The servers the app has saved, as config.json has them. */
+export function savedServers(desktop) {
+    const file = path.join(desktop.profile, 'config.json');
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).settings?.servers ?? [] : [];
+}
+
+/** config.json's servers as an earlier version saved them, with no plainHttpAccepted: the app must be closed. */
+export function savedByEarlierVersion(desktop) {
+    const file = path.join(desktop.profile, 'config.json');
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const server of config.settings.servers) delete server.plainHttpAccepted;
+    fs.writeFileSync(file, JSON.stringify(config, null, 2));
+}
+
 /**
  * Add a server, in Settings > Servers, as a person would: Add Server, its
- * address, Check, then Add Server once it has found it, with the row showing it online.
+ * address, Check, then Add Server once it has found it (and Save Anyway, for
+ * one on plain HTTP to another machine), with the row showing it online.
  * @param {import('@playwright/test').Page} window
  * @param {string} url
  */
@@ -615,6 +647,7 @@ export async function addServer(window, url) {
     await dialog.getByRole('button', { name: 'Check', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Add Server', exact: true }), 'the server, found').toBeVisible();
     await dialog.getByRole('button', { name: 'Add Server', exact: true }).click();
+    if (plainHttpOf(url)) await plainHttpQuestion(window).getByRole('button', { name: 'Save Anyway', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(serverStatus(serverRow(window, url))).toHaveText(/^Online · /);
 }
@@ -792,9 +825,26 @@ export const uploadsStarted = (server) => server.requests()
 
 export const test = base.extend({
     // Put a TLS proxy in front of the server, and give the desktop app its
-    // https:// address, as it would have for a real server. The app only
-    // encrypts uploads to an https:// address. Set it with test.use({ tlsProxy: true }).
+    // https:// address, as it would have for a real server. Set it with
+    // test.use({ tlsProxy: true }).
     tlsProxy: [false, { option: true }],
+
+    // The test's server at this machine's LAN address (helpers/lan.mjs):
+    // plain HTTP to another machine, as the app sees it, where the server's
+    // own address (127.0.0.1) is loopback, as secure as HTTPS. The machine
+    // answers its own address itself, so nothing goes on the wire. With no
+    // such address the test fails in CI, and is skipped elsewhere with a note.
+    lanUrl: async ({ server, desktop }, use, testInfo) => {
+        const address = lanAddress();
+        if (!address) {
+            if (process.env.CI) throw new Error(NO_LAN_ADDRESS);
+            testInfo.skip(true, NO_LAN_ADDRESS);
+        }
+        const url = `http://${address}:${new URL(server.baseUrl).port}`;
+        desktop.alsoAllowed.push(url);
+        desktop.lanUrl = url;
+        await use(url);
+    },
 
     desktop: async ({ server, secrets, tlsProxy }, use, testInfo) => {
         const started = Date.now();

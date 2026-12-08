@@ -16,7 +16,7 @@ import { madeUpFile } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { outsideLookups, proxySettings, resolverJobs } from '../helpers/netlog.mjs';
 import {
-    STAND_IN, STAND_IN_ADDRESS, addLink, cardButton, downloadCard, downloadStatus, expect, holdChunks, openServers, saved, securityWarning, serverRow, serverStatus, test, transfersIn,
+    STAND_IN, STAND_IN_ADDRESS, addLink, cardButton, downloadCard, downloadStatus, expect, holdChunks, openServers, saved, serverRow, serverStatus, test, transfersIn,
     uploadCard, uploadCards, uploadLink, uploadStatus,
 } from '../helpers/desktop.mjs';
 
@@ -83,7 +83,7 @@ const proxyFor = (app, url) => app.app.evaluate(({ BrowserWindow }, address) => 
 /** A new upload of one made-up file, picked from the test's folder and waiting. */
 async function newUpload(desktop, window, name, seed, { size = 30_000 } = {}) {
     const file = madeUpFile(name, size, seed);
-    desktop.secrets.addFiles([file], { storedByServer: true });
+    desktop.secrets.addFiles([file], { storedByServer: false });
     const before = await uploadCards(window).count();
     await window.locator('#file-input').setInputFiles([desktop.addFile(file)]);
     await expect(uploadCards(window)).toHaveCount(before + 1);
@@ -96,10 +96,9 @@ async function addByName(desktop, window, url) {
     await expect(uploadCards(window)).toHaveCount(0);
 }
 
-/** Start an upload that's waiting: its server isn't encrypted, so the Upload Security Warning is answered first. */
+/** Start an upload that's waiting. */
 async function start(window, card) {
     await cardButton(card, 'Upload').click();
-    await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
 }
 
 test.describe('with an adapter chosen', () => {

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import {
-    addLink, cardButton, defaultServerRow, downloadCard, downloadStatus, expect, holdChunks, openServers, pickFolder, securityWarning, test, uploadButton, uploadCard, uploadStatus, uploadsStarted,
+    addLink, cardButton, defaultServerRow, downloadCard, downloadStatus, expect, holdChunks, openServers, pickFolder, test, uploadButton, uploadCard, uploadStatus, uploadsStarted,
 } from '../helpers/desktop.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 
@@ -99,7 +99,7 @@ test.describe('on a server allowing 5 downloads', () => {
         await expect(row.getByLabel('Max downloads')).toHaveValue('5');
         await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
         const sent = madeUpFile('From version 1.bin', 20_000, 104);
-        await desktop.upload(window, [sent], { encrypted: false });
+        await desktop.upload(window, [sent], { encrypted: true });
         expect(uploadsStarted(server).map(({ lifetimeMs, maxDownloads }) => ({ lifetimeMs, maxDownloads }))).toEqual([{ lifetimeMs: 12 * 3_600_000, maxDownloads: 5 }]);
 
         // Only main's folder picker chooses where downloads land, only main changes the saved servers, and the slider's range holds.
@@ -132,11 +132,10 @@ test('uploads and downloads count together: at one at once, a download waits beh
 
     // An upload, its chunks held after the first, so it runs.
     const sent = madeUpFile('Running first.bin', 12_000_000, 103);
-    desktop.secrets.addFiles([sent], { storedByServer: true });
+    desktop.secrets.addFiles([sent], { storedByServer: false });
     await window.locator('#file-input').setInputFiles([desktop.addFile(sent)]);
     const chunks = await holdChunks(await app.transferWindow());
     await uploadButton(window).click();
-    await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
     await expect.poll(() => chunks.sent.length, { message: 'the upload should be sending its chunks' }).toBeGreaterThan(1);
 
     await addLink(window, link);

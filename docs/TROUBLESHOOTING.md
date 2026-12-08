@@ -164,7 +164,12 @@ If clients see “Too many requests”:
 
 **Add Server says "Couldn't connect to the server. Check the address, and that it's running."**
 - Its **Check** couldn't reach the server. Check the address and the port, that the server is running, and that nothing in between blocks it. Nothing is saved until **Check** has found a Dropgate server there ([Add Server checks an address first…](../tests/integration/desktop/servers.spec.mjs)).
-- An address with no `http://` or `https://` is tried over HTTPS, and the app never falls back to plain HTTP by itself. If the server only serves plain HTTP, the message says to enter its address starting with `http://`; uploads to it aren't end-to-end encrypted ([Add Server's Check never retries a server over plain HTTP…](../tests/integration/desktop/no-http-fallback.spec.mjs)).
+- An address with no `http://` or `https://` is tried over HTTPS, and the app never falls back to plain HTTP by itself. If the server only serves plain HTTP, the message says to enter its address starting with `http://` ([Add Server's Check never retries a server over plain HTTP…](../tests/integration/desktop/no-http-fallback.spec.mjs)).
+
+**Add Server, or an upload, asks "Connection Not Secure"**
+- The server is on plain HTTP to another machine, so anyone on the network can see when you use it, and could change or block what it answers. Uploads to it are still end-to-end encrypted where the server supports it. Use it only on a network you trust, or put the server behind HTTPS.
+- Add Server asks before saving it: **Save Anyway** saves it, and the answer is kept. An upload asks only for a server an earlier alpha saved; **Upload Anyway** keeps the answer, and **Cancel** leaves the upload waiting ([a plain-HTTP server…](../tests/integration/desktop/plain-http.spec.mjs)).
+- A server on this machine (`localhost`, `127.0.0.1` or `[::1]`) is treated as one on HTTPS, and is never asked about.
 
 **Add Server says "That isn't a Dropgate server."**
 - Something answered at that address, but not Dropgate's `/api/info`. Check the port, and, behind a reverse proxy, that the address reaches the Dropgate Server itself.

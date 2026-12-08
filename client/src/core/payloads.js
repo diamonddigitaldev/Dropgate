@@ -229,10 +229,15 @@ function serverAddress(url) {
     return address;
 }
 
-/** server:add: a server's address, as typed (serverAddress()). */
+/**
+ * server:add: a server's address, as typed (serverAddress()), and, for one on
+ * plain HTTP, whether the person said to save it anyway.
+ * @returns {{ url: string, plainHttpAccepted: boolean }}
+ */
 function serverToAdd(request) {
-    if (!isRecord(request, ['url'])) throw new Error('Expected a server address.');
-    return serverAddress(request.url);
+    if (!isRecord(request, ['url', 'plainHttpAccepted'], ['url'])) throw new Error('Expected a server address.');
+    if (request.plainHttpAccepted !== undefined && request.plainHttpAccepted !== true) throw new Error('Expected a server address.');
+    return { url: serverAddress(request.url), plainHttpAccepted: request.plainHttpAccepted === true };
 }
 
 /**

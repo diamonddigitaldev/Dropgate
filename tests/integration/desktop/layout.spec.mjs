@@ -34,7 +34,7 @@ test('at the window\'s smallest, with a link shown, nothing on Upload scrolls si
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
 
     // An upload's card as it is when it's done, with a long link.
-    await desktop.upload(window, [madeUpFile('Narrow window.bin', 1_000, 90)], { encrypted: false });
+    await desktop.upload(window, [madeUpFile('Narrow window.bin', 1_000, 90)], { encrypted: true });
     await uploadLink(window).evaluate((input) => {
         input.value = `https://dropgate.example.test/40418c60-e655-4d32-ba0c-c225a94e8c3b#${'k'.repeat(43)}`;
     });
@@ -69,7 +69,7 @@ test('at the window\'s smallest, with its page zoomed, the action bars\' words o
     const window = await app.window();
     await desktop.setUp(window);
     // Something finished, so Clear Finished shows, and something waiting, on each page.
-    const link = await desktop.upload(window, [madeUpFile('Narrow bars.bin', 1_000, 91)], { encrypted: false });
+    const link = await desktop.upload(window, [madeUpFile('Narrow bars.bin', 1_000, 91)], { encrypted: true });
     for (const [i, name] of ['Waiting with a long name one.bin', 'Waiting with a long name two.bin'].entries()) {
         await window.locator('#file-input').setInputFiles([desktop.addFile(madeUpFile(name, 2_000, 92 + i))]);
     }

@@ -1,7 +1,8 @@
 // Share with Dropgate's upload, as main makes it with no window: the default
 // server's lifetime and download limit for new uploads, held to what it
 // allows, as Upload holds them, end-to-end encrypted when the server can be
-// over HTTPS, and the same messages as Upload's when it can't go.
+// (over HTTPS, at loopback, or over plain HTTP once accepted), and the same
+// messages as Upload's when it can't go.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
@@ -30,9 +31,19 @@ test('a share goes with the default server\'s lifetime and download limit, encry
     });
 });
 
-test('it isn\'t encrypted on a server without E2EE, or one reached over plain HTTP', () => {
+test('it isn\'t encrypted on a server without E2EE, or one on plain HTTP an earlier version saved; it is at loopback, and on a plain-HTTP server said to be used anyway', () => {
     assert.equal(shareUpload(SETTINGS, checked({ e2ee: false })).options.encrypt, false);
     assert.equal(shareUpload(SETTINGS, checked({}, { baseUrl: 'http://dropgate.test' })).options.encrypt, false);
+    const accepted = { ...SETTINGS, plainHttpAccepted: true };
+    assert.equal(shareUpload(accepted, checked({}, { baseUrl: 'http://dropgate.test' })).options.encrypt, true);
+    assert.equal(shareUpload(accepted, checked({ e2ee: false }, { baseUrl: 'http://dropgate.test' })).options.encrypt, false);
+    for (const baseUrl of ['http://localhost:52443', 'http://127.0.0.1:52443', 'http://[::1]:52443', 'http://LOCALHOST:52443']) {
+        assert.equal(shareUpload(SETTINGS, checked({}, { baseUrl })).options.encrypt, true, baseUrl);
+    }
+    // Only by name: another loopback address, or a name that merely starts with one, is plain HTTP.
+    for (const baseUrl of ['http://127.0.0.2:52443', 'http://localhost.example:52443', 'http://127.0.0.1.example:52443']) {
+        assert.equal(shareUpload(SETTINGS, checked({}, { baseUrl })).options.encrypt, false, baseUrl);
+    }
 });
 
 test('the server\'s settings are held to its limits, as Upload holds them', () => {

@@ -8,7 +8,7 @@ const { encryptsBy } = require('./servers');
 /**
  * Share with Dropgate's upload: to the default server, with its settings for
  * new uploads (lifetime and download limit), held to what it allows as Upload holds
- * them, end-to-end encrypted when the server can be over HTTPS. Main makes it
+ * them, end-to-end encrypted when the server can be (encryptsBy()). Main makes it
  * from the server's check, with no window: the same rules as the page's own
  * checks (renderer.js' checkServerCompatibility(), applyServerLimits() and
  * validateLifetimeInput()), and the same messages when it can't go.
@@ -55,7 +55,7 @@ function shareUpload(settings, check) {
         value = 0.5;
     }
 
-    const encrypt = encryptsBy(check);
+    const encrypt = encryptsBy(check, settings);
     return { ok: true, options: { lifetime: { value, unit }, maxDownloads, encrypt } };
 }
 

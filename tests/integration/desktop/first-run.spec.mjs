@@ -10,8 +10,8 @@
 // some that can go, and "Upload Selected", greyed out, with none that can;
 // Download's the same. The bars' counts are Title Case. Advanced Options'
 // rows are evenly spaced, and how an upload will be sent is the web UI's
-// security card: green, yellow for a server with no end-to-end encryption,
-// red for plain HTTP.
+// security card: green, yellow for a server with no end-to-end encryption
+// (or one on plain HTTP that has it), red for plain HTTP with none.
 import { madeUpFile } from '../helpers/files.mjs';
 import { addLink, addServerDialog, cardButton, downloadCards, expect, openServers, serverRow, test, uploadCards } from '../helpers/desktop.mjs';
 

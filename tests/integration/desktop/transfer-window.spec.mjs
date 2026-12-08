@@ -10,7 +10,7 @@
 // (the test preload's): Chromium's net log names no session. The net log
 // still checks that nothing went to the server that the sessions didn't see.
 import { madeUpFile, summary } from '../helpers/files.mjs';
-import { cardButton, expect, securityWarning, test, uploadButton, uploadCard, uploadLink, uploadStatus } from '../helpers/desktop.mjs';
+import { cardButton, expect, test, uploadButton, uploadCard, uploadLink, uploadStatus } from '../helpers/desktop.mjs';
 import { requestsTo } from '../helpers/netlog.mjs';
 import { download } from '../helpers/webui.mjs';
 
@@ -84,7 +84,7 @@ test('the transfer window is hidden, sandboxed and isolated, in a session that k
 
 test('through an upload, a pause and a resume, every request to the server comes from the transfer window\'s session, none from the app\'s window, and none from main', async ({ desktop, server, page }) => {
     const file = madeUpFile('Sent from the transfer window é.bin', SIZE, 71);
-    desktop.secrets.addFiles([file], { storedByServer: true });
+    desktop.secrets.addFiles([file], { storedByServer: false });
     const app = await desktop.launch(desktop.addFile(file));
     const window = await app.window();
     await desktop.setUp(window);
@@ -99,7 +99,6 @@ test('through an upload, a pause and a resume, every request to the server comes
         return chunks === 1 || !holding ? route.continue() : undefined;
     });
     await uploadButton(window).click();
-    await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
     await expect.poll(() => chunks, { message: 'the second chunk should be on its way' }).toBe(2);
     await cardButton(uploadCard(window), 'Pause').click();
     await expect(uploadStatus(window)).toHaveText(/^Paused\. Kept until /);
@@ -172,7 +171,7 @@ test('main never carries a file\'s bytes: through an upload of 12 MB, no message
     const app = await desktop.launch();
     const window = await app.window();
     await desktop.setUp(window);
-    await desktop.upload(window, [madeUpFile('Never through main.bin', SIZE, 72)], { encrypted: false });
+    await desktop.upload(window, [madeUpFile('Never through main.bin', SIZE, 72)], { encrypted: true });
     await app.quit();
 
     expect(app.eventsOf('ipc-large'), 'messages to or from main over 64 KiB').toEqual([]);

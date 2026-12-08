@@ -61,7 +61,7 @@ test('keeps no log on disk by default, through an upload and a restart', async (
     let app = await desktop.launch();
     let window = await app.window();
     await desktop.setUp(window);
-    await desktop.upload(window, [madeUpFile('Board minutes.bin', 50_000, 31)], { encrypted: false });
+    await desktop.upload(window, [madeUpFile('Board minutes.bin', 50_000, 31)], { encrypted: true });
     await app.quit();
     app = await desktop.launch();
     await app.window();
@@ -79,13 +79,13 @@ test('keeps no log on disk by default, through an upload and a restart', async (
 // file gone at once when it's turned off. It's the kit's keepLogOnDisk.
 test('Keep log on disk for troubleshooting: off and no file by default; on, debug.log holds the run so far and none of its files or links; off, it goes at once', async ({ desktop, secrets }) => {
     const opened = madeUpFile('Opened at launch.bin', 20_000, 33);
-    // Uploaded with the picked file, unencrypted, so the server may keep its name.
-    secrets.addFiles([opened], { storedByServer: true });
+    // Uploaded with the picked file, end-to-end encrypted (the server is at loopback), so the server never has its name.
+    secrets.addFiles([opened], { storedByServer: false });
     const app = await desktop.launch(desktop.addFile(opened));
     const window = await app.window();
     await desktop.setUp(window);
     const picked = madeUpFile('Private diary.bin', 50_000, 32);
-    const link = await desktop.upload(window, [picked], { encrypted: false });
+    const link = await desktop.upload(window, [picked], { encrypted: true });
 
     const privacy = await openSettings(window, 'Privacy');
     const keep = privacy.getByRole('switch', { name: 'Keep log on disk for troubleshooting' });

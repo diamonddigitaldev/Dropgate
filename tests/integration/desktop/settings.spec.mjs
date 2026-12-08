@@ -32,7 +32,7 @@ test('starts with no server and the default options, then remembers the server a
     await setServerOptions(window, desktop.serverUrl, { lifetime: { value: 30, unit: 'minutes' }, maxDownloads: 3 });
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
     const first = madeUpFile('Quarterly figures é.bin', 1_500_000, 11);
-    const link = await desktop.upload(window, [first], { encrypted: false });
+    const link = await desktop.upload(window, [first], { encrypted: true });
     expect(uploadsStarted(server).map(({ lifetimeMs, maxDownloads }) => ({ lifetimeMs, maxDownloads })),
         'the upload the server was asked to start').toEqual([{ lifetimeMs: THIRTY_MINUTES, maxDownloads: 3 }]);
 
@@ -55,7 +55,7 @@ test('starts with no server and the default options, then remembers the server a
     await expect(again.getByRole('combobox', { name: 'Unit' }), 'File Lifetime after a restart').toHaveValue('minutes');
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
 
-    await desktop.upload(window, [madeUpFile('Quarterly figures, again.bin', 20_000, 12)], { encrypted: false });
+    await desktop.upload(window, [madeUpFile('Quarterly figures, again.bin', 20_000, 12)], { encrypted: true });
     expect(uploadsStarted(server).at(-1).lifetimeMs, 'the file lifetime of an upload after a restart').toBe(THIRTY_MINUTES);
 });
 

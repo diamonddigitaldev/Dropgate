@@ -20,6 +20,8 @@ import { download } from '../helpers/webui.mjs';
 // Three 5 MiB chunks.
 const SIZE = 12_000_000;
 const MINUTE = 60_000;
+// A server at loopback is end-to-end encrypted to; one with it turned off is sent the file as it is.
+const NO_E2EE = { UPLOAD_ENABLE_E2EE: 'false' };
 
 /** The server's requests as `METHOD /path`, with their headers. */
 const requests = (server) => server.requests().map((r) => ({ ...r, route: `${r.method} ${new URL(r.url, server.baseUrl).pathname}` }));
@@ -129,7 +131,7 @@ test.describe('on a server with HTTPS, keeping a paused upload 30 minutes', () =
 });
 
 test.describe('on a server keeping a paused upload 6 minutes', () => {
-    test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '6' } });
+    test.use({ serverEnv: { ...NO_E2EE, UPLOAD_MAX_PAUSE_MINUTES: '6' } });
 
     test('a notification comes 5 minutes before the deadline, naming no file, and the upload stays paused', async ({ desktop, server }) => {
         const { app, window, uploader, chunks } = await startUpload(desktop, 'Warned about é.bin', 42, { encrypted: false, clock: true });
@@ -185,7 +187,7 @@ test.describe('on a server keeping a paused upload 6 minutes', () => {
 });
 
 test.describe('on a server keeping a paused upload 1 minute', () => {
-    test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '1' }, serverClock: true });
+    test.use({ serverEnv: { ...NO_E2EE, UPLOAD_MAX_PAUSE_MINUTES: '1' }, serverClock: true });
 
     test('the notification comes as it pauses, and at the deadline the upload ends, saying the server dropped it', async ({ desktop, server }) => {
         const { app, window, uploader, chunks } = await startUpload(desktop, 'Paused too long é.bin', 43, { encrypted: false, clock: true });
@@ -216,7 +218,7 @@ test.describe('on a server keeping a paused upload 1 minute', () => {
 // A deadline before 10 o'clock keeps both digits of its hour, on either clock, in the card and the notification.
 for (const [lang, clock, time] of [['en-GB', '24-hour', /03:0[12]/], ['en-US', '12-hour', /03:0[12]\sAM/]]) {
     test.describe(`on a ${clock} clock (${lang}), with a server keeping a paused upload 1 minute`, () => {
-        test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '1' } });
+        test.use({ serverEnv: { ...NO_E2EE, UPLOAD_MAX_PAUSE_MINUTES: '1' } });
 
         test("a paused upload's deadline before 10 o'clock has a 2-digit hour", async ({ desktop }) => {
             desktop.language = lang;
@@ -234,7 +236,7 @@ for (const [lang, clock, time] of [['en-GB', '24-hour', /03:0[12]/], ['en-US', '
 }
 
 test.describe('on a server keeping a paused upload 30 minutes', () => {
-    test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '30' } });
+    test.use({ serverEnv: { ...NO_E2EE, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
 
     test("a file edited while its upload is paused can't be read on, and none of the edit is sent", async ({ desktop, server }) => {
         const { app, window, uploader, file, filePath, chunks } = await startUpload(desktop, 'Edited while paused é.bin', 44, { encrypted: false });
@@ -259,7 +261,7 @@ test.describe('on a server keeping a paused upload 30 minutes', () => {
 });
 
 test.describe('with pausing turned off on the server', () => {
-    test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '0' } });
+    test.use({ serverEnv: { ...NO_E2EE, UPLOAD_MAX_PAUSE_MINUTES: '0' } });
 
     test('an upload has no Pause', async ({ desktop, server }) => {
         const { window, uploader } = await startUpload(desktop, 'Not paused é.bin', 45, { encrypted: false });

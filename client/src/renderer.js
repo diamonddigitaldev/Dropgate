@@ -376,9 +376,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         function settingsOf(view) {
             const server = savedById(view.server?.id);
             const check = checkOf(view.server?.id);
-            const plain = view.options?.encrypt === false || (view.state === 'waiting' && compatibilityOf(server, check).compatible && !encryptsBy(check));
+            // Waiting, it's encrypted wherever the server has it: a plain-HTTP one an earlier version saved is asked about first.
+            const plain = view.options?.encrypt === false || (view.state === 'waiting' && compatibilityOf(server, check).compatible && !e2eeBy(check));
+            const plainHttp = plainHttpOf(server?.url ?? check?.baseUrl ?? '');
             if (plain) {
-                return { text: isPlainHttp(server?.url ?? check?.baseUrl ?? '') ? 'Not encrypted: This server is plain HTTP.' : "Not encrypted: This server doesn't support it.", tone: 'warning' };
+                return { text: plainHttp ? 'Not encrypted: This server is plain HTTP.' : "Not encrypted: This server doesn't support it.", tone: 'warning' };
+            }
+            if (plainHttp && (view.options?.encrypt === true || view.state === 'waiting')) {
+                return { text: `End-to-end encrypted, but ${view.server.host} is plain HTTP.`, tone: 'warning' };
             }
             const differs = view.movedFrom ? [`Moved From ${view.movedFrom.name}`] : [];
             const usual = newUploadOptions(view);
@@ -1057,8 +1062,39 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Whether an address is plain HTTP, as typed: one without a scheme is HTTPS. */
         const isPlainHttp = (serverUrl) => /^http:\/\//i.test(serverUrl);
 
-        /** Whether uploads go end-to-end encrypted to a server, as a check found it: it has it, and was reached over HTTPS (as main reads it too). */
-        const encryptsBy = (check) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee && check.baseUrl?.startsWith('https://'));
+        /** Whether an address is plain HTTP to another machine: loopback by name (localhost, 127.0.0.1, [::1]) is as secure as HTTPS (as main reads it too). */
+        const plainHttpOf = (serverUrl) => {
+            if (typeof serverUrl !== 'string' || !isPlainHttp(serverUrl)) return false;
+            try {
+                return !['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl).hostname);
+            } catch {
+                return true;
+            }
+        };
+
+        /** Whether a saved server is plain HTTP to another machine, and saved by an earlier version, before the person was asked about it. */
+        const unacceptedOf = (server) => Boolean(server) && plainHttpOf(server.url) && server.plainHttpAccepted !== true;
+
+        /** Whether a server has end-to-end encryption, as a check found it: uploads there are encrypted, once a plain-HTTP one is said to be used anyway. */
+        const e2eeBy = (check) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee);
+
+        /**
+         * Whether uploads go end-to-end encrypted to a saved server, as a check
+         * found it: it has it, and was reached over HTTPS, at loopback, or over
+         * plain HTTP on a server the person said to use anyway (as main reads it too).
+         */
+        const encryptsBy = (check, server) => e2eeBy(check) && (!plainHttpOf(check.baseUrl) || server?.plainHttpAccepted === true);
+
+        /** "Connection Not Secure": before a plain-HTTP server is saved (Save Anyway), or used for the first time if an earlier version saved it (Upload Anyway). */
+        function askPlainHttp(confirmLabel) {
+            return kit.ui.confirm({
+                title: 'Connection Not Secure',
+                body: "This server isn't using HTTPS. Use it only on a network you trust.",
+                confirmLabel,
+                variant: 'warning',
+                icon: 'warning',
+            });
+        }
 
         /** Why a check couldn't connect, and what to try. */
         function connectionFailedText(serverUrl, error) {
@@ -1151,7 +1187,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const online = ['Online', `Dropgate ${check.serverVersion ?? info.version}`];
             if (!check.dgup?.compatible) return { items: [...online, 'Needs an Update'], tone: 'danger', detail: check.dgup?.message };
             if (info.capabilities.upload?.enabled === false) return { items: [...online, 'Uploads Off'], tone: 'warning', detail: 'File uploads are disabled on this server.' };
-            if (!check.baseUrl?.startsWith('https://')) return { items: [...online, 'Plain HTTP', 'Not Encrypted'], tone: 'warning' };
+            // Loopback shows as HTTPS does.
+            if (plainHttpOf(check.baseUrl ?? server.url)) return { items: [...online, 'Plain HTTP', ...(info.capabilities.upload?.e2ee ? [] : ['Not Encrypted'])], tone: 'warning' };
             if (!info.capabilities.upload?.e2ee) return { items: [...online, 'Not Encrypted'], tone: 'warning' };
             return { items: [...online, 'End-to-End Encrypted'], tone: 'success' };
         }
@@ -1396,7 +1433,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const busy = checking.has(server.id);
                 const isDefault = server.id === defaultSaved()?.id;
                 row.setAttribute('aria-label', server.name);
-                icon.textContent = isPlainHttp(server.url) ? 'lan' : 'dns';
+                icon.textContent = plainHttpOf(server.url) ? 'lan' : 'dns';
                 name.textContent = server.name;
                 name.title = server.name;
                 pill.hidden = !isDefault;
@@ -1434,7 +1471,9 @@ document.addEventListener('DOMContentLoaded', async () => {
          * showing what it found (its name and version, how uploads go there,
          * its limits) before it's added; Add Server then asks main, which
          * checks it again and saves it, as the default if it's the first.
-         * Nothing is saved until then. An invite link isn't taken yet: it
+         * Nothing is saved until then. One on plain HTTP to another machine
+         * is asked about first ("Connection Not Secure"): Save Anyway saves it,
+         * kept as accepted. An invite link isn't taken yet: it
          * comes with accounts. Check leaves the form open (close: false), and
          * Enter in the address presses it, as the kit's form does.
          */
@@ -1466,8 +1505,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             /** The address its check found a Dropgate server at, as typed: Add Server adds it. */
             let checked = null;
+            /** Whether that's plain HTTP to another machine, as its check reached it: Add Server asks first. */
+            let plain = false;
             const reset = () => {
                 checked = null;
+                plain = false;
                 found.hidden = true;
                 go.textContent = 'Check';
                 setHelp(field.help, usual);
@@ -1505,20 +1547,30 @@ document.addEventListener('DOMContentLoaded', async () => {
                     else {
                         showFound(check);
                         checked = value;
+                        plain = plainHttpOf(check.baseUrl);
                         go.textContent = 'Add Server';
                         setHelp(field.help, '');
                     }
                     return;
                 }
                 // Add Server: main checks it again, and saves it once it answers as a Dropgate server.
+                // One on plain HTTP is asked about first, the form closed (the kit asks one thing at a time): Cancel saves nothing.
+                const asked = plain;
+                if (asked) {
+                    dialog.close(false);
+                    if (!(await askPlainHttp('Save Anyway'))) return;
+                }
                 const before = new Set(saved.servers.map((server) => server.id));
-                const restore = kit.ui.busy(go, 'Adding…');
-                const answer = await api.addServer(value).catch(() => null);
+                const restore = asked ? () => {} : kit.ui.busy(go, 'Adding…');
+                const answer = await api.addServer(value, asked).catch(() => null);
                 restore();
                 if (!answer?.server) {
+                    const why = answer && !answer.check?.ok ? connectionFailedText(value, answer.check) : 'That address no longer answers as a Dropgate server.';
                     if (open) {
                         reset();
-                        setHelp(field.help, answer && !answer.check?.ok ? connectionFailedText(value, answer.check) : 'That address no longer answers as a Dropgate server.', 'danger');
+                        setHelp(field.help, why, 'danger');
+                    } else if (asked) {
+                        kit.ui.toast(why, { type: 'danger' });
                     }
                     if (answer) takeList(answer);
                     return;
@@ -2032,11 +2084,22 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Share with Dropgate, to a server with no end-to-end encryption: main
         // opened this window to ask. Upload Anyway starts it; anything else
-        // declines it.
-        api.onAskInsecure(async ({ id }) => {
+        // declines it. To a plain-HTTP server saved by an earlier version,
+        // "Connection Not Secure" first: Upload Anyway keeps the server as
+        // accepted, and then the other is asked only if it won't be encrypted.
+        api.onAskInsecure(async ({ id, plainHttp, server, encrypt }) => {
             asking.add(id);
             if (shown.has(id)) draw(shown.get(id).view);
-            const go = await askUploadAnyway();
+            let go = true;
+            if (plainHttp) {
+                go = await askPlainHttp('Upload Anyway');
+                if (go) {
+                    const list = await api.acceptServer(server).catch(() => null);
+                    if (list) takeList(list);
+                    else go = false;
+                }
+            }
+            if (go && !(plainHttp && encrypt)) go = await askUploadAnyway();
             asking.delete(id);
             if (go) api.startTransfers([id]).catch(() => {});
             else api.cancelTransfer(id).catch(() => {});
@@ -2046,22 +2109,33 @@ document.addEventListener('DOMContentLoaded', async () => {
         // the one it was going to: main holds it there and asks, with what
         // that server said and each step down. Yes sends it, with the
         // encryption main found; anything else stops it, with that server's
-        // reason.
+        // reason. To a plain-HTTP server saved by an earlier version (accept),
+        // "Connection Not Secure" first: Upload Anyway keeps it as accepted.
         api.onAskFallback(async (question) => {
             const { id } = question;
             asking.add(id);
             if (shown.has(id)) draw(shown.get(id).view);
-            const go = await askFallback(question);
+            let go = true;
+            if (question.accept) {
+                go = await askPlainHttp('Upload Anyway');
+                if (go) {
+                    const list = await api.acceptServer(question.server).catch(() => null);
+                    if (list) takeList(list);
+                    else go = false;
+                }
+            }
+            if (go) go = await askFallback(question);
             asking.delete(id);
             if (go) api.startTransfers([id], question.encrypt).catch(() => api.cancelTransfer(id).catch(() => {}));
             else api.cancelTransfer(id).catch(() => {});
         });
 
         /** The fallback's question: whether an upload goes to the next server, which would be a step down. */
-        function askFallback({ id, from, to, reason, plain, unencrypted, lifetime, downloads, asked }) {
+        function askFallback({ id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }) {
             const view = shown.get(id)?.view;
             const steps = [];
-            if (plain) steps.push(`${to.host} is plain HTTP, so the server can read your files.`);
+            if (plain && encrypt) steps.push(`End-to-end encrypted, but ${to.host} is plain HTTP.`);
+            else if (plain) steps.push(`${to.host} is plain HTTP, so the server can read your files.`);
             else if (unencrypted) steps.push(`${to.host} doesn't support end-to-end encryption, so the server can read your files.`);
             if (lifetime !== null) steps.push(`It keeps files up to ${hours(lifetime)}, and this upload asks for ${lifetimeText(asked.lifetime)}.`);
             if (downloads !== null) steps.push(`It allows up to ${countOf(downloads, 'download')}, and this upload asks for ${downloadsText(asked.maxDownloads)}.`);
@@ -2146,9 +2220,10 @@ document.addEventListener('DOMContentLoaded', async () => {
          * Start uploads waiting, each server's together, in the order first
          * met: each server checked first; any whose lifetime or download limit
          * is outside what it allows now stops them, with a warning that can go
-         * on with the server's limits instead (or leave them waiting); and the
-         * Upload Security Warning is asked once for a server they won't be
-         * end-to-end encrypted on. Main runs them in the transfer window, as
+         * on with the server's limits instead (or leave them waiting);
+         * "Connection Not Secure" once for a plain-HTTP server an earlier
+         * version saved; and the Upload Security Warning once for a server
+         * they won't be end-to-end encrypted on. Main runs them in the transfer window, as
          * places free. One stopped before it starts is told to main, and stays
          * waiting.
          */
@@ -2186,7 +2261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const view of falling) handed.add(view.id);
             if (falling.length > 0) {
                 // The word main holds this server to: they don't go there, whatever it is.
-                await api.startTransfers(falling.map((view) => view.id), encryptsBy(check)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
+                await api.startTransfers(falling.map((view) => view.id), encryptsBy(check, server)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
                 if (current().length > 0) api.uploadFinished({ status: 'error', error: compatible.message || "This version of Dropgate can't work with the server." });
@@ -2201,8 +2276,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                     // One started or went meanwhile: what's left goes on as it is, and the server refuses anything outside its limits.
                 }
             }
-            const encrypt = encryptsBy(check);
             if (current().length === 0) return;
+            // A plain-HTTP server saved by an earlier version: asked first, and kept as accepted on Upload Anyway. Cancel leaves them waiting.
+            if (unacceptedOf(savedById(server.id))) {
+                if (!(await askPlainHttp('Upload Anyway'))) return;
+                const list = await api.acceptServer(server.id).catch(() => null);
+                if (!list) return;
+                takeList(list);
+            }
+            const encrypt = encryptsBy(check, savedById(server.id));
             if (!encrypt && !(await askUploadAnyway())) {
                 api.uploadFinished({ status: 'error', error: 'Not encrypted, so it was cancelled.' });
                 return;
@@ -2383,12 +2465,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             const downloadsField = formField('Max downloads', downloads, 'options-downloads');
 
             // How it will be sent: shown, and never switched off here, in the web UI's security card. Going to several servers, the first that won't encrypt is named.
-            const plainOn = allowing.find(({ server }) => !encryptsBy(checkOf(server.id)));
+            // Amber, as the web UI's: encrypted, but to a plain-HTTP server (one an earlier version saved is asked about before it's used).
+            const plainOn = allowing.find(({ server }) => !e2eeBy(checkOf(server.id)));
+            const httpOn = allowing.find(({ server }) => plainHttpOf(checkOf(server.id)?.baseUrl ?? server.url));
             const who = servers.length > 1 ? 'Their servers' : allowing[0].host;
-            const plainHttp = plainOn && isPlainHttp(checkOf(plainOn.server.id)?.baseUrl ?? plainOn.server.url);
-            const [kind, icon, tone, says] = !plainOn ? ['green', 'verified', 'text-success', `End-to-end encrypted. ${who} can't read your files or their names.`]
-                : plainHttp ? ['red', 'gpp_bad', 'text-danger', `Not encrypted: ${plainOn.host} is plain HTTP, so the server can read your files.`]
-                    : ['yellow', 'warning', 'text-warning', `Not encrypted: ${plainOn.host} doesn't support end-to-end encryption, so the server can read your files.`];
+            const plainHttp = plainOn && plainHttpOf(checkOf(plainOn.server.id)?.baseUrl ?? plainOn.server.url);
+            const [kind, icon, tone, says] = !plainOn && httpOn ? ['yellow', 'warning', 'text-warning', `End-to-end encrypted, but ${httpOn.host} is plain HTTP.`]
+                : !plainOn ? ['green', 'verified', 'text-success', `End-to-end encrypted. ${who} can't read your files or their names.`]
+                    : plainHttp ? ['red', 'gpp_bad', 'text-danger', `Not encrypted: ${plainOn.host} is plain HTTP, so the server can read your files.`]
+                        : ['yellow', 'warning', 'text-warning', `Not encrypted: ${plainOn.host} doesn't support end-to-end encryption, so the server can read your files.`];
             const encryption = element('div', `options-encryption security-${kind}`);
             encryption.append(glyph(icon, tone), element('span', '', says));
             // Allow Fallback, for these: its server's to start with. Several start on if every one has it.

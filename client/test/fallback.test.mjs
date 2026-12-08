@@ -44,7 +44,9 @@ const upload = ({ size = 1000, options = {} } = {}) => ({
 });
 
 const HTTPS = { url: 'https://one.test' };
+/** Plain HTTP saved by an earlier version, never asked about; and the same, said to be used anyway. */
 const HTTP = { url: 'http://two.test' };
+const ACCEPTED = { ...HTTP, plainHttpAccepted: true };
 
 test('an upload moves on only with Allow Fallback, refused before its server took its start, for a reason a server can\'t take it', () => {
     const failed = (change) => ({ status: 'error', message: 'No.', code: 'SERVER_FULL', begun: false, ...change });
@@ -85,21 +87,32 @@ test('a server can take an upload when it\'s reached, a Dropgate server this ver
 });
 
 test('a step down is plain HTTP after HTTPS, not encrypted where it would have been, or limits less than the upload asks for; anything else moves without asking', () => {
-    const none = { plain: false, unencrypted: false, lifetime: null, downloads: null };
+    const none = { plain: false, accept: false, unencrypted: false, lifetime: null, downloads: null };
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test'), upload()), none);
     assert.equal(anyStepDown(none), false);
 
-    // Plain HTTP after HTTPS: also not encrypted. An address with no scheme is HTTPS.
-    assert.deepEqual(stepDowns(HTTPS, HTTP, found('http://two.test'), upload()), { ...none, plain: true, unencrypted: true });
-    assert.equal(stepDowns({ url: 'one.test' }, HTTP, found('http://two.test'), upload()).plain, true);
+    // Plain HTTP after HTTPS, accepted: encrypted, but still a step down. An address with no scheme is HTTPS.
+    assert.deepEqual(stepDowns(HTTPS, ACCEPTED, found('http://two.test'), upload()), { ...none, plain: true });
+    assert.equal(stepDowns({ url: 'one.test' }, ACCEPTED, found('http://two.test'), upload()).plain, true);
+    // With no end-to-end encryption there, not encrypted too.
+    assert.deepEqual(stepDowns(HTTPS, ACCEPTED, found('http://two.test', { e2ee: false }), upload()), { ...none, plain: true, unencrypted: true });
+    // Loopback is as HTTPS: no step down.
+    for (const url of ['http://localhost:52443', 'http://127.0.0.1:52443', 'http://[::1]:52443']) {
+        assert.deepEqual(stepDowns(HTTPS, { url }, found(url), upload()), none, url);
+    }
+    // Plain HTTP saved by an earlier version: always asked, even after plain HTTP, and encrypted once the person says so.
+    assert.deepEqual(stepDowns(HTTPS, HTTP, found('http://two.test'), upload()), { ...none, plain: true, accept: true });
+    assert.deepEqual(stepDowns(ACCEPTED, HTTP, found('http://two.test'), upload()), { ...none, plain: true, accept: true });
     // HTTPS with no end-to-end encryption.
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test', { e2ee: false }), upload()), { ...none, unencrypted: true });
-    // Plain after plain, the person having said Upload Anyway (encrypt false): no step down.
-    assert.deepEqual(stepDowns(HTTP, { url: 'http://four.test' }, found('http://four.test'), upload({ options: { encrypt: false } })), none);
+    // Plain after plain, both accepted: no step down, whether the person had said Upload Anyway (encrypt false) or not.
+    const four = { url: 'http://four.test', plainHttpAccepted: true };
+    assert.deepEqual(stepDowns(ACCEPTED, four, found('http://four.test'), upload({ options: { encrypt: false } })), none);
+    assert.deepEqual(stepDowns(ACCEPTED, four, found('http://four.test'), upload()), none);
     // Plain going to HTTPS: better, never asked.
-    assert.deepEqual(stepDowns(HTTP, HTTPS, found('https://one.test'), upload({ options: { encrypt: false } })), none);
-    // Plain, the upload having never been asked (no word: it'd have been encrypted where it could): asked.
-    assert.equal(stepDowns(HTTP, { url: 'http://four.test' }, found('http://four.test'), upload()).unencrypted, true);
+    assert.deepEqual(stepDowns(ACCEPTED, HTTPS, found('https://one.test'), upload({ options: { encrypt: false } })), none);
+    // Plain, the upload having never been asked (no word: it'd have been encrypted where it could), to one with no end-to-end encryption: asked.
+    assert.equal(stepDowns(ACCEPTED, four, found('http://four.test', { e2ee: false }), upload()).unencrypted, true);
 
     // Limits: the server's, where the upload asks for more.
     const long = upload({ options: { lifetime: { value: 0, unit: 'unlimited' }, maxDownloads: 0 } });
@@ -253,7 +266,7 @@ test('a new upload takes its server\'s Allow Fallback, its "To" the new server\'
 });
 
 test('Upload, on a server main\'s last check says can\'t take it: one that allows fallback moves on as it gets its place, with no word on encryption; one that doesn\'t starts there as asked', async () => {
-    const [one, two] = [saved({ url: 'http://one.test' }), saved({ url: 'https://two.test', name: 'Two' })];
+    const [one, two] = [saved({ url: 'http://one.test', plainHttpAccepted: true }), saved({ url: 'https://two.test', name: 'Two' })];
     const setup = channels({ servers: [one, two], checks: { [one.id]: { ok: false, code: 'SERVER_UNREACHABLE', message: "The server couldn't be reached." } } });
     const { main, page, transfers, started } = setup;
     const falls = await setup.addUpload();

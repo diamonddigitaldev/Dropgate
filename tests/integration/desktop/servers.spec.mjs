@@ -12,15 +12,17 @@
 // nothing.
 //
 // Two saved servers are the test's one server at two addresses: the TLS
-// proxy's (https://, so uploads are end-to-end encrypted) and the server's own
-// (http://, plain).
+// proxy's (https://, so uploads are end-to-end encrypted) and another on
+// http://: the server's own (at loopback, as secure as HTTPS), or this
+// machine's LAN address (plain HTTP to another machine, saved with Save
+// Anyway, and end-to-end encrypted too).
 import fs from 'node:fs';
 import path from 'node:path';
 import { copySlips } from '../../../client/test/helpers/copy.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
-    ENCRYPTED, NOT_ENCRYPTED, addServerDialog, defaultServerRow, expect, holdChunks, openServers, securityWarning, serverRow, serverRows, serverStatus, setServerOptions, test,
+    ENCRYPTED, PLAIN_HTTP, addServerDialog, defaultServerRow, expect, holdChunks, openServers, securityWarning, serverRow, serverRows, serverStatus, setServerOptions, test,
     uploadCards, uploadsStarted,
 } from '../helpers/desktop.mjs';
 
@@ -60,7 +62,7 @@ const busySeen = (window) => window.evaluate(() => globalThis.__busySeen.map(({ 
 /** The limits the test's server gives, as a row and Add Server say them, in Title Case between bullets. */
 const limitsShown = (window) => window.evaluate(() => `Keeps Files Up to 72 Hours · Up to 5 Downloads · Up to ${window.kit.format.formatBytes(1024 ** 3)}`);
 
-test('Add Server checks an address first, showing its name, version, encryption and limits, and saves nothing until Add Server; the first added is the default', async ({ desktop, server }) => {
+test('Add Server checks an address first, showing its name, version, encryption and limits, and saves nothing until Add Server; the first added is the default', async ({ desktop, server, lanUrl }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await openServers(window);
@@ -84,11 +86,12 @@ test('Add Server checks an address first, showing its name, version, encryption 
     expect(storedList(desktop).urls, 'servers saved once it was only checked').toEqual([]);
 
     // Typing again goes back to Check; Cancel saves nothing.
-    await dialog.getByLabel('Server address').fill(server.baseUrl);
+    await dialog.getByLabel('Server address').fill(lanUrl);
     await expect(found).toBeHidden();
     await expect(dialog.getByRole('button', { name: 'Check', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Check', exact: true }).click();
-    await expect(found.locator('div').nth(1), 'a plain HTTP server, found').toHaveText('Online · Plain HTTP · Not Encrypted');
+    await expect(found.locator('div').nth(1), 'a plain HTTP server, found').toHaveText('Online · Plain HTTP');
+    await expect(found.locator('div').nth(1)).toHaveClass(/\btext-warning-emphasis\b/);
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(serverRows(window)).toHaveCount(0);
@@ -177,7 +180,8 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await expect(secure.locator('.pill-default')).toBeHidden();
     expect(storedList(desktop).default).toBe(server.baseUrl);
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
-    await desktop.upload(window, [madeUpFile('On the plain one.bin', 20_000, 501)], { encrypted: false });
+    // At loopback: end-to-end encrypted, as over HTTPS.
+    await desktop.upload(window, [madeUpFile('On the plain one.bin', 20_000, 501)], { encrypted: true });
     expect(uploadsStarted(server).map(({ lifetimeMs, maxDownloads }) => ({ lifetimeMs, maxDownloads })), 'the upload the server was asked to start')
         .toEqual([{ lifetimeMs: 2 * HOUR, maxDownloads: 3 }]);
 
@@ -249,20 +253,20 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     expect(storedList(desktop).urls).toEqual([]);
 });
 
-test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, server }) => {
+test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, lanUrl }) => {
     let app = await desktop.launch();
     let window = await app.window();
     await desktop.setUp(window);
-    await desktop.setUp(window, { url: server.baseUrl });
+    await desktop.setUp(window, { url: lanUrl });
     await openServers(window);
     let secure = serverRow(window, desktop.serverUrl);
-    let plain = serverRow(window, server.baseUrl);
+    let plain = serverRow(window, lanUrl);
 
     await expect(secure.locator('.server-name')).toHaveText('Share Space');
     await expect(secure.locator('.server-address')).toHaveText(desktop.serverUrl);
     await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
     await expect(serverStatus(secure)).toHaveClass(/\bkit-tone-success\b/);
-    await expect(serverStatus(plain)).toHaveText(/^Online · Dropgate \S+ · Plain HTTP · Not Encrypted$/);
+    await expect(serverStatus(plain)).toHaveText(/^Online · Dropgate \S+ · Plain HTTP$/);
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-warning\b/);
     await expect(secure.locator('.pill-default')).toHaveText('Default');
     const limits = await limitsShown(window);
@@ -287,7 +291,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     window = await app.window();
     await openServers(window);
     secure = serverRow(window, desktop.serverUrl);
-    plain = serverRow(window, server.baseUrl);
+    plain = serverRow(window, lanUrl);
     await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
     await expect(serverStatus(plain)).toHaveText('Not Checked Yet');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-muted\b/);
@@ -311,7 +315,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(busy).toBeDisabled();
     await expect(busy.locator('.spinner-border[aria-hidden="true"]')).toHaveCount(1);
     await held.continue();
-    await expect(serverStatus(plain)).toHaveText(NOT_ENCRYPTED);
+    await expect(serverStatus(plain)).toHaveText(PLAIN_HTTP);
     await expect(plain.getByRole('button', { name: 'Test', exact: true })).toBeEnabled();
     await expect(plain.locator('.server-limits')).toHaveText(limits);
     await expect(plain.getByLabel('Max downloads')).toBeEnabled();
@@ -327,9 +331,9 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(plain.getByLabel('Max downloads')).toBeDisabled();
 });
 
-test('the profile names a saved server in config.json alone, and one only checked, or used and removed, nowhere: the app\'s own browser files hold no server\'s address', async ({ desktop, server }) => {
+test('the profile names a saved server in config.json alone, and one only checked, or used and removed, nowhere: the app\'s own browser files hold no server\'s address', async ({ desktop, lanUrl }) => {
     const secureHost = new URL(desktop.serverUrl).host;
-    const plainHost = new URL(server.baseUrl).host;
+    const plainHost = new URL(lanUrl).host;
     expect(secureHost.startsWith(plainHost) || plainHost.startsWith(secureHost), 'two addresses, neither part of the other').toBe(false);
     let app = await desktop.launch();
     let window = await app.window();
@@ -338,7 +342,7 @@ test('the profile names a saved server in config.json alone, and one only checke
     await openServers(window);
     await window.locator('#add-server-btn').click();
     const dialog = addServerDialog(window);
-    await dialog.getByLabel('Server address').fill(server.baseUrl);
+    await dialog.getByLabel('Server address').fill(lanUrl);
     await dialog.getByRole('button', { name: 'Check', exact: true }).click();
     await expect(dialog.locator('.server-found')).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -347,22 +351,22 @@ test('the profile names a saved server in config.json alone, and one only checke
     // The secure one added, the default, and uploaded to (over HTTPS); the plain one added, tested, made the default and uploaded to.
     await desktop.setUp(window);
     await desktop.upload(window, [madeUpFile('To the secure one.bin', 20_000, 511)], { encrypted: true });
-    await desktop.setUp(window, { url: server.baseUrl });
+    await desktop.setUp(window, { url: lanUrl });
     await openServers(window);
-    const plain = serverRow(window, server.baseUrl);
+    const plain = serverRow(window, lanUrl);
     await plain.getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(serverStatus(plain)).toHaveText(NOT_ENCRYPTED);
+    await expect(serverStatus(plain)).toHaveText(PLAIN_HTTP);
     await plain.getByRole('button', { name: 'Set as Default' }).click();
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
-    await desktop.upload(window, [madeUpFile('To the plain one.bin', 20_000, 512)], { encrypted: false });
+    await desktop.upload(window, [madeUpFile('To the plain one.bin', 20_000, 512)], { encrypted: true });
     await app.quit();
 
     // Restarted, the plain one, the default, is checked as the window opens; then removed, and the secure one tested.
     app = await desktop.launch();
     window = await app.window();
     await openServers(window);
-    await expect(serverStatus(serverRow(window, server.baseUrl))).toHaveText(NOT_ENCRYPTED);
-    await serverRow(window, server.baseUrl).getByRole('button', { name: 'Remove' }).click();
+    await expect(serverStatus(serverRow(window, lanUrl))).toHaveText(PLAIN_HTTP);
+    await serverRow(window, lanUrl).getByRole('button', { name: 'Remove' }).click();
     await window.getByRole('alertdialog', { name: 'Remove This Server?' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(serverRows(window)).toHaveCount(1);
     const secure = serverRow(window, desktop.serverUrl);

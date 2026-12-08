@@ -10,8 +10,10 @@
 //
 // Two saved servers are the test's one server at two addresses, as in
 // upload-servers.spec.mjs: the TLS proxy's (https://, end-to-end encrypted)
-// and the server's own (http://, plain), whose limits are tighter in the
-// transfer window. The proxy tells the server a request came through it
+// and another: this machine's LAN address (http://, plain HTTP to another
+// machine, saved with Save Anyway, so end-to-end encrypted too), whose limits
+// are tighter in the transfer window, or the server's own (http:// at
+// loopback, as secure as HTTPS). The proxy tells the server a request came through it
 // (X-Forwarded-Proto), so the server's record says which address each
 // request reached. A server that "can't take" an upload is made so in the
 // app: its requests refused before they leave (unreachable), or its answer
@@ -54,8 +56,8 @@ const startsAt = (server) => server.requests().filter(({ method, url }) => metho
     .map((request) => ({ at: viaProxy(request) ? 'secure' : 'plain', ...JSON.parse(request.body.toString('utf8')) }));
 
 /** The plain address's /api/info, answered in the app with tighter limits: 6 hours, 2 downloads. */
-async function tightenPlain(app, server) {
-    await app.app.context().route(`${server.baseUrl}/api/info`, async (route) => {
+async function tightenPlain(app, plainUrl) {
+    await app.app.context().route(`${plainUrl}/api/info`, async (route) => {
         const response = await route.fetch();
         const info = await response.json();
         Object.assign(info.capabilities.upload, { maxLifetimeHours: 6, maxFileDownloads: 2 });
@@ -97,32 +99,32 @@ const toOf = (card) => card.getByRole('combobox', { name: 'Upload to' });
 /** The fallback's question: the next server would be a step down. */
 const fallbackQuestion = (window) => window.getByRole('alertdialog', { name: /^Upload to .+ Instead\?$/ });
 
-test('an upload its server refuses before any byte is sent moves to the next server below, checked only then, at once where that\'s no step down, and says which took it', async ({ desktop, server }) => {
+test('an upload its server refuses before any byte is sent moves to the next server below, checked only then, at once where that\'s no step down, and says which took it', async ({ desktop, server, lanUrl }) => {
     let app = await desktop.launch();
     let window = await app.window();
     // The plain address first, the default, with Allow Fallback on; the https:// one below it.
-    await desktop.setUp(window, { url: server.baseUrl });
+    await desktop.setUp(window, { url: lanUrl });
     await desktop.setUp(window);
-    await allowFallback(window, server.baseUrl, true);
+    await allowFallback(window, lanUrl, true);
     await app.quit();
 
     // Launched again: only the default is checked, and the plain address refuses every upload's start, as a full server does.
     const since = server.requests().length;
     app = await desktop.launch();
     window = await app.window();
-    await app.app.context().route(`${server.baseUrl}/api/v4/uploads`, (route) => route.fulfill(FULL));
+    await app.app.context().route(`${lanUrl}/api/v4/uploads`, (route) => route.fulfill(FULL));
     const ids = savedIds(desktop);
     const card = await newUpload(desktop, window, 'Fell back.bin', 700);
     expect((await transfersIn(window)).at(-1).options.allowFallback, "a new upload takes its server's Allow Fallback").toBe(true);
-    await expect(card.locator('.kit-card-settings'), 'nothing differs from its server: only that it would go plain').toHaveText('Not encrypted: This server is plain HTTP.');
+    await expect(card.locator('.kit-card-settings'), 'nothing differs from its server: only that it is plain HTTP').toHaveText(`End-to-end encrypted, but ${new URL(lanUrl).host} is plain HTTP.`);
     expect(requestsAt(server, since).secure, 'the one below, asked nothing yet').toEqual([]);
 
-    // Upload: it's asked about the plain one it's going to, then refused there, then goes to the one below, encrypted, unasked.
+    // Upload: refused at the plain one it's going to, it goes to the one below, encrypted, unasked.
     await cardButton(card, 'Upload').click();
-    await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
     await expect(card.locator('.kit-card-status')).toHaveText('Uploaded to Share Space · End-to-End Encrypted', { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     await expect(fallbackQuestion(window), 'no step down: nothing asked').toHaveCount(0);
+    await expect(securityWarning(window), 'encrypted on the plain one too: no warning').toHaveCount(0);
     // The server it moved from; and its Allow Fallback, the plain one's, which the one that took it doesn't have.
     await expect(card.locator('.kit-card-settings')).toHaveText('Moved From Share Space · Allow Fallback');
     await expect(toOf(card), 'the server that took it').toHaveValue(ids[desktop.serverUrl]);
@@ -138,39 +140,39 @@ test('an upload its server refuses before any byte is sent moves to the next ser
     await expect(serverStatus(serverRow(window, desktop.serverUrl))).toHaveText(ENCRYPTED);
 });
 
-test('a step down is never used without asking: plain HTTP after HTTPS, with a shorter lifetime, is asked first; Upload There sends it with that server\'s limits, and Cancel stops it on its own server, with its reason', async ({ desktop, server }) => {
+test('a step down is never used without asking: plain HTTP after HTTPS, with a shorter lifetime, is asked first; Upload There sends it with that server\'s limits, and Cancel stops it on its own server, with its reason', async ({ desktop, server, lanUrl }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    await tightenPlain(app, server);
+    await tightenPlain(app, lanUrl);
     // The https:// address first, the default, with Allow Fallback on; the plain one below it, tighter.
     await desktop.setUp(window);
-    await desktop.setUp(window, { url: server.baseUrl });
+    await desktop.setUp(window, { url: lanUrl });
     await allowFallback(window, desktop.serverUrl, true);
     const ids = savedIds(desktop);
-    const [secureHost, plainHost] = [new URL(desktop.serverUrl).host, new URL(server.baseUrl).host];
+    const [secureHost, plainHost] = [new URL(desktop.serverUrl).host, new URL(lanUrl).host];
 
     // The https:// address can't be reached from now on.
     await app.app.context().route(`${desktop.serverUrl}/**`, (route) => route.abort('connectionrefused'));
     const since = server.requests().length;
 
     // Upload: its server can't be reached, so it falls back, and the one below would be a step down: asked.
-    const card = await newUpload(desktop, window, 'Asked first.bin', 710, { storedByServer: true });
+    const card = await newUpload(desktop, window, 'Asked first.bin', 710);
     await cardButton(card, 'Upload').click();
     const question = fallbackQuestion(window);
     await expect(question).toHaveAccessibleName(`Upload to ${plainHost} Instead?`);
     await expect(question.locator('#kit-dialog-body')).toHaveText(new RegExp(`^${secureHost.replace(/[.]/g, '\\.')} couldn't take Asked first\\.bin: [A-Z]`));
-    await expect(question.locator('#kit-dialog-detail')).toHaveText(`${plainHost} is plain HTTP, so the server can read your files. `
+    await expect(question.locator('#kit-dialog-detail')).toHaveText(`End-to-end encrypted, but ${plainHost} is plain HTTP. `
         + "It keeps files up to 6 hours, and this upload asks for 24 hours. It would go with the server's limits instead.");
     await expect(securityWarning(window), "the question is the plain server's warning: no other").toHaveCount(0);
     expect(startsAt(server), 'nothing sent anywhere while it asks').toEqual([]);
 
-    // Upload There: it goes to the plain address, unencrypted, held to its limits.
+    // Upload There: it goes to the plain address, end-to-end encrypted, held to its limits.
     await question.getByRole('button', { name: 'Upload There' }).click();
-    await expect(card.locator('.kit-card-status')).toHaveText('Uploaded to Share Space · Not Encrypted', { timeout: 30_000 });
+    await expect(card.locator('.kit-card-status')).toHaveText('Uploaded to Share Space · End-to-End Encrypted', { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     expect(startsAt(server).map(({ at, encrypted, lifetimeMs, maxDownloads }) => ({ at, encrypted, lifetimeMs, maxDownloads })))
-        .toEqual([{ at: 'plain', encrypted: false, lifetimeMs: 6 * HOUR, maxDownloads: 1 }]);
-    await expect(toOf(card)).toHaveValue(ids[server.baseUrl]);
+        .toEqual([{ at: 'plain', encrypted: true, lifetimeMs: 6 * HOUR, maxDownloads: 1 }]);
+    await expect(toOf(card)).toHaveValue(ids[lanUrl]);
     expect(requestsAt(server, since).secure, 'the unreachable one got nothing').toEqual([]);
 
     // Another, answered Cancel: it stops, on its own server, with why it couldn't go there, and Retry.

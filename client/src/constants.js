@@ -29,7 +29,8 @@ const IPC = Object.freeze({
     SERVER_CHECK: 'server:check',               // (url) -> { ok: true, baseUrl, serverVersion, serverInfo, dgup } | { ok: false, code, message }, an address not saved (Add Server's Check), asked of the server by the transfer window; kept nowhere
     // The saved servers: each answers the list as it is now, { servers, defaultServer, checks }, checks being what each one's
     // last check this run found, by its ID (main's memory only).
-    SERVER_ADD: 'server:add',                   // ({ url }) -> { check, server?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back)
+    SERVER_ADD: 'server:add',                   // ({ url, plainHttpAccepted? }) -> { check, server?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back); one on plain HTTP only with plainHttpAccepted: true
+    SERVER_ACCEPT: 'server:accept',             // ({ id }) -> list: a plain-HTTP server saved by an earlier version, said to be used anyway at its next upload
     SERVER_TEST: 'server:test',                 // ({ id }) -> { check, ...list }: a saved server checked again (Test, the default as the window opens, and before an upload)
     SERVER_REMOVE: 'server:remove',             // ({ id }) -> list: a saved server forgotten, with its settings and its check
     SERVER_MOVE: 'server:move',                 // ({ id, by }) -> list: Move Up (-1) or Move Down (1) in the order
@@ -61,8 +62,8 @@ const IPC = Object.freeze({
     // Main to page.
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
-    TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel
-    TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given) or transfer:cancel (it stops)
+    TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel; { id, plainHttp: true, server, encrypt }, to a plain-HTTP server saved by an earlier version: "Connection Not Secure" first, answered with server:accept, then as the other
+    TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, accept, server?, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given) or transfer:cancel (it stops); with accept, server:accept (server) first
     TRANSFER_CHANGED: 'transfer:changed',       // push: a transfer as it is now, for drawing (core/transfers.js' view()), at most TRANSFERS.UPDATES_PER_SECOND times a second each
     TRANSFER_REMOVED: 'transfer:removed',       // push: [id], transfers gone from main's registry
     UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, link? | error? } }, an upload's outcome, to the main window

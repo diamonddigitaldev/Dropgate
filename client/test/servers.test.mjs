@@ -125,3 +125,34 @@ test('the list keeps each server\'s address, name, settings for new uploads and 
     assert.deepEqual(servers.list(), { servers: [], defaultServer: null });
     assert.equal(servers.default(), null);
 });
+
+test('a plain-HTTP server said to be used anyway keeps plainHttpAccepted: true, and nothing more; no other server keeps it, and it stays through every change', () => {
+    const { file, store } = memoryFile({});
+    const servers = new Servers(kitSettings(store));
+    const lan = servers.add('http://192.168.1.2:52443', null, { plainHttpAccepted: true }).server;
+    const old = servers.add('http://192.168.1.3:52443', null).server;
+    const local = servers.add('http://127.0.0.1:52443', null, { plainHttpAccepted: true }).server;
+    const secure = servers.add('https://one.test', null, { plainHttpAccepted: true }).server;
+    const keysOf = (id) => Object.keys(file.settings.servers.find((s) => s.id === id));
+    assert.deepEqual(keysOf(lan.id), [...SERVER_KEYS, 'plainHttpAccepted']);
+    assert.equal(file.settings.servers.find((s) => s.id === lan.id).plainHttpAccepted, true);
+    for (const { id } of [old, local, secure]) assert.deepEqual(keysOf(id), [...SERVER_KEYS], 'saved by an earlier version, at loopback, or on HTTPS: no flag');
+
+    // Every change keeps it.
+    servers.move(lan.id, 1);
+    servers.setDefault(old.id);
+    servers.setOptions(lan.id, { maxDownloads: 3 });
+    servers.remove(secure.id);
+    assert.equal(file.settings.servers.find((s) => s.id === lan.id).plainHttpAccepted, true);
+
+    // accept(): a plain-HTTP server only.
+    assert.equal(servers.accept(old.id), true);
+    assert.equal(file.settings.servers.find((s) => s.id === old.id).plainHttpAccepted, true);
+    assert.equal(servers.accept(local.id), false);
+    assert.equal(servers.accept('not one'), false);
+    assert.deepEqual(keysOf(local.id), [...SERVER_KEYS]);
+    // Anything else on an entry is never written, the flag false included.
+    servers.settings.set({ servers: [...servers.list().servers.map((s) => (s.id === local.id ? { ...s, plainHttpAccepted: true, extra: 1 } : s))] });
+    servers.setOptions(local.id, { maxDownloads: 2 });
+    assert.deepEqual(keysOf(local.id), [...SERVER_KEYS]);
+});

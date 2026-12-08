@@ -4,7 +4,7 @@
 // discard what it has. The file is picked from disk, as a person picks one, and
 // the upload runs in the app's transfer window, where its chunks are held.
 import { madeUpFile } from '../helpers/files.mjs';
-import { cardButton, expect, securityWarning, test, uploadButton, uploadCard, uploadStatus } from '../helpers/desktop.mjs';
+import { cardButton, expect, test, uploadButton, uploadCard, uploadStatus } from '../helpers/desktop.mjs';
 
 // Three 5 MiB chunks.
 const SIZE = 12_000_000;
@@ -15,8 +15,8 @@ test('cancelling an upload says it was cancelled, not that it failed, and the se
     await desktop.setUp(window);
 
     const file = madeUpFile('Cancelled from the app é.bin', SIZE, 21);
-    // The test's server is plain HTTP, so the app asks first, and the server would store the name.
-    desktop.secrets.addFiles([file], { storedByServer: true });
+    // The test's server is at loopback, so the upload is end-to-end encrypted, with no question.
+    desktop.secrets.addFiles([file], { storedByServer: false });
 
     // The first chunk goes through; the second waits until the app gives up on it.
     let chunks = 0;
@@ -29,7 +29,6 @@ test('cancelling an upload says it was cancelled, not that it failed, and the se
 
     await window.locator('#file-input').setInputFiles([desktop.addFile(file)]);
     await uploadButton(window).click();
-    await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
     await expect.poll(() => chunks, { message: 'the second chunk should be on its way' }).toBe(2);
     await cardButton(uploadCard(window), 'Cancel').click();
 

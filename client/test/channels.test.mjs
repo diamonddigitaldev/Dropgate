@@ -315,6 +315,102 @@ test('server:add takes a server\'s address, checks it in the transfer window, an
     }
 });
 
+test('server:add saves a plain-HTTP server only once the person said to (plainHttpAccepted), kept on its entry; loopback and HTTPS need no word, and keep none', async () => {
+    const found = (baseUrl) => ({ ...FOUND, baseUrl });
+    const add = async (url, request = {}) => {
+        const setup = setUp({ settings: { servers: [], defaultServer: null }, check: found(url) });
+        const answer = await setup.main.invoke(IPC.SERVER_ADD, setup.main.windowPage(), { url, ...request });
+        return { setup, answer };
+    };
+
+    // Plain HTTP to another machine, with no word: checked, and not saved.
+    const plain = await add('http://192.168.1.2:52443');
+    assert.deepEqual([plain.answer.server, plain.setup.stored().servers], [undefined, []]);
+    assert.deepEqual(plain.answer.check, found('http://192.168.1.2:52443'), 'the page is told what the check found');
+
+    // Save Anyway: saved, with the flag, and nothing else new.
+    const accepted = await add('http://192.168.1.2:52443', { plainHttpAccepted: true });
+    assert.deepEqual(accepted.setup.stored().servers, [{
+        id: accepted.answer.server.id, url: 'http://192.168.1.2:52443', name: 'Example Drop', lifetime: { value: 6, unit: 'hours' }, maxDownloads: 1, allowFallback: false, plainHttpAccepted: true,
+    }]);
+
+    // Loopback by name, and HTTPS: saved with no word, and no flag, even if one's sent.
+    for (const url of ['http://localhost:52443', 'http://127.0.0.1:52443', 'http://[::1]:52443', 'https://dropgate.test']) {
+        for (const request of [{}, { plainHttpAccepted: true }]) {
+            const { setup, answer } = await add(url, request);
+            assert.equal(answer.server?.url, url, `${url} ${JSON.stringify(request)}`);
+            assert.equal(Object.hasOwn(setup.stored().servers[0], 'plainHttpAccepted'), false, `${url} ${JSON.stringify(request)}`);
+        }
+    }
+
+    // The word is true or left out.
+    const setup = setUp({ settings: { servers: [], defaultServer: null }, check: found('http://192.168.1.2:52443') });
+    await refusesAll(setup, IPC.SERVER_ADD, setup.main.windowPage(), [
+        [{ url: 'http://192.168.1.2:52443', plainHttpAccepted: false }], [{ url: 'http://192.168.1.2:52443', plainHttpAccepted: 'yes' }],
+    ], /Expected a server address./);
+
+    // Saved already by an earlier version, with no flag: added again with the word, it keeps it.
+    const old = saved({ url: 'http://192.168.1.2:52443' });
+    const again = setUp({ settings: savedAsDefault(old), check: found('http://192.168.1.2:52443') });
+    const answer = await again.main.invoke(IPC.SERVER_ADD, again.main.windowPage(), { url: 'http://192.168.1.2:52443', plainHttpAccepted: true });
+    assert.deepEqual([answer.server.id, again.stored().servers], [old.id, [{ ...old, plainHttpAccepted: true }]]);
+});
+
+test('server:accept keeps a saved plain-HTTP server as accepted; one on HTTPS or loopback, or not saved, is refused', async () => {
+    const [old, secure, local] = [saved({ url: 'http://192.168.1.2:52443' }), saved({ url: 'https://one.test' }), saved({ url: 'http://127.0.0.1:52443' })];
+    const setup = setUp({ settings: { servers: [old, secure, local], defaultServer: old.id } });
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.SERVER_ACCEPT, page, [[], [{}], [{ id: randomUUID() }], [{ id: old.id, plainHttpAccepted: true }]], /Expected a saved server\./);
+    for (const id of [secure.id, local.id]) await assert.rejects(setup.main.invoke(IPC.SERVER_ACCEPT, page, { id }), /Expected a plain-HTTP server\./);
+    assert.deepEqual(setup.stored().servers, [old, secure, local], 'nothing changed');
+
+    const list = await setup.main.invoke(IPC.SERVER_ACCEPT, page, { id: old.id });
+    assert.deepEqual(setup.stored().servers, [{ ...old, plainHttpAccepted: true }, secure, local]);
+    assert.deepEqual(list.servers, setup.stored().servers, 'the page is answered with the list');
+    // Again: nothing more.
+    await setup.main.invoke(IPC.SERVER_ACCEPT, page, { id: old.id });
+    assert.deepEqual(setup.stored().servers, [{ ...old, plainHttpAccepted: true }, secure, local]);
+});
+
+test('transfer:start sends nothing to a plain-HTTP server saved by an earlier version until it\'s accepted; then the page\'s word on encryption must be that it\'s encrypted, and loopback is encrypted with none', async () => {
+    const [old, local] = [saved({ url: 'http://192.168.1.2:52443', name: 'Old' }), saved({ url: 'http://127.0.0.1:52443', name: 'Local' })];
+    const setup = setUp({ settings: { servers: [old, local], defaultServer: old.id } });
+    const page = setup.main.windowPage();
+    const { files: [file] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
+    const add = async (server) => (await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [file.handle], server })).id;
+    const [toOld, toLocal] = [await add(old.id), await add(local.id)];
+    setup.checks.set(old.id, { ...FOUND, baseUrl: 'http://192.168.1.2:52443' });
+    setup.checks.set(local.id, { ...FOUND, baseUrl: 'http://127.0.0.1:52443' });
+
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [toOld], encrypt: false }], [{ ids: [toLocal, toOld], encrypt: true }]], /Expected the plain-HTTP server to be accepted first\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [toLocal], encrypt: false }]], /Local was checked again since: Try again\./);
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [toLocal], encrypt: true });
+
+    await setup.main.invoke(IPC.SERVER_ACCEPT, page, { id: old.id });
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [toOld], encrypt: false }]], /Old was checked again since: Try again\./);
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [toOld], encrypt: true });
+    assert.deepEqual([setup.transfers.get(toOld).options.encrypt, setup.transfers.get(toLocal).options.encrypt], [true, true]);
+});
+
+test('transfer:start of a share asked about a plain-HTTP server an earlier version saved: refused until it\'s accepted, then encrypted as its check says', async () => {
+    for (const [e2ee, encrypt] of [[true, true], [false, false]]) {
+        const old = saved({ url: 'http://192.168.1.2:52443' });
+        const setup = setUp({ settings: savedAsDefault(old) });
+        const page = setup.main.windowPage();
+        setup.checks.set(old.id, { ...FOUND, baseUrl: 'http://192.168.1.2:52443', serverInfo: { ...FOUND.serverInfo, capabilities: { upload: { ...FOUND.serverInfo.capabilities.upload, e2ee } } } });
+        const { id } = setup.transfers.add({
+            owner: null, files: [{ path: FILE, name: 'Shared.bin', size: 1000 }], savedServer: { id: old.id, name: old.name, host: '192.168.1.2:52443' },
+            server: { url: old.url, allowInsecure: true }, options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, allowFallback: false, encrypt: false },
+        });
+        setup.transfers.get(id).ask = { owner: page.sender.id, sent: true, plainHttp: true, server: old.id, encrypt };
+        await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [id] }]], /Expected the plain-HTTP server to be accepted first\./);
+        await setup.main.invoke(IPC.SERVER_ACCEPT, page, { id: old.id });
+        await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id] });
+        assert.equal(setup.transfers.get(id).options.encrypt, encrypt, `E2EE ${e2ee}`);
+        assert.deepEqual(setup.work.filter(([name]) => name === 'start').map(([, started]) => started), [id]);
+    }
+});
+
 test('network:check-ip asks through main: a default server with no good check is checked first, once, its row told; with a good one, or the switch off, or its adapter gone, no server is asked', async () => {
     const first = saved({ url: 'https://one.test' });
     const asked = (setup) => setup.work.filter(([name]) => name === 'host.check');
@@ -520,7 +616,7 @@ test('transfer:set-options takes a lifetime, a download limit and the files kept
 
 test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s settings, starts there, and main holds the page\'s word on encryption to each server\'s last check', async () => {
     const one = saved({ url: 'https://one.test', name: 'One' });
-    const two = saved({ url: 'http://two.test', name: 'Two', lifetime: { value: 30, unit: 'minutes' }, maxDownloads: 4 });
+    const two = saved({ url: 'http://two.test', name: 'Two', lifetime: { value: 30, unit: 'minutes' }, maxDownloads: 4, plainHttpAccepted: true });
     const setup = setUp({ settings: { servers: [one, two], defaultServer: one.id } });
     const page = setup.main.windowPage();
     const { files: [file] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
@@ -553,7 +649,8 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     setup.checks.set(one.id, FOUND);
     setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test' });
     await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [secure], encrypt: false }]], /One was checked again since: Try again\./);
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: true }], [{ ids: [plain, secure], encrypt: true }]], /Two was checked again since: Try again\./);
+    // Plain HTTP, accepted: encrypted too.
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: false }], [{ ids: [plain, secure], encrypt: false }]], /Two was checked again since: Try again\./);
     assert.equal(setup.transfers.get(secure).state, 'waiting');
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [secure], encrypt: true });
     assert.equal(setup.transfers.get(secure).options.encrypt, true);
