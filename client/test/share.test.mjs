@@ -31,7 +31,7 @@ test('a share goes with the default server\'s lifetime and download limit, encry
     });
 });
 
-test('it isn\'t encrypted on a server without E2EE, or one on plain HTTP an earlier version saved; it is at loopback, and on a plain-HTTP server said to be used anyway', () => {
+test('it isn\'t encrypted on a server without E2EE, or one on plain HTTP with no word kept; it is at loopback, and on a plain-HTTP server said to be used anyway', () => {
     assert.equal(shareUpload(SETTINGS, checked({ e2ee: false })).options.encrypt, false);
     assert.equal(shareUpload(SETTINGS, checked({}, { baseUrl: 'http://dropgate.test' })).options.encrypt, false);
     const accepted = { ...SETTINGS, plainHttpAccepted: true };

@@ -6,17 +6,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { holdsPlaintext, madeUpFile, readZip, summary } from '../helpers/files.mjs';
-import { expect, plainHttpQuestion, savedByEarlierVersion, savedServers, securityWarning, test, uploadLink, uploadsStarted, uploadStatus } from '../helpers/desktop.mjs';
+import { expect, securityWarning, test, uploadLink, uploadsStarted, uploadStatus } from '../helpers/desktop.mjs';
 import { download } from '../helpers/webui.mjs';
 
 // Big enough for two 5 MiB chunks.
 const SIZE = 6_000_000;
 const THIRTY_MINUTES = 30 * 60 * 1000;
 
-/** Set the app up as a person would first: the test's server (or `url`) and a file lifetime of 30 minutes. */
-async function setUpAndQuit(desktop, url = desktop.serverUrl) {
+/** Set the app up as a person would first: the test's server and a file lifetime of 30 minutes. */
+async function setUpAndQuit(desktop) {
     const app = await desktop.launch();
-    await desktop.setUp(await app.window(), { url, lifetime: { value: 30, unit: 'minutes' } });
+    await desktop.setUp(await app.window(), { lifetime: { value: 30, unit: 'minutes' } });
     await app.quit();
 }
 
@@ -235,31 +235,5 @@ test.describe('on a server without end-to-end encryption', () => {
             'the upload the server was asked to start').toEqual([{ encrypted: false, lifetimeMs: THIRTY_MINUTES }]);
 
         await receive(page, desktop, link, file, { encrypted: false });
-    });
-});
-
-test.describe('on a plain-HTTP server an earlier version saved', () => {
-    test('Share with Dropgate opens the window and asks "Connection Not Secure" first; Upload Anyway keeps the answer and uploads end-to-end encrypted', async ({ desktop, server, secrets, page, lanUrl }) => {
-        const file = madeUpFile('Saved before é.bin', SIZE, 24);
-        secrets.addFiles([file]);
-        await setUpAndQuit(desktop, lanUrl);
-        savedByEarlierVersion(desktop);
-
-        const shared = desktop.addFile(file);
-        const app = await desktop.share(shared);
-        const window = await app.window();
-        const question = plainHttpQuestion(window);
-        await expect(question).toBeVisible();
-        await expect.poll(() => app.eventsOf('window-shown').length, { message: 'windows shown for the question' }).toBe(1);
-        await expect(question.locator('.kit-dialog-text')).toHaveText("This server isn't using HTTPS. Use it only on a network you trust.");
-        await question.getByRole('button', { name: 'Upload Anyway', exact: true }).click();
-        expect(await app.exited(), "the app's exit code").toBe(0);
-
-        expect(savedServers(desktop).map(({ url, plainHttpAccepted }) => ({ url, plainHttpAccepted })), 'the saved server, its answer kept').toEqual([{ url: lanUrl, plainHttpAccepted: true }]);
-        const { link } = expectLinkCopied(app, shared);
-        expect(link, 'the link').toMatch(new RegExp(`^${lanUrl}/[^/#?]+#.+$`));
-        expect(uploadsStarted(server).map(({ encrypted }) => encrypted), 'the upload the server was asked to start, end-to-end encrypted').toEqual([true]);
-
-        await receive(page, desktop, link, file, { encrypted: true });
     });
 });

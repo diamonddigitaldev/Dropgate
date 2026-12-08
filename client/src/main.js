@@ -13,7 +13,7 @@ const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
 const { endNotice, countsLine } = require('./core/notices');
 const {
-    ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, unacceptedOf, uploadServerOf,
+    ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
 } = require('./core/servers');
 const { shareUpload } = require('./core/share');
 const { GOING, Pacer, Transfers, inFolder, view } = require('./core/transfers');
@@ -131,8 +131,7 @@ const { answerWindowChannels } = require('./window-channels');
 // default server, checked by the transfer window, with its settings for new
 // uploads, queued in the registry like any other. A server with no
 // end-to-end encryption opens the main window to ask first (the Upload
-// Security Warning), and so does a plain-HTTP one saved by an earlier version
-// ("Connection Not Secure"), and the share waits for the answer. A launch made only
+// Security Warning), and the share waits for the answer. A launch made only
 // for sharing quits once every share has ended. Windows starts one launch per
 // file selected, so the files of every launch reaching the app within 500 ms
 // of the last are uploaded together, as one bundle; one launch can carry
@@ -751,9 +750,6 @@ async function startShare(share, filePaths) {
     if (!decided.ok) {
         transfers.get(id).fallFrom = decided.message;
         startUpload(id, server);
-    } else if (unacceptedOf(saved)) {
-        // Saved by an earlier version: asked first, and encrypted once it may be, where the server has it.
-        askInsecure(id, { plainHttp: true, server: saved.id, encrypt: encryptsBy(check, { plainHttpAccepted: true }) });
     } else if (decided.options.encrypt) {
         startUpload(id, server);
     } else {
@@ -781,29 +777,24 @@ function windowToAsk() {
 }
 
 /**
- * A share to a server with no end-to-end encryption: the main window asks
- * the Upload Security Warning. To a plain-HTTP server saved by an earlier
- * version (plainHttp: its ID, and whether it will be encrypted once
- * accepted), "Connection Not Secure" first, which the page answers with
- * server:accept. The page answers with transfer:start (Upload Anyway) or
- * transfer:cancel.
+ * A share to a server it won't be end-to-end encrypted on: the main window
+ * asks the Upload Security Warning, which the page answers with
+ * transfer:start (Upload Anyway) or transfer:cancel.
  * @param {string} id
- * @param {{ plainHttp: true, server: string, encrypt: boolean }} [plainHttp]
  */
-function askInsecure(id, plainHttp = null) {
+function askInsecure(id) {
     const win = windowToAsk();
-    transfers.get(id).ask = { owner: win.webContents.id, sent: false, ...(plainHttp ?? {}) };
+    transfers.get(id).ask = { owner: win.webContents.id, sent: false };
     if (readyWindows.has(win.webContents.id)) sendQuestion(id);
 }
 
-/** Send a question to the window asked, once: a share's Upload Security Warning (or "Connection Not Secure" first), or a fallback's step down. */
+/** Send a question to the window asked, once: a share's Upload Security Warning, or a fallback's step down. */
 function sendQuestion(id) {
     const upload = transfers.get(id);
     const main = mainWindow();
     if (!upload?.ask || upload.ask.sent || main?.webContents.id !== upload.ask.owner) return;
     upload.ask.sent = true;
     if (upload.ask.fallback) sendTo(main, IPC.TRANSFER_ASK_FALLBACK, { id, ...upload.ask.fallback });
-    else if (upload.ask.plainHttp) sendTo(main, IPC.TRANSFER_ASK_INSECURE, { id, plainHttp: true, server: upload.ask.server, encrypt: upload.ask.encrypt });
     else sendTo(main, IPC.TRANSFER_ASK_INSECURE, { id });
 }
 
@@ -848,14 +839,13 @@ async function fallBack(card, reason) {
             return;
         }
         if (!canTake(check, card).ok) continue;
-        const steps = stepDowns(card.fellFrom.server, next, check, card);
-        // A plain-HTTP server saved by an earlier version is always asked about (steps.accept): it goes encrypted once the person says so.
         const to = {
             savedServer: uploadServerOf(next),
             server: serverOf(next.url),
-            options: { ...heldTo(card.options, check), encrypt: encryptsBy(check, steps.accept ? { plainHttpAccepted: true } : next) },
+            options: { ...heldTo(card.options, check), encrypt: encryptsBy(check, next) },
             from,
         };
+        const steps = stepDowns(card.fellFrom.server, next, check, card);
         if (!anyStepDown(steps)) {
             kit.log.info('An upload moved to the next saved server.');
             transfers.moveTo(id, to);
@@ -903,8 +893,6 @@ function askFallback(card, to, steps) {
                 reason: fellFrom.reason,
                 encrypt: to.options.encrypt,
                 ...steps,
-                // The server to say yes to first (server:accept), where it's plain HTTP saved by an earlier version.
-                ...(steps.accept ? { server: to.savedServer.id } : {}),
                 asked: { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads },
             },
         },

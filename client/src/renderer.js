@@ -376,8 +376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function settingsOf(view) {
             const server = savedById(view.server?.id);
             const check = checkOf(view.server?.id);
-            // Waiting, it's encrypted wherever the server has it: a plain-HTTP one an earlier version saved is asked about first.
-            const plain = view.options?.encrypt === false || (view.state === 'waiting' && compatibilityOf(server, check).compatible && !e2eeBy(check));
+            const plain = view.options?.encrypt === false || (view.state === 'waiting' && compatibilityOf(server, check).compatible && !encryptsBy(check, server));
             const plainHttp = plainHttpOf(server?.url ?? check?.baseUrl ?? '');
             if (plain) {
                 return { text: plainHttp ? 'Not encrypted: This server is plain HTTP.' : "Not encrypted: This server doesn't support it.", tone: 'warning' };
@@ -1072,10 +1071,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         };
 
-        /** Whether a saved server is plain HTTP to another machine, and saved by an earlier version, before the person was asked about it. */
-        const unacceptedOf = (server) => Boolean(server) && plainHttpOf(server.url) && server.plainHttpAccepted !== true;
-
-        /** Whether a server has end-to-end encryption, as a check found it: uploads there are encrypted, once a plain-HTTP one is said to be used anyway. */
+        /** Whether a server has end-to-end encryption, as a check found it. */
         const e2eeBy = (check) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee);
 
         /**
@@ -1085,7 +1081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          */
         const encryptsBy = (check, server) => e2eeBy(check) && (!plainHttpOf(check.baseUrl) || server?.plainHttpAccepted === true);
 
-        /** "Connection Not Secure": before a plain-HTTP server is saved (Save Anyway), or used for the first time if an earlier version saved it (Upload Anyway). */
+        /** "Connection Not Secure": before a plain-HTTP server is saved (Save Anyway). */
         function askPlainHttp(confirmLabel) {
             return kit.ui.confirm({
                 title: 'Connection Not Secure',
@@ -2084,22 +2080,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Share with Dropgate, to a server with no end-to-end encryption: main
         // opened this window to ask. Upload Anyway starts it; anything else
-        // declines it. To a plain-HTTP server saved by an earlier version,
-        // "Connection Not Secure" first: Upload Anyway keeps the server as
-        // accepted, and then the other is asked only if it won't be encrypted.
-        api.onAskInsecure(async ({ id, plainHttp, server, encrypt }) => {
+        // declines it.
+        api.onAskInsecure(async ({ id }) => {
             asking.add(id);
             if (shown.has(id)) draw(shown.get(id).view);
-            let go = true;
-            if (plainHttp) {
-                go = await askPlainHttp('Upload Anyway');
-                if (go) {
-                    const list = await api.acceptServer(server).catch(() => null);
-                    if (list) takeList(list);
-                    else go = false;
-                }
-            }
-            if (go && !(plainHttp && encrypt)) go = await askUploadAnyway();
+            const go = await askUploadAnyway();
             asking.delete(id);
             if (go) api.startTransfers([id]).catch(() => {});
             else api.cancelTransfer(id).catch(() => {});
@@ -2109,22 +2094,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         // the one it was going to: main holds it there and asks, with what
         // that server said and each step down. Yes sends it, with the
         // encryption main found; anything else stops it, with that server's
-        // reason. To a plain-HTTP server saved by an earlier version (accept),
-        // "Connection Not Secure" first: Upload Anyway keeps it as accepted.
+        // reason.
         api.onAskFallback(async (question) => {
             const { id } = question;
             asking.add(id);
             if (shown.has(id)) draw(shown.get(id).view);
-            let go = true;
-            if (question.accept) {
-                go = await askPlainHttp('Upload Anyway');
-                if (go) {
-                    const list = await api.acceptServer(question.server).catch(() => null);
-                    if (list) takeList(list);
-                    else go = false;
-                }
-            }
-            if (go) go = await askFallback(question);
+            const go = await askFallback(question);
             asking.delete(id);
             if (go) api.startTransfers([id], question.encrypt).catch(() => api.cancelTransfer(id).catch(() => {}));
             else api.cancelTransfer(id).catch(() => {});
@@ -2220,10 +2195,9 @@ document.addEventListener('DOMContentLoaded', async () => {
          * Start uploads waiting, each server's together, in the order first
          * met: each server checked first; any whose lifetime or download limit
          * is outside what it allows now stops them, with a warning that can go
-         * on with the server's limits instead (or leave them waiting);
-         * "Connection Not Secure" once for a plain-HTTP server an earlier
-         * version saved; and the Upload Security Warning once for a server
-         * they won't be end-to-end encrypted on. Main runs them in the transfer window, as
+         * on with the server's limits instead (or leave them waiting); and the
+         * Upload Security Warning is asked once for a server they won't be
+         * end-to-end encrypted on. Main runs them in the transfer window, as
          * places free. One stopped before it starts is told to main, and stays
          * waiting.
          */
@@ -2277,13 +2251,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
             if (current().length === 0) return;
-            // A plain-HTTP server saved by an earlier version: asked first, and kept as accepted on Upload Anyway. Cancel leaves them waiting.
-            if (unacceptedOf(savedById(server.id))) {
-                if (!(await askPlainHttp('Upload Anyway'))) return;
-                const list = await api.acceptServer(server.id).catch(() => null);
-                if (!list) return;
-                takeList(list);
-            }
             const encrypt = encryptsBy(check, savedById(server.id));
             if (!encrypt && !(await askUploadAnyway())) {
                 api.uploadFinished({ status: 'error', error: 'Not encrypted, so it was cancelled.' });
@@ -2465,8 +2432,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const downloadsField = formField('Max downloads', downloads, 'options-downloads');
 
             // How it will be sent: shown, and never switched off here, in the web UI's security card. Going to several servers, the first that won't encrypt is named.
-            // Amber, as the web UI's: encrypted, but to a plain-HTTP server (one an earlier version saved is asked about before it's used).
-            const plainOn = allowing.find(({ server }) => !e2eeBy(checkOf(server.id)));
+            // Amber, as the web UI's: encrypted, but to a plain-HTTP server.
+            const plainOn = allowing.find(({ server }) => !encryptsBy(checkOf(server.id), server));
             const httpOn = allowing.find(({ server }) => plainHttpOf(checkOf(server.id)?.baseUrl ?? server.url));
             const who = servers.length > 1 ? 'Their servers' : allowing[0].host;
             const plainHttp = plainOn && plainHttpOf(checkOf(plainOn.server.id)?.baseUrl ?? plainOn.server.url);

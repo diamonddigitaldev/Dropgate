@@ -44,7 +44,7 @@ const upload = ({ size = 1000, options = {} } = {}) => ({
 });
 
 const HTTPS = { url: 'https://one.test' };
-/** Plain HTTP saved by an earlier version, never asked about; and the same, said to be used anyway. */
+/** Plain HTTP with no word kept; and the same, said to be used anyway at Add Server. */
 const HTTP = { url: 'http://two.test' };
 const ACCEPTED = { ...HTTP, plainHttpAccepted: true };
 
@@ -87,7 +87,7 @@ test('a server can take an upload when it\'s reached, a Dropgate server this ver
 });
 
 test('a step down is plain HTTP after HTTPS, not encrypted where it would have been, or limits less than the upload asks for; anything else moves without asking', () => {
-    const none = { plain: false, accept: false, unencrypted: false, lifetime: null, downloads: null };
+    const none = { plain: false, unencrypted: false, lifetime: null, downloads: null };
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test'), upload()), none);
     assert.equal(anyStepDown(none), false);
 
@@ -100,9 +100,9 @@ test('a step down is plain HTTP after HTTPS, not encrypted where it would have b
     for (const url of ['http://localhost:52443', 'http://127.0.0.1:52443', 'http://[::1]:52443']) {
         assert.deepEqual(stepDowns(HTTPS, { url }, found(url), upload()), none, url);
     }
-    // Plain HTTP saved by an earlier version: always asked, even after plain HTTP, and encrypted once the person says so.
-    assert.deepEqual(stepDowns(HTTPS, HTTP, found('http://two.test'), upload()), { ...none, plain: true, accept: true });
-    assert.deepEqual(stepDowns(ACCEPTED, HTTP, found('http://two.test'), upload()), { ...none, plain: true, accept: true });
+    // Plain HTTP with no word kept: never encrypted to, so asked, after plain HTTP too.
+    assert.deepEqual(stepDowns(HTTPS, HTTP, found('http://two.test'), upload()), { ...none, plain: true, unencrypted: true });
+    assert.deepEqual(stepDowns(ACCEPTED, HTTP, found('http://two.test'), upload()), { ...none, unencrypted: true });
     // HTTPS with no end-to-end encryption.
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test', { e2ee: false }), upload()), { ...none, unencrypted: true });
     // Plain after plain, both accepted: no step down, whether the person had said Upload Anyway (encrypt false) or not.

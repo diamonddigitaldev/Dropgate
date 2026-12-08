@@ -136,7 +136,7 @@ test('a plain-HTTP server said to be used anyway keeps plainHttpAccepted: true, 
     const keysOf = (id) => Object.keys(file.settings.servers.find((s) => s.id === id));
     assert.deepEqual(keysOf(lan.id), [...SERVER_KEYS, 'plainHttpAccepted']);
     assert.equal(file.settings.servers.find((s) => s.id === lan.id).plainHttpAccepted, true);
-    for (const { id } of [old, local, secure]) assert.deepEqual(keysOf(id), [...SERVER_KEYS], 'saved by an earlier version, at loopback, or on HTTPS: no flag');
+    for (const { id } of [old, local, secure]) assert.deepEqual(keysOf(id), [...SERVER_KEYS], 'with no word, at loopback, or on HTTPS: no flag');
 
     // Every change keeps it.
     servers.move(lan.id, 1);
@@ -145,11 +145,10 @@ test('a plain-HTTP server said to be used anyway keeps plainHttpAccepted: true, 
     servers.remove(secure.id);
     assert.equal(file.settings.servers.find((s) => s.id === lan.id).plainHttpAccepted, true);
 
-    // accept(): a plain-HTTP server only.
-    assert.equal(servers.accept(old.id), true);
+    // Added again with the word: a plain-HTTP server keeps it, in its place; loopback still keeps none.
+    assert.deepEqual(servers.add('http://192.168.1.3:52443', null, { plainHttpAccepted: true }), { server: { ...old, plainHttpAccepted: true }, added: false });
     assert.equal(file.settings.servers.find((s) => s.id === old.id).plainHttpAccepted, true);
-    assert.equal(servers.accept(local.id), false);
-    assert.equal(servers.accept('not one'), false);
+    assert.equal(servers.add('http://127.0.0.1:52443', null, { plainHttpAccepted: true }).added, false);
     assert.deepEqual(keysOf(local.id), [...SERVER_KEYS]);
     // Anything else on an entry is never written, the flag false included.
     servers.settings.set({ servers: [...servers.list().servers.map((s) => (s.id === local.id ? { ...s, plainHttpAccepted: true, extra: 1 } : s))] });

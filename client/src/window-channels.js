@@ -6,7 +6,7 @@ const {
     defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, isId, linkOf, newUpload, optionsOf, pathList, saveToOf, savedServerOf, serverAddress,
     serverMoveOf, serverOptionsOf, serverToAdd, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
-const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, unacceptedOf, uploadServerOf } = require('./core/servers');
+const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
@@ -135,12 +135,6 @@ function answerWindowChannels(main) {
         rehome();
         return { check, ...(server ? { server } : {}), ...listed() };
     });
-    // A plain-HTTP server saved by an earlier version, said to be used anyway
-    // as an upload or a share starts on it (Upload Anyway): kept as so.
-    kit.ipc.handle(IPC.SERVER_ACCEPT, (_event, request) => {
-        if (!servers.accept(savedServerOf(request, saved))) throw new Error('Expected a plain-HTTP server.');
-        return listed();
-    });
     // Test, the default server as the window opens, and the default again
     // before an upload starts on it: a saved server checked at its address.
     // Its check is kept in memory, unless it was removed meanwhile.
@@ -236,34 +230,22 @@ function answerWindowChannels(main) {
         if ([...targets.values()].some((target) => !target) || ids.some((id) => !targets.has(id) && !transfers.get(id).server)) {
             throw new Error('No server. Add one in Settings › Servers.');
         }
-        // One that goes to a plain-HTTP server saved by an earlier version goes only once the person said to use it (server:accept).
-        const can = new Map([...targets].map(([id, target]) => [id, transfers.get(id).options.allowFallback ? canTake(checks.get(target.id), transfers.get(id), { limits: true }) : { ok: true }]));
-        for (const [id, target] of targets) {
+        for (const target of targets.values()) {
             const check = checks.get(target.id);
-            if (can.get(id).ok && unacceptedOf(target)) throw new Error('Expected the plain-HTTP server to be accepted first.');
             if (check && encryptsBy(check, target) !== encrypt) throw new Error(`${target.name} was checked again since: Try again.`);
-        }
-        // A share asked about, or a fallback's step down to such a server: the same, and a share's goes encrypted once it may.
-        const others = ids.filter((id) => !targets.has(id)).map((id) => transfers.get(id));
-        for (const upload of others.filter((u) => u.ask?.plainHttp || u.ask?.fallback?.accept)) {
-            const target = servers.get(upload.savedServer?.id);
-            if (!target || unacceptedOf(target)) throw new Error('Expected the plain-HTTP server to be accepted first.');
-        }
-        for (const upload of others.filter((u) => u.ask?.plainHttp)) {
-            const target = servers.get(upload.savedServer.id);
-            upload.options.encrypt = encryptsBy(checks.get(target.id), target);
         }
         for (const [id, target] of targets) {
             const upload = transfers.get(id);
             upload.savedServer = uploadServerOf(target);
             // Where it goes, read from its saved server now: never an address from the page.
             upload.server = serverOf(target.url);
-            if (can.get(id).ok) {
+            const can = upload.options.allowFallback ? canTake(checks.get(target.id), upload, { limits: true }) : { ok: true };
+            if (can.ok) {
                 upload.options.encrypt = encrypt;
                 delete upload.fallFrom;
             } else {
                 delete upload.options.encrypt;
-                upload.fallFrom = can.get(id).reason;
+                upload.fallFrom = can.reason;
             }
         }
         for (const id of ids) main.start(id, transfers.get(id).server);

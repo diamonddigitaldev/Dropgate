@@ -615,21 +615,13 @@ export const plainHttpOf = (url) => /^http:\/\//i.test(url) && !['localhost', '1
 /** Add Server's dialog. */
 export const addServerDialog = (window) => window.getByRole('dialog', { name: 'Add Server' });
 
-/** "Connection Not Secure": the kit's prompt, before a plain-HTTP server is saved, or first used if an earlier version saved it. */
+/** "Connection Not Secure": the kit's prompt, before a plain-HTTP server is saved. */
 export const plainHttpQuestion = (window) => window.getByRole('alertdialog', { name: 'Connection Not Secure' });
 
 /** The servers the app has saved, as config.json has them. */
 export function savedServers(desktop) {
     const file = path.join(desktop.profile, 'config.json');
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).settings?.servers ?? [] : [];
-}
-
-/** config.json's servers as an earlier version saved them, with no plainHttpAccepted: the app must be closed. */
-export function savedByEarlierVersion(desktop) {
-    const file = path.join(desktop.profile, 'config.json');
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-    for (const server of config.settings.servers) delete server.plainHttpAccepted;
-    fs.writeFileSync(file, JSON.stringify(config, null, 2));
 }
 
 /**

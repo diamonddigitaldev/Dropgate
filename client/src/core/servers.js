@@ -47,9 +47,6 @@ function plainHttpOf(url) {
     }
 }
 
-/** Whether a saved server is plain HTTP to another machine, and not yet said to be used anyway (one saved by an earlier version). */
-const unacceptedOf = (server) => Boolean(server) && plainHttpOf(server.url) && server.plainHttpAccepted !== true;
-
 /** A server's name, until it gives its own: its address's host, as typed (one with no scheme is HTTPS). */
 function hostOf(url) {
     try {
@@ -146,26 +143,14 @@ class Servers {
         const same = (server) => server.url.toLowerCase() === url.toLowerCase();
         const { servers, defaultServer } = this.list();
         const saved = servers.find(same);
+        const accepted = plainHttpAccepted && plainHttpOf(url) ? { plainHttpAccepted: true } : {};
         if (saved) {
-            if (plainHttpAccepted) this.accept(saved.id);
+            if (accepted.plainHttpAccepted && saved.plainHttpAccepted !== true) this.#save(servers.map((s) => (s === saved ? { ...s, ...accepted } : s)), defaultServer);
             return { server: this.get(saved.id), added: false };
         }
-        const server = { ...newServer(url, serverInfo), ...(plainHttpAccepted && plainHttpOf(url) ? { plainHttpAccepted: true } : {}) };
+        const server = { ...newServer(url, serverInfo), ...accepted };
         this.#save([...servers, server], defaultServer ?? server.id);
         return { server, added: true };
-    }
-
-    /**
-     * A plain-HTTP server, said to be used anyway: kept as so. Nothing changes
-     * for any other.
-     * @returns {boolean} whether it's kept as accepted now
-     */
-    accept(id) {
-        const { servers, defaultServer } = this.list();
-        const server = servers.find((s) => s.id === id);
-        if (!server || !plainHttpOf(server.url)) return false;
-        if (server.plainHttpAccepted !== true) this.#save(servers.map((s) => (s.id === id ? { ...s, plainHttpAccepted: true } : s)), defaultServer);
-        return true;
     }
 
     /**
@@ -365,9 +350,8 @@ function canTake(check, upload, { limits = false } = {}) {
 
 /**
  * How moving an upload from its server to another would be a step down, as
- * each one's check found it: plain HTTP after HTTPS (or loopback), or plain
- * HTTP not yet said to be used anyway (accept: the question is the answer);
- * not end-to-end encrypted, where it would have been (its encrypt isn't the
+ * each one's check found it: plain HTTP after HTTPS (or loopback); not
+ * end-to-end encrypted, where it would have been (its encrypt isn't the
  * person's own false, said to the Upload Security Warning); and the other's
  * limits, where they're less than the upload asks for. None of them: it moves
  * without asking.
@@ -375,17 +359,14 @@ function canTake(check, upload, { limits = false } = {}) {
  * @param {{ url: string, plainHttpAccepted?: boolean }} to - The one below.
  * @param {object} check - The one below's check.
  * @param {{ options: { lifetime: object, maxDownloads: number, encrypt?: boolean } }} upload
- * @returns {{ plain: boolean, accept: boolean, unencrypted: boolean, lifetime: number | null, downloads: number | null }}
+ * @returns {{ plain: boolean, unencrypted: boolean, lifetime: number | null, downloads: number | null }}
  *   lifetime and downloads: the other's limit, where the upload asks for more.
  */
 function stepDowns(from, to, check, upload) {
-    const accept = unacceptedOf(to);
-    const plain = (!plainHttpOf(from.url) && plainHttpOf(to.url)) || accept;
     const limits = limitsBy(uploadsBy(check) ?? {});
     return {
-        plain,
-        accept,
-        unencrypted: upload.options.encrypt !== false && !encryptsBy(check, accept ? { plainHttpAccepted: true } : to),
+        plain: !plainHttpOf(from.url) && plainHttpOf(to.url),
+        unencrypted: upload.options.encrypt !== false && !encryptsBy(check, to),
         lifetime: lifetimeOutside(upload.options.lifetime, limits) ? limits.hours : null,
         downloads: downloadsOutside(upload.options.maxDownloads, limits) ? limits.downloads : null,
     };
@@ -421,5 +402,5 @@ function serversBelow(servers, from) {
 
 module.exports = {
     FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, movesOn, newServer, plainHttpOf, serverOf, serversBelow,
-    serversFrom, stepDowns, unacceptedOf, uploadServerOf,
+    serversFrom, stepDowns, uploadServerOf,
 };
