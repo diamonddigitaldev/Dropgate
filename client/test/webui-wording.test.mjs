@@ -103,7 +103,7 @@ const PAIRS = [
     { what: 'a server on plain HTTP', text: `Not encrypted: ${X} is plain HTTP, so the server can read your files.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server on plain HTTP that encrypts', text: `End-to-end encrypted, but ${X} is plain HTTP.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'plain HTTP, before a transfer', text: 'Connection Not Secure', desktop: 'renderer.js', web: 'views/partials/plain-http-warning.ejs' },
-    { what: "plain HTTP's warning, as the banner says it", text: "This server isn't using HTTPS. Use it only on a network you trust.", desktop: 'renderer.js', web: 'views/partials/header.ejs' },
+    { what: "plain HTTP's warning, as the banner says it", text: "This server isn't using HTTPS. Use it only on a network you trust.", desktop: 'renderer.js', web: 'views/partials/insecure-banner.ejs' },
     { what: "the Upload Security Warning's title", text: 'Upload Security Warning', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'the Upload Security Warning', text: "This server doesn't support end-to-end encryption.", desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "the Upload Security Warning's detail", text: 'Its administrator could read your files.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
@@ -157,7 +157,7 @@ function mismatches(pairs, words) {
 test('the checks read every script and page of the Web UI\'s own, with their words: its EJS read as a browser shows it', () => {
     assert.deepEqual(webSources().sort(), ['public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
         'public/js/status-card.js', 'public/js/theme.js', 'public/js/tooltips.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
-        'views/pages/index.ejs', 'views/pages/older-version.ejs', 'views/partials/code-entry.ejs', 'views/partials/footer.ejs', 'views/partials/head-meta.ejs', 'views/partials/header.ejs', 'views/partials/older-version.ejs',
+        'views/pages/index.ejs', 'views/pages/older-version.ejs', 'views/partials/code-entry.ejs', 'views/partials/footer.ejs', 'views/partials/head-meta.ejs', 'views/partials/header.ejs', 'views/partials/insecure-banner.ejs', 'views/partials/older-version.ejs',
         'views/partials/plain-http-warning.ejs']);
     assert.deepEqual(pageText('<p class="a">Drag &amp; Drop <%# a comment %>Files Here</p><%- include(\'x\') %><b title="It&#39;s">x</b>').map(({ text }) => text),
         ['Drag & Drop Files Here', 'x', "It's"]);
