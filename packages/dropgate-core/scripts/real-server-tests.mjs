@@ -4,6 +4,7 @@
 // beside it, so vitest.config.ts leaves them out there. tests/copies.test.ts
 // checks that every test file importing the harness is listed here.
 export const REAL_SERVER_TESTS = [
+  'tests/crypto-worker.test.ts',
   'tests/direct-handles.test.ts',
   'tests/direct-node-datachannel.test.ts',
   'tests/direct.test.ts',

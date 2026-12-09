@@ -967,3 +967,339 @@ describe('Pausing and resuming, against the real server', { timeout: 60_000 }, (
     });
   });
 });
+
+describe('Encrypted downloads in windows, on a page with no secure context, against the real server', { timeout: 120_000 }, () => {
+  const C5 = 5 * MiB;
+  /** The most stored bytes in a window, and so how many whole chunks of `chunkSize` one holds. */
+  const WINDOW = 16 * MiB;
+  const perWindow = (chunkSize: number) => Math.max(1, Math.floor(WINDOW / (chunkSize + 16)));
+
+  /** The Range of each window of chunks `first` to `last`, as a download with no secure context asks for them. */
+  const windowsOf = (layout: ObjectLayout, first: number, last: number, whole: boolean) => {
+    const ranges: string[] = [];
+    for (let f = first; f <= last; f += perWindow(layout.chunkSize)) {
+      const l = Math.min(last, f + perWindow(layout.chunkSize) - 1);
+      const { start, end } = layout.range(f, l);
+      const from = whole && f === 0 ? 0 : start;
+      ranges.push(end === layout.storedSize ? `bytes=${from}-` : `bytes=${from}-${end - 1}`);
+    }
+    return ranges;
+  };
+
+  /** The layout of an encrypted upload of `length` bytes in all. */
+  const layoutOf = (length: number, chunkSize: number) => ObjectLayout.encrypted(paddedLength(length, chunkSize), chunkSize);
+
+  /**
+   * A server as `withServer` starts one, writing down every request without
+   * its body: written down, these uploads' bodies would take minutes.
+   */
+  async function withBigServer(env: Record<string, string>, run: (server: Server) => Promise<void>): Promise<void> {
+    const server = (await startServer({
+      env: { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: String(CHUNK), ...env },
+      requests: true,
+      requestBodies: false,
+    })) as Server;
+    try {
+      await run(server);
+    } finally {
+      await server.stop();
+    }
+  }
+
+  /**
+   * A client made where `isSecureContext` is false (or, with `secure`, a
+   * normal one), `answer` able to change each content response (its index
+   * from 0), every content body watched: `early` lists each content request
+   * asked for while the one before still had bytes unread, and `cancelled`
+   * each whose body the client let go before its end.
+   */
+  const pageClient = (server: Server, opts: { secure?: boolean; answer?: (n: number, init: RequestInit, input: RequestInfo | URL) => Promise<Response> } = {}) => {
+    const early: number[] = [];
+    const cancelled: number[] = [];
+    let current: { done: boolean } | null = null;
+    let asked = 0;
+    const fetchFn: typeof fetch = async (input, init = {}) => {
+      if (!String(input).endsWith('/content')) return fetch(input, init);
+      const n = asked++;
+      if (current && !current.done) early.push(n);
+      const res = await (opts.answer ? opts.answer(n, init, input) : fetch(input, init));
+      if (!res.body) return res;
+      const state = { done: false };
+      current = state;
+      const reader = res.body.getReader();
+      // Pulled only as it's read, so `done` means every byte before it was taken.
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          // A body that drops has nothing more to read either.
+          const next = await reader.read().catch((err: unknown) => { state.done = true; controller.error(err); return null; });
+          if (!next) return;
+          if (next.done) {
+            state.done = true;
+            controller.close();
+          } else {
+            controller.enqueue(next.value);
+          }
+        },
+        cancel: (reason) => {
+          if (!state.done) cancelled.push(n);
+          state.done = true;
+          return reader.cancel(reason);
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body, { status: res.status, headers: res.headers });
+    };
+    if (opts.secure) return { client: new DropgateClient({ server: server.baseUrl, fetchFn }), early, cancelled };
+    vi.stubGlobal('isSecureContext', false);
+    try {
+      return { client: new DropgateClient({ server: server.baseUrl, fetchFn }), early, cancelled };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+
+  /** Checks a download's content requests: these Ranges, the first with no lease, every later one under the one lease with If-Range. */
+  const expectWindows = (asked: ReturnType<typeof contentRequests>, ranges: string[], id: string, label: string) => {
+    expect(asked.map((a) => a.range), label).toEqual(ranges);
+    expect(asked[0].lease, `${label}: the first takes the lease`).toBe(undefined);
+    expect(asked[0].ifRange, `${label}: the first has no If-Range`).toBe(undefined);
+    if (asked.length > 1) {
+      expect(new Set(asked.slice(1).map((a) => a.lease)).size, `${label}: one lease`).toBe(1);
+      expect(asked[1].lease, label).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      for (const a of asked.slice(1)) expect(a.ifRange, `${label}: ${a.range}`).toBe(`"${id}"`);
+    }
+  };
+
+  it('a whole download asks for windows of whole chunks of about 16 MiB, one at a time under one lease, counted once; a secure context asks once', async () => {
+    await withBigServer({ UPLOAD_CHUNK_SIZE_BYTES: String(C5), UPLOAD_MAX_FILE_DOWNLOADS: '2' }, async (server) => {
+      const bytes = fileBytes(36 * MiB + 123, 50);
+      const value = await upload(new DropgateClient({ server: server.baseUrl }), new File([bytes], 'big.bin'), { encrypt: true, maxDownloads: 2 });
+      const secret = new URL(value.downloadUrl).hash.slice(1);
+      const layout = layoutOf(bytes.byteLength, C5);
+      expect(layout.chunkCount, 'eight chunks: windows of three, three and two').toBe(8);
+
+      const before = server.requests().length;
+      const { client, early } = pageClient(server);
+      expect(client.receiveLimit).not.toBe(null);
+      const { sink, bytes: got } = keeping();
+      const outcome = await client.hosted.download({ id: value.id, secret, sink }).result;
+      expect(outcome.status === 'failed' ? outcome.error : outcome.status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes)), 'byte for byte').toBe(true);
+
+      const asked = contentRequests(server.requests().slice(before));
+      expectWindows(asked, windowsOf(layout, 0, layout.chunkCount - 1, true), value.id, 'whole');
+      expect(asked.map((a) => a.range)).toEqual([
+        `bytes=0-${60 + 3 * (C5 + 16) - 1}`, `bytes=${60 + 3 * (C5 + 16)}-${60 + 6 * (C5 + 16) - 1}`, `bytes=${60 + 6 * (C5 + 16)}-`,
+      ]);
+      expect(early, 'each window asked for once the one before was read to its end').toEqual([]);
+      const leases = () => server.requests().slice(before).filter((r) => r.url.endsWith('/leases') || r.url === '/api/v4/lease');
+      await expect.poll(() => leases().map((r) => r.method), { message: 'released once' }).toEqual(['DELETE']);
+
+      // With a secure context, one request for the whole upload, as before; and the first counted once, so this is the last.
+      const secureBefore = server.requests().length;
+      const secure = pageClient(server, { secure: true });
+      expect(secure.client.receiveLimit).toBe(null);
+      const again = keeping();
+      expect((await secure.client.hosted.download({ id: value.id, secret, sink: again.sink }).result).status).toBe('completed');
+      expect(again.bytes().equals(Buffer.from(bytes))).toBe(true);
+      expect(contentRequests(server.requests().slice(secureBefore)).map((a) => a.range)).toEqual([undefined]);
+      await goneSoon(new DropgateClient({ server: server.baseUrl }), value.id, secret);
+    });
+  });
+
+  it("a file of several, and each file of a ZIP, come in windows of whole chunks, one at a time under one lease", async () => {
+    await withBigServer({ UPLOAD_CHUNK_SIZE_BYTES: String(C5), UPLOAD_MAX_FILE_DOWNLOADS: '0' }, async (server) => {
+      const files = [fileBytes(7 * MiB, 51), fileBytes(20 * MiB, 52), fileBytes(3 * MiB, 53)];
+      const names = ['a.bin', 'b.bin', 'c.bin'];
+      const up = await new DropgateClient({ server: server.baseUrl }).hosted.upload({
+        files: files.map((bytes, i) => new File([bytes], names[i])), lifetimeMs: 60 * 60 * 1000, encrypt: true, maxDownloads: 0,
+      }).result;
+      if (up.status !== 'completed') throw up.status === 'failed' ? up.error : new Error('The upload was cancelled.');
+      const { id } = up.value;
+      const secret = new URL(up.value.downloadUrl).hash.slice(1);
+      const layout = layoutOf(30 * MiB, C5);
+      expect(layout.chunkCount).toBe(6);
+
+      // The second file: 7 MiB to 27 MiB, chunks 1 to 5, in windows of three and two.
+      for (const [index, first, last] of [[1, 1, 5], [0, 0, 1], [2, 5, 5]]) {
+        const before = server.requests().length;
+        const { client, early } = pageClient(server);
+        const { sink, bytes } = keeping();
+        const outcome = await client.hosted.download({ id, secret, files: [index], sink }).result;
+        expect(outcome.status, `file ${index}`).toBe('completed');
+        expect(bytes().equals(Buffer.from(files[index])), `file ${index}`).toBe(true);
+        expectWindows(contentRequests(server.requests().slice(before)), windowsOf(layout, first, last, false), id, `file ${index}`);
+        expect(early, `file ${index}`).toEqual([]);
+      }
+
+      // All of them as one ZIP: the whole upload from byte 0, in windows of three and three.
+      const before = server.requests().length;
+      const { client, early } = pageClient(server);
+      const { sink, bytes } = keeping();
+      expect((await client.hosted.download({ id, secret, asZip: true, sink }).result).status).toBe('completed');
+      const asked = contentRequests(server.requests().slice(before));
+      expectWindows(asked, windowsOf(layout, 0, 5, true), id, 'the ZIP');
+      expect(asked).toHaveLength(2);
+      expect(early).toEqual([]);
+      const zip = readZip([{ bytes: new Uint8Array(bytes()) }]);
+      expect(zip.entries.map((entry) => entry.name)).toEqual(names);
+      zip.entries.forEach((entry, i) => expect(Buffer.from(zip.bytesOf(entry)).equals(Buffer.from(files[i])), entry.name).toBe(true));
+    });
+  });
+
+  it('a window cut part-way goes on from the next whole chunk, then in windows from there, under the same lease, counted once', async () => {
+    await withBigServer({ UPLOAD_CHUNK_SIZE_BYTES: String(C5), UPLOAD_MAX_FILE_DOWNLOADS: '2' }, async (server) => {
+      const bytes = fileBytes(36 * MiB + 123, 54);
+      const value = await upload(new DropgateClient({ server: server.baseUrl }), new File([bytes], 'cut.bin'), { encrypt: true, maxDownloads: 2 });
+      const secret = new URL(value.downloadUrl).hash.slice(1);
+      const layout = layoutOf(bytes.byteLength, C5);
+      const before = server.requests().length;
+      // The second window (chunks 3 to 5) drops part-way through chunk 4.
+      const { client, early } = pageClient(server, {
+        answer: async (n, init, input) => {
+          const res = await fetch(input, init);
+          return n === 1 && res.body ? new Response(cutAfter(res.body, C5 + 16 + 1000), { status: res.status, headers: res.headers }) : res;
+        },
+      });
+      const { sink, bytes: got } = keeping();
+      const outcome = await client.hosted.download({ id: value.id, secret, sink, retry: { backoffMs: 10 } }).result;
+      expect(outcome.status === 'failed' ? outcome.error : outcome.status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes)), 'byte for byte').toBe(true);
+      const asked = contentRequests(server.requests().slice(before));
+      expectWindows(asked, [
+        ...windowsOf(layout, 0, 5, true).slice(0, 2),
+        // From chunk 4, the next whole chunk, in windows from there.
+        ...windowsOf(layout, 4, 7, false),
+      ], value.id, 'cut');
+      expect(early).toEqual([]);
+
+      // It counted once: one more download is allowed, and then the upload is gone.
+      expect((await download(new DropgateClient({ server: server.baseUrl }), value.id, secret)).bytes.equals(Buffer.from(bytes))).toBe(true);
+      await goneSoon(new DropgateClient({ server: server.baseUrl }), value.id, secret);
+    });
+  });
+
+  it('a pause between windows closes nothing half-read; resumed, it asks for the next window from the next whole chunk under the same lease', async () => {
+    await withBigServer({ UPLOAD_CHUNK_SIZE_BYTES: String(C5), UPLOAD_MAX_FILE_DOWNLOADS: '2' }, async (server) => {
+      const bytes = fileBytes(36 * MiB + 123, 55);
+      const value = await upload(new DropgateClient({ server: server.baseUrl }), new File([bytes], 'held.bin'), { encrypt: true, maxDownloads: 2 });
+      const secret = new URL(value.downloadUrl).hash.slice(1);
+      const layout = layoutOf(bytes.byteLength, C5);
+      const before = server.requests().length;
+      let held!: ReturnType<DropgateClient['hosted']['download']>;
+      let paused = false;
+      // As the second window is asked for, the download is paused: that request waits, unsent, until the pause ends it.
+      const { client, early } = pageClient(server, {
+        answer: async (n, init, input) => {
+          if (n === 1 && !paused) {
+            paused = true;
+            void held.pause();
+            const signal = init.signal!;
+            await new Promise((_, reject) => {
+              if (signal.aborted) reject(signal.reason);
+              else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+          }
+          return fetch(input, init);
+        },
+      });
+      const { sink, bytes: got } = keeping();
+      held = client.hosted.download({ id: value.id, secret, sink, timeoutMs: 200 });
+      await expect.poll(() => held.snapshot.status, { timeout: 20_000 }).toBe('paused');
+      expect(held.snapshot.processedBytes, 'the first window, written whole').toBe(3 * C5);
+      // Longer than its timeout: nothing times out while paused.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(held.snapshot.status).toBe('paused');
+      await held.resume();
+      const outcome = await held.result;
+      expect(outcome.status === 'failed' ? outcome.error : outcome.status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes)), 'byte for byte').toBe(true);
+
+      await expect.poll(() => pauseRoutes(server.requests().slice(before))).toEqual([
+        `GET /api/v4/objects/${value.id}/content`, 'POST /api/v4/lease/pause', 'POST /api/v4/lease/renew',
+        `GET /api/v4/objects/${value.id}/content`, `GET /api/v4/objects/${value.id}/content`, 'DELETE /api/v4/lease',
+      ]);
+      const requests = server.requests().slice(before);
+      const asked = contentRequests(requests);
+      expectWindows(asked, windowsOf(layout, 0, layout.chunkCount - 1, true), value.id, 'paused');
+      expect(asked[1].lease).toBe(requests.find((r) => r.method === 'POST' && r.url === '/api/v4/lease/pause')!.headers['dropgate-lease']);
+      expect(early).toEqual([]);
+
+      expect((await download(new DropgateClient({ server: server.baseUrl }), value.id, secret)).bytes.equals(Buffer.from(bytes))).toBe(true);
+      await goneSoon(new DropgateClient({ server: server.baseUrl }), value.id, secret);
+    });
+  });
+
+  it("a window that ends early, runs over or doesn't open is refused, never pieced onto the next, and one left part-read is let go", async () => {
+    await withBigServer({ UPLOAD_CHUNK_SIZE_BYTES: String(C5), UPLOAD_MAX_FILE_DOWNLOADS: '0' }, async (server) => {
+      const bytes = fileBytes(36 * MiB + 123, 57);
+      const value = await upload(new DropgateClient({ server: server.baseUrl }), new File([bytes], 'odd.bin'), { encrypt: true, maxDownloads: 0 });
+      const secret = new URL(value.downloadUrl).hash.slice(1);
+      /** The first window's body, its last `cut` bytes left off (the body ending cleanly), `extra` bytes added, or the byte at `flip` changed. */
+      const changed = (body: ReadableStream<Uint8Array>, how: { cut?: number; extra?: number; flip?: number }) => {
+        const reader = body.getReader();
+        const parts: Uint8Array[] = [];
+        return new ReadableStream<Uint8Array>({
+          async start(controller) {
+            for (;;) {
+              const { done, value: part } = await reader.read();
+              if (done) break;
+              parts.push(part);
+            }
+            const whole = Buffer.concat(parts);
+            if (how.flip !== undefined) whole[how.flip] ^= 1;
+            controller.enqueue(new Uint8Array(how.cut ? whole.subarray(0, whole.length - how.cut) : Buffer.concat([whole, Buffer.alloc(how.extra ?? 0)])));
+            controller.close();
+          },
+        });
+      };
+      for (const [how, code, message, letGo] of [
+        [{ cut: 1000 }, 'INTEGRITY_FAILED', 'The data ended before its last chunk.', false],
+        [{ extra: 100 }, 'INVALID_RESPONSE', "The server didn't send the part of the upload asked for.", true],
+        // A byte of the window's second chunk: the window is let go with its third chunk unread.
+        [{ flip: 60 + C5 + 16 + 10 }, 'INTEGRITY_FAILED', "A chunk didn't pass its integrity check.", true],
+      ] as const) {
+        const before = server.requests().length;
+        const { client, cancelled } = pageClient(server, {
+          answer: async (n, init, input) => {
+            const res = await fetch(input, init);
+            const headers = new Headers(res.headers);
+            headers.delete('Content-Length');
+            return n === 0 && res.body ? new Response(changed(res.body, how), { status: res.status, headers }) : res;
+          },
+        });
+        const { sink } = keeping();
+        const outcome = await client.hosted.download({ id: value.id, secret, sink, retry: { backoffMs: 10 } }).result;
+        expect(outcome.status === 'failed' && outcome.error, JSON.stringify(how)).toMatchObject({ code, message });
+        expect(contentRequests(server.requests().slice(before)), `${JSON.stringify(how)}: nothing asked after it`).toHaveLength(1);
+        expect(cancelled, `${JSON.stringify(how)}: the window let go before its end`).toEqual(letGo ? [0] : []);
+      }
+    });
+  });
+
+  it('a server with 64 KiB chunks still gets whole chunks per window: 255 of them, at most 16 MiB', async () => {
+    await withBigServer({}, async (server) => {
+      const bytes = fileBytes(33 * MiB + 7, 56);
+      const value = await upload(new DropgateClient({ server: server.baseUrl }), new File([bytes], 'small-chunks.bin'), { encrypt: true });
+      const secret = new URL(value.downloadUrl).hash.slice(1);
+      const layout = layoutOf(bytes.byteLength, CHUNK);
+      expect(perWindow(CHUNK)).toBe(255);
+      const before = server.requests().length;
+      const { client, early } = pageClient(server);
+      const { sink, bytes: got } = keeping();
+      expect((await client.hosted.download({ id: value.id, secret, sink }).result).status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes))).toBe(true);
+      const asked = contentRequests(server.requests().slice(before));
+      expectWindows(asked, windowsOf(layout, 0, layout.chunkCount - 1, true), value.id, '64 KiB');
+      expect(asked.length).toBe(Math.ceil(layout.chunkCount / 255));
+      expect(asked.length).toBeGreaterThanOrEqual(3);
+      for (const { range } of asked) {
+        const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(String(range))!;
+        const end = to === '' ? layout.storedSize - 1 : Number(to);
+        // Each from a chunk's start (or the header's), each at most 16 MiB of stored bytes.
+        if (Number(from) > 0) expect((Number(from) - 60) % (CHUNK + 16), String(range)).toBe(0);
+        expect(end - Number(from) + 1, String(range)).toBeLessThanOrEqual(WINDOW);
+      }
+      expect(early).toEqual([]);
+    });
+  });
+});

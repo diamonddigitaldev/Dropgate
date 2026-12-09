@@ -3675,6 +3675,9 @@ var hkdf = (hash, ikm, salt, info2, length) => {
 // src/crypto/noble.ts
 var BASE_U = Uint8Array.of(9, ...new Uint8Array(X25519_BYTES - 1));
 var asOwn = (bytes) => bytes;
+function nobleKeyCopy(key) {
+  return own(ContentKey.handle(key, "noble").bytes);
+}
 function nobleProvider(source) {
   const name = "noble";
   const { randomBytes: randomBytes3, randomUUID } = randomFrom(source);
@@ -4938,19 +4941,152 @@ function warmAesGcm(bytes) {
   openAesGcmNow(key, nonce, sealAesGcmNow(key, nonce, new Uint8Array(bytes), ad), ad);
 }
 
+// src/crypto/chunk-cipher.ts
+var inlineChunks = (provider) => ({
+  seal: (key, nonce, plaintext) => provider.encryptWithNonce(key, nonce, plaintext),
+  open: (key, nonce, sealed) => provider.decryptWithNonce(key, nonce, sealed)
+});
+function yieldTask() {
+  if (typeof MessageChannel !== "function") return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+    port2.close();
+  });
+}
+var GONE = /* @__PURE__ */ Symbol("the crypto worker is gone");
+var _provider2, _script, _workerClass, _worker, _failed, _next, _pending2, _CryptoWorker_instances, run_fn2, started_fn, answered_fn, lost_fn;
+var CryptoWorker = class {
+  constructor(provider, script, workerClass) {
+    __privateAdd(this, _CryptoWorker_instances);
+    __privateAdd(this, _provider2);
+    __privateAdd(this, _script);
+    __privateAdd(this, _workerClass);
+    __privateAdd(this, _worker, null);
+    __privateAdd(this, _failed, false);
+    __privateAdd(this, _next, 1);
+    __privateAdd(this, _pending2, /* @__PURE__ */ new Map());
+    __privateSet(this, _provider2, provider);
+    __privateSet(this, _script, script);
+    __privateSet(this, _workerClass, workerClass);
+  }
+  seal(key, nonce, plaintext) {
+    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, "seal", key, nonce, plaintext);
+  }
+  open(key, nonce, sealed) {
+    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, "open", key, nonce, sealed);
+  }
+};
+_provider2 = new WeakMap();
+_script = new WeakMap();
+_workerClass = new WeakMap();
+_worker = new WeakMap();
+_failed = new WeakMap();
+_next = new WeakMap();
+_pending2 = new WeakMap();
+_CryptoWorker_instances = new WeakSet();
+run_fn2 = async function(op, key, nonce, data) {
+  const provider = await __privateGet(this, _provider2).call(this);
+  const inline = () => op === "seal" ? provider.encryptWithNonce(key, nonce, data) : provider.decryptWithNonce(key, nonce, data);
+  if (provider.name !== "noble") return inline();
+  const worker = __privateMethod(this, _CryptoWorker_instances, started_fn).call(this);
+  if (!worker) {
+    await yieldTask();
+    return inline();
+  }
+  checkNonce(nonce);
+  const keyCopy = nobleKeyCopy(key);
+  const request = { id: __privateWrapper(this, _next)._++, op, key: keyCopy.buffer, nonce: nonce.slice().buffer, data: data.slice().buffer };
+  try {
+    return await new Promise((resolve, reject) => {
+      __privateGet(this, _pending2).set(request.id, { resolve, reject, op });
+      try {
+        worker.postMessage(request, [request.key, request.data]);
+      } catch {
+        __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
+      }
+    });
+  } catch (err) {
+    if (err !== GONE) throw err;
+    await yieldTask();
+    return inline();
+  } finally {
+    if (keyCopy.byteLength > 0) keyCopy.fill(0);
+  }
+};
+/** The worker, made now if this is the first chunk; null if it can't be. */
+started_fn = function() {
+  if (__privateGet(this, _failed)) return null;
+  if (__privateGet(this, _worker)) return __privateGet(this, _worker);
+  const WorkerHere = __privateGet(this, _workerClass).call(this);
+  if (typeof WorkerHere !== "function") {
+    __privateSet(this, _failed, true);
+    return null;
+  }
+  let worker;
+  try {
+    worker = new WorkerHere(__privateGet(this, _script));
+  } catch {
+    __privateSet(this, _failed, true);
+    return null;
+  }
+  worker.addEventListener("message", (event) => __privateMethod(this, _CryptoWorker_instances, answered_fn).call(this, event.data));
+  worker.addEventListener("error", (event) => {
+    event.preventDefault?.();
+    __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
+  });
+  worker.addEventListener("messageerror", () => __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this));
+  __privateSet(this, _worker, worker);
+  return worker;
+};
+answered_fn = function(reply) {
+  const { id, ok, data } = reply ?? {};
+  const call = typeof id === "number" ? __privateGet(this, _pending2).get(id) : void 0;
+  if (!call) return;
+  if (ok === true && data instanceof ArrayBuffer) {
+    __privateGet(this, _pending2).delete(id);
+    call.resolve(new Uint8Array(data));
+  } else if (ok === false) {
+    __privateGet(this, _pending2).delete(id);
+    call.reject(new DropgateError({
+      code: call.op === "open" ? "INTEGRITY_FAILED" : "ENCRYPT_FAILED",
+      message: call.op === "open" ? "AES-GCM couldn't open it." : "AES-GCM couldn't seal it."
+    }));
+  } else {
+    __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
+  }
+};
+/** The worker is no use: every call waiting on it, and every later one, is done inline. */
+lost_fn = function() {
+  __privateSet(this, _failed, true);
+  const worker = __privateGet(this, _worker);
+  __privateSet(this, _worker, null);
+  try {
+    worker?.terminate();
+  } catch {
+  }
+  const waiting = [...__privateGet(this, _pending2).values()];
+  __privateGet(this, _pending2).clear();
+  for (const call of waiting) call.reject(GONE);
+};
+
 // src/credentials.ts
 var TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
 var MAX_TOKEN_LENGTH = 8192;
-var _provider2, _operation2, _baseUrl, _token, _renewed, _OperationCredentials_instances, ask_fn;
+var _provider3, _operation2, _baseUrl, _token, _renewed, _OperationCredentials_instances, ask_fn;
 var _OperationCredentials = class _OperationCredentials {
   constructor(provider, operation, baseUrl) {
     __privateAdd(this, _OperationCredentials_instances);
-    __privateAdd(this, _provider2);
+    __privateAdd(this, _provider3);
     __privateAdd(this, _operation2);
     __privateAdd(this, _baseUrl);
     __privateAdd(this, _token, null);
     __privateAdd(this, _renewed, false);
-    __privateSet(this, _provider2, provider);
+    __privateSet(this, _provider3, provider);
     __privateSet(this, _operation2, operation);
     __privateSet(this, _baseUrl, baseUrl);
   }
@@ -4985,7 +5121,7 @@ var _OperationCredentials = class _OperationCredentials {
    * more, the first time only. Whether the request may be made again.
    */
   async renew(signal) {
-    if (!__privateGet(this, _provider2) || __privateGet(this, _renewed)) return false;
+    if (!__privateGet(this, _provider3) || __privateGet(this, _renewed)) return false;
     __privateSet(this, _renewed, true);
     __privateSet(this, _token, await __privateMethod(this, _OperationCredentials_instances, ask_fn).call(this, "expired", signal));
     return true;
@@ -5000,7 +5136,7 @@ var _OperationCredentials = class _OperationCredentials {
     return "[Credentials]";
   }
 };
-_provider2 = new WeakMap();
+_provider3 = new WeakMap();
 _operation2 = new WeakMap();
 _baseUrl = new WeakMap();
 _token = new WeakMap();
@@ -5018,7 +5154,7 @@ ask_fn = async function(reason, signal) {
     stopWatching = () => signal.removeEventListener("abort", onAbort);
   });
   try {
-    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider2).call(this, request)), cancelled]);
+    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider3).call(this, request)), cancelled]);
   } catch {
     if (signal.aborted) throw signal.reason;
     throw new DropgateError({ code: "AUTH_REQUIRED", origin: "local", message: "The auth provider couldn't give a credential." });
@@ -5843,14 +5979,14 @@ async function hkdf2(provider, ck, ikm, outputs) {
     tempKey.fill(0);
   }
 }
-var _provider3, _key, _n, _CipherState_instances, needKey_fn;
+var _provider4, _key, _n, _CipherState_instances, needKey_fn;
 var CipherState = class {
   constructor(provider) {
     __privateAdd(this, _CipherState_instances);
-    __privateAdd(this, _provider3);
+    __privateAdd(this, _provider4);
     __privateAdd(this, _key);
     __privateAdd(this, _n, 0n);
-    __privateSet(this, _provider3, provider);
+    __privateSet(this, _provider4, provider);
   }
   get n() {
     return __privateGet(this, _n);
@@ -5861,7 +5997,7 @@ var CipherState = class {
   /** A new key from `raw`, which is overwritten, and the nonce back to 0. */
   async initializeKey(raw) {
     try {
-      __privateSet(this, _key, await __privateGet(this, _provider3).importKey(raw, false));
+      __privateSet(this, _key, await __privateGet(this, _provider4).importKey(raw, false));
       __privateSet(this, _n, 0n);
     } finally {
       raw.fill(0);
@@ -5874,7 +6010,7 @@ var CipherState = class {
   async encryptWithAd(ad, plaintext) {
     const key = __privateMethod(this, _CipherState_instances, needKey_fn).call(this);
     if (__privateGet(this, _n) >= MAX_NONCE) throw exhausted();
-    const sealed = await __privateGet(this, _provider3).encryptWithNonce(key, nonceOf(__privateGet(this, _n)), plaintext, ad);
+    const sealed = await __privateGet(this, _provider4).encryptWithNonce(key, nonceOf(__privateGet(this, _n)), plaintext, ad);
     __privateSet(this, _n, __privateGet(this, _n) + 1n);
     return sealed;
   }
@@ -5884,7 +6020,7 @@ var CipherState = class {
     if (__privateGet(this, _n) >= MAX_NONCE) throw insecure();
     let plaintext;
     try {
-      plaintext = await __privateGet(this, _provider3).decryptWithNonce(key, nonceOf(__privateGet(this, _n)), sealed, ad);
+      plaintext = await __privateGet(this, _provider4).decryptWithNonce(key, nonceOf(__privateGet(this, _n)), sealed, ad);
     } catch {
       throw insecure();
     }
@@ -5893,7 +6029,7 @@ var CipherState = class {
   }
   /** Noise's Rekey(): the key becomes the first 32 bytes of 32 zeros sealed under nonce 2^64 - 1. The nonce isn't reset. */
   async rekey() {
-    const sealed = await __privateGet(this, _provider3).encryptWithNonce(__privateMethod(this, _CipherState_instances, needKey_fn).call(this), nonceOf(MAX_NONCE), new Uint8Array(KEY_BYTES));
+    const sealed = await __privateGet(this, _provider4).encryptWithNonce(__privateMethod(this, _CipherState_instances, needKey_fn).call(this), nonceOf(MAX_NONCE), new Uint8Array(KEY_BYTES));
     const n = __privateGet(this, _n);
     try {
       await this.initializeKey(sealed.subarray(0, KEY_BYTES));
@@ -5907,7 +6043,7 @@ var CipherState = class {
     __privateSet(this, _key, void 0);
   }
 };
-_provider3 = new WeakMap();
+_provider4 = new WeakMap();
 _key = new WeakMap();
 _n = new WeakMap();
 _CipherState_instances = new WeakSet();
@@ -5915,15 +6051,15 @@ needKey_fn = function() {
   if (!__privateGet(this, _key)) throw insecure();
   return __privateGet(this, _key);
 };
-var _provider4, _ck, _h, _SymmetricState_instances, replaceCk_fn;
+var _provider5, _ck, _h, _SymmetricState_instances, replaceCk_fn;
 var _SymmetricState = class _SymmetricState {
   constructor(provider) {
     __privateAdd(this, _SymmetricState_instances);
-    __privateAdd(this, _provider4);
+    __privateAdd(this, _provider5);
     __publicField(this, "cipher");
     __privateAdd(this, _ck);
     __privateAdd(this, _h);
-    __privateSet(this, _provider4, provider);
+    __privateSet(this, _provider5, provider);
     this.cipher = new CipherState(provider);
     __privateSet(this, _h, new TextEncoder().encode(NOISE_PROTOCOL_NAME));
     __privateSet(this, _ck, new Uint8Array(__privateGet(this, _h)));
@@ -5935,15 +6071,15 @@ var _SymmetricState = class _SymmetricState {
     return state;
   }
   async mixHash(data) {
-    __privateSet(this, _h, await __privateGet(this, _provider4).sha256(concat2(__privateGet(this, _h), data)));
+    __privateSet(this, _h, await __privateGet(this, _provider5).sha256(concat2(__privateGet(this, _h), data)));
   }
   async mixKey(ikm) {
-    const [ck, key] = await hkdf2(__privateGet(this, _provider4), __privateGet(this, _ck), ikm, 2);
+    const [ck, key] = await hkdf2(__privateGet(this, _provider5), __privateGet(this, _ck), ikm, 2);
     __privateMethod(this, _SymmetricState_instances, replaceCk_fn).call(this, ck);
     await this.cipher.initializeKey(key);
   }
   async mixKeyAndHash(ikm) {
-    const [ck, hash, key] = await hkdf2(__privateGet(this, _provider4), __privateGet(this, _ck), ikm, 3);
+    const [ck, hash, key] = await hkdf2(__privateGet(this, _provider5), __privateGet(this, _ck), ikm, 3);
     __privateMethod(this, _SymmetricState_instances, replaceCk_fn).call(this, ck);
     try {
       await this.mixHash(hash);
@@ -5964,9 +6100,9 @@ var _SymmetricState = class _SymmetricState {
   }
   /** Split(): the initiator's sending key, then the responder's, each a CipherState; the hash, a copy. The chaining key is gone after. */
   async split() {
-    const [k1, k2] = await hkdf2(__privateGet(this, _provider4), __privateGet(this, _ck), EMPTY, 2);
-    const first = new CipherState(__privateGet(this, _provider4));
-    const second = new CipherState(__privateGet(this, _provider4));
+    const [k1, k2] = await hkdf2(__privateGet(this, _provider5), __privateGet(this, _ck), EMPTY, 2);
+    const first = new CipherState(__privateGet(this, _provider5));
+    const second = new CipherState(__privateGet(this, _provider5));
     try {
       await first.initializeKey(k1);
       await second.initializeKey(k2);
@@ -5984,7 +6120,7 @@ var _SymmetricState = class _SymmetricState {
     this.cipher.forget();
   }
 };
-_provider4 = new WeakMap();
+_provider5 = new WeakMap();
 _ck = new WeakMap();
 _h = new WeakMap();
 _SymmetricState_instances = new WeakSet();
@@ -7407,11 +7543,11 @@ function nextGeneration(previous) {
   if (typeof previous !== "bigint" || previous < 0n || previous >= MAX_GENERATION) throw invalid8("A previous generation is 0 to 2^64 - 2.");
   return previous + 1n;
 }
-var _provider5, _role, _pipe, _peer, _generation, _candidates, _reached, _timers2, _keys, _signal, _close, _transport, _data, _maxRecord, _error, _ended, _handedOver, _lingering, _timer2, _outgoing, _offer, _answer, _earlyCandidates, _fail2, _failed, _closeBody, _closeSecret, _sentClose, _pathClose, _route, _peerState, _stateListeners, _restart, _Attempt_instances, race_fn, next_fn2, sendSignal_fn, within_fn, sendCandidate_fn, described_fn, readPipe_fn, take_fn, answerOffer_fn, prologue_fn, openData_fn, readMessage1_fn, readResumeMessage1_fn, tellReached_fn, closeKeys_fn, opened_fn, takePath_fn, closeOn_fn, sendOnPath_fn, restartIce_fn, settleRestart_fn, takeSignal_fn, forgetCloses_fn, release_fn;
+var _provider6, _role, _pipe, _peer, _generation, _candidates, _reached, _timers2, _keys, _signal, _close, _transport, _data, _maxRecord, _error, _ended, _handedOver, _lingering, _timer2, _outgoing, _offer, _answer, _earlyCandidates, _fail2, _failed2, _closeBody, _closeSecret, _sentClose, _pathClose, _route, _peerState, _stateListeners, _restart, _Attempt_instances, race_fn, next_fn2, sendSignal_fn, within_fn, sendCandidate_fn, described_fn, readPipe_fn, take_fn, answerOffer_fn, prologue_fn, openData_fn, readMessage1_fn, readResumeMessage1_fn, tellReached_fn, closeKeys_fn, opened_fn, takePath_fn, closeOn_fn, sendOnPath_fn, restartIce_fn, settleRestart_fn, takeSignal_fn, forgetCloses_fn, release_fn;
 var Attempt = class {
   constructor(provider, role, keys, pipe, peer, generation, timers, resume = {}) {
     __privateAdd(this, _Attempt_instances);
-    __privateAdd(this, _provider5);
+    __privateAdd(this, _provider6);
     __privateAdd(this, _role);
     __privateAdd(this, _pipe);
     __privateAdd(this, _peer);
@@ -7447,7 +7583,7 @@ var Attempt = class {
      */
     __privateAdd(this, _earlyCandidates, []);
     __privateAdd(this, _fail2);
-    __privateAdd(this, _failed);
+    __privateAdd(this, _failed2);
     __privateAdd(this, _closeBody);
     /** BIND's closeSecret, kept while the channel is: each path in the transfer room makes its own close keys from it. */
     __privateAdd(this, _closeSecret);
@@ -7462,7 +7598,7 @@ var Attempt = class {
     /** The receiver's restart still waiting for its answer: told how it went. */
     __privateAdd(this, _restart);
     __publicField(this, "closeReceived");
-    __privateSet(this, _provider5, provider);
+    __privateSet(this, _provider6, provider);
     __privateSet(this, _role, role);
     __privateSet(this, _keys, keys);
     __privateSet(this, _pipe, pipe);
@@ -7472,10 +7608,10 @@ var Attempt = class {
     __privateSet(this, _reached, resume.reached);
     __privateSet(this, _timers2, timers);
     __privateSet(this, _signal, signalChannel(provider, { keys, role }));
-    __privateSet(this, _failed, new Promise((_, reject) => {
+    __privateSet(this, _failed2, new Promise((_, reject) => {
       __privateSet(this, _fail2, reject);
     }));
-    __privateGet(this, _failed).catch(() => void 0);
+    __privateGet(this, _failed2).catch(() => void 0);
     this.closeReceived = new Promise((resolve) => {
       __privateSet(this, _closeBody, resolve);
     });
@@ -7516,12 +7652,12 @@ var Attempt = class {
     const data = await __privateMethod(this, _Attempt_instances, openData_fn).call(this);
     const prologue = __privateMethod(this, _Attempt_instances, prologue_fn).call(this);
     const keys = __privateGet(this, _keys);
-    const initiator = await keys.usePsk((psk) => noiseInitiator(__privateGet(this, _provider5), { prologue, psk }));
+    const initiator = await keys.usePsk((psk) => noiseInitiator(__privateGet(this, _provider6), { prologue, psk }));
     data.send(await __privateMethod(this, _Attempt_instances, race_fn).call(this, initiator.writeMessage1()));
     const { payload, transport } = await __privateMethod(this, _Attempt_instances, race_fn).call(this, initiator.readMessage2(await __privateMethod(this, _Attempt_instances, next_fn2).call(this, data)));
     __privateSet(this, _transport, transport);
     __privateMethod(this, _Attempt_instances, tellReached_fn).call(this);
-    const closeSecret = __privateGet(this, _provider5).randomBytes(CLOSE_SECRET_BYTES);
+    const closeSecret = __privateGet(this, _provider6).randomBytes(CLOSE_SECRET_BYTES);
     const hello = { ...fields, maxRecord: __privateGet(this, _maxRecord) };
     const bind = encodeMessage({ type: "bind", closeSecret, hello });
     try {
@@ -7610,7 +7746,7 @@ var Attempt = class {
     return error;
   }
 };
-_provider5 = new WeakMap();
+_provider6 = new WeakMap();
 _role = new WeakMap();
 _pipe = new WeakMap();
 _peer = new WeakMap();
@@ -7634,7 +7770,7 @@ _offer = new WeakMap();
 _answer = new WeakMap();
 _earlyCandidates = new WeakMap();
 _fail2 = new WeakMap();
-_failed = new WeakMap();
+_failed2 = new WeakMap();
 _closeBody = new WeakMap();
 _closeSecret = new WeakMap();
 _sentClose = new WeakMap();
@@ -7646,7 +7782,7 @@ _restart = new WeakMap();
 _Attempt_instances = new WeakSet();
 /** `promise`, or the attempt's failure if that comes first. */
 race_fn = function(promise) {
-  return Promise.race([promise, __privateGet(this, _failed)]);
+  return Promise.race([promise, __privateGet(this, _failed2)]);
 };
 next_fn2 = async function(pipe) {
   let message;
@@ -7801,7 +7937,7 @@ openData_fn = async function() {
 readMessage1_fn = async function(data) {
   const prologue = __privateMethod(this, _Attempt_instances, prologue_fn).call(this);
   const keys = __privateGet(this, _keys);
-  const responder = await keys.usePsk((psk) => noiseResponder(__privateGet(this, _provider5), { prologue, psk }));
+  const responder = await keys.usePsk((psk) => noiseResponder(__privateGet(this, _provider6), { prologue, psk }));
   return { responder, payload1: await __privateMethod(this, _Attempt_instances, race_fn).call(this, responder.readMessage1(await __privateMethod(this, _Attempt_instances, next_fn2).call(this, data))) };
 };
 readResumeMessage1_fn = async function(data, candidates) {
@@ -7810,7 +7946,7 @@ readResumeMessage1_fn = async function(data, candidates) {
   return keys.usePsk(async (psk) => {
     for (const generation of candidates) {
       __privateSet(this, _generation, generation);
-      const responder = noiseResponder(__privateGet(this, _provider5), { prologue: __privateMethod(this, _Attempt_instances, prologue_fn).call(this), psk });
+      const responder = noiseResponder(__privateGet(this, _provider6), { prologue: __privateMethod(this, _Attempt_instances, prologue_fn).call(this), psk });
       try {
         return { responder, payload1: await __privateMethod(this, _Attempt_instances, race_fn).call(this, responder.readMessage1(message1)) };
       } catch (err) {
@@ -7829,7 +7965,7 @@ tellReached_fn = function() {
 };
 closeKeys_fn = async function(closeSecret) {
   const keys = __privateGet(this, _keys);
-  const closeKeys = await __privateMethod(this, _Attempt_instances, race_fn).call(this, deriveCloseKeys(__privateGet(this, _provider5), { closeSecret, roomNonce: keys.roomNonce, attemptId: keys.attemptId }));
+  const closeKeys = await __privateMethod(this, _Attempt_instances, race_fn).call(this, deriveCloseKeys(__privateGet(this, _provider6), { closeSecret, roomNonce: keys.roomNonce, attemptId: keys.attemptId }));
   try {
     __privateSet(this, _close, closeChannel({ keys: closeKeys, role: __privateGet(this, _role) }));
   } finally {
@@ -7913,7 +8049,7 @@ opened_fn = function(hello, own2) {
     keepClose: () => {
       const secret = __privateGet(attempt, _closeSecret);
       const body = __privateGet(attempt, _sentClose);
-      return secret && body ? keptClose(__privateGet(attempt, _provider5), __privateGet(attempt, _role), secret, body) : void 0;
+      return secret && body ? keptClose(__privateGet(attempt, _provider6), __privateGet(attempt, _role), secret, body) : void 0;
     },
     connection: Object.freeze({
       get state() {
@@ -7951,7 +8087,7 @@ takePath_fn = async function(path) {
   const ended = () => __privateGet(this, _error) ?? insecure4();
   const closeSecret = __privateGet(this, _closeSecret);
   if (!closeSecret || typeof path?.send !== "function") throw ended();
-  const keys = await deriveCloseKeys(__privateGet(this, _provider5), { closeSecret, roomNonce: path.roomNonce, attemptId: path.attemptId });
+  const keys = await deriveCloseKeys(__privateGet(this, _provider6), { closeSecret, roomNonce: path.roomNonce, attemptId: path.attemptId });
   let close2;
   try {
     close2 = closeChannel({ keys, role: __privateGet(this, _role) });
@@ -7975,7 +8111,7 @@ takePath_fn = async function(path) {
 closeOn_fn = async function(context, frame) {
   const closeSecret = __privateGet(this, _closeSecret);
   if (!closeSecret || !(frame instanceof Uint8Array) || frame[0] !== CLOSE_KIND) return false;
-  const keys = await deriveCloseKeys(__privateGet(this, _provider5), { closeSecret, roomNonce: context?.roomNonce, attemptId: context?.attemptId });
+  const keys = await deriveCloseKeys(__privateGet(this, _provider6), { closeSecret, roomNonce: context?.roomNonce, attemptId: context?.attemptId });
   let close2;
   try {
     close2 = closeChannel({ keys, role: __privateGet(this, _role) });
@@ -8287,12 +8423,12 @@ pass_fn = function(deliver) {
   if (__privateGet(this, _target)) deliver(__privateGet(this, _target));
   else __privateGet(this, _early).push(deliver);
 };
-var _provider6, _secret, _roomNonce3, _rendezvous, _letters, _codeWanted, _code, _bound, _incoming, _waiting2, _listeners, _attemptIds, _ended2, _SenderRoom_instances, notify_fn, attempt_fn, newCode_fn, forgetCode_fn, end_fn, takeAttemptId_fn;
+var _provider7, _secret, _roomNonce3, _rendezvous, _letters, _codeWanted, _code, _bound, _incoming, _waiting2, _listeners, _attemptIds, _ended2, _SenderRoom_instances, notify_fn, attempt_fn, newCode_fn, forgetCode_fn, end_fn, takeAttemptId_fn;
 var SenderRoom = class {
   /** @internal openRoom() makes these. */
   constructor(provider, secret, roomNonce, options = {}) {
     __privateAdd(this, _SenderRoom_instances);
-    __privateAdd(this, _provider6);
+    __privateAdd(this, _provider7);
     __privateAdd(this, _secret);
     __privateAdd(this, _roomNonce3);
     __privateAdd(this, _rendezvous);
@@ -8307,7 +8443,7 @@ var SenderRoom = class {
     /** Every attempt ID the room has taken, in any mode: one seen again is refused before any key is made. */
     __privateAdd(this, _attemptIds, /* @__PURE__ */ new Set());
     __privateAdd(this, _ended2);
-    __privateSet(this, _provider6, provider);
+    __privateSet(this, _provider7, provider);
     __privateSet(this, _secret, secret);
     __privateSet(this, _roomNonce3, roomNonce);
     __privateSet(this, _code, options.code);
@@ -8397,7 +8533,7 @@ var SenderRoom = class {
     checkPipe(attempt?.pipe);
     const hello = checkHello2(options.hello);
     const timers = timersOf(options);
-    const provider = __privateGet(this, _provider6);
+    const provider = __privateGet(this, _provider7);
     const { pipe } = attempt;
     const roomNonce = __privateGet(this, _roomNonce3);
     const open = () => [pipe, peer];
@@ -8483,7 +8619,7 @@ var SenderRoom = class {
     return "[SenderRoom]";
   }
 };
-_provider6 = new WeakMap();
+_provider7 = new WeakMap();
 _secret = new WeakMap();
 _roomNonce3 = new WeakMap();
 _rendezvous = new WeakMap();
@@ -8525,7 +8661,7 @@ newCode_fn = function(locator) {
   __privateMethod(this, _SenderRoom_instances, forgetCode_fn).call(this, false);
   if (locator !== void 0) {
     try {
-      __privateSet(this, _code, newCode(__privateGet(this, _provider6), locator, __privateGet(this, _letters)));
+      __privateSet(this, _code, newCode(__privateGet(this, _provider7), locator, __privateGet(this, _letters)));
     } catch {
     }
   }
@@ -8716,7 +8852,7 @@ stop_fn = function() {
   for (const writer of __privateGet(this, _writers).splice(0)) writer.reject(lost2());
   __privateGet(this, _channel).removeEventListener("message", __privateGet(this, _onMessage));
 };
-var _pc, _opened, _channel2, _pipe2, _listener, _early2, _ended3, _stateListener, _told, _cantRestart, _WebRtcPeer_instances, candidate_fn, take_fn2, maxMessageBytes_fn, state_fn, lost_fn;
+var _pc, _opened, _channel2, _pipe2, _listener, _early2, _ended3, _stateListener, _told, _cantRestart, _WebRtcPeer_instances, candidate_fn, take_fn2, maxMessageBytes_fn, state_fn, lost_fn2;
 var WebRtcPeer = class {
   constructor(options) {
     __privateAdd(this, _WebRtcPeer_instances);
@@ -8856,7 +8992,7 @@ take_fn2 = function(channel) {
     __privateGet(this, _opened).resolve(__privateGet(this, _pipe2));
   };
   channel.addEventListener("open", open);
-  channel.addEventListener("close", () => __privateMethod(this, _WebRtcPeer_instances, lost_fn).call(this));
+  channel.addEventListener("close", () => __privateMethod(this, _WebRtcPeer_instances, lost_fn2).call(this));
   if (channel.readyState === "open") open();
 };
 /** The largest message the data channel sends: the SCTP transport's max-message-size, or RFC 8841's default. */
@@ -8875,7 +9011,7 @@ state_fn = function() {
   const ice = __privateGet(this, _pc).iceConnectionState;
   const connection = __privateGet(this, _pc).connectionState;
   if (ice === "closed" || connection === "closed") {
-    __privateMethod(this, _WebRtcPeer_instances, lost_fn).call(this);
+    __privateMethod(this, _WebRtcPeer_instances, lost_fn2).call(this);
     return;
   }
   const failed = ice === "failed" || connection === "failed";
@@ -8892,7 +9028,7 @@ state_fn = function() {
   } catch {
   }
 };
-lost_fn = function() {
+lost_fn2 = function() {
   __privateGet(this, _opened).reject(lost2());
   __privateGet(this, _pipe2)?.gone();
 };
@@ -8923,7 +9059,7 @@ var MAX_PINGS_WAITING = 16;
 var MAX_INBOX_RECORDS = 4096;
 var MAX_INBOX_BYTES = 8388608;
 var STATUS_STATE = Object.freeze({ OFFERED: 1, TRANSFERRING: 2, FINALISING: 3, FINISHED: 4 });
-var _channel3, _handlers, _timers3, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _handled, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _silent, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
+var _channel3, _handlers, _timers3, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _handled, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _silent, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn2, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
 var Link = class {
   constructor(channel, handlers, timers = GLOBAL_TIMERS) {
     __privateAdd(this, _Link_instances);
@@ -9203,7 +9339,7 @@ read_fn = async function() {
       __privateGet(this, _answerTimer).arm();
     }
     __privateGet(this, _handlers).heard?.();
-    if (__privateMethod(this, _Link_instances, answered_fn).call(this, record)) continue;
+    if (__privateMethod(this, _Link_instances, answered_fn2).call(this, record)) continue;
     __privateGet(this, _handlers).arrived?.(record);
     __privateGet(this, _inbox).push(record);
     __privateSet(this, _inboxBytes, __privateGet(this, _inboxBytes) + record.byteLength);
@@ -9221,7 +9357,7 @@ read_fn = async function() {
  * PING (with a PONG), PONG (the round trip), STATUS, CLOSE and CLOSE_ACK.
  * One that doesn't read is left for the side, in order, to refuse.
  */
-answered_fn = function(record) {
+answered_fn2 = function(record) {
   const type = record[0];
   if (type !== MESSAGE_TYPE.PING && type !== MESSAGE_TYPE.PONG && type !== MESSAGE_TYPE.STATUS && type !== MESSAGE_TYPE.CLOSE && type !== MESSAGE_TYPE.CLOSE_ACK) {
     return false;
@@ -9568,13 +9704,13 @@ function earlier(a, b) {
   if (b === null) return a;
   return Math.min(a, b);
 }
-var _timers6, _changed, _failed2, _waiting3, _held, _stalled, _shown, _fail3, _stopped2, _StallWatch_instances, start_fn, clear_fn;
+var _timers6, _changed, _failed3, _waiting3, _held, _stalled, _shown, _fail3, _stopped2, _StallWatch_instances, start_fn, clear_fn;
 var StallWatch = class {
   constructor(timers, changed, failed) {
     __privateAdd(this, _StallWatch_instances);
     __privateAdd(this, _timers6);
     __privateAdd(this, _changed);
-    __privateAdd(this, _failed2);
+    __privateAdd(this, _failed3);
     __privateAdd(this, _waiting3, 0);
     __privateAdd(this, _held, false);
     __privateAdd(this, _stalled, false);
@@ -9583,7 +9719,7 @@ var StallWatch = class {
     __privateAdd(this, _stopped2, false);
     __privateSet(this, _timers6, timers);
     __privateSet(this, _changed, changed);
-    __privateSet(this, _failed2, failed);
+    __privateSet(this, _failed3, failed);
   }
   /** Whether what the side waits on has taken 30 s or more. */
   get stalled() {
@@ -9615,7 +9751,7 @@ var StallWatch = class {
 };
 _timers6 = new WeakMap();
 _changed = new WeakMap();
-_failed2 = new WeakMap();
+_failed3 = new WeakMap();
 _waiting3 = new WeakMap();
 _held = new WeakMap();
 _stalled = new WeakMap();
@@ -9629,7 +9765,7 @@ start_fn = function() {
     __privateSet(this, _stalled, true);
     __privateGet(this, _changed).call(this);
   }, STALL_SHOWN_MS));
-  __privateSet(this, _fail3, __privateGet(this, _timers6).setTimeout(() => __privateGet(this, _failed2).call(this), STALL_FAILED_MS));
+  __privateSet(this, _fail3, __privateGet(this, _timers6).setTimeout(() => __privateGet(this, _failed3).call(this), STALL_FAILED_MS));
 };
 clear_fn = function() {
   if (__privateGet(this, _shown) !== void 0) __privateGet(this, _timers6).clearTimeout(__privateGet(this, _shown));
@@ -9692,7 +9828,7 @@ var BROWSER_NETWORK = (changed) => {
   return () => target.removeEventListener?.("online", listener);
 };
 var NO_PATH = Object.freeze({ up: false, signal: async () => false });
-var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending2, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
+var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending3, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
 var Tier1 = class {
   constructor(options) {
     __privateAdd(this, _Tier1_instances);
@@ -9718,7 +9854,7 @@ var Tier1 = class {
     __privateAdd(this, _timer5);
     __privateAdd(this, _waitingForPath, false);
     /** The restart whose answer hasn't come, and the path it went on. */
-    __privateAdd(this, _pending2);
+    __privateAdd(this, _pending3);
     __privateAdd(this, _restarts, 0);
     // The sender's RESTART.
     __privateAdd(this, _restartWanted, false);
@@ -9796,7 +9932,7 @@ var Tier1 = class {
     __privateSet(this, _gone2, false);
     __privateSet(this, _looping, false);
     __privateSet(this, _waitingForPath, false);
-    __privateSet(this, _pending2, void 0);
+    __privateSet(this, _pending3, void 0);
     __privateSet(this, _tries, 0);
     __privateSet(this, _restartWanted, false);
     __privateSet(this, _resumeWanted, false);
@@ -9893,7 +10029,7 @@ _looping = new WeakMap();
 _tries = new WeakMap();
 _timer5 = new WeakMap();
 _waitingForPath = new WeakMap();
-_pending2 = new WeakMap();
+_pending3 = new WeakMap();
 _restarts = new WeakMap();
 _restartWanted = new WeakMap();
 _restartSentOn = new WeakMap();
@@ -9949,7 +10085,7 @@ tick_fn = function() {
     __privateSet(this, _waitingForPath, true);
     return;
   }
-  if (!__privateGet(this, _pending2) || __privateGet(this, _pending2).path !== __privateGet(this, _pathCount)) __privateMethod(this, _Tier1_instances, restartOnce_fn).call(this);
+  if (!__privateGet(this, _pending3) || __privateGet(this, _pending3).path !== __privateGet(this, _pathCount)) __privateMethod(this, _Tier1_instances, restartOnce_fn).call(this);
   __privateMethod(this, _Tier1_instances, schedule_fn).call(this);
 };
 schedule_fn = function() {
@@ -9966,11 +10102,11 @@ restartOnce_fn = function() {
     done = Promise.reject(err);
   }
   const pending = { done, path: __privateGet(this, _pathCount) };
-  __privateSet(this, _pending2, pending);
+  __privateSet(this, _pending3, pending);
   done.then(() => {
-    if (__privateGet(this, _pending2) === pending) __privateSet(this, _pending2, void 0);
+    if (__privateGet(this, _pending3) === pending) __privateSet(this, _pending3, void 0);
   }, (err) => {
-    if (__privateGet(this, _pending2) === pending) __privateSet(this, _pending2, void 0);
+    if (__privateGet(this, _pending3) === pending) __privateSet(this, _pending3, void 0);
     if (DropgateError.is(err, "CAPABILITY_UNSUPPORTED")) {
       __privateSet(this, _looping, false);
       __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
@@ -10124,11 +10260,11 @@ function tell(run) {
 function bindClose(channel, path) {
   return channel.closePath({ roomNonce: path.roomNonce, attemptId: path.attemptId, send: (frame) => path.pipe.send(frame) });
 }
-var _provider7, _rendezvous2, _channel4, _timers8, _events, _answered, _resumeSecret, _roomId, _roomNonce4, _state2, _tries3, _timer7, _path2, _peerAway, _attemptIds2, _taking, _opens, _kept, _letGo, _SenderTransferRoom_instances, isClosed_fn, setPeerAway_fn, begin_fn, open_fn, tellAnswered_fn, retry_fn, dropped_fn, attempt_fn3, take_fn3, read_fn2, losePath_fn;
+var _provider8, _rendezvous2, _channel4, _timers8, _events, _answered, _resumeSecret, _roomId, _roomNonce4, _state2, _tries3, _timer7, _path2, _peerAway, _attemptIds2, _taking, _opens, _kept, _letGo, _SenderTransferRoom_instances, isClosed_fn, setPeerAway_fn, begin_fn, open_fn, tellAnswered_fn, retry_fn, dropped_fn, attempt_fn3, take_fn3, read_fn2, losePath_fn;
 var SenderTransferRoom = class {
   constructor(provider, options) {
     __privateAdd(this, _SenderTransferRoom_instances);
-    __privateAdd(this, _provider7);
+    __privateAdd(this, _provider8);
     __privateAdd(this, _rendezvous2);
     __privateAdd(this, _channel4);
     __privateAdd(this, _timers8);
@@ -10157,7 +10293,7 @@ var SenderTransferRoom = class {
     if (!(resumeSecret instanceof Uint8Array) || resumeSecret.byteLength !== RESUME_SECRET_BYTES) {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: `A resume secret is ${RESUME_SECRET_BYTES} bytes.` });
     }
-    __privateSet(this, _provider7, provider);
+    __privateSet(this, _provider8, provider);
     __privateSet(this, _rendezvous2, rendezvous);
     __privateSet(this, _channel4, channel);
     __privateSet(this, _timers8, timers);
@@ -10276,7 +10412,7 @@ var SenderTransferRoom = class {
     return "[SenderTransferRoom]";
   }
 };
-_provider7 = new WeakMap();
+_provider8 = new WeakMap();
 _rendezvous2 = new WeakMap();
 _channel4 = new WeakMap();
 _timers8 = new WeakMap();
@@ -10308,7 +10444,7 @@ begin_fn = async function() {
   const secret = __privateGet(this, _resumeSecret);
   if (!secret) return;
   try {
-    __privateSet(this, _roomId, await deriveTransferRoomId(__privateGet(this, _provider7), secret));
+    __privateSet(this, _roomId, await deriveTransferRoomId(__privateGet(this, _provider8), secret));
   } catch {
     __privateMethod(this, _SenderTransferRoom_instances, tellAnswered_fn).call(this);
     return;
@@ -10322,7 +10458,7 @@ begin_fn = async function() {
 open_fn = async function() {
   __privateSet(this, _timer7, void 0);
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || !__privateGet(this, _roomId)) return;
-  const roomNonce = __privateGet(this, _provider7).randomBytes(CPACE_ROOM_NONCE_BYTES);
+  const roomNonce = __privateGet(this, _provider8).randomBytes(CPACE_ROOM_NONCE_BYTES);
   __privateSet(this, _roomNonce4, roomNonce);
   const first = __privateGet(this, _opens) === 0;
   __privateSet(this, _opens, __privateGet(this, _opens) + 1);
@@ -10356,7 +10492,7 @@ tellAnswered_fn = function() {
 retry_fn = function() {
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) return;
   __privateSet(this, _state2, __privateGet(this, _opens) === 0 ? "opening" : "reopening");
-  const delay = backoffDelay(RECONNECT_BACKOFF_MS, __privateGet(this, _tries3), randomUnit(__privateGet(this, _provider7)));
+  const delay = backoffDelay(RECONNECT_BACKOFF_MS, __privateGet(this, _tries3), randomUnit(__privateGet(this, _provider8)));
   __privateSet(this, _tries3, __privateGet(this, _tries3) + 1);
   __privateGet(this, _timers8).clearTimeout(__privateGet(this, _timer7));
   __privateSet(this, _timer7, __privateGet(this, _timers8).setTimeout(() => {
@@ -10395,8 +10531,8 @@ attempt_fn3 = async function(attempt, roomNonce) {
     }
     const secret = __privateGet(this, _resumeSecret);
     if (!secret) throw insecure5();
-    keys = await deriveAttemptKeys(__privateGet(this, _provider7), { mode: "resume", base: secret, roomNonce, attemptId });
-    signal = signalChannel(__privateGet(this, _provider7), { keys, role: "sender" });
+    keys = await deriveAttemptKeys(__privateGet(this, _provider8), { mode: "resume", base: secret, roomNonce, attemptId });
+    signal = signalChannel(__privateGet(this, _provider8), { keys, role: "sender" });
     const message = await signal.open(first);
     if (message.type === "offer" && __privateGet(this, _events)?.resume && !__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) {
       signal.close();
@@ -10467,11 +10603,11 @@ losePath_fn = function() {
   __privateSet(this, _path2, void 0);
   if (path) dropPath(path);
 };
-var _provider8, _rendezvous3, _channel5, _timers9, _events2, _resumeSecret2, _roomId2, _closed4, _joining, _tries4, _timer8, _path3, _peerAway2, _joins, _kept2, _letGo2, _delivered, _ReceiverTransferPath_instances, setPeerAway_fn2, begin_fn2, join_fn, retry_fn2, read_fn3, spent_fn;
+var _provider9, _rendezvous3, _channel5, _timers9, _events2, _resumeSecret2, _roomId2, _closed4, _joining, _tries4, _timer8, _path3, _peerAway2, _joins, _kept2, _letGo2, _delivered, _ReceiverTransferPath_instances, setPeerAway_fn2, begin_fn2, join_fn, retry_fn2, read_fn3, spent_fn;
 var ReceiverTransferPath = class {
   constructor(provider, options) {
     __privateAdd(this, _ReceiverTransferPath_instances);
-    __privateAdd(this, _provider8);
+    __privateAdd(this, _provider9);
     __privateAdd(this, _rendezvous3);
     __privateAdd(this, _channel5);
     __privateAdd(this, _timers9);
@@ -10494,7 +10630,7 @@ var ReceiverTransferPath = class {
     if (!(resumeSecret instanceof Uint8Array) || resumeSecret.byteLength !== RESUME_SECRET_BYTES) {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: `A resume secret is ${RESUME_SECRET_BYTES} bytes.` });
     }
-    __privateSet(this, _provider8, provider);
+    __privateSet(this, _provider9, provider);
     __privateSet(this, _rendezvous3, rendezvous);
     __privateSet(this, _channel5, channel);
     __privateSet(this, _timers9, timers);
@@ -10637,7 +10773,7 @@ var ReceiverTransferPath = class {
     return "[ReceiverTransferPath]";
   }
 };
-_provider8 = new WeakMap();
+_provider9 = new WeakMap();
 _rendezvous3 = new WeakMap();
 _channel5 = new WeakMap();
 _timers9 = new WeakMap();
@@ -10664,7 +10800,7 @@ begin_fn2 = async function() {
   const secret = __privateGet(this, _resumeSecret2);
   if (!secret || __privateGet(this, _roomId2)) return;
   try {
-    __privateSet(this, _roomId2, await deriveTransferRoomId(__privateGet(this, _provider8), secret));
+    __privateSet(this, _roomId2, await deriveTransferRoomId(__privateGet(this, _provider9), secret));
   } catch {
     return;
   }
@@ -10692,7 +10828,7 @@ join_fn = async function() {
     pipe = joined.pipe;
     if (__privateGet(this, _closed4)) throw insecure5();
     const roomNonce = new Uint8Array(joined.roomNonce);
-    const attemptId = __privateGet(this, _provider8).randomBytes(CPACE_ATTEMPT_ID_BYTES);
+    const attemptId = __privateGet(this, _provider9).randomBytes(CPACE_ATTEMPT_ID_BYTES);
     const kept = __privateGet(this, _kept2);
     if (kept) {
       const frame = await kept.seal({ roomNonce, attemptId });
@@ -10706,9 +10842,9 @@ join_fn = async function() {
     }
     const secret = __privateGet(this, _resumeSecret2);
     if (!secret) throw insecure5();
-    const keys = await deriveAttemptKeys(__privateGet(this, _provider8), { mode: "resume", base: secret, roomNonce, attemptId });
+    const keys = await deriveAttemptKeys(__privateGet(this, _provider9), { mode: "resume", base: secret, roomNonce, attemptId });
     try {
-      signal = signalChannel(__privateGet(this, _provider8), { keys, role: "receiver" });
+      signal = signalChannel(__privateGet(this, _provider9), { keys, role: "receiver" });
     } finally {
       keys.forget();
     }
@@ -10735,7 +10871,7 @@ join_fn = async function() {
 /** The next JOIN, on `schedule`. */
 retry_fn2 = function(schedule) {
   if (__privateGet(this, _closed4) || __privateGet(this, _timer8) !== void 0) return;
-  const delay = backoffDelay(schedule, __privateGet(this, _tries4), randomUnit(__privateGet(this, _provider8)));
+  const delay = backoffDelay(schedule, __privateGet(this, _tries4), randomUnit(__privateGet(this, _provider9)));
   __privateSet(this, _tries4, __privateGet(this, _tries4) + 1);
   __privateSet(this, _timer8, __privateGet(this, _timers9).setTimeout(() => {
     void __privateMethod(this, _ReceiverTransferPath_instances, join_fn).call(this);
@@ -10803,11 +10939,11 @@ var helloOptions = (hello) => ({
   pauseLimitSeconds: hello.pauseLimitSeconds,
   reconnectWindowSeconds: hello.reconnectWindowSeconds
 });
-var _provider9, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _receiveLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn2, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
+var _provider10, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _receiveLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn3, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
 var DirectReceiver = class {
   constructor(provider, channel, options = {}) {
     __privateAdd(this, _DirectReceiver_instances);
-    __privateAdd(this, _provider9);
+    __privateAdd(this, _provider10);
     /** The connection now: a resume brings a new one, at the next generation. */
     __privateAdd(this, _channel6);
     __privateAdd(this, _rendezvous4);
@@ -10883,7 +11019,7 @@ var DirectReceiver = class {
     /** A CLOSE heard while the files were being finished, answered once they are. */
     __privateAdd(this, _pendingClose);
     if (channel?.role !== "receiver") throw new DropgateError({ code: "INVALID_ARGUMENT", message: "A receive runs over the receiver's channel." });
-    __privateSet(this, _provider9, provider);
+    __privateSet(this, _provider10, provider);
     __privateSet(this, _channel6, channel);
     __privateSet(this, _rendezvous4, options.rendezvous);
     __privateSet(this, _network, options.network);
@@ -11024,10 +11160,10 @@ var DirectReceiver = class {
       throw toDropgateError(err);
     }
     if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) throw new DropgateError({ code: "OPERATION_CANCELLED" });
-    const resumeSecret = __privateGet(this, _provider9).randomBytes(RESUME_SECRET_BYTES);
+    const resumeSecret = __privateGet(this, _provider10).randomBytes(RESUME_SECRET_BYTES);
     __privateSet(this, _resumeSecret3, resumeSecret);
     __privateSet(this, _limit, CREDIT_WINDOW_BYTES);
-    __privateSet(this, _chain, await chainStart(__privateGet(this, _provider9), __privateGet(this, _manifestHash)));
+    __privateSet(this, _chain, await chainStart(__privateGet(this, _provider10), __privateGet(this, _manifestHash)));
     if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) throw new DropgateError({ code: "OPERATION_CANCELLED" });
     __privateGet(this, _link).send({
       type: "accept",
@@ -11100,7 +11236,7 @@ var DirectReceiver = class {
     }
   }
 };
-_provider9 = new WeakMap();
+_provider10 = new WeakMap();
 _channel6 = new WeakMap();
 _rendezvous4 = new WeakMap();
 _network = new WeakMap();
@@ -11169,7 +11305,7 @@ makeLink_fn = function(channel) {
     },
     record: (inbound) => this.deliver(inbound),
     ended: (err) => {
-      if (link === __privateGet(this, _link)) __privateMethod(this, _DirectReceiver_instances, lost_fn2).call(this, err);
+      if (link === __privateGet(this, _link)) __privateMethod(this, _DirectReceiver_instances, lost_fn3).call(this, err);
     },
     close: (message, generation) => __privateMethod(this, _DirectReceiver_instances, closeHeard_fn).call(this, message, generation),
     status: () => __privateMethod(this, _DirectReceiver_instances, status_fn).call(this),
@@ -11187,7 +11323,7 @@ makeLink_fn = function(channel) {
  * ACCEPT has gone, which carries this side's signalling from now on.
  */
 startRecovery_fn = function(resumeSecret) {
-  const room = __privateGet(this, _rendezvous4) ? new ReceiverTransferPath(__privateGet(this, _provider9), {
+  const room = __privateGet(this, _rendezvous4) ? new ReceiverTransferPath(__privateGet(this, _provider10), {
     rendezvous: __privateGet(this, _rendezvous4),
     resumeSecret,
     channel: __privateGet(this, _channel6),
@@ -11209,7 +11345,7 @@ startRecovery_fn = function(resumeSecret) {
     connection: __privateGet(this, _channel6).connection,
     path,
     timers: __privateGet(this, _timers10),
-    random: () => randomUnit(__privateGet(this, _provider9)),
+    random: () => randomUnit(__privateGet(this, _provider10)),
     changed: () => __privateMethod(this, _DirectReceiver_instances, recoveryChanged_fn).call(this),
     probe: () => __privateGet(this, _link).probe(),
     network: __privateGet(this, _network),
@@ -11221,7 +11357,7 @@ startRecovery_fn = function(resumeSecret) {
   if (peer) {
     __privateSet(this, _resumer, new Resumer({
       timers: __privateGet(this, _timers10),
-      random: () => randomUnit(__privateGet(this, _provider9)),
+      random: () => randomUnit(__privateGet(this, _provider10)),
       attempt: async (previous, reached) => {
         const secret = __privateGet(this, _resumeSecret3);
         if (!secret) throw new DropgateError({ code: "OPERATION_CANCELLED" });
@@ -11233,7 +11369,7 @@ startRecovery_fn = function(resumeSecret) {
           pipe.close();
           throw err;
         }
-        return reconnect(__privateGet(this, _provider9), {
+        return reconnect(__privateGet(this, _provider10), {
           pipe,
           roomNonce,
           resumeSecret: secret,
@@ -11396,7 +11532,7 @@ manifest_fn = async function(m, g) {
   const bytes = __privateGet(this, _assembler).take(m);
   if (!bytes) return;
   const manifest = decodeManifest(bytes);
-  const hash = await manifestHash(__privateGet(this, _provider9), bytes);
+  const hash = await manifestHash(__privateGet(this, _provider10), bytes);
   if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) return;
   __privateSet(this, _files, manifest.files);
   __privateSet(this, _totalSize, manifest.totalSize);
@@ -11437,10 +11573,10 @@ blockEnd_fn = async function(m, g) {
   const blockLength = __privateMethod(this, _DirectReceiver_instances, blockLength_fn).call(this, file);
   if (blockLength <= 0 || __privateGet(this, _blockFill) !== blockLength || m.length !== blockLength) throw invalidMessage2();
   const block = __privateGet(this, _block);
-  const hash = await __privateGet(this, _provider9).sha256(block);
+  const hash = await __privateGet(this, _provider10).sha256(block);
   if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) return;
   if (!sameBytes(hash, m.hash)) throw integrityFailed("A block of a file didn't match its hash.");
-  const chain = await chainBlock(__privateGet(this, _provider9), __privateGet(this, _chain), { fileIndex: m.fileIndex, blockIndex: m.blockIndex, length: blockLength, hash });
+  const chain = await chainBlock(__privateGet(this, _provider10), __privateGet(this, _chain), { fileIndex: m.fileIndex, blockIndex: m.blockIndex, length: blockLength, hash });
   if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) return;
   __privateSet(this, _chain, chain);
   __privateSet(this, _block, void 0);
@@ -11459,7 +11595,7 @@ fileEnd_fn = async function(m, g) {
   const blocks = blockCount(file.size);
   if (m.size !== file.size || m.blockCount !== blocks) throw integrityFailed("A file's end didn't match the list of files.");
   if (__privateGet(this, _blockIndex) !== blocks || __privateGet(this, _blockFill) !== 0) throw invalidMessage2();
-  const chain = await chainFileEnd(__privateGet(this, _provider9), __privateGet(this, _chain), { fileIndex: m.fileIndex, size: file.size, blockCount: blocks });
+  const chain = await chainFileEnd(__privateGet(this, _provider10), __privateGet(this, _chain), { fileIndex: m.fileIndex, size: file.size, blockCount: blocks });
   if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) return;
   if (!sameBytes(chain, m.chain)) throw integrityFailed("A file's checkpoint didn't match.");
   __privateSet(this, _chain, chain);
@@ -11504,7 +11640,7 @@ finish_fn = async function(m, g) {
   __privateSet(this, _current, void 0);
   __privateSet(this, _zipOut, void 0);
   const result = {
-    commitId: __privateGet(this, _provider9).randomBytes(16),
+    commitId: __privateGet(this, _provider10).randomBytes(16),
     assurance: __privateGet(this, _assurance),
     fileCount: __privateGet(this, _files).length,
     totalSize: __privateGet(this, _totalSize),
@@ -11703,7 +11839,7 @@ settle_fn = function(outcome) {
  * through the rendezvous, which ends it as that says; else it ends
  * CONNECTION_LOST. Any other end is as the channel says.
  */
-lost_fn2 = function(err) {
+lost_fn3 = function(err) {
   if (__privateGet(this, _phase) === "result") {
     if (__privateGet(this, _resultAcked) || !__privateMethod(this, _DirectReceiver_instances, canResume_fn).call(this) || err.code !== "CONNECTION_LOST") {
       void __privateMethod(this, _DirectReceiver_instances, end_fn3).call(this, { state: "completed", assurance: __privateGet(this, _assurance) });
@@ -11755,7 +11891,7 @@ quiet_fn = function() {
 end_fn3 = async function(outcome, close2) {
   if (__privateGet(this, _phase) === "ended") return;
   __privateSet(this, _phase, "ended");
-  const telling = close2 && !__privateGet(this, _peerClosed) && !__privateGet(this, _outcome) ? __privateGet(this, _link).closeWith({ type: "close", operationId: __privateGet(this, _provider9).randomBytes(16), ...close2 }) : void 0;
+  const telling = close2 && !__privateGet(this, _peerClosed) && !__privateGet(this, _outcome) ? __privateGet(this, _link).closeWith({ type: "close", operationId: __privateGet(this, _provider10).randomBytes(16), ...close2 }) : void 0;
   const keep = telling !== void 0 && (__privateGet(this, _tier1)?.reconnecting ?? false) && !(outcome.state === "failed" && outcome.error.code === "RECOVERY_EXHAUSTED");
   const lingered = __privateGet(this, _outcome) !== void 0;
   __privateMethod(this, _DirectReceiver_instances, quiet_fn).call(this);
@@ -12507,7 +12643,7 @@ function receiverRendezvous(options) {
 // src/dgdtp/send.ts
 var cantPause2 = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has been sent." });
 var connectionLost2 = () => new DropgateError({ code: "CONNECTION_LOST", message: "The connection was lost." });
-var _host, _channel7, _link2, _transferRoom, _tier12, _generation3, _reached2, _maxData2, _holds2, _stall2, _peerPauseLimit2, _phase2, _resumeSecret4, _assurance2, _queue3, _producerWake, _finalChain, _submitted, _limit2, _revision2, _consumed2, _filesDone2, _fileEndsSent, _confirmed, _ring, _awaitingResume, _dataSent, _resumes2, _offerTimer2, _lostTimer2, _window2, _linger, _peerStatus2, _peerClosed2, _ended7, _settled, _SenderSession_instances, makeLink_fn2, live_fn2, take_fn5, accept_fn, startRecovery_fn2, silent_fn2, recoveryChanged_fn2, resumeAttempt_fn, switchTo_fn2, pointIndex_fn, consumedAt_fn, resume_fn, closeLink_fn, credit_fn, resultMatches_fn, result_fn, hold_fn2, holdChanged_fn2, status_fn2, statusHeard_fn2, closeHeard_fn2, produce_fn, next_fn3, wakeProducer_fn, cancelWhileFinalising_fn, lost_fn3, fail_fn2, clearOfferTimer_fn2, quiet_fn2, end_fn5, ending_fn2, letGo_fn2;
+var _host, _channel7, _link2, _transferRoom, _tier12, _generation3, _reached2, _maxData2, _holds2, _stall2, _peerPauseLimit2, _phase2, _resumeSecret4, _assurance2, _queue3, _producerWake, _finalChain, _submitted, _limit2, _revision2, _consumed2, _filesDone2, _fileEndsSent, _confirmed, _ring, _awaitingResume, _dataSent, _resumes2, _offerTimer2, _lostTimer2, _window2, _linger, _peerStatus2, _peerClosed2, _ended7, _settled, _SenderSession_instances, makeLink_fn2, live_fn2, take_fn5, accept_fn, startRecovery_fn2, silent_fn2, recoveryChanged_fn2, resumeAttempt_fn, switchTo_fn2, pointIndex_fn, consumedAt_fn, resume_fn, closeLink_fn, credit_fn, resultMatches_fn, result_fn, hold_fn2, holdChanged_fn2, status_fn2, statusHeard_fn2, closeHeard_fn2, produce_fn, next_fn3, wakeProducer_fn, cancelWhileFinalising_fn, lost_fn4, fail_fn2, clearOfferTimer_fn2, quiet_fn2, end_fn5, ending_fn2, letGo_fn2;
 var SenderSession = class {
   constructor(host, channel, attempt) {
     __privateAdd(this, _SenderSession_instances);
@@ -12750,7 +12886,7 @@ makeLink_fn2 = function(channel) {
   const link = new Link(channel, {
     record: (inbound) => this.deliver(inbound),
     ended: (err) => {
-      if (link === __privateGet(this, _link2)) __privateMethod(this, _SenderSession_instances, lost_fn3).call(this, err);
+      if (link === __privateGet(this, _link2)) __privateMethod(this, _SenderSession_instances, lost_fn4).call(this, err);
     },
     close: (message, generation) => __privateMethod(this, _SenderSession_instances, closeHeard_fn2).call(this, message, generation),
     status: () => __privateMethod(this, _SenderSession_instances, status_fn2).call(this),
@@ -13161,7 +13297,7 @@ cancelWhileFinalising_fn = async function() {
  * session has already ended (then the link is closed). A lost connection
  * listens 2 s for the receiver's CLOSE through the rendezvous first.
  */
-lost_fn3 = function(err) {
+lost_fn4 = function(err) {
   if (__privateGet(this, _phase2) === "ended") {
     if (!__privateGet(this, _ended7)) return;
     if (__privateGet(this, _linger) !== void 0) __privateGet(this, _host).timers.clearTimeout(__privateGet(this, _linger));
@@ -14124,15 +14260,16 @@ function chunkNonce(index, last) {
   return nonce;
 }
 var integrity2 = (message, cause) => new DropgateError({ code: "INTEGRITY_FAILED", message, ...cause === void 0 ? {} : { cause } });
-var _provider10, _key2, _layout, _sealed, _kept3;
+var _cipher2, _key2, _layout, _sealed, _kept3;
 var ChunkSealer = class {
-  constructor(provider, payloadKey, layout) {
-    __privateAdd(this, _provider10);
+  /** `cipher` seals each chunk: the provider itself unless another is given (the client's crypto worker). */
+  constructor(provider, payloadKey, layout, cipher = inlineChunks(provider)) {
+    __privateAdd(this, _cipher2);
     __privateAdd(this, _key2);
     __privateAdd(this, _layout);
     __privateAdd(this, _sealed);
     __privateAdd(this, _kept3, /* @__PURE__ */ new Map());
-    __privateSet(this, _provider10, provider);
+    __privateSet(this, _cipher2, cipher);
     __privateSet(this, _key2, payloadKey);
     __privateSet(this, _layout, layout);
     __privateSet(this, _sealed, new Uint8Array(Math.ceil(layout.chunkCount / 8)));
@@ -14157,7 +14294,7 @@ var ChunkSealer = class {
     __privateGet(this, _sealed)[index >> 3] |= 1 << (index & 7);
     let sealed;
     try {
-      sealed = await __privateGet(this, _provider10).encryptWithNonce(__privateGet(this, _key2), chunkNonce(index, __privateGet(this, _layout).isLast(index)), plaintext);
+      sealed = await __privateGet(this, _cipher2).seal(__privateGet(this, _key2), chunkNonce(index, __privateGet(this, _layout).isLast(index)), plaintext);
     } catch (err) {
       throw new DropgateError({ code: "ENCRYPT_FAILED", cause: err });
     }
@@ -14173,39 +14310,40 @@ var ChunkSealer = class {
     __privateGet(this, _kept3).delete(index);
   }
 };
-_provider10 = new WeakMap();
+_cipher2 = new WeakMap();
 _key2 = new WeakMap();
 _layout = new WeakMap();
 _sealed = new WeakMap();
 _kept3 = new WeakMap();
-var _provider11, _key3, _layout2, _last, _next;
+var _cipher3, _key3, _layout2, _last, _next2;
 var ChunkOpener = class {
-  constructor(provider, payloadKey, layout, first = 0, last = layout.chunkCount - 1) {
-    __privateAdd(this, _provider11);
+  /** `cipher` opens each chunk: the provider itself unless another is given (the client's crypto worker). */
+  constructor(provider, payloadKey, layout, first = 0, last = layout.chunkCount - 1, cipher = inlineChunks(provider)) {
+    __privateAdd(this, _cipher3);
     __privateAdd(this, _key3);
     __privateAdd(this, _layout2);
     __privateAdd(this, _last);
-    __privateAdd(this, _next);
+    __privateAdd(this, _next2);
     layout.range(first, last);
-    __privateSet(this, _provider11, provider);
+    __privateSet(this, _cipher3, cipher);
     __privateSet(this, _key3, payloadKey);
     __privateSet(this, _layout2, layout);
-    __privateSet(this, _next, first);
+    __privateSet(this, _next2, first);
     __privateSet(this, _last, last);
   }
   /** The index of the chunk expected next. */
   get next() {
-    return __privateGet(this, _next);
+    return __privateGet(this, _next2);
   }
   /** The stored length of the chunk expected next, or 0 once every chunk is open. */
   get nextLength() {
-    if (__privateGet(this, _next) > __privateGet(this, _last)) return 0;
-    const { start, end } = __privateGet(this, _layout2).chunkBytes(__privateGet(this, _next));
+    if (__privateGet(this, _next2) > __privateGet(this, _last)) return 0;
+    const { start, end } = __privateGet(this, _layout2).chunkBytes(__privateGet(this, _next2));
     return end - start;
   }
   /** Whether every chunk in the run has been opened. */
   get done() {
-    return __privateGet(this, _next) > __privateGet(this, _last);
+    return __privateGet(this, _next2) > __privateGet(this, _last);
   }
   /**
    * Opens the next chunk.
@@ -14215,15 +14353,15 @@ var ChunkOpener = class {
    */
   async open(index, sealed) {
     if (this.done) throw integrity2("Data came after the last chunk.");
-    if (index !== __privateGet(this, _next)) throw integrity2("A chunk came out of order.");
+    if (index !== __privateGet(this, _next2)) throw integrity2("A chunk came out of order.");
     if (sealed.byteLength !== this.nextLength) throw integrity2("A chunk is the wrong length.");
     let plaintext;
     try {
-      plaintext = await __privateGet(this, _provider11).decryptWithNonce(__privateGet(this, _key3), chunkNonce(index, __privateGet(this, _layout2).isLast(index)), sealed);
+      plaintext = await __privateGet(this, _cipher3).open(__privateGet(this, _key3), chunkNonce(index, __privateGet(this, _layout2).isLast(index)), sealed);
     } catch (err) {
       throw integrity2("A chunk didn't pass its integrity check.", err);
     }
-    __privateWrapper(this, _next)._++;
+    __privateWrapper(this, _next2)._++;
     return plaintext;
   }
   /**
@@ -14234,11 +14372,11 @@ var ChunkOpener = class {
     if (!this.done) throw integrity2("The data ended before its last chunk.");
   }
 };
-_provider11 = new WeakMap();
+_cipher3 = new WeakMap();
 _key3 = new WeakMap();
 _layout2 = new WeakMap();
 _last = new WeakMap();
-_next = new WeakMap();
+_next2 = new WeakMap();
 async function* openChunks(opener, bytes) {
   let pending = [];
   let head = 0;
@@ -14424,22 +14562,24 @@ async function createObject(provider, opts) {
     meta: await sealMeta(provider, keys.meta, manifest),
     layout,
     files: withOffsets(opts.files),
-    sealer: new ChunkSealer(provider, keys.payload, layout)
+    sealer: new ChunkSealer(provider, keys.payload, layout, opts.cipher)
   });
 }
-var _provider12, _keys2;
+var _provider11, _keys2, _cipher4;
 var OpenedObject = class {
   /** @internal Made by `openObject()`. */
-  constructor(provider, keys, header2, layout, files) {
+  constructor(provider, keys, header2, layout, files, cipher) {
     __publicField(this, "header");
     __publicField(this, "layout");
     __publicField(this, "files");
     /** The files' bytes added up: the plaintext before the padding. */
     __publicField(this, "totalSize");
-    __privateAdd(this, _provider12);
+    __privateAdd(this, _provider11);
     __privateAdd(this, _keys2);
-    __privateSet(this, _provider12, provider);
+    __privateAdd(this, _cipher4);
+    __privateSet(this, _provider11, provider);
     __privateSet(this, _keys2, keys);
+    __privateSet(this, _cipher4, cipher);
     this.header = header2;
     this.layout = layout;
     this.files = Object.freeze(files);
@@ -14454,7 +14594,7 @@ var OpenedObject = class {
   }
   /** An opener for chunks `first` to `last` (every chunk by default), in order. */
   opener(first = 0, last = this.layout.chunkCount - 1) {
-    return new ChunkOpener(__privateGet(this, _provider12), __privateGet(this, _keys2).payload, this.layout, first, last);
+    return new ChunkOpener(__privateGet(this, _provider11), __privateGet(this, _keys2).payload, this.layout, first, last, __privateGet(this, _cipher4));
   }
   /**
    * Opens the stored bytes of chunks `first` to `last` (a member, or a resume
@@ -14496,8 +14636,9 @@ var OpenedObject = class {
     return hidden;
   }
 };
-_provider12 = new WeakMap();
+_provider11 = new WeakMap();
 _keys2 = new WeakMap();
+_cipher4 = new WeakMap();
 async function openObject(provider, opts) {
   const parsed = parseHeader(opts.header);
   if (opts.secret.byteLength !== SECRET_BYTES) throw new DropgateError({ code: "DECRYPT_FAILED" });
@@ -14515,7 +14656,7 @@ async function openObject(provider, opts) {
   if (total > layout.length) {
     throw new DropgateError({ code: "INTEGRITY_FAILED", message: "The list of files doesn't fit the object." });
   }
-  return new OpenedObject(provider, keys, opts.header.slice(), layout, files);
+  return new OpenedObject(provider, keys, opts.header.slice(), layout, files, opts.cipher);
 }
 
 // src/client/DropgateClient.ts
@@ -14536,6 +14677,7 @@ function receiveLimitHere(given) {
   if (globalThis.isSecureContext !== false) return null;
   return given ?? INSECURE_RECEIVE_LIMIT;
 }
+var WINDOW_BYTES = 16 * 1024 * 1024;
 function resolveServerToBaseUrl(server) {
   if (typeof server === "string") {
     return buildBaseUrl(parseServerUrl(server));
@@ -14687,6 +14829,8 @@ var DropgateClient = class {
     __publicField(this, "_registry", new OperationRegistry());
     /** Every encrypt, decrypt, key, hash and random number the client uses. */
     __publicField(this, "_crypto");
+    /** What seals and opens hosted objects' chunks: the provider, or the crypto worker the client was given. */
+    __publicField(this, "_chunks");
     /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
     __privateAdd(this, _auth);
     /** Direct transfers' settings, which each transfer's override. */
@@ -14716,11 +14860,18 @@ var DropgateClient = class {
       throw new DropgateError({ code: "RUNTIME_UNSUPPORTED", message: "No fetch() implementation found.", transport: this.transport });
     }
     this.fetchFn = guardedFetch(fetchFn);
+    let runtime;
     try {
-      this._crypto = cryptoProvider();
+      runtime = cryptoProvider();
     } catch (err) {
       throw withTransport(err, this.transport);
     }
+    this._crypto = runtime;
+    const { cryptoWorker } = opts;
+    if (cryptoWorker !== void 0 && !(cryptoWorker instanceof URL || typeof cryptoWorker === "string" && cryptoWorker.trim() !== "")) {
+      throw new DropgateError({ code: "INVALID_ARGUMENT", message: "cryptoWorker must be the worker script's URL, as a string or a URL.", transport: this.transport });
+    }
+    this._chunks = cryptoWorker === void 0 ? inlineChunks(runtime) : new CryptoWorker(() => runtime.chosen(), cryptoWorker, () => globalThis.Worker);
     if (opts.auth !== void 0 && typeof opts.auth !== "function") {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: "auth must be a function giving { token } or null.", transport: this.transport });
     }
@@ -14929,7 +15080,7 @@ var DropgateClient = class {
       }
       const secretBytes = base64urlToBytes(secret, SECRET_BYTES, this.base64);
       if (!secretBytes) throw new DropgateError({ code: "DECRYPT_FAILED" });
-      opened = await openObject(this._crypto, { secret: secretBytes, header: header2, meta, size });
+      opened = await openObject(this._crypto, { secret: secretBytes, header: header2, meta, size, cipher: this._chunks });
       files = opened.files.map(({ name, size: fileSize }) => ({ name, size: fileSize }));
     } else {
       if (secret) throw new DropgateError({ code: "INTEGRITY_FAILED", message: ENCRYPTED_LINK_PLAIN_UPLOAD, details: { encrypted: false } });
@@ -15178,7 +15329,7 @@ var DropgateClient = class {
       }
       progress({ phase: "crypto", text: "Preparing encryption..." });
       try {
-        writer = await createObject(this._crypto, { files, chunkSize, maxBytes });
+        writer = await createObject(this._crypto, { files, chunkSize, maxBytes, cipher: this._chunks });
       } catch (err) {
         throw DropgateError.is(err) ? err : new DropgateError({ code: "ENCRYPT_FAILED", cause: err });
       }
@@ -15773,15 +15924,14 @@ var DropgateClient = class {
         let nextChunk = span ? span.first : 0;
         let plainAt = run2.start;
         let reconnecting = false;
+        const perWindow = opened && this.receiveLimit !== null ? Math.max(1, Math.floor(WINDOW_BYTES / (opened.layout.chunkSize + TAG_BYTES))) : Infinity;
         const fetchRest = async () => {
-          const from = opened ? whole && nextChunk === 0 ? 0 : opened.layout.range(nextChunk, lastChunk).start : plainAt;
-          const to = opened ? opened.layout.range(nextChunk, lastChunk).end - 1 : run2.end - 1;
-          const ranged = from > 0 || to < size - 1;
           const { signal: waitSignal, waiting, cleanup } = makeWaitSignal(pausing.signal, timeoutMs);
           let stopWatching = () => {
           };
           const failed = (err, code) => waitSignal.aborted ? waitSignal.reason : toDropgateError(err, code);
-          try {
+          const ask = async (from, to) => {
+            const ranged = from > 0 || to < size - 1;
             let res;
             try {
               res = await waiting(() => this.fetchFn(`${baseUrl}/api/v4/objects/${id}/content`, {
@@ -15828,14 +15978,19 @@ var DropgateClient = class {
               throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server didn't send the whole upload." });
             }
             if (!res.body) throw new DropgateError({ code: "RUNTIME_UNSUPPORTED", message: "Streaming response not available." });
-            const reader = res.body.getReader();
+            return res.body;
+          };
+          async function* received(body, expected) {
+            const reader = body.getReader();
             const cancelRead = () => {
               reader.cancel(waitSignal.reason).catch(() => {
               });
             };
             waitSignal.addEventListener("abort", cancelRead, { once: true });
             stopWatching = () => waitSignal.removeEventListener("abort", cancelRead);
-            async function* received() {
+            let got = 0;
+            let ended = false;
+            try {
               for (; ; ) {
                 let next;
                 try {
@@ -15844,19 +15999,48 @@ var DropgateClient = class {
                   throw failed(err, "CONNECTION_LOST");
                 }
                 if (waitSignal.aborted) throw waitSignal.reason;
-                if (next.done) return;
+                if (next.done) {
+                  ended = true;
+                  break;
+                }
                 window.heard();
+                got += next.value.byteLength;
+                if (expected !== void 0 && got > expected) {
+                  throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server didn't send the part of the upload asked for." });
+                }
                 yield next.value;
               }
+            } finally {
+              if (expected !== void 0) {
+                stopWatching();
+                stopWatching = () => {
+                };
+                if (!ended) reader.cancel().catch(() => {
+                });
+              }
             }
+            if (expected !== void 0 && got < expected) {
+              throw new DropgateError({ code: "INTEGRITY_FAILED", message: "The data ended before its last chunk." });
+            }
+          }
+          try {
             if (opened) {
-              const chunks = from === 0 ? opened.read(received()) : opened.chunks(received(), nextChunk, lastChunk);
+              const layout = opened.layout;
+              async function* windows() {
+                for (let first = nextChunk; first <= lastChunk; first += perWindow) {
+                  const last = Math.min(lastChunk, first + perWindow - 1);
+                  const { start, end } = layout.range(first, last);
+                  const from = whole && first === 0 ? 0 : start;
+                  yield* received(await ask(from, end - 1), last < lastChunk ? end - from : void 0);
+                }
+              }
+              const chunks = whole && nextChunk === 0 ? opened.read(windows()) : opened.chunks(windows(), nextChunk, lastChunk);
               for await (const { index, plaintext } of chunks) {
-                await deliver(index * opened.layout.chunkSize, plaintext);
+                await deliver(index * layout.chunkSize, plaintext);
                 nextChunk = index + 1;
               }
             } else {
-              for await (const piece of received()) {
+              for await (const piece of received(await ask(plainAt, run2.end - 1))) {
                 if (plainAt + piece.byteLength > run2.end) {
                   throw new DropgateError({ code: "INTEGRITY_FAILED", message: "More data came than the upload holds." });
                 }

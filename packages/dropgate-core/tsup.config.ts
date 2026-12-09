@@ -17,7 +17,9 @@ export default defineConfig([
     format: ['esm', 'cjs'],
     dts: { compilerOptions: { ignoreDeprecations: '6.0' } },
     sourcemap: true,
-    clean: true,
+    // The other builds run alongside this one, and the worker's can finish before
+    // this clears dist/: its file is left alone (it's written over each build).
+    clean: ['!dropgate-core-worker.js'],
     target: 'es2020',
     splitting: false,
     platform: 'browser',
@@ -41,5 +43,19 @@ export default defineConfig([
         js: 'if(typeof window!=="undefined"){window.DropgateCore=DropgateCore;}',
       };
     },
+  },
+  // The crypto worker (src/worker.ts): a classic script, so `new Worker(url)`
+  // starts it in every engine, holding @noble's AES-GCM and its message loop
+  // alone. scripts/copy-build.mjs puts it beside the web UI's copy of core.
+  {
+    entry: { 'dropgate-core-worker': 'src/worker.ts' },
+    format: ['iife'],
+    outDir: 'dist',
+    outExtension: () => ({ js: '.js' }),
+    minify: true,
+    define,
+    banner,
+    target: 'es2020',
+    platform: 'browser',
   },
 ]);

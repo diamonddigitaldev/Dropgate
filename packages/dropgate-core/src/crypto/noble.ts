@@ -42,6 +42,18 @@ const BASE_U = Uint8Array.of(9, ...new Uint8Array(X25519_BYTES - 1));
 /** @noble's results are on ArrayBuffers of their own. */
 const asOwn = (bytes: Uint8Array) => bytes as Uint8Array<ArrayBuffer>;
 
+/**
+ * A copy of a @noble content key's 32 bytes, read through its handle as the
+ * provider's own AES-GCM reads them, for the crypto worker's message alone
+ * (chunk-cipher.ts), which writes it over or hands it on. Never through
+ * `exportKey()`: a key that can't be exported stays that way to callers, and
+ * nothing outside core reaches this.
+ * @throws {DropgateError} INVALID_ARGUMENT for a key @noble didn't make.
+ */
+export function nobleKeyCopy(key: ContentKey): Uint8Array<ArrayBuffer> {
+  return own((ContentKey.handle(key, 'noble') as HeldContentKey).bytes);
+}
+
 /** The provider in JavaScript, on @noble, with random numbers from `source`. */
 export function nobleProvider(source: RandomSource): NamedCryptoProvider {
   const name = 'noble' as const;

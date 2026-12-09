@@ -1,4 +1,5 @@
 import type { ContentKey, CryptoProvider } from '../crypto/index.js';
+import { inlineChunks, type ChunkCipher } from '../crypto/chunk-cipher.js';
 import { DropgateError } from '../errors.js';
 import type { ObjectLayout } from './layout.js';
 
@@ -34,14 +35,15 @@ const integrity = (message: string, cause?: unknown) =>
  * them; a retry or a resume sends those same bytes again.
  */
 export class ChunkSealer {
-  readonly #provider: CryptoProvider;
+  readonly #cipher: ChunkCipher;
   readonly #key: ContentKey;
   readonly #layout: ObjectLayout;
   readonly #sealed: Uint8Array;
   readonly #kept = new Map<number, Uint8Array>();
 
-  constructor(provider: CryptoProvider, payloadKey: ContentKey, layout: ObjectLayout) {
-    this.#provider = provider;
+  /** `cipher` seals each chunk: the provider itself unless another is given (the client's crypto worker). */
+  constructor(provider: CryptoProvider, payloadKey: ContentKey, layout: ObjectLayout, cipher: ChunkCipher = inlineChunks(provider)) {
+    this.#cipher = cipher;
     this.#key = payloadKey;
     this.#layout = layout;
     this.#sealed = new Uint8Array(Math.ceil(layout.chunkCount / 8));
@@ -69,7 +71,7 @@ export class ChunkSealer {
     this.#sealed[index >> 3] |= 1 << (index & 7);
     let sealed: Uint8Array<ArrayBuffer>;
     try {
-      sealed = await this.#provider.encryptWithNonce(this.#key, chunkNonce(index, this.#layout.isLast(index)), plaintext);
+      sealed = await this.#cipher.seal(this.#key, chunkNonce(index, this.#layout.isLast(index)), plaintext);
     } catch (err) {
       throw new DropgateError({ code: 'ENCRYPT_FAILED', cause: err });
     }
@@ -94,15 +96,19 @@ export class ChunkSealer {
  * layout, so a stream cut short, or with bytes after its last chunk, fails.
  */
 export class ChunkOpener {
-  readonly #provider: CryptoProvider;
+  readonly #cipher: ChunkCipher;
   readonly #key: ContentKey;
   readonly #layout: ObjectLayout;
   readonly #last: number;
   #next: number;
 
-  constructor(provider: CryptoProvider, payloadKey: ContentKey, layout: ObjectLayout, first = 0, last = layout.chunkCount - 1) {
+  /** `cipher` opens each chunk: the provider itself unless another is given (the client's crypto worker). */
+  constructor(
+    provider: CryptoProvider, payloadKey: ContentKey, layout: ObjectLayout, first = 0, last = layout.chunkCount - 1,
+    cipher: ChunkCipher = inlineChunks(provider),
+  ) {
     layout.range(first, last);
-    this.#provider = provider;
+    this.#cipher = cipher;
     this.#key = payloadKey;
     this.#layout = layout;
     this.#next = first;
@@ -138,7 +144,7 @@ export class ChunkOpener {
     if (sealed.byteLength !== this.nextLength) throw integrity('A chunk is the wrong length.');
     let plaintext: Uint8Array<ArrayBuffer>;
     try {
-      plaintext = await this.#provider.decryptWithNonce(this.#key, chunkNonce(index, this.#layout.isLast(index)), sealed);
+      plaintext = await this.#cipher.open(this.#key, chunkNonce(index, this.#layout.isLast(index)), sealed);
     } catch (err) {
       throw integrity("A chunk didn't pass its integrity check.", err);
     }

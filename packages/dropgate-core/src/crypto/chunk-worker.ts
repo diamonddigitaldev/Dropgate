@@ -1,0 +1,52 @@
+// What the crypto worker does with each message: seal or open one hosted
+// object chunk with @noble's AES-256-GCM, and answer. src/worker.ts is the
+// worker build's whole script, this and its message loop; chunk-cipher.ts is
+// the page's side, which sends the messages.
+//
+// It keeps nothing. Each message brings everything the call needs: the
+// operation, a copy of the key's 32 bytes, the nonce, the data and any
+// associated data. The key and the data are written over once used, the result
+// goes back as a transfer, and nothing outlives the call.
+import { gcm } from '@noble/ciphers/aes.js';
+
+/** One call to the crypto worker. Every buffer is the worker's to keep for the call, then to drop. */
+export interface ChunkRequest {
+  readonly id: number;
+  readonly op: 'seal' | 'open';
+  readonly key: ArrayBuffer;
+  readonly nonce: ArrayBuffer;
+  readonly data: ArrayBuffer;
+  readonly associatedData?: ArrayBuffer;
+}
+
+/** The crypto worker's answer: the result as a buffer of its own, or that it couldn't (a tag that failed, for one). */
+export type ChunkReply = { readonly id: number; readonly ok: true; readonly data: ArrayBuffer } | { readonly id: number; readonly ok: false };
+
+/** A buffer that holds exactly `bytes`, with nothing else in it, to transfer. */
+const whole = (bytes: Uint8Array): ArrayBuffer =>
+  (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer ? bytes : bytes.slice()).buffer as ArrayBuffer;
+
+/** The answer to `request`, and the buffers to transfer with it. */
+export function answerChunk(request: ChunkRequest): { reply: ChunkReply; transfer: ArrayBuffer[] } {
+  const id = typeof request?.id === 'number' ? request.id : -1;
+  let key: Uint8Array | undefined;
+  let data: Uint8Array | undefined;
+  try {
+    key = new Uint8Array(request.key);
+    data = new Uint8Array(request.data);
+    const ad = request.associatedData === undefined ? undefined : new Uint8Array(request.associatedData);
+    const cipher = gcm(key, new Uint8Array(request.nonce), ad);
+    let out: Uint8Array;
+    if (request.op === 'seal') out = cipher.encrypt(data);
+    else if (request.op === 'open') out = cipher.decrypt(data);
+    else return { reply: { id, ok: false }, transfer: [] };
+    const buffer = whole(out);
+    return { reply: { id, ok: true, data: buffer }, transfer: [buffer] };
+  } catch {
+    // A tag that didn't match, a key or nonce of the wrong length: the page says what it means.
+    return { reply: { id, ok: false }, transfer: [] };
+  } finally {
+    key?.fill(0);
+    data?.fill(0);
+  }
+}

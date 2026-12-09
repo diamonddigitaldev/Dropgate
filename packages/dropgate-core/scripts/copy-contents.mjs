@@ -1,5 +1,5 @@
 // What the web UI's and the desktop app's copies of this package hold, and where
-// they are. A copy is a header saying where it comes from, then the ESM build. The
+// they are. A copy is a header saying where it comes from, then the build. The
 // build's source map isn't copied with it, so its comment pointing at one is left out.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ const header = [
 export const ROOT = new URL('../../../', import.meta.url);
 
 /**
- * The contents of a copy, given the build (dist/index.js).
+ * The contents of a copy, given its build (dist/index.js, or the crypto worker's).
  * @param {string} build
  * @returns {string}
  */

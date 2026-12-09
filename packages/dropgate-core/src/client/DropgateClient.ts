@@ -55,12 +55,13 @@ import { mbToBytes, estimateUploadBytes } from '../utils/size.js';
 import { bytesToBase64url, base64urlToBytes } from '../utils/base64.js';
 import { cryptoProvider } from '../crypto/index.js';
 import type { CryptoProvider } from '../crypto/index.js';
+import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../crypto/chunk-cipher.js';
 import { OperationCredentials, credentialExpired } from '../credentials.js';
 import type { CredentialProvider } from '../credentials.js';
 import { StreamingZipWriter } from '../zip/stream-zip.js';
 import { DEFAULT_DIRECT_SETTINGS, appClosing, directSettings, startDirectReceive, startDirectSend } from './direct.js';
 import type { DirectHost, DirectSettings } from './direct.js';
-import { createObject, openObject, checkFiles, ObjectLayout, isChunkSize, HEADER_BYTES, SECRET_BYTES, MAX_FILES } from '../object/index.js';
+import { createObject, openObject, checkFiles, ObjectLayout, isChunkSize, HEADER_BYTES, SECRET_BYTES, MAX_FILES, TAG_BYTES } from '../object/index.js';
 import type { ObjectWriter, OpenedObject } from '../object/index.js';
 
 /**
@@ -287,6 +288,14 @@ function receiveLimitHere(given: unknown): number | null {
   if ((globalThis as { isSecureContext?: unknown }).isSecureContext !== false) return null;
   return (given as number | undefined) ?? INSECURE_RECEIVE_LIMIT;
 }
+
+/**
+ * The most stored bytes in each window of an encrypted download with no
+ * secure context: whole chunks, at least one. Safari and Firefox take a whole
+ * response at once rather than at the reader's pace, so asking for a window
+ * at a time keeps at most about one waiting in the page.
+ */
+const WINDOW_BYTES = 16 * 1024 * 1024;
 
 function resolveServerToBaseUrl(server: string | ServerTarget): string {
   if (typeof server === 'string') {
@@ -548,6 +557,8 @@ export class DropgateClient {
   private _registry = new OperationRegistry();
   /** Every encrypt, decrypt, key, hash and random number the client uses. */
   private readonly _crypto: CryptoProvider;
+  /** What seals and opens hosted objects' chunks: the provider, or the crypto worker the client was given. */
+  private readonly _chunks: ChunkCipher;
   /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
   readonly #auth?: CredentialProvider;
   /** Direct transfers' settings, which each transfer's override. */
@@ -597,11 +608,21 @@ export class DropgateClient {
     }
     this.fetchFn = guardedFetch(fetchFn);
 
+    let runtime: ReturnType<typeof cryptoProvider>;
     try {
-      this._crypto = cryptoProvider();
+      runtime = cryptoProvider();
     } catch (err) {
       throw withTransport(err, this.transport);
     }
+    this._crypto = runtime;
+    const { cryptoWorker } = opts;
+    if (cryptoWorker !== undefined && !(cryptoWorker instanceof URL || (typeof cryptoWorker === 'string' && cryptoWorker.trim() !== ''))) {
+      throw new DropgateError({ code: 'INVALID_ARGUMENT', message: "cryptoWorker must be the worker script's URL, as a string or a URL.", transport: this.transport });
+    }
+    // The worker is made at the first chunk, with the runtime's `Worker` then, if it has one.
+    this._chunks = cryptoWorker === undefined
+      ? inlineChunks(runtime)
+      : new CryptoWorker(() => runtime.chosen(), cryptoWorker, () => (globalThis as { Worker?: WorkerClass }).Worker);
 
     if (opts.auth !== undefined && typeof opts.auth !== 'function') {
       throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'auth must be a function giving { token } or null.', transport: this.transport });
@@ -839,7 +860,7 @@ export class DropgateClient {
       }
       const secretBytes = base64urlToBytes(secret, SECRET_BYTES, this.base64);
       if (!secretBytes) throw new DropgateError({ code: 'DECRYPT_FAILED' });
-      opened = await openObject(this._crypto, { secret: secretBytes, header, meta, size });
+      opened = await openObject(this._crypto, { secret: secretBytes, header, meta, size, cipher: this._chunks });
       files = opened.files.map(({ name, size: fileSize }) => ({ name, size: fileSize }));
     } else {
       // A link with a secret is only ever made for an end-to-end encrypted upload: a server answering it with an
@@ -1136,7 +1157,7 @@ export class DropgateClient {
       }
       progress({ phase: 'crypto', text: 'Preparing encryption...' });
       try {
-        writer = await createObject(this._crypto, { files, chunkSize, maxBytes });
+        writer = await createObject(this._crypto, { files, chunkSize, maxBytes, cipher: this._chunks });
       } catch (err) {
         throw DropgateError.is(err) ? err : new DropgateError({ code: 'ENCRYPT_FAILED', cause: err });
       }
@@ -1829,12 +1850,15 @@ export class DropgateClient {
         // Whether the snapshot gives the deadline of a reconnect.
         let reconnecting = false;
 
+        // Without a secure context, an encrypted run is asked for in windows of
+        // whole chunks (WINDOW_BYTES), each once the last one's bytes are all
+        // read, under the one lease; anywhere else, all at once.
+        const perWindow = opened && this.receiveLimit !== null
+          ? Math.max(1, Math.floor(WINDOW_BYTES / (opened.layout.chunkSize + TAG_BYTES)))
+          : Infinity;
+
         // One try for the rest of the run, from where it has got.
         const fetchRest = async (): Promise<void> => {
-          // The stored bytes asked for, `from` to `to` included; and whether that's a range, or the whole upload.
-          const from = opened ? (whole && nextChunk === 0 ? 0 : opened.layout.range(nextChunk, lastChunk).start) : plainAt;
-          const to = opened ? opened.layout.range(nextChunk, lastChunk).end - 1 : run.end - 1;
-          const ranged = from > 0 || to < size - 1;
           // The timeout is on each wait, for an answer and then for the next bytes,
           // so a big file never times out just for taking long, and a slow sink never counts.
           // A pause ends the wait too, closing the request; nothing times out while paused.
@@ -1842,7 +1866,9 @@ export class DropgateClient {
           let stopWatching = (): void => { };
           // Only what the server sends goes wrong in a way that may recover; what's written stays as it went.
           const failed = (err: unknown, code: 'SERVER_UNREACHABLE' | 'CONNECTION_LOST'): unknown => (waitSignal.aborted ? waitSignal.reason : toDropgateError(err, code));
-          try {
+          // Asks for the stored bytes `from` to `to` included, as a range or the whole upload, and gives the answer's body once it's checked.
+          const ask = async (from: number, to: number): Promise<ReadableStream<Uint8Array>> => {
+            const ranged = from > 0 || to < size - 1;
             let res: Response;
             try {
               res = await waiting(() => this.fetchFn(`${baseUrl}/api/v4/objects/${id}/content`, {
@@ -1891,13 +1917,19 @@ export class DropgateClient {
               throw new DropgateError({ code: 'INVALID_RESPONSE', message: "The server didn't send the whole upload." });
             }
             if (!res.body) throw new DropgateError({ code: 'RUNTIME_UNSUPPORTED', message: 'Streaming response not available.' });
-
-            const reader = res.body.getReader();
+            return res.body;
+          };
+          // The bytes of `body` as they come; with `expected`, exactly that many,
+          // as a window before the run's last must hold for the next to follow on.
+          async function* received(body: ReadableStream<Uint8Array>, expected?: number): AsyncGenerator<Uint8Array> {
+            const reader = body.getReader();
             // A cancel or timeout ends a read that's waiting, whether or not fetch() errors the body itself.
             const cancelRead = () => { reader.cancel(waitSignal.reason).catch(() => { }); };
             waitSignal.addEventListener('abort', cancelRead, { once: true });
             stopWatching = () => waitSignal.removeEventListener('abort', cancelRead);
-            async function* received(): AsyncGenerator<Uint8Array> {
+            let got = 0;
+            let ended = false;
+            try {
               for (;;) {
                 let next: ReadableStreamReadResult<Uint8Array>;
                 try {
@@ -1906,21 +1938,53 @@ export class DropgateClient {
                   throw failed(err, 'CONNECTION_LOST');
                 }
                 if (waitSignal.aborted) throw waitSignal.reason;
-                if (next.done) return;
+                if (next.done) {
+                  ended = true;
+                  break;
+                }
                 window.heard();
+                got += next.value.byteLength;
+                if (expected !== undefined && got > expected) {
+                  throw new DropgateError({ code: 'INVALID_RESPONSE', message: "The server didn't send the part of the upload asked for." });
+                }
                 yield next.value;
               }
+            } finally {
+              if (expected !== undefined) {
+                stopWatching();
+                stopWatching = () => { };
+                // A window left part-read lets its request go.
+                if (!ended) reader.cancel().catch(() => { });
+              }
             }
+            if (expected !== undefined && got < expected) {
+              throw new DropgateError({ code: 'INTEGRITY_FAILED', message: 'The data ended before its last chunk.' });
+            }
+          }
 
+          try {
             if (opened) {
+              const layout = opened.layout;
+              // The rest of the run from its next chunk: one window, or, without a
+              // secure context, a window at a time, the next asked for only once
+              // the last has been read to its end, so its chunks are all open.
+              async function* windows(): AsyncGenerator<Uint8Array> {
+                for (let first = nextChunk; first <= lastChunk; first += perWindow) {
+                  const last = Math.min(lastChunk, first + perWindow - 1);
+                  const { start, end } = layout.range(first, last);
+                  // The whole upload's first window starts at the header.
+                  const from = whole && first === 0 ? 0 : start;
+                  yield* received(await ask(from, end - 1), last < lastChunk ? end - from : undefined);
+                }
+              }
               // From the start, the header is checked against the metadata's; otherwise the chunks go on from the next.
-              const chunks = from === 0 ? opened.read(received()) : opened.chunks(received(), nextChunk, lastChunk);
+              const chunks = whole && nextChunk === 0 ? opened.read(windows()) : opened.chunks(windows(), nextChunk, lastChunk);
               for await (const { index, plaintext } of chunks) {
-                await deliver(index * opened.layout.chunkSize, plaintext);
+                await deliver(index * layout.chunkSize, plaintext);
                 nextChunk = index + 1;
               }
             } else {
-              for await (const piece of received()) {
+              for await (const piece of received(await ask(plainAt, run.end - 1))) {
                 if (plainAt + piece.byteLength > run.end) {
                   throw new DropgateError({ code: 'INTEGRITY_FAILED', message: 'More data came than the upload holds.' });
                 }

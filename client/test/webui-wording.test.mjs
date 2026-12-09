@@ -46,9 +46,12 @@ function wordsOf(file) {
     return /\.(ejs|html)$/.test(file) ? pageText(source) : literalsIn(source);
 }
 
-/** The Web UI's own scripts and pages, by their path in server/: not core's build, nor StreamSaver's page, which shows nothing. */
+/** Core's builds, copied in: core's own words, checked with core. */
+const CORE_BUILDS = new Set(['dropgate-core.js', 'dropgate-core-worker.js']);
+
+/** The Web UI's own scripts and pages, by their path in server/: not core's builds, nor StreamSaver's page, which shows nothing. */
 function webSources() {
-    const scripts = readdirSync(new URL('public/js/', SERVER)).filter((name) => name.endsWith('.js') && name !== 'dropgate-core.js').map((name) => `public/js/${name}`);
+    const scripts = readdirSync(new URL('public/js/', SERVER)).filter((name) => name.endsWith('.js') && !CORE_BUILDS.has(name)).map((name) => `public/js/${name}`);
     const pages = ['pages', 'partials'].flatMap((dir) => readdirSync(new URL(`views/${dir}/`, SERVER))
         .filter((name) => name.endsWith('.ejs') && name !== 'mitm.ejs').map((name) => `views/${dir}/${name}`));
     return [...scripts, ...pages];

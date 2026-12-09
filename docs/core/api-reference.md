@@ -18,10 +18,11 @@ The client for one Dropgate server.
 | `auth` | `CredentialProvider` | No | Gives a credential, for a server that asks for one ([below](#credentials)). Without it, nothing is sent |
 | `base64` | `Base64Adapter` | No | Custom base64 encoder/decoder |
 | `insecureReceiveLimit` | `number` | No | Lowers the most a browser page with no secure context receives, in bytes: a whole number from 1 to `INSECURE_RECEIVE_LIMIT` (10⁹). It can't raise it ([below](#the-receive-limit)) |
+| `cryptoWorker` | `string \| URL` | No | The URL of core's crypto worker script, `dist/dropgate-core-worker.js`, as your site serves it. Where core uses its JavaScript crypto, hosted chunks are sealed and opened there, off the page's thread ([below](#the-crypto-worker)) |
 | `direct` | `{ pauseLimitMs?, reconnectWindowMs?, stun? }` | No | Direct transfers' settings, for every send and receive; each transfer can override any of them ([below](#the-direct-option)) |
 | `RTCPeerConnection` | `RTCPeerConnection` class | No | The WebRTC class direct transfers use: the global one in browsers and Electron. In Node, pass a library's ([Direct Transfers](p2p.md#in-node)) |
 
-The constructor throws a [`DropgateError`](errors.md): `INVALID_ARGUMENT` for a missing or invalid `server`, `appInfo`, `auth`, `insecureReceiveLimit`, `direct` or `RTCPeerConnection`, `INSECURE_TRANSPORT_NOT_ALLOWED` for an insecure server without `allowInsecure`, and `RUNTIME_UNSUPPORTED` where there's no `fetch()` or no secure random numbers (`crypto.getRandomValues()`).
+The constructor throws a [`DropgateError`](errors.md): `INVALID_ARGUMENT` for a missing or invalid `server`, `appInfo`, `auth`, `insecureReceiveLimit`, `cryptoWorker`, `direct` or `RTCPeerConnection`, `INSECURE_TRANSPORT_NOT_ALLOWED` for an insecure server without `allowInsecure`, and `RUNTIME_UNSUPPORTED` where there's no `fetch()` or no secure random numbers (`crypto.getRandomValues()`).
 
 Core does its own encryption: there's no option for it. It uses the Web Crypto API wherever that can do everything core needs, and its own JavaScript crypto, on `@noble`, where it can't: a page with no `crypto.subtle` (one served over plain HTTP from another machine), or a Web Crypto with no X25519. Both give the same bytes, so encrypting and decrypting work in both ([Crypto](crypto.md)).
 
@@ -67,6 +68,25 @@ Over the limit, core refuses before any file bytes, with `RECEIVE_TOO_LARGE`, "W
 
 * **A hosted download** (`download()`, or an opened upload's) is refused once its metadata is in, before its lease is taken or any of its content is asked for, when the files it would download (one, or a ZIP's) come to more than the limit.
 * **A direct receive** is refused as its list of files comes in: core sends the sender a CLOSE with the reason `RECEIVER_LIMIT` at once, and the receive ends `RECEIVE_TOO_LARGE`. `offer()` resolves with `tooLarge: true`, so the page can say why with no Accept. The sender ends with `RECEIVER_LIMIT`, "Too large for the recipient's browser without HTTPS." A sender on 4.0.0-alpha.2 or earlier reads that reason as a failure, with no detail ([DGDTP §8.2](../technical/DGDTP.md#82-the-fields-values)).
+
+Under the limit, on such a page, an encrypted hosted download (a whole upload, one file of several, or all of them as a ZIP) asks for its bytes in windows: whole chunks of about 16 MiB at a time, under its one lease, each asked for once the one before has been read to its end. Safari and Firefox take a whole response at once, not at the pace it's read, so this keeps at most about one window waiting in the page. It's still one download, counted once ([DGUP §9.2](../technical/DGUP.md#92-the-download-page)). Anywhere else, a download is one request, as before.
+
+### The Crypto Worker
+
+Core's JavaScript AES-GCM, used where there's no Web Crypto, is synchronous: each chunk it seals or opens holds the thread it runs on until it's done, seconds a chunk on a phone. With `cryptoWorker`, core seals each hosted upload's chunks and opens each hosted download's in a worker instead, so the page keeps painting and taking input:
+
+```js
+const client = new DropgateClient({ server: location.origin, allowInsecure: true, cryptoWorker: '/js/dropgate-core-worker.js' });
+```
+
+* **The script** is `dist/dropgate-core-worker.js`, exported as `@dropgate/core/worker`. Serve it from your own site ([Browser Usage](browser-usage.md#the-crypto-worker)).
+* **Only where it helps.** The worker is used while core is on its JavaScript crypto and `Worker` exists. With Web Crypto (a secure page, Node, the Dropgate Client), it's never made.
+* **Only the chunks.** Direct transfers, key derivation, the object's header and its metadata stay where they are.
+* **Nothing kept.** Each chunk goes to the worker with a copy of its key and comes back as the result; the worker keeps nothing between chunks. A key that can't be exported stays that way.
+* **The same results.** The bytes are exactly what core makes without it. A changed chunk still fails `INTEGRITY_FAILED`, and a seal that fails is still `ENCRYPT_FAILED`.
+* **If it can't run.** A worker that can't start (a missing script, a Content Security Policy that forbids it) or stops part-way leaves that chunk and every later one to the page's thread, with a turn for the page between chunks. Nothing fails because of it.
+
+One worker is made per client, at its first chunk. Serve the script from your own site ([Browser Usage](browser-usage.md#the-crypto-worker)).
 
 ### Credentials
 

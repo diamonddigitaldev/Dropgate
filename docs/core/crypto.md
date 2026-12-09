@@ -20,12 +20,14 @@ The Elligator 2 map that CPace (the exchange a typed code runs) needs is `@noble
 
 **The out-of-band close.** When a direct transfer ends, each device also sends its CLOSE sealed through the server, and an app that's closing has to get that out before it's gone. A page being closed may never see a Web Crypto promise settle (Firefox and WebKit tear it down first), so that one seal is synchronous: `@noble/ciphers`' AES-256-GCM, whichever provider is chosen ([`sync-aes-gcm.ts`](../../packages/dropgate-core/src/crypto/sync-aes-gcm.ts)). Its two keys are made by the chosen provider as bytes, held only by the connection's close channel, and overwritten once used or when the connection goes; its bytes are exactly Web Crypto's, which DGDTP's signal vectors hold ([DGDTP §4.8](../technical/DGDTP.md#48-bind-and-the-out-of-band-close)).
 
+**Where `@noble` runs.** Web Crypto does its work off the caller's thread, but `@noble` runs on it, synchronously: on a page with no Web Crypto, each hosted chunk sealed or opened holds the page until it's done. Given a `cryptoWorker`, core seals and opens those chunks in that worker, with `@noble/ciphers`' AES-256-GCM, so the page stays responsive; everything else stays on the page's thread. Each chunk goes with a copy of its key's 32 bytes, read inside core as `@noble`'s own AES-GCM reads them, never through `exportKey()`; the worker writes the key and its input over once it has answered, and keeps nothing between chunks. A worker that can't start or stops leaves the chunks to the page's thread, a task apart ([The Crypto Worker](api-reference.md#the-crypto-worker)).
+
 **A stated limit:** Web Crypto runs natively and in constant time. `@noble` is written to run in constant time too, but JavaScript's compiler and its big-integer arithmetic make no such promise, so the JavaScript provider, the Elligator 2 map everywhere and the out-of-band close's seal may leak timing to code running on the same device.
 
 
 ## The `@noble` Packages and Their Audits
 
-`@noble/curves`, `@noble/hashes` and `@noble/ciphers` are compiled into every one of core's builds from an exact version, so core's npm package has no runtime dependencies and an app's own dependencies can't change the version core runs. Core uses `@noble/curves` for X25519 and the Elligator 2 map, `@noble/ciphers` for AES-256-GCM (in every runtime for a direct transfer's out-of-band close), and `@noble/hashes` for SHA-256, SHA-512, HMAC and HKDF.
+`@noble/curves`, `@noble/hashes` and `@noble/ciphers` are compiled into every one of core's builds from an exact version, so core's npm package has no runtime dependencies and an app's own dependencies can't change the version core runs. Core uses `@noble/curves` for X25519 and the Elligator 2 map, `@noble/ciphers` for AES-256-GCM (in every runtime for a direct transfer's out-of-band close, and alone in the crypto worker's script), and `@noble/hashes` for SHA-256, SHA-512, HMAC and HKDF.
 
 | Package | Version | Audits | Checked |
 | --- | --- | --- | --- |

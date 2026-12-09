@@ -1,4 +1,5 @@
 import type { CryptoProvider } from '../crypto/index.js';
+import type { ChunkCipher } from '../crypto/chunk-cipher.js';
 import { DropgateError } from '../errors.js';
 import { headerFields, parseHeader, SALT_BYTES } from './header.js';
 import { deriveObjectKeys, SECRET_BYTES, type ObjectKeys } from './keys.js';
@@ -95,6 +96,8 @@ export interface CreateObjectOptions {
   secret?: Uint8Array;
   /** The header's salt; a new random one if not given. */
   salt?: Uint8Array;
+  /** What seals the chunks: the provider itself if not given. */
+  cipher?: ChunkCipher;
 }
 
 /**
@@ -123,7 +126,7 @@ export async function createObject(provider: CryptoProvider, opts: CreateObjectO
     meta: await sealMeta(provider, keys.meta, manifest),
     layout,
     files: withOffsets(opts.files),
-    sealer: new ChunkSealer(provider, keys.payload, layout),
+    sealer: new ChunkSealer(provider, keys.payload, layout, opts.cipher),
   });
 }
 
@@ -136,11 +139,13 @@ export class OpenedObject {
   readonly totalSize: number;
   readonly #provider: CryptoProvider;
   readonly #keys: ObjectKeys;
+  readonly #cipher: ChunkCipher | undefined;
 
   /** @internal Made by `openObject()`. */
-  constructor(provider: CryptoProvider, keys: ObjectKeys, header: Uint8Array, layout: ObjectLayout, files: ObjectFile[]) {
+  constructor(provider: CryptoProvider, keys: ObjectKeys, header: Uint8Array, layout: ObjectLayout, files: ObjectFile[], cipher?: ChunkCipher) {
     this.#provider = provider;
     this.#keys = keys;
+    this.#cipher = cipher;
     this.header = header;
     this.layout = layout;
     this.files = Object.freeze(files);
@@ -157,7 +162,7 @@ export class OpenedObject {
 
   /** An opener for chunks `first` to `last` (every chunk by default), in order. */
   opener(first = 0, last = this.layout.chunkCount - 1): ChunkOpener {
-    return new ChunkOpener(this.#provider, this.#keys.payload, this.layout, first, last);
+    return new ChunkOpener(this.#provider, this.#keys.payload, this.layout, first, last, this.#cipher);
   }
 
   /**
@@ -206,6 +211,8 @@ export interface OpenObjectOptions {
   meta: Uint8Array;
   /** The stored object's size, from the object's metadata. */
   size: number;
+  /** What opens the chunks: the provider itself if not given. */
+  cipher?: ChunkCipher;
 }
 
 /**
@@ -235,5 +242,5 @@ export async function openObject(provider: CryptoProvider, opts: OpenObjectOptio
   if (total > layout.length) {
     throw new DropgateError({ code: 'INTEGRITY_FAILED', message: "The list of files doesn't fit the object." });
   }
-  return new OpenedObject(provider, keys, opts.header.slice(), layout, files);
+  return new OpenedObject(provider, keys, opts.header.slice(), layout, files, opts.cipher);
 }

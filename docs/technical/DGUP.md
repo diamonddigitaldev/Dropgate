@@ -171,7 +171,7 @@ Every encrypted object is padded, so its size says little about the files'. The 
 
 Plaintext byte `p` is in chunk `⌊p / C⌋`, which starts at `60 + ⌊p / C⌋ × (C + 16)` in the object.
 
-- **A file of several** at plaintext `[a, a + s)` needs chunks `⌊a / C⌋` to `⌊(a + s − 1) / C⌋`: one `Range` request, which never asks for a chunk that's only padding. The client opens them as a run whose last chunk is checked against the object's last. Files next to each other are one run.
+- **A file of several** at plaintext `[a, a + s)` needs chunks `⌊a / C⌋` to `⌊(a + s − 1) / C⌋`: one `Range` request (or, on a page with no secure context, one per window, [§9.2](#92-the-download-page)), which never asks for a chunk that's only padding. The client opens them as a run whose last chunk is checked against the object's last. Files next to each other are one run.
 - **A whole download** reads to the chunk marked last, padding included, so a client can tell nothing was cut off.
 - **A paused or dropped download** asks from the next whole chunk after the last one it wrote ([§8.4](#84-reconnecting-downloads)).
 
@@ -415,7 +415,7 @@ If-Range: "<id>"
 
 `Dropgate-Lease`, `Range` and `If-Range` are optional. The whole object comes as stored: for an encrypted upload, the header, then every chunk to the one marked last, padding included.
 
-**With no `Dropgate-Lease`, the request takes a lease** ([§6.2](#62-leases)), and the answer names it in `Dropgate-Lease`. Every later request of the download sends it: a range, a retry, a bundle's other files. An answer under a lease the request named carries none.
+**With no `Dropgate-Lease`, the request takes a lease** ([§6.2](#62-leases)), and the answer names it in `Dropgate-Lease`. Every later request of the download sends it: a range, a retry, a window, a bundle's other files. An answer under a lease the request named carries none.
 
 | Status | Code | When |
 |--------|------|------|
@@ -510,6 +510,7 @@ A download whose connection drops, or stalls past its timeout, is continued unde
 - **It must get `206`, for exactly that range,** with `Content-Range: bytes <from>-<size − 1>/<size>`. A `200` in answer to a range means the `If-Range` didn't match, so the upload isn't the one the download started: the client adds none of it to what it has, and fails as `INTEGRITY_FAILED`. Any other range is `INVALID_RESPONSE`.
 - **Nothing is written twice:** an encrypted chunk is written only once it has opened whole, so a chunk cut off part-way is asked for again from its start.
 - **A paused download continues the same way** once it's resumed ([§6.2](#62-leases)).
+- **A download in windows** ([§9.2](#92-the-download-page)) continues the same way: from the next whole chunk, in windows from there.
 
 ---
 
@@ -549,7 +550,7 @@ GET /{id}
 - **A dropped connection** is continued under the same lease, from where it got to ([§8.4](#84-reconnecting-downloads)).
 - **Without a secure context** (plain HTTP from another machine, [§4.10](#410-plain-http)), the first download on each page load asks "Connection Not Secure" first, with **Download Anyway** and **Cancel**. Then:
   - **An unencrypted upload** is handed to the browser: the page takes the lease with `fetch()` and sends the browser to `/api/v4/leases/{lease}` ([§6.5](#65-a-browsers-own-downloads)), or, for several files, `/api/v4/leases/{lease}/files/{index}` in a hidden frame for each, one by one or all of them, under one lease the page renews while it's open. That lease isn't released as the page goes, since the browser's downloads go on after it: it runs out 5 minutes after their last bytes. There's no size limit.
-  - **An encrypted upload** is downloaded by core into the page's memory, in 16 MiB parts joined at the end: one file, a file of several, or several as one ZIP. The page then reads 16 bytes back from the file's start, middle and end; a browser that couldn't keep it all fails there, and the page says "Download Failed", "Your browser may have run out of memory.", with **Try Again**, never that it's saved. Read back, the file is handed to the browser as a Blob, by a `blob:` address and a link with a download name, and the page says "Download Handed Over", "Check your browser's downloads." The address is let go a minute later, or as the page goes; the parts are dropped if the download fails or the page goes. Nothing is put in IndexedDB or Cache Storage.
+  - **An encrypted upload** is downloaded by core into the page's memory, in 16 MiB parts joined at the end: one file, a file of several, or several as one ZIP. Core asks for its bytes in windows of whole chunks, each at most 16 MiB, one at a time: the first with no lease (from byte 0 for the whole upload, the header first), each later one under the lease it took, with `Range` and `If-Range`, its `206` checked against `Content-Range` as a reconnect's is ([§8.4](#84-reconnecting-downloads)). The next window is asked for only once the one before has been read to its end. Safari and Firefox take a whole answer at once rather than as it's read, so the page holds no more than about one window still to open. Many requests under one lease are still one download, counted once ([§6.3](#63-leases-and-counting)). A window that ends early, or brings more than it was asked for, fails the download. The page then reads 16 bytes back from the file's start, middle and end; a browser that couldn't keep it all fails there, and the page says "Download Failed", "Your browser may have run out of memory.", with **Try Again**, never that it's saved. Read back, the file is handed to the browser as a Blob, by a `blob:` address and a link with a download name, and the page says "Download Handed Over", "Check your browser's downloads." The address is let go a minute later, or as the page goes; the parts are dropped if the download fails or the page goes. Nothing is put in IndexedDB or Cache Storage.
   - **Over 1 GB** (core's `client.receiveLimit`, a file's size, or the files' total for the ZIP), the page says "Download Too Large", "Without HTTPS, a browser can take up to 1 GB.", from the metadata, before any request for the bytes, with **Copy Link** and **Get the Desktop App** (the latest release on GitHub, in a new tab). Several files over it together have no ZIP, and each file that fits on its own keeps its button.
 
 ### 9.3 Deleting From the Result Screen

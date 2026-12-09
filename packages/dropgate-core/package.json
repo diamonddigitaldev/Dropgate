@@ -16,7 +16,8 @@
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
-    }
+    },
+    "./worker": "./dist/dropgate-core-worker.js"
   },
   "files": [
     "dist",

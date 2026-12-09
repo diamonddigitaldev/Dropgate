@@ -1,0 +1,533 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { Worker as NodeWorker } from 'node:worker_threads';
+import { nobleProvider, webCryptoProvider, type CryptoProvider, type NamedCryptoProvider } from '../src/crypto/index.js';
+import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../src/crypto/chunk-cipher.js';
+import { answerChunk, type ChunkRequest } from '../src/crypto/chunk-worker.js';
+import { createObject, openObject, chunkNonce, type ObjectWriter } from '../src/object/index.js';
+import { DropgateClient } from '../src/index.js';
+import type { DownloadSink } from '../src/index.js';
+import * as reference from './helpers/reference-object.mjs';
+// The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
+import { startServer } from '../../../server/test/helpers/harness.mjs';
+
+// The crypto worker: where core runs on @noble (a page with no secure context)
+// and the app names the worker's script, every hosted object chunk is sealed
+// and opened there, off the page's thread, and the bytes are exactly what the
+// provider makes inline. Node has no Worker, so a stand-in runs the worker's
+// own message handler, its buffers moved as a real worker's are; the built
+// script itself runs in a Node worker thread.
+
+// Every chunk @noble seals or opens on this thread, counted: a chunk's nonce is
+// its index, so its first bytes are zero, where the meta's random nonce's aren't.
+const inline = { seal: 0, open: 0, exported: 0 };
+const isChunkNonce = (nonce: Uint8Array) => nonce.subarray(0, 8).every((byte) => byte === 0);
+vi.mock('../src/crypto/noble.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/crypto/noble.js')>();
+  return {
+    ...actual,
+    nobleProvider: (source: Parameters<typeof actual.nobleProvider>[0]) => {
+      const base = actual.nobleProvider(source);
+      return Object.freeze({
+        ...base,
+        encryptWithNonce: (...args: Parameters<typeof base.encryptWithNonce>) => {
+          if (isChunkNonce(args[1])) inline.seal++;
+          return base.encryptWithNonce(...args);
+        },
+        decryptWithNonce: (...args: Parameters<typeof base.decryptWithNonce>) => {
+          if (isChunkNonce(args[1])) inline.open++;
+          return base.decryptWithNonce(...args);
+        },
+        exportKey: (...args: Parameters<typeof base.exportKey>) => {
+          inline.exported++;
+          return base.exportKey(...args);
+        },
+      });
+    },
+  };
+});
+
+const KiB = 1024;
+const C = 64 * KiB;
+const noble = nobleProvider(globalThis.crypto);
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const fromHex = (value: string) => new Uint8Array(Buffer.from(value, 'hex'));
+
+afterEach(() => {
+  inline.seal = 0;
+  inline.open = 0;
+  inline.exported = 0;
+  vi.unstubAllGlobals();
+});
+
+/** How a stand-in worker behaves: answers everything, never starts, errors once it has answered `answers` calls, or can't do any. */
+type Behaviour = { kind: 'works' } | { kind: 'throws' } | { kind: 'errors'; answers: number } | { kind: 'refuses' };
+
+/**
+ * A stand-in for `Worker`: each message is structured-cloned into "the
+ * worker" with its transfer list, so a transferred buffer is detached here as
+ * it would be, then answered by the worker build's own handler, its result
+ * moved back the same way, a task later.
+ */
+function fakeWorkers(behaviour: Behaviour = { kind: 'works' }) {
+  const log = {
+    made: [] as Array<{ url: string; terminated: boolean }>,
+    /** Each request as the worker got it, and what the page transferred with it. */
+    received: [] as Array<{ request: ChunkRequest; transfer: ArrayBuffer[] }>,
+    /** The page's own buffers, as they were sent. */
+    sent: [] as Array<{ key: ArrayBuffer; data: ArrayBuffer; transfer: ArrayBuffer[] }>,
+    answered: 0,
+  };
+  class FakeWorker {
+    readonly #listeners = new Map<string, Array<(event: unknown) => void>>();
+    readonly #record: { url: string; terminated: boolean };
+    constructor(url: string | URL) {
+      if (behaviour.kind === 'throws') throw new DOMException('Refused by the CSP', 'SecurityError');
+      this.#record = { url: String(url), terminated: false };
+      log.made.push(this.#record);
+    }
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+    }
+    #emit(type: string, event: unknown) {
+      for (const listener of this.#listeners.get(type) ?? []) listener(event);
+    }
+    postMessage(message: ChunkRequest, transfer: ArrayBuffer[]) {
+      log.sent.push({ key: message.key, data: message.data, transfer });
+      const request = structuredClone(message, { transfer });
+      log.received.push({ request, transfer });
+      setTimeout(() => {
+        if (this.#record.terminated) return;
+        if (behaviour.kind === 'errors' && log.answered >= behaviour.answers) {
+          this.#emit('error', { preventDefault: () => {} });
+          return;
+        }
+        log.answered++;
+        // Refusing, it's sent a key of the wrong length, which @noble won't take.
+        const { reply, transfer: back } = answerChunk(behaviour.kind === 'refuses' ? { ...request, key: new ArrayBuffer(5) } : request);
+        this.#emit('message', { data: structuredClone(reply, { transfer: back }) });
+      }, 0);
+    }
+    terminate() {
+      this.#record.terminated = true;
+    }
+  }
+  return { Worker: FakeWorker as unknown as WorkerClass, log };
+}
+
+/** A cipher on @noble's provider through a stand-in worker. */
+const workerCipher = (fake: ReturnType<typeof fakeWorkers>, provider: NamedCryptoProvider = noble) =>
+  new CryptoWorker(async () => provider, '/js/dropgate-core-worker.js', () => fake.Worker);
+
+/** Bytes that differ along the file. */
+const fileBytes = (size: number, seed: number) => new Uint8Array(reference.vectorFileBytes(seed, size));
+
+/** An object for `bytes` on `provider`, every chunk sealed by `cipher`, as an upload seals them. */
+async function sealAll(provider: CryptoProvider, cipher: ChunkCipher, bytes: Uint8Array, opts: { secret?: Uint8Array; salt?: Uint8Array; chunkSize?: number } = {}) {
+  const writer: ObjectWriter = await createObject(provider, { files: [{ name: 'a.bin', size: bytes.byteLength }], chunkSize: opts.chunkSize ?? C, cipher, ...opts });
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < writer.layout.chunkCount; i++) {
+    const plaintext = new Uint8Array(writer.layout.chunkLength(i));
+    for (const part of writer.chunkParts(i).parts) plaintext.set(bytes.subarray(part.offset, part.offset + part.length));
+    chunks.push(await writer.seal(i, plaintext));
+  }
+  return { writer, chunks, object: new Uint8Array(Buffer.concat([writer.header, ...chunks])) };
+}
+
+/** Opens `object` whole with `cipher`, as a download does, in pieces of 1000 bytes. */
+async function openAll(provider: CryptoProvider, cipher: ChunkCipher, writer: ObjectWriter, object: Uint8Array) {
+  const opened = await openObject(provider, { secret: writer.secret(), header: writer.header, meta: writer.meta, size: object.byteLength, cipher });
+  function* pieces() {
+    for (let i = 0; i < object.byteLength; i += 1000) yield object.slice(i, i + 1000);
+  }
+  const out: Uint8Array[] = [];
+  for await (const { plaintext } of opened.read(pieces())) out.push(plaintext);
+  return new Uint8Array(Buffer.concat(out)).subarray(0, opened.totalSize);
+}
+
+describe("The crypto worker's message handler", () => {
+  const key = () => noble.randomBytes(32);
+
+  it('seals and opens as @noble does inline, and gives its result as a buffer of its own, transferred', async () => {
+    const raw = key();
+    const contentKey = await noble.importKey(raw);
+    const nonce = chunkNonce(3, false);
+    const plaintext = fileBytes(C, 1);
+    const { reply, transfer } = answerChunk({ id: 7, op: 'seal', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: plaintext.slice().buffer });
+    expect(reply.ok && reply.id).toBe(7);
+    const sealed = new Uint8Array((reply as { data: ArrayBuffer }).data);
+    expect(transfer).toEqual([(reply as { data: ArrayBuffer }).data]);
+    expect(sealed.byteLength).toBe(C + 16);
+    expect(sha256(sealed)).toBe(sha256(await noble.encryptWithNonce(contentKey, nonce, plaintext)));
+
+    const opened = answerChunk({ id: 8, op: 'open', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: sealed.slice().buffer });
+    expect(opened.reply.ok).toBe(true);
+    expect(sha256(new Uint8Array((opened.reply as { data: ArrayBuffer }).data))).toBe(sha256(plaintext));
+  });
+
+  it('answers ok: false, and nothing more, for a changed chunk, the wrong key, a short nonce or an unknown operation', async () => {
+    const raw = key();
+    const nonce = chunkNonce(0, true);
+    const sealed = await noble.encryptWithNonce(await noble.importKey(raw), nonce, fileBytes(100, 2));
+    const changed = sealed.slice();
+    changed[5] ^= 1;
+    const cases: ChunkRequest[] = [
+      { id: 1, op: 'open', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: changed.buffer },
+      { id: 2, op: 'open', key: key().buffer, nonce: nonce.slice().buffer, data: sealed.slice().buffer },
+      { id: 3, op: 'open', key: raw.slice().buffer, nonce: new Uint8Array(8).buffer, data: sealed.slice().buffer },
+      { id: 4, op: 'unwrap' as 'seal', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: sealed.slice().buffer },
+    ];
+    for (const request of cases) expect(answerChunk(request), `call ${request.id}`).toEqual({ reply: { id: request.id, ok: false }, transfer: [] });
+  });
+
+  it('keeps nothing: the key and the data it was given are written over once it has answered, whether or not it could', () => {
+    for (const op of ['seal', 'open'] as const) {
+      const request: ChunkRequest = { id: 1, op, key: key().buffer, nonce: chunkNonce(0, true).buffer, data: fileBytes(4096, 3).buffer };
+      answerChunk(request);
+      expect(new Uint8Array(request.key).every((byte) => byte === 0), `${op}: the key`).toBe(true);
+      expect(new Uint8Array(request.data).every((byte) => byte === 0), `${op}: the data`).toBe(true);
+    }
+  });
+});
+
+describe('Chunks through the crypto worker, on @noble', () => {
+  it('every chunk is sealed and opened in the worker and none here, the bytes the same as inline', async () => {
+    const fake = fakeWorkers();
+    const cipher = workerCipher(fake);
+    const bytes = fileBytes(C * 3 + 77, 4);
+    const salt = noble.randomBytes(16);
+    const secret = noble.randomBytes(32);
+    const viaWorker = await sealAll(noble, cipher, bytes, { secret, salt });
+    const chunkCount = viaWorker.writer.layout.chunkCount;
+    expect(chunkCount).toBeGreaterThan(3);
+    expect(fake.log.received.map((r) => r.request.op)).toEqual(Array(chunkCount).fill('seal'));
+    expect(inline.seal, 'none sealed here').toBe(0);
+
+    // The same object sealed inline is the same bytes, chunk for chunk.
+    const here = await sealAll(noble, inlineChunks(noble), bytes, { secret, salt });
+    expect(inline.seal).toBe(chunkCount);
+    expect(viaWorker.chunks.map(sha256)).toEqual(here.chunks.map(sha256));
+
+    inline.open = 0;
+    expect(sha256(await openAll(noble, cipher, viaWorker.writer, viaWorker.object))).toBe(sha256(bytes));
+    expect(fake.log.received.slice(chunkCount).map((r) => r.request.op)).toEqual(Array(chunkCount).fill('open'));
+    expect(inline.open, 'none opened here').toBe(0);
+    expect(fake.log.made, 'one worker, made at the first chunk').toEqual([{ url: '/js/dropgate-core-worker.js', terminated: false }]);
+  });
+
+  it("makes the object vectors' pinned bytes, and opens them", async () => {
+    const { vectors } = JSON.parse(readFileSync(new URL('./fixtures/dgup4-object-vectors.json', import.meta.url), 'utf8'));
+    for (const { name, input, output } of vectors) {
+      const fake = fakeWorkers();
+      const cipher = workerCipher(fake);
+      const pinned: CryptoProvider = { ...noble, randomBytes: (n: number) => (n === 12 ? fromHex(input.metaNonce) : noble.randomBytes(n)) };
+      const writer = await createObject(pinned, {
+        files: input.files, chunkSize: input.chunkSize, maxBytes: input.maxBytes || 0, secret: fromHex(input.secret), salt: fromHex(input.salt), cipher,
+      });
+      const files = input.files.map((file: { size: number }, k: number) => new Uint8Array(reference.vectorFileBytes(k, file.size)));
+      const chunks: Uint8Array[] = [];
+      for (let i = 0; i < writer.layout.chunkCount; i++) {
+        const plaintext = new Uint8Array(writer.layout.chunkLength(i));
+        let at = 0;
+        for (const part of writer.chunkParts(i).parts) {
+          plaintext.set(files[part.file].subarray(part.offset, part.offset + part.length), at);
+          at += part.length;
+        }
+        chunks.push(await writer.seal(i, plaintext));
+      }
+      expect(chunks.map((chunk) => ({ length: chunk.byteLength, sha256: sha256(chunk) })), name).toEqual(output.chunks);
+      const object = new Uint8Array(Buffer.concat([writer.header, ...chunks]));
+      expect(sha256(object), name).toBe(output.object.sha256);
+      expect(fake.log.received.length, name).toBe(writer.layout.chunkCount);
+      const plaintext = await openAll(noble, cipher, writer, object);
+      expect(sha256(plaintext), name).toBe(sha256(Buffer.concat(files)));
+      expect(inline.seal + inline.open, name).toBe(0);
+    }
+  });
+
+  it("a changed chunk is still INTEGRITY_FAILED with inline's message, and a seal that fails ENCRYPT_FAILED", async () => {
+    const fake = fakeWorkers();
+    const cipher = workerCipher(fake);
+    const { writer, object } = await sealAll(noble, cipher, fileBytes(C * 2, 5));
+    const changed = object.slice();
+    changed[60 + C + 16 + 9] ^= 1;
+    const got = openAll(noble, cipher, writer, changed);
+    await expect(got).rejects.toMatchObject({ name: 'DropgateError', code: 'INTEGRITY_FAILED', message: "A chunk didn't pass its integrity check." });
+    // Inline, the same code and message.
+    await expect(openAll(noble, inlineChunks(noble), writer, changed)).rejects.toMatchObject({ code: 'INTEGRITY_FAILED', message: "A chunk didn't pass its integrity check." });
+
+    // A seal the worker can't do fails as a seal does here: ENCRYPT_FAILED, in the same words.
+    const sealer = await createObject(noble, { files: [{ name: 'a', size: 10 }], chunkSize: C, cipher: workerCipher(fakeWorkers({ kind: 'refuses' })) });
+    const failure = await sealer.seal(0, new Uint8Array(sealer.layout.chunkLength(0))).catch((err: unknown) => err);
+    expect(failure).toMatchObject({ name: 'DropgateError', code: 'ENCRYPT_FAILED' });
+    // A provider whose chunk seals fail, and only those.
+    const failing: CryptoProvider = {
+      ...noble,
+      encryptWithNonce: (...args: Parameters<typeof noble.encryptWithNonce>) => (isChunkNonce(args[1]) ? Promise.reject(new Error('no')) : noble.encryptWithNonce(...args)),
+    };
+    const inlineFailure = await (await createObject(failing, { files: [{ name: 'a', size: 10 }], chunkSize: C }))
+      .seal(0, new Uint8Array(sealer.layout.chunkLength(0))).catch((err: unknown) => err);
+    expect((failure as Error).message).toBe((inlineFailure as Error).message);
+  });
+
+  it("transfers its own copies, each a buffer of exactly the chunk; the caller's bytes stay whole; the key never goes through exportKey", async () => {
+    const fake = fakeWorkers();
+    const cipher = workerCipher(fake);
+    // The payload key is derived, so it can't be exported at all: the worker still gets it.
+    const { writer, object } = await sealAll(noble, cipher, fileBytes(C + 5, 6));
+    await openAll(noble, cipher, writer, object);
+    expect(fake.log.received.length).toBe(4);
+    for (const [i, { request, transfer }] of fake.log.received.entries()) {
+      expect(transfer.length, `call ${i}: the key and the data`).toBe(2);
+      expect(request.key.byteLength, `call ${i}`).toBe(32);
+      expect(request.nonce.byteLength, `call ${i}`).toBe(12);
+      const chunk = writer.layout.chunkLength(i % 2);
+      expect(request.data.byteLength, `call ${i}: the chunk, no more`).toBe(request.op === 'seal' ? chunk : chunk + 16);
+    }
+    // Transferred: the page's sent buffers are detached, so nothing of them stays here.
+    for (const [i, sent] of fake.log.sent.entries()) {
+      expect(sent.transfer, `call ${i}`).toEqual([sent.key, sent.data]);
+      expect(sent.key.byteLength, `call ${i}: the key's copy moved`).toBe(0);
+      expect(sent.data.byteLength, `call ${i}: the data's copy moved`).toBe(0);
+    }
+    expect(inline.exported, 'exportKey never called').toBe(0);
+    // A plaintext the caller holds is still whole after its chunk is sealed.
+    const plaintext = fileBytes(C, 7);
+    const kept = plaintext.slice();
+    const key = await noble.deriveContentKey(noble.randomBytes(32), new Uint8Array(16), new Uint8Array(1));
+    await cipher.seal(key, chunkNonce(0, false), plaintext);
+    expect(Buffer.from(plaintext).equals(Buffer.from(kept))).toBe(true);
+  });
+
+  it("refuses a key @noble didn't make, as inline does", async () => {
+    const cipher = workerCipher(fakeWorkers());
+    const webKey = await webCryptoProvider(globalThis.crypto).importKey(noble.randomBytes(32));
+    await expect(cipher.seal(webKey, chunkNonce(0, true), new Uint8Array(4))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+});
+
+/** A counter a task moves on, to see whether the event loop got a turn between two points. */
+function taskTicks() {
+  let ticks = 0;
+  let running = true;
+  const tick = () => {
+    ticks++;
+    if (running) setImmediate(tick);
+  };
+  setImmediate(tick);
+  return { now: () => ticks, stop: () => { running = false; } };
+}
+
+/** @noble's provider, each chunk it does here written down with the task counter at that moment. */
+function watchedNoble(ticks: { now: () => number }) {
+  const at: number[] = [];
+  const provider: NamedCryptoProvider = Object.freeze({
+    ...noble,
+    encryptWithNonce: (...args: Parameters<typeof noble.encryptWithNonce>) => {
+      at.push(ticks.now());
+      return noble.encryptWithNonce(...args);
+    },
+    decryptWithNonce: (...args: Parameters<typeof noble.decryptWithNonce>) => {
+      at.push(ticks.now());
+      return noble.decryptWithNonce(...args);
+    },
+  });
+  return { provider, at };
+}
+
+describe("A crypto worker that can't be used", () => {
+  const cases: Array<[string, () => WorkerClass | undefined, Behaviour]> = [
+    ['no Worker here', () => undefined, { kind: 'works' }],
+    ["a Worker that won't start (a CSP that forbids it)", () => fakeWorkers({ kind: 'throws' }).Worker, { kind: 'throws' }],
+  ];
+  for (const [label, workerClass] of cases) {
+    it(`${label}: every chunk is done here, the same bytes, with a task's turn before each`, async () => {
+      const ticks = taskTicks();
+      try {
+        const { provider, at } = watchedNoble(ticks);
+        const cipher = new CryptoWorker(async () => provider, '/js/dropgate-core-worker.js', workerClass);
+        const bytes = fileBytes(C * 4 + 3, 8);
+        const salt = noble.randomBytes(16);
+        const secret = noble.randomBytes(32);
+        const { writer, object, chunks } = await sealAll(noble, cipher, bytes, { secret, salt });
+        expect(sha256(await openAll(noble, cipher, writer, object))).toBe(sha256(bytes));
+        expect(chunks.map(sha256)).toEqual((await sealAll(noble, inlineChunks(noble), bytes, { secret, salt })).chunks.map(sha256));
+        const count = writer.layout.chunkCount;
+        expect(at.length, 'every chunk sealed and opened here').toBe(count * 2);
+        // The task counter moved between every two chunks: the page had a turn.
+        for (let i = 1; i < at.length; i++) expect(at[i], `chunk call ${i}`).toBeGreaterThan(at[i - 1]);
+      } finally {
+        ticks.stop();
+      }
+    });
+  }
+
+  it('one that errors as it starts (its script missing): made once, then every chunk here with a turn before each', async () => {
+    const ticks = taskTicks();
+    try {
+      const fake = fakeWorkers({ kind: 'errors', answers: 0 });
+      const { provider, at } = watchedNoble(ticks);
+      const cipher = new CryptoWorker(async () => provider, '/missing.js', () => fake.Worker);
+      const bytes = fileBytes(C * 3, 9);
+      const { writer, object } = await sealAll(noble, cipher, bytes);
+      expect(sha256(await openAll(noble, cipher, writer, object))).toBe(sha256(bytes));
+      expect(fake.log.made).toEqual([{ url: '/missing.js', terminated: true }]);
+      expect(fake.log.received.length, 'only the first call was sent').toBe(1);
+      expect(at.length).toBe(writer.layout.chunkCount * 2);
+      for (let i = 1; i < at.length; i++) expect(at[i], `chunk call ${i}`).toBeGreaterThan(at[i - 1]);
+    } finally {
+      ticks.stop();
+    }
+  });
+
+  it('one that stops part-way: the call it was doing and every later one done here, with a turn before each, the bytes the same', async () => {
+    const ticks = taskTicks();
+    try {
+      const fake = fakeWorkers({ kind: 'errors', answers: 3 });
+      const { provider, at } = watchedNoble(ticks);
+      const cipher = new CryptoWorker(async () => provider, '/js/dropgate-core-worker.js', () => fake.Worker);
+      const bytes = fileBytes(C * 5 + 11, 10);
+      const salt = noble.randomBytes(16);
+      const secret = noble.randomBytes(32);
+      const { writer, object, chunks } = await sealAll(noble, cipher, bytes, { secret, salt });
+      expect(chunks.map(sha256)).toEqual((await sealAll(noble, inlineChunks(noble), bytes, { secret, salt })).chunks.map(sha256));
+      expect(sha256(await openAll(noble, cipher, writer, object))).toBe(sha256(bytes));
+      const count = writer.layout.chunkCount;
+      expect(fake.log.answered, 'three answered there').toBe(3);
+      expect(fake.log.received.length, 'the fourth sent, never answered').toBe(4);
+      expect(fake.log.made[0].terminated).toBe(true);
+      expect(at.length, 'the rest done here').toBe(count * 2 - 3);
+      for (let i = 1; i < at.length; i++) expect(at[i], `chunk call ${i}`).toBeGreaterThan(at[i - 1]);
+    } finally {
+      ticks.stop();
+    }
+  });
+});
+
+describe('WebCrypto never uses the crypto worker', () => {
+  it('makes no worker and seals and opens with WebCrypto, with no turn added', async () => {
+    const fake = fakeWorkers();
+    const webCrypto = webCryptoProvider(globalThis.crypto);
+    const cipher = new CryptoWorker(async () => webCrypto, '/js/dropgate-core-worker.js', () => fake.Worker);
+    const bytes = fileBytes(C * 2 + 1, 11);
+    const { writer, object } = await sealAll(webCrypto, cipher, bytes);
+    expect(sha256(await openAll(webCrypto, cipher, writer, object))).toBe(sha256(bytes));
+    expect(fake.log.made).toEqual([]);
+    expect(fake.log.received).toEqual([]);
+  });
+});
+
+describe("The worker build's script, in a worker thread", () => {
+  const BUILD = new URL('../dist/dropgate-core-worker.js', import.meta.url);
+
+  it('answers a seal and an open as @noble does inline (run npm run build first)', async () => {
+    expect(existsSync(BUILD), 'dist/dropgate-core-worker.js is missing: run npm run build first').toBe(true);
+    // A classic worker's globals, from the thread's port.
+    const shim = [
+      "const { parentPort } = require('node:worker_threads');",
+      'globalThis.postMessage = (message, transfer) => parentPort.postMessage(message, transfer);',
+      'parentPort.on("message", (data) => globalThis.onmessage({ data }));',
+    ].join('\n');
+    const thread = new NodeWorker(`${shim}\n${readFileSync(BUILD, 'utf8')}`, { eval: true });
+    try {
+      const ask = (request: ChunkRequest) => new Promise<{ id: number; ok: boolean; data?: ArrayBuffer }>((resolve) => {
+        thread.once('message', resolve);
+        thread.postMessage(request, [request.key, request.data]);
+      });
+      const raw = noble.randomBytes(32);
+      const key = await noble.importKey(raw);
+      const nonce = chunkNonce(1, true);
+      const plaintext = fileBytes(C, 12);
+      const sealed = await ask({ id: 1, op: 'seal', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: plaintext.slice().buffer });
+      expect(sealed.ok && sealed.id).toBe(1);
+      expect(sha256(new Uint8Array(sealed.data!))).toBe(sha256(await noble.encryptWithNonce(key, nonce, plaintext)));
+      const opened = await ask({ id: 2, op: 'open', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: sealed.data! });
+      expect(sha256(new Uint8Array(opened.data!))).toBe(sha256(plaintext));
+      const changed = new Uint8Array(await noble.encryptWithNonce(key, nonce, plaintext));
+      changed[0] ^= 1;
+      expect(await ask({ id: 3, op: 'open', key: raw.slice().buffer, nonce: nonce.slice().buffer, data: changed.buffer })).toEqual({ id: 3, ok: false });
+    } finally {
+      await thread.terminate();
+    }
+  });
+});
+
+describe('A client given cryptoWorker, against the real server', { timeout: 60_000 }, () => {
+  interface Server { baseUrl: string; stop(): Promise<void> }
+
+  /** A client where core can only use @noble (no `crypto.subtle`, as on a plain-HTTP page), with a stand-in Worker. */
+  const nobleClient = (baseUrl: string, fake: ReturnType<typeof fakeWorkers> | null, cryptoWorker?: string | URL) => {
+    const { getRandomValues } = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: getRandomValues.bind(globalThis.crypto) });
+    if (fake) vi.stubGlobal('Worker', fake.Worker);
+    const client = new DropgateClient({ server: baseUrl, ...(cryptoWorker !== undefined ? { cryptoWorker } : {}) });
+    vi.unstubAllGlobals();
+    if (fake) vi.stubGlobal('Worker', fake.Worker);
+    return client;
+  };
+
+  const keeping = () => {
+    const chunks: Uint8Array[] = [];
+    const sink: DownloadSink = { write: (chunk) => { chunks.push(chunk.slice()); }, close: () => {} };
+    return { sink, bytes: () => Buffer.concat(chunks) };
+  };
+
+  it('seals every chunk of an upload and opens every chunk of its download in the worker, none here, byte for byte', async () => {
+    const server = (await startServer({ env: { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: String(C), UPLOAD_MAX_FILE_DOWNLOADS: '0' } })) as Server;
+    try {
+      const fake = fakeWorkers();
+      const client = nobleClient(server.baseUrl, fake, new URL('http://pages.example/js/dropgate-core-worker.js'));
+      const bytes = fileBytes(C * 4 + 99, 13);
+      const up = await client.hosted.upload({ files: new File([bytes], 'w.bin'), lifetimeMs: 60_000, encrypt: true, maxDownloads: 0 }).result;
+      if (up.status !== 'completed') throw up.status === 'failed' ? up.error : new Error('cancelled');
+      const sealedThere = fake.log.received.filter((r) => r.request.op === 'seal').length;
+      expect(sealedThere, 'every chunk sealed there (Padmé adds none at this size)').toBeGreaterThanOrEqual(5);
+      expect(inline.seal, 'none sealed here').toBe(0);
+
+      const { sink, bytes: got } = keeping();
+      const down = await client.hosted.download({ id: up.value.id, secret: new URL(up.value.downloadUrl).hash.slice(1), sink }).result;
+      expect(down.status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes))).toBe(true);
+      expect(fake.log.received.filter((r) => r.request.op === 'open').length, 'every chunk opened there').toBe(sealedThere);
+      expect(inline.open, 'none opened here').toBe(0);
+      expect(fake.log.made).toEqual([{ url: 'http://pages.example/js/dropgate-core-worker.js', terminated: false }]);
+      expect(inline.exported).toBe(0);
+
+      // Without the option, the same client opens every chunk here, as before.
+      const plain = nobleClient(server.baseUrl, fake);
+      const again = keeping();
+      const second = await plain.hosted.download({ id: up.value.id, secret: new URL(up.value.downloadUrl).hash.slice(1), sink: again.sink }).result;
+      expect(second.status === 'failed' ? second.error : second.status).toBe('completed');
+      expect(inline.open).toBe(sealedThere);
+      expect(fake.log.made.length, 'and makes no worker').toBe(1);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('with WebCrypto (Node, a secure page) never makes the worker', async () => {
+    const server = (await startServer({ env: { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: String(C) } })) as Server;
+    try {
+      const fake = fakeWorkers();
+      vi.stubGlobal('Worker', fake.Worker);
+      const client = new DropgateClient({ server: server.baseUrl, cryptoWorker: '/js/dropgate-core-worker.js' });
+      const bytes = fileBytes(C * 2 + 1, 14);
+      const up = await client.hosted.upload({ files: new File([bytes], 'w.bin'), lifetimeMs: 60_000, encrypt: true }).result;
+      if (up.status !== 'completed') throw new Error('The upload failed.');
+      const { sink, bytes: got } = keeping();
+      expect((await client.hosted.download({ id: up.value.id, secret: new URL(up.value.downloadUrl).hash.slice(1), sink }).result).status).toBe('completed');
+      expect(got().equals(Buffer.from(bytes))).toBe(true);
+      expect(fake.log.made).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('refuses a cryptoWorker that is neither a string nor a URL', () => {
+    for (const cryptoWorker of ['', '  ', 5, {}, null]) {
+      expect(() => new DropgateClient({ server: 'https://example.com', cryptoWorker: cryptoWorker as string }), String(cryptoWorker))
+        .toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT', message: "cryptoWorker must be the worker script's URL, as a string or a URL." }));
+    }
+  });
+});

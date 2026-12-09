@@ -81,6 +81,40 @@ describe("Core's builds carry @noble compiled in", () => {
   });
 });
 
+describe("The crypto worker's build", () => {
+  const files = [
+    { name: 'dist/dropgate-core-worker.js', url: new URL('../dist/dropgate-core-worker.js', import.meta.url) },
+    ...(inRepository() ? [{ name: 'server/public/js/dropgate-core-worker.js', url: new URL('server/public/js/dropgate-core-worker.js', ROOT) }] : []),
+  ];
+
+  for (const { name, url } of files) {
+    it(`${name} is a classic script that starts with the notice and holds @noble's AES-GCM and its message loop alone`, () => {
+      expect(existsSync(url), `${name} is missing: run npm run build first`).toBe(true);
+      const build = readFileSync(url, 'utf8').replace(/\r\n/g, '\n');
+      expect(build.indexOf(buildBanner()), 'the MIT notice, near the top').toBeGreaterThanOrEqual(0);
+      expect(build.indexOf(buildBanner())).toBeLessThan(400);
+      // A classic script: no import or export, so `new Worker(url)` starts it in every engine.
+      expect(/^\s*(import|export)\b/m.test(build), 'an import or export').toBe(false);
+      expect(IMPORTS_NOBLE.test(build), `${name} imports @noble/`).toBe(false);
+      // AES-GCM (its GHASH) and the loop are there.
+      expect(build).toContain('noble-ciphers - MIT License (c) 2023 Paul Miller (paulmillr.com)');
+      expect(build).toMatch(/\.onmessage=/);
+      expect(build).toMatch(/\.postMessage\(/);
+      // And nothing else of core: no curves (Elligator's J, X25519), no hashes, no client, no network.
+      for (const absent of ['486662', 'noble-curves', 'noble-hashes', 'DropgateClient', 'DropgateError', 'fetch(', 'WebSocket', 'RTCPeerConnection', 'indexedDB', 'localStorage']) {
+        expect(build.includes(absent), `${name} holds ${absent}`).toBe(false);
+      }
+      expect(build.length, 'small: AES-GCM and a loop').toBeLessThan(20_000);
+    });
+  }
+
+  it("the package names it as ./worker, a file it ships, so a bundler can give an app its URL", () => {
+    expect(pkg.exports['./worker']).toBe('./dist/dropgate-core-worker.js');
+    expect(pkg.files).toContain('dist');
+    expect(existsSync(new URL('../dist/dropgate-core-worker.js', import.meta.url))).toBe(true);
+  });
+});
+
 describe("Core's builds carry no Node WebRTC library", () => {
   const files = [
     ...BUILDS.map((name) => ({ name: `dist/${name}`, url: new URL(`../dist/${name}`, import.meta.url) })),
@@ -152,7 +186,7 @@ describe('No PeerJS in anything Dropgate ships', () => {
   });
 
   it('its package has no ./p2p entry and no dependency on it of any kind', () => {
-    expect(Object.keys(pkg.exports)).toEqual(['.']);
+    expect(Object.keys(pkg.exports)).toEqual(['.', './worker']);
     expect(NAMES_PEERJS.test(JSON.stringify(pkg)), 'package.json names it').toBe(false);
   });
 
