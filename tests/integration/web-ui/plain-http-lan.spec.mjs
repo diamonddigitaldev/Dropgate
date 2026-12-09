@@ -45,9 +45,13 @@ async function expectBanner(page, card, what) {
     await expect(banner, what).toBeVisible();
     await expect(banner, what).toHaveText(BANNER, { useInnerText: true });
     await expect(banner, what).toHaveAttribute('role', 'note');
-    const [l, b, c] = [await page.locator('p.lead').first().boundingBox(), await banner.boundingBox(), await page.locator(card).first().boundingBox()];
-    expect(l.y + l.height, `${what}: the banner is under the lead line`).toBeLessThanOrEqual(b.y);
-    expect(b.y + b.height, `${what}: the banner is above the card`).toBeLessThanOrEqual(c.y);
+    // All three measured at once, in the page: the download page for several files rewrites its lead line as it
+    // reads the upload's details, so three boxes read one after another can come from two layouts.
+    const order = () => page.evaluate((cardSelector) => {
+        const [l, b, c] = ['p.lead', '#insecure-banner', cardSelector].map((s) => document.querySelector(s).getBoundingClientRect());
+        return { underLead: l.bottom <= b.top, aboveCard: b.bottom <= c.top };
+    }, card);
+    await expect.poll(order, { message: `${what}: the banner under the lead line and above the card` }).toEqual({ underLead: true, aboveCard: true });
 }
 
 /** The warning, open, in the exact words, with `button` as its action. */
