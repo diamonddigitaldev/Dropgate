@@ -1,15 +1,17 @@
 // What the crypto worker does with each message: seal or open one hosted
-// object chunk with @noble's AES-256-GCM, or give an upload chunk's SHA-256
-// with @noble's, and answer. src/worker.ts is the worker build's whole script,
+// object chunk with @noble's AES-256-GCM, give an upload chunk's SHA-256 with
+// @noble's, or carry a ZIP member's CRC-32 on over a download's bytes, and
+// answer. src/worker.ts is the worker build's whole script,
 // this and its message loop; chunk-cipher.ts is the page's side, which sends
 // the messages.
 //
 // It keeps nothing. Each message brings everything the call needs: the
 // operation, the data and, to seal or open, a copy of the key's 32 bytes, the
-// nonce and any associated data. The key and the data are written over once
+// nonce and any associated data; for a CRC-32, the member's CRC so far. The key and the data are written over once
 // used, the result goes back as a transfer, and nothing outlives the call.
 import { gcm } from '@noble/ciphers/aes.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { crc32 } from '../zip/crc32.js';
 
 /** One call to the crypto worker. Every buffer is the worker's to keep for the call, then to drop. */
 export type ChunkRequest =
@@ -21,7 +23,8 @@ export type ChunkRequest =
     readonly data: ArrayBuffer;
     readonly associatedData?: ArrayBuffer;
   }
-  | { readonly id: number; readonly op: 'digest'; readonly data: ArrayBuffer };
+  | { readonly id: number; readonly op: 'digest'; readonly data: ArrayBuffer }
+  | { readonly id: number; readonly op: 'crc32'; readonly data: ArrayBuffer; readonly crc: number };
 
 /** The crypto worker's answer: the result as a buffer of its own, or that it couldn't (a tag that failed, for one). */
 export type ChunkReply = { readonly id: number; readonly ok: true; readonly data: ArrayBuffer } | { readonly id: number; readonly ok: false };
@@ -40,6 +43,11 @@ export function answerChunk(request: ChunkRequest): { reply: ChunkReply; transfe
     let out: Uint8Array;
     if (request.op === 'digest') {
       out = sha256(data);
+    } else if (request.op === 'crc32') {
+      if (!Number.isInteger(request.crc) || request.crc < 0 || request.crc > 0xffffffff) return { reply: { id, ok: false }, transfer: [] };
+      // Its four bytes, big-endian.
+      out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, crc32(data, request.crc));
     } else {
       key = new Uint8Array(request.key);
       const ad = request.associatedData === undefined ? undefined : new Uint8Array(request.associatedData);

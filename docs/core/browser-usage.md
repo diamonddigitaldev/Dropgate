@@ -29,7 +29,7 @@ Under the limit, an encrypted hosted download on such a page comes in windows of
 
 ## The Crypto Worker
 
-On a page with no Web Crypto, core's JavaScript crypto seals, opens and hashes each chunk on the page's thread, which can freeze a phone's page for seconds a chunk. Serve core's worker script beside the bundle and name it with `cryptoWorker`, and core does that work in a worker ([The Crypto Worker](api-reference.md#the-crypto-worker)):
+On a page with no Web Crypto, core's JavaScript crypto seals, opens and hashes each chunk, and a ZIP download works out its CRC-32s, on the page's thread, which can freeze a phone's page for seconds a chunk. Serve core's worker script beside the bundle and name it with `cryptoWorker`, and core does that work in a worker ([The Crypto Worker](api-reference.md#the-crypto-worker)):
 
 ```html
 <script type="module">

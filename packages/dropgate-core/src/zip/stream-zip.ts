@@ -81,6 +81,13 @@ function refused(message: string): DropgateError {
 }
 
 /**
+ * Core's own way to write a member's next bytes with their CRC-32 worked out
+ * elsewhere (in the crypto worker, for a download over plain HTTP): `crc` is the
+ * member's CRC-32 through these bytes. Not part of the package's API.
+ */
+export let writeChunkWithCrc: (writer: StreamingZipWriter, data: Uint8Array, crc: number) => void;
+
+/**
  * Streaming ZIP writer that assembles files into a ZIP archive on the fly,
  * stored without compressing, never holding a file in memory. Works in Node.js
  * and browsers alike.
@@ -105,6 +112,10 @@ export class StreamingZipWriter {
   private finalized = false;
   private pendingWrites: Promise<void> = Promise.resolve();
   private failed: { error: unknown } | null = null;
+
+  static {
+    writeChunkWithCrc = (writer, data, crc) => writer.writeBytes(data, crc);
+  }
 
   constructor(onData: (chunk: Uint8Array) => void | Promise<void>) {
     this.onData = onData;
@@ -163,6 +174,11 @@ export class StreamingZipWriter {
    * bytes would take the member past the size it was started with.
    */
   writeChunk(data: Uint8Array): void {
+    this.writeBytes(data, null);
+  }
+
+  /** `writeChunk()`, with the member's CRC-32 through `data` given, or worked out here. */
+  private writeBytes(data: Uint8Array, crc: number | null): void {
     this.usable();
     const member = this.current;
     if (!member) throw refused('No file started. Call startFile() first.');
@@ -170,7 +186,7 @@ export class StreamingZipWriter {
       throw this.fail(refused('More bytes were written to a ZIP member than its size.'));
     }
     if (data.byteLength === 0) return;
-    member.crc = crc32(data, member.crc);
+    member.crc = crc ?? crc32(data, member.crc);
     member.written += data.byteLength;
     this.emit(data);
   }

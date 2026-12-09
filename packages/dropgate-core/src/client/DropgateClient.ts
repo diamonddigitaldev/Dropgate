@@ -58,7 +58,7 @@ import type { CryptoProvider } from '../crypto/index.js';
 import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../crypto/chunk-cipher.js';
 import { OperationCredentials, credentialExpired } from '../credentials.js';
 import type { CredentialProvider } from '../credentials.js';
-import { StreamingZipWriter } from '../zip/stream-zip.js';
+import { StreamingZipWriter, writeChunkWithCrc } from '../zip/stream-zip.js';
 import { DEFAULT_DIRECT_SETTINGS, appClosing, directSettings, startDirectReceive, startDirectSend } from './direct.js';
 import type { DirectHost, DirectSettings } from './direct.js';
 import { createObject, openObject, checkFiles, ObjectLayout, isChunkSize, HEADER_BYTES, SECRET_BYTES, MAX_FILES, TAG_BYTES } from '../object/index.js';
@@ -557,7 +557,7 @@ export class DropgateClient {
   private _registry = new OperationRegistry();
   /** Every encrypt, decrypt, key, hash and random number the client uses. */
   private readonly _crypto: CryptoProvider;
-  /** What seals and opens hosted objects' chunks, and hashes uploads': the provider, or the crypto worker the client was given. */
+  /** What seals and opens hosted objects' chunks, hashes uploads' and gives a ZIP download its CRC-32s: the provider, or the crypto worker the client was given. */
   private readonly _chunks: ChunkCipher;
   /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
   readonly #auth?: CredentialProvider;
@@ -1765,6 +1765,8 @@ export class DropgateClient {
       let finished = 0;
       let current: SinkWriter | null = null;
       let started = -1;
+      // The ZIP member's CRC-32 so far.
+      let memberCrc = 0;
       const downloadingText = () => (several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : 'Downloading...');
       const startFile = async (index: number) => {
         started = index;
@@ -1779,6 +1781,7 @@ export class DropgateClient {
         if (zip) {
           // The writer saves each member under its safe name, and tells two the same apart.
           await zipStep(() => zip.startFile(file.name, file.size));
+          memberCrc = 0;
         } else {
           current = await SinkWriter.open(sink, { name: file.name, size: file.size, index });
           open = current;
@@ -1799,7 +1802,9 @@ export class DropgateClient {
             const piece = bytes.subarray(at, at + length);
             if (started !== fileIndex) await startFile(fileIndex);
             if (zip) {
-              await zipStep(() => zip.writeChunk(piece));
+              // Worked out where the chunks are opened: in the crypto worker, where there is one.
+              memberCrc = await this._chunks.crc32(piece, memberCrc);
+              await zipStep(() => writeChunkWithCrc(zip, piece, memberCrc));
               await zipStep(() => zip.drained());
             } else {
               await current!.write(piece);

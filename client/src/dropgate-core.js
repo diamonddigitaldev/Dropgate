@@ -4941,11 +4941,49 @@ function warmAesGcm(bytes) {
   openAesGcmNow(key, nonce, sealAesGcmNow(key, nonce, new Uint8Array(bytes), ad), ad);
 }
 
+// src/zip/crc32.ts
+var TABLES = (() => {
+  const tables = new Int32Array(256 * 8);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    tables[n] = c;
+  }
+  for (let n = 0; n < 256; n++) {
+    let c = tables[n];
+    for (let t = 1; t < 8; t++) {
+      c = tables[c & 255] ^ c >>> 8;
+      tables[t * 256 + n] = c;
+    }
+  }
+  return tables;
+})();
+var T0 = TABLES.subarray(0, 256);
+var T1 = TABLES.subarray(256, 512);
+var T2 = TABLES.subarray(512, 768);
+var T3 = TABLES.subarray(768, 1024);
+var T4 = TABLES.subarray(1024, 1280);
+var T5 = TABLES.subarray(1280, 1536);
+var T6 = TABLES.subarray(1536, 1792);
+var T7 = TABLES.subarray(1792, 2048);
+function crc32(data, crc = 0) {
+  let c = ~crc;
+  const n = data.length;
+  let i = 0;
+  for (const end = n - n % 8; i < end; i += 8) {
+    const lo = c ^ (data[i] | data[i + 1] << 8 | data[i + 2] << 16 | data[i + 3] << 24);
+    c = T7[lo & 255] ^ T6[lo >>> 8 & 255] ^ T5[lo >>> 16 & 255] ^ T4[lo >>> 24] ^ T3[data[i + 4]] ^ T2[data[i + 5]] ^ T1[data[i + 6]] ^ T0[data[i + 7]];
+  }
+  for (; i < n; i++) c = T0[(c ^ data[i]) & 255] ^ c >>> 8;
+  return ~c >>> 0;
+}
+
 // src/crypto/chunk-cipher.ts
 var inlineChunks = (provider) => ({
   seal: (key, nonce, plaintext) => provider.encryptWithNonce(key, nonce, plaintext),
   open: (key, nonce, sealed) => provider.decryptWithNonce(key, nonce, sealed),
-  digest: (chunk) => provider.sha256(chunk)
+  digest: (chunk) => provider.sha256(chunk),
+  crc32: async (bytes, crc) => crc32(bytes, crc)
 });
 function yieldTask() {
   if (typeof MessageChannel !== "function") return new Promise((resolve) => setTimeout(resolve, 0));
@@ -4984,6 +5022,10 @@ var CryptoWorker = class {
   digest(chunk) {
     return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, { op: "digest" }, chunk);
   }
+  async crc32(bytes, crc) {
+    const out = await __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, { op: "crc32", crc }, bytes);
+    return new DataView(out.buffer, out.byteOffset, out.byteLength).getUint32(0);
+  }
 };
 _provider2 = new WeakMap();
 _script = new WeakMap();
@@ -4995,8 +5037,13 @@ _pending2 = new WeakMap();
 _CryptoWorker_instances = new WeakSet();
 run_fn2 = async function(call, data) {
   const provider = await __privateGet(this, _provider2).call(this);
-  const inline = () => {
+  const inline = async () => {
     if (call.op === "digest") return provider.sha256(data);
+    if (call.op === "crc32") {
+      const out = new Uint8Array(4);
+      new DataView(out.buffer).setUint32(0, crc32(data, call.crc));
+      return out;
+    }
     return call.op === "seal" ? provider.encryptWithNonce(call.key, call.nonce, data) : provider.decryptWithNonce(call.key, call.nonce, data);
   };
   if (provider.name !== "noble") return inline();
@@ -5005,15 +5052,16 @@ run_fn2 = async function(call, data) {
     await yieldTask();
     return inline();
   }
-  if (call.op !== "digest") checkNonce(call.nonce);
-  const keyCopy = call.op === "digest" ? null : nobleKeyCopy(call.key);
+  const sealing = call.op === "seal" || call.op === "open";
+  if (sealing) checkNonce(call.nonce);
+  const keyCopy = sealing ? nobleKeyCopy(call.key) : null;
   const id = __privateWrapper(this, _next)._++;
-  const request = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
+  const request = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : call.op === "crc32" ? { id, op: "crc32", data: data.slice().buffer, crc: call.crc } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
   try {
     return await new Promise((resolve, reject) => {
       __privateGet(this, _pending2).set(id, { resolve, reject, op: call.op });
       try {
-        worker.postMessage(request, request.op === "digest" ? [request.data] : [request.key, request.data]);
+        worker.postMessage(request, "key" in request ? [request.key, request.data] : [request.data]);
       } catch {
         __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
       }
@@ -5055,10 +5103,11 @@ answered_fn = function(reply) {
   const { id, ok, data } = reply ?? {};
   const call = typeof id === "number" ? __privateGet(this, _pending2).get(id) : void 0;
   if (!call) return;
-  if (ok === true && data instanceof ArrayBuffer) {
+  const length = call.op === "digest" ? 32 : call.op === "crc32" ? 4 : null;
+  if (ok === true && data instanceof ArrayBuffer && (length === null || data.byteLength === length)) {
     __privateGet(this, _pending2).delete(id);
     call.resolve(new Uint8Array(data));
-  } else if (ok === false && call.op !== "digest") {
+  } else if (ok === false && (call.op === "seal" || call.op === "open")) {
     __privateGet(this, _pending2).delete(id);
     call.reject(new DropgateError({
       code: call.op === "open" ? "INTEGRITY_FAILED" : "ENCRYPT_FAILED",
@@ -5189,43 +5238,6 @@ function credentialExpired(status, json) {
   return status === 401 && Boolean(json) && typeof json === "object" && json.code === "AUTH_EXPIRED";
 }
 
-// src/zip/crc32.ts
-var TABLES = (() => {
-  const tables = new Int32Array(256 * 8);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
-    tables[n] = c;
-  }
-  for (let n = 0; n < 256; n++) {
-    let c = tables[n];
-    for (let t = 1; t < 8; t++) {
-      c = tables[c & 255] ^ c >>> 8;
-      tables[t * 256 + n] = c;
-    }
-  }
-  return tables;
-})();
-var T0 = TABLES.subarray(0, 256);
-var T1 = TABLES.subarray(256, 512);
-var T2 = TABLES.subarray(512, 768);
-var T3 = TABLES.subarray(768, 1024);
-var T4 = TABLES.subarray(1024, 1280);
-var T5 = TABLES.subarray(1280, 1536);
-var T6 = TABLES.subarray(1536, 1792);
-var T7 = TABLES.subarray(1792, 2048);
-function crc32(data, crc = 0) {
-  let c = ~crc;
-  const n = data.length;
-  let i = 0;
-  for (const end = n - n % 8; i < end; i += 8) {
-    const lo = c ^ (data[i] | data[i + 1] << 8 | data[i + 2] << 16 | data[i + 3] << 24);
-    c = T7[lo & 255] ^ T6[lo >>> 8 & 255] ^ T5[lo >>> 16 & 255] ^ T4[lo >>> 24] ^ T3[data[i + 4]] ^ T2[data[i + 5]] ^ T1[data[i + 6]] ^ T0[data[i + 7]];
-  }
-  for (; i < n; i++) c = T0[(c ^ data[i]) & 255] ^ c >>> 8;
-  return ~c >>> 0;
-}
-
 // src/zip/stream-zip.ts
 var LOCAL_HEADER = 67324752;
 var DATA_DESCRIPTOR = 134695760;
@@ -5281,6 +5293,7 @@ function dosDateTime(when) {
 function refused(message) {
   return new DropgateError({ code: "INVALID_ARGUMENT", message });
 }
+var writeChunkWithCrc;
 var StreamingZipWriter = class {
   constructor(onData) {
     __publicField(this, "onData");
@@ -5330,6 +5343,10 @@ var StreamingZipWriter = class {
    * bytes would take the member past the size it was started with.
    */
   writeChunk(data) {
+    this.writeBytes(data, null);
+  }
+  /** `writeChunk()`, with the member's CRC-32 through `data` given, or worked out here. */
+  writeBytes(data, crc) {
     this.usable();
     const member = this.current;
     if (!member) throw refused("No file started. Call startFile() first.");
@@ -5337,7 +5354,7 @@ var StreamingZipWriter = class {
       throw this.fail(refused("More bytes were written to a ZIP member than its size."));
     }
     if (data.byteLength === 0) return;
-    member.crc = crc32(data, member.crc);
+    member.crc = crc ?? crc32(data, member.crc);
     member.written += data.byteLength;
     this.emit(data);
   }
@@ -5444,6 +5461,7 @@ var StreamingZipWriter = class {
     });
   }
 };
+writeChunkWithCrc = (writer, data, crc) => writer.writeBytes(data, crc);
 
 // src/dgdtp/cpace.ts
 var DSI = "CPace255";
@@ -14837,7 +14855,7 @@ var DropgateClient = class {
     __publicField(this, "_registry", new OperationRegistry());
     /** Every encrypt, decrypt, key, hash and random number the client uses. */
     __publicField(this, "_crypto");
-    /** What seals and opens hosted objects' chunks, and hashes uploads': the provider, or the crypto worker the client was given. */
+    /** What seals and opens hosted objects' chunks, hashes uploads' and gives a ZIP download its CRC-32s: the provider, or the crypto worker the client was given. */
     __publicField(this, "_chunks");
     /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
     __privateAdd(this, _auth);
@@ -15863,6 +15881,7 @@ var DropgateClient = class {
       let finished = 0;
       let current = null;
       let started = -1;
+      let memberCrc = 0;
       const downloadingText = () => several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : "Downloading...";
       const startFile = async (index) => {
         started = index;
@@ -15876,6 +15895,7 @@ var DropgateClient = class {
         });
         if (zip2) {
           await zipStep(() => zip2.startFile(file.name, file.size));
+          memberCrc = 0;
         } else {
           current = await SinkWriter.open(sink, { name: file.name, size: file.size, index });
           open = current;
@@ -15893,7 +15913,8 @@ var DropgateClient = class {
             const piece = bytes.subarray(at, at + length);
             if (started !== fileIndex) await startFile(fileIndex);
             if (zip2) {
-              await zipStep(() => zip2.writeChunk(piece));
+              memberCrc = await this._chunks.crc32(piece, memberCrc);
+              await zipStep(() => writeChunkWithCrc(zip2, piece, memberCrc));
               await zipStep(() => zip2.drained());
             } else {
               await current.write(piece);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import zlib from 'node:zlib';
 import { zip, DropgateError } from '../src/index.js';
 import { recordArchive, readZip, type ReadArchive } from './helpers/zip-reader.js';
+import { writeChunkWithCrc } from '../src/zip/stream-zip.js';
 
 const GiB = 1024 ** 3;
 /** One shared buffer of zeros: the recorder keeps chunks of it as their length. */
@@ -95,6 +96,33 @@ describe("core's ZIP writer: the classic format for small archives", () => {
     await writer.drained();
     expect(order, "the member's own bytes, not a copy, between its header and descriptor").toEqual(['record', 'data', 'record']);
     await writer.finalize();
+  });
+
+  it("takes each chunk's CRC-32 from core where it was worked out elsewhere: the archive the same, byte for byte, and its size still checked", async () => {
+    const members = [{ name: 'a.bin', bytes: pattern(5000, 1) }, { name: 'b.bin', bytes: pattern(70_000, 2) }];
+    const write = async (given: boolean) => {
+      const out: Buffer[] = [];
+      const writer = zip.writer((chunk) => { out.push(Buffer.from(chunk)); });
+      for (const member of members) {
+        writer.startFile(member.name, member.bytes.length);
+        let crc = 0;
+        for (let at = 0; at < member.bytes.length; at += 4096) {
+          const piece = member.bytes.subarray(at, at + 4096);
+          crc = zlib.crc32(piece, crc) >>> 0;
+          if (given) writeChunkWithCrc(writer, piece, crc);
+          else writer.writeChunk(piece);
+        }
+        writer.endFile();
+      }
+      await writer.finalize();
+      return Buffer.concat(out);
+    };
+    const archive = await write(true);
+    expect(archive.equals(await write(false))).toBe(true);
+    expectMembers(readZip([{ bytes: new Uint8Array(archive) }]), members);
+    const writer = zip.writer(() => {});
+    writer.startFile('c.bin', 3);
+    expect(() => writeChunkWithCrc(writer, pattern(4, 3), 0)).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
   });
 });
 
