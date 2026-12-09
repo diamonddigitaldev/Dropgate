@@ -336,8 +336,8 @@ export interface DropgateClientOptions {
    * The URL of core's crypto worker script, `dropgate-core-worker.js` from
    * this package's `dist/`, served by your own site. Where core uses its
    * JavaScript crypto (a page with no secure context) and `Worker` exists,
-   * every hosted upload's chunk is sealed and every download's chunk opened in
-   * that worker, so the page's thread stays free. With WebCrypto it's never
+   * every hosted upload's chunk is sealed and hashed and every download's
+   * chunk opened in that worker, so the page's thread stays free. With WebCrypto it's never
    * used. A worker that can't start or stops part-way leaves the chunks to
    * this thread, with a turn for the page between them. A string or a URL;
    * anything else is INVALID_ARGUMENT.

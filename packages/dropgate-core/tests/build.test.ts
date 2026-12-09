@@ -88,7 +88,7 @@ describe("The crypto worker's build", () => {
   ];
 
   for (const { name, url } of files) {
-    it(`${name} is a classic script that starts with the notice and holds @noble's AES-GCM and its message loop alone`, () => {
+    it(`${name} is a classic script that starts with the notice and holds @noble's AES-GCM, its SHA-256 and the message loop alone`, () => {
       expect(existsSync(url), `${name} is missing: run npm run build first`).toBe(true);
       const build = readFileSync(url, 'utf8').replace(/\r\n/g, '\n');
       expect(build.indexOf(buildBanner()), 'the MIT notice, near the top').toBeGreaterThanOrEqual(0);
@@ -96,15 +96,17 @@ describe("The crypto worker's build", () => {
       // A classic script: no import or export, so `new Worker(url)` starts it in every engine.
       expect(/^\s*(import|export)\b/m.test(build), 'an import or export').toBe(false);
       expect(IMPORTS_NOBLE.test(build), `${name} imports @noble/`).toBe(false);
-      // AES-GCM (its GHASH) and the loop are there.
+      // AES-GCM (its GHASH), SHA-256 (its first IV word, 0x6a09e667, minified to decimal) and the loop are there.
       expect(build).toContain('noble-ciphers - MIT License (c) 2023 Paul Miller (paulmillr.com)');
+      expect(build).toContain('1779033703');
       expect(build).toMatch(/\.onmessage=/);
       expect(build).toMatch(/\.postMessage\(/);
-      // And nothing else of core: no curves (Elligator's J, X25519), no hashes, no client, no network.
-      for (const absent of ['486662', 'noble-curves', 'noble-hashes', 'DropgateClient', 'DropgateError', 'fetch(', 'WebSocket', 'RTCPeerConnection', 'indexedDB', 'localStorage']) {
+      // And nothing else of core: no curves (Elligator's J, X25519), no SHA-512 (its second IV word's low half,
+      // 0xf3bcc908), no client, no network.
+      for (const absent of ['486662', 'noble-curves', '4089235720', 'DropgateClient', 'DropgateError', 'fetch(', 'WebSocket', 'RTCPeerConnection', 'indexedDB', 'localStorage']) {
         expect(build.includes(absent), `${name} holds ${absent}`).toBe(false);
       }
-      expect(build.length, 'small: AES-GCM and a loop').toBeLessThan(20_000);
+      expect(build.length, 'small: AES-GCM, SHA-256 and a loop').toBeLessThan(20_000);
     });
   }
 

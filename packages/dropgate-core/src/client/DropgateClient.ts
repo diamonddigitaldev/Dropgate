@@ -557,7 +557,7 @@ export class DropgateClient {
   private _registry = new OperationRegistry();
   /** Every encrypt, decrypt, key, hash and random number the client uses. */
   private readonly _crypto: CryptoProvider;
-  /** What seals and opens hosted objects' chunks: the provider, or the crypto worker the client was given. */
+  /** What seals and opens hosted objects' chunks, and hashes uploads': the provider, or the crypto worker the client was given. */
   private readonly _chunks: ChunkCipher;
   /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
   readonly #auth?: CredentialProvider;
@@ -1309,7 +1309,8 @@ export class DropgateClient {
           }
           body = writer ? await writer.seal(i, plaintext) : plaintext;
         }
-        sending = { index: i, body, digest: this.base64.encode(await this._crypto.sha256(body)) };
+        // Hashed where it's sealed: in the crypto worker, where there is one.
+        sending = { index: i, body, digest: this.base64.encode(await this._chunks.digest(body)) };
       }
 
       const { body, digest } = sending;

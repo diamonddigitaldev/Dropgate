@@ -1,13 +1,14 @@
-// How a hosted object's chunks are sealed and opened: by the provider, on the
-// caller's thread, or, where core runs on @noble and the app has named a
-// crypto worker (the client's `cryptoWorker`), in that worker.
+// How a hosted object's chunks are sealed and opened, and an upload's chunks
+// hashed for their Content-Digest: by the provider, on the caller's thread,
+// or, where core runs on @noble and the app has named a crypto worker (the
+// client's `cryptoWorker`), in that worker.
 //
-// @noble's AES-GCM is synchronous: on a page with no secure context, every
-// chunk sealed or opened holds the page's thread until it's done (seconds a
-// chunk on a phone), and where a browser hands over a whole response at once a
-// download's chunks run back to back with no paint at all. In a worker, the
-// page keeps its turns. WebCrypto's AES-GCM already runs off the caller's
-// thread, so with WebCrypto no worker is ever made.
+// @noble's AES-GCM and SHA-256 are synchronous: on a page with no secure
+// context, every chunk sealed, opened or hashed holds the page's thread until
+// it's done (seconds a chunk on a phone), and where a browser hands over a
+// whole response at once a download's chunks run back to back with no paint
+// at all. In a worker, the page keeps its turns. WebCrypto already runs off the
+// caller's thread, so with WebCrypto no worker is ever made.
 //
 // Only the chunks go to the worker: Noise, key derivation, HMACs, the object's
 // header and its meta stay where they are. Each call is one message carrying
@@ -17,17 +18,26 @@ import { checkNonce, type ContentKey, type CryptoProvider, type NamedCryptoProvi
 import type { ChunkReply, ChunkRequest } from './chunk-worker.js';
 import { nobleKeyCopy } from './noble.js';
 
-/** Seals and opens an object's chunks, as `encryptWithNonce()` and `decryptWithNonce()` do with no associated data. */
+/**
+ * Seals and opens an object's chunks, as `encryptWithNonce()` and
+ * `decryptWithNonce()` do with no associated data, and hashes an upload's
+ * chunks, as `sha256()` does.
+ */
 export interface ChunkCipher {
   seal(key: ContentKey, nonce: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
   open(key: ContentKey, nonce: Uint8Array, sealed: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
+  digest(chunk: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
 }
 
-/** Chunks sealed and opened by `provider` itself. */
+/** Chunks sealed, opened and hashed by `provider` itself. */
 export const inlineChunks = (provider: CryptoProvider): ChunkCipher => ({
   seal: (key, nonce, plaintext) => provider.encryptWithNonce(key, nonce, plaintext),
   open: (key, nonce, sealed) => provider.decryptWithNonce(key, nonce, sealed),
+  digest: (chunk) => provider.sha256(chunk),
 });
+
+/** One call for the worker: to seal or open with a key and nonce, or to hash. */
+type Call = { readonly op: 'seal' | 'open'; readonly key: ContentKey; readonly nonce: Uint8Array } | { readonly op: 'digest' };
 
 /** What core needs of a `Worker`. */
 interface WorkerLike {
@@ -61,8 +71,8 @@ export function yieldTask(): Promise<void> {
 const GONE = Symbol('the crypto worker is gone');
 
 /**
- * Chunks sealed and opened in the crypto worker at `script`, while the
- * runtime's chosen provider is @noble; with WebCrypto, by the provider, as
+ * Chunks sealed, opened and hashed in the crypto worker at `script`, while
+ * the runtime's chosen provider is @noble; with WebCrypto, by the provider, as
  * ever. `workerClass` gives the runtime's `Worker`, if it has one. The worker is made at the first chunk and kept while the client is.
  * One that can't be made or started (no `Worker`, a missing script, a CSP
  * that forbids it), or that stops part-way, leaves that call and every later
@@ -84,32 +94,42 @@ export class CryptoWorker implements ChunkCipher {
   }
 
   seal(key: ContentKey, nonce: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-    return this.#run('seal', key, nonce, plaintext);
+    return this.#run({ op: 'seal', key, nonce }, plaintext);
   }
 
   open(key: ContentKey, nonce: Uint8Array, sealed: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-    return this.#run('open', key, nonce, sealed);
+    return this.#run({ op: 'open', key, nonce }, sealed);
   }
 
-  async #run(op: ChunkRequest['op'], key: ContentKey, nonce: Uint8Array, data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  digest(chunk: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+    return this.#run({ op: 'digest' }, chunk);
+  }
+
+  async #run(call: Call, data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
     const provider = await this.#provider();
-    const inline = () => (op === 'seal' ? provider.encryptWithNonce(key, nonce, data) : provider.decryptWithNonce(key, nonce, data));
+    const inline = () => {
+      if (call.op === 'digest') return provider.sha256(data);
+      return call.op === 'seal' ? provider.encryptWithNonce(call.key, call.nonce, data) : provider.decryptWithNonce(call.key, call.nonce, data);
+    };
     if (provider.name !== 'noble') return inline();
     const worker = this.#started();
     if (!worker) {
       await yieldTask();
       return inline();
     }
-    checkNonce(nonce);
+    if (call.op !== 'digest') checkNonce(call.nonce);
     // Copies, each a buffer of its own, transferred: the caller's bytes stay
     // whole, for the call to be done inline if the worker stops part-way.
-    const keyCopy = nobleKeyCopy(key);
-    const request: ChunkRequest = { id: this.#next++, op, key: keyCopy.buffer, nonce: nonce.slice().buffer, data: data.slice().buffer };
+    const keyCopy = call.op === 'digest' ? null : nobleKeyCopy(call.key);
+    const id = this.#next++;
+    const request: ChunkRequest = call.op === 'digest'
+      ? { id, op: 'digest', data: data.slice().buffer }
+      : { id, op: call.op, key: keyCopy!.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
     try {
       return await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
-        this.#pending.set(request.id, { resolve, reject, op });
+        this.#pending.set(id, { resolve, reject, op: call.op });
         try {
-          worker.postMessage(request, [request.key, request.data]);
+          worker.postMessage(request, request.op === 'digest' ? [request.data] : [request.key, request.data]);
         } catch {
           this.#lost();
         }
@@ -120,7 +140,7 @@ export class CryptoWorker implements ChunkCipher {
       return inline();
     } finally {
       // Sent, the copy is the worker's; unsent, it's written over here.
-      if (keyCopy.byteLength > 0) keyCopy.fill(0);
+      if (keyCopy && keyCopy.byteLength > 0) keyCopy.fill(0);
     }
   }
 
@@ -158,7 +178,7 @@ export class CryptoWorker implements ChunkCipher {
     if (ok === true && data instanceof ArrayBuffer) {
       this.#pending.delete(id!);
       call.resolve(new Uint8Array(data));
-    } else if (ok === false) {
+    } else if (ok === false && call.op !== 'digest') {
       this.#pending.delete(id!);
       // ChunkOpener and ChunkSealer say what it means, as they do inline.
       call.reject(new DropgateError({
@@ -166,7 +186,8 @@ export class CryptoWorker implements ChunkCipher {
         message: call.op === 'open' ? "AES-GCM couldn't open it." : "AES-GCM couldn't seal it.",
       }));
     } else {
-      // An answer that isn't one: not a worker core can trust with the rest.
+      // An answer that isn't one, or a hash it couldn't give (any bytes can be
+      // hashed): not a worker core can trust with the rest.
       this.#lost();
     }
   }

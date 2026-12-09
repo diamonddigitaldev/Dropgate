@@ -4944,7 +4944,8 @@ function warmAesGcm(bytes) {
 // src/crypto/chunk-cipher.ts
 var inlineChunks = (provider) => ({
   seal: (key, nonce, plaintext) => provider.encryptWithNonce(key, nonce, plaintext),
-  open: (key, nonce, sealed) => provider.decryptWithNonce(key, nonce, sealed)
+  open: (key, nonce, sealed) => provider.decryptWithNonce(key, nonce, sealed),
+  digest: (chunk) => provider.sha256(chunk)
 });
 function yieldTask() {
   if (typeof MessageChannel !== "function") return new Promise((resolve) => setTimeout(resolve, 0));
@@ -4975,10 +4976,13 @@ var CryptoWorker = class {
     __privateSet(this, _workerClass, workerClass);
   }
   seal(key, nonce, plaintext) {
-    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, "seal", key, nonce, plaintext);
+    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, { op: "seal", key, nonce }, plaintext);
   }
   open(key, nonce, sealed) {
-    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, "open", key, nonce, sealed);
+    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, { op: "open", key, nonce }, sealed);
+  }
+  digest(chunk) {
+    return __privateMethod(this, _CryptoWorker_instances, run_fn2).call(this, { op: "digest" }, chunk);
   }
 };
 _provider2 = new WeakMap();
@@ -4989,23 +4993,27 @@ _failed = new WeakMap();
 _next = new WeakMap();
 _pending2 = new WeakMap();
 _CryptoWorker_instances = new WeakSet();
-run_fn2 = async function(op, key, nonce, data) {
+run_fn2 = async function(call, data) {
   const provider = await __privateGet(this, _provider2).call(this);
-  const inline = () => op === "seal" ? provider.encryptWithNonce(key, nonce, data) : provider.decryptWithNonce(key, nonce, data);
+  const inline = () => {
+    if (call.op === "digest") return provider.sha256(data);
+    return call.op === "seal" ? provider.encryptWithNonce(call.key, call.nonce, data) : provider.decryptWithNonce(call.key, call.nonce, data);
+  };
   if (provider.name !== "noble") return inline();
   const worker = __privateMethod(this, _CryptoWorker_instances, started_fn).call(this);
   if (!worker) {
     await yieldTask();
     return inline();
   }
-  checkNonce(nonce);
-  const keyCopy = nobleKeyCopy(key);
-  const request = { id: __privateWrapper(this, _next)._++, op, key: keyCopy.buffer, nonce: nonce.slice().buffer, data: data.slice().buffer };
+  if (call.op !== "digest") checkNonce(call.nonce);
+  const keyCopy = call.op === "digest" ? null : nobleKeyCopy(call.key);
+  const id = __privateWrapper(this, _next)._++;
+  const request = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
   try {
     return await new Promise((resolve, reject) => {
-      __privateGet(this, _pending2).set(request.id, { resolve, reject, op });
+      __privateGet(this, _pending2).set(id, { resolve, reject, op: call.op });
       try {
-        worker.postMessage(request, [request.key, request.data]);
+        worker.postMessage(request, request.op === "digest" ? [request.data] : [request.key, request.data]);
       } catch {
         __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
       }
@@ -5015,7 +5023,7 @@ run_fn2 = async function(op, key, nonce, data) {
     await yieldTask();
     return inline();
   } finally {
-    if (keyCopy.byteLength > 0) keyCopy.fill(0);
+    if (keyCopy && keyCopy.byteLength > 0) keyCopy.fill(0);
   }
 };
 /** The worker, made now if this is the first chunk; null if it can't be. */
@@ -5050,7 +5058,7 @@ answered_fn = function(reply) {
   if (ok === true && data instanceof ArrayBuffer) {
     __privateGet(this, _pending2).delete(id);
     call.resolve(new Uint8Array(data));
-  } else if (ok === false) {
+  } else if (ok === false && call.op !== "digest") {
     __privateGet(this, _pending2).delete(id);
     call.reject(new DropgateError({
       code: call.op === "open" ? "INTEGRITY_FAILED" : "ENCRYPT_FAILED",
@@ -14829,7 +14837,7 @@ var DropgateClient = class {
     __publicField(this, "_registry", new OperationRegistry());
     /** Every encrypt, decrypt, key, hash and random number the client uses. */
     __publicField(this, "_crypto");
-    /** What seals and opens hosted objects' chunks: the provider, or the crypto worker the client was given. */
+    /** What seals and opens hosted objects' chunks, and hashes uploads': the provider, or the crypto worker the client was given. */
     __publicField(this, "_chunks");
     /** Where a credential comes from, for a server that asks for one: private, so it's never listed or serialised. */
     __privateAdd(this, _auth);
@@ -15459,7 +15467,7 @@ var DropgateClient = class {
           }
           body2 = writer ? await writer.seal(i, plaintext) : plaintext;
         }
-        sending = { index: i, body: body2, digest: this.base64.encode(await this._crypto.sha256(body2)) };
+        sending = { index: i, body: body2, digest: this.base64.encode(await this._chunks.digest(body2)) };
       }
       const { body, digest } = sending;
       try {

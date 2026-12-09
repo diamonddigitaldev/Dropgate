@@ -1,23 +1,27 @@
 // What the crypto worker does with each message: seal or open one hosted
-// object chunk with @noble's AES-256-GCM, and answer. src/worker.ts is the
-// worker build's whole script, this and its message loop; chunk-cipher.ts is
-// the page's side, which sends the messages.
+// object chunk with @noble's AES-256-GCM, or give an upload chunk's SHA-256
+// with @noble's, and answer. src/worker.ts is the worker build's whole script,
+// this and its message loop; chunk-cipher.ts is the page's side, which sends
+// the messages.
 //
 // It keeps nothing. Each message brings everything the call needs: the
-// operation, a copy of the key's 32 bytes, the nonce, the data and any
-// associated data. The key and the data are written over once used, the result
-// goes back as a transfer, and nothing outlives the call.
+// operation, the data and, to seal or open, a copy of the key's 32 bytes, the
+// nonce and any associated data. The key and the data are written over once
+// used, the result goes back as a transfer, and nothing outlives the call.
 import { gcm } from '@noble/ciphers/aes.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 /** One call to the crypto worker. Every buffer is the worker's to keep for the call, then to drop. */
-export interface ChunkRequest {
-  readonly id: number;
-  readonly op: 'seal' | 'open';
-  readonly key: ArrayBuffer;
-  readonly nonce: ArrayBuffer;
-  readonly data: ArrayBuffer;
-  readonly associatedData?: ArrayBuffer;
-}
+export type ChunkRequest =
+  | {
+    readonly id: number;
+    readonly op: 'seal' | 'open';
+    readonly key: ArrayBuffer;
+    readonly nonce: ArrayBuffer;
+    readonly data: ArrayBuffer;
+    readonly associatedData?: ArrayBuffer;
+  }
+  | { readonly id: number; readonly op: 'digest'; readonly data: ArrayBuffer };
 
 /** The crypto worker's answer: the result as a buffer of its own, or that it couldn't (a tag that failed, for one). */
 export type ChunkReply = { readonly id: number; readonly ok: true; readonly data: ArrayBuffer } | { readonly id: number; readonly ok: false };
@@ -32,14 +36,18 @@ export function answerChunk(request: ChunkRequest): { reply: ChunkReply; transfe
   let key: Uint8Array | undefined;
   let data: Uint8Array | undefined;
   try {
-    key = new Uint8Array(request.key);
     data = new Uint8Array(request.data);
-    const ad = request.associatedData === undefined ? undefined : new Uint8Array(request.associatedData);
-    const cipher = gcm(key, new Uint8Array(request.nonce), ad);
     let out: Uint8Array;
-    if (request.op === 'seal') out = cipher.encrypt(data);
-    else if (request.op === 'open') out = cipher.decrypt(data);
-    else return { reply: { id, ok: false }, transfer: [] };
+    if (request.op === 'digest') {
+      out = sha256(data);
+    } else {
+      key = new Uint8Array(request.key);
+      const ad = request.associatedData === undefined ? undefined : new Uint8Array(request.associatedData);
+      const cipher = gcm(key, new Uint8Array(request.nonce), ad);
+      if (request.op === 'seal') out = cipher.encrypt(data);
+      else if (request.op === 'open') out = cipher.decrypt(data);
+      else return { reply: { id, ok: false }, transfer: [] };
+    }
     const buffer = whole(out);
     return { reply: { id, ok: true, data: buffer }, transfer: [buffer] };
   } catch {

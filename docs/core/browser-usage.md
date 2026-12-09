@@ -29,7 +29,7 @@ Under the limit, an encrypted hosted download on such a page comes in windows of
 
 ## The Crypto Worker
 
-On a page with no Web Crypto, core's JavaScript crypto seals and opens each chunk on the page's thread, which can freeze a phone's page for seconds a chunk. Serve core's worker script beside the bundle and name it with `cryptoWorker`, and core does that work in a worker ([The Crypto Worker](api-reference.md#the-crypto-worker)):
+On a page with no Web Crypto, core's JavaScript crypto seals, opens and hashes each chunk on the page's thread, which can freeze a phone's page for seconds a chunk. Serve core's worker script beside the bundle and name it with `cryptoWorker`, and core does that work in a worker ([The Crypto Worker](api-reference.md#the-crypto-worker)):
 
 ```html
 <script type="module">
@@ -38,6 +38,6 @@ On a page with no Web Crypto, core's JavaScript crypto seals and opens each chun
 </script>
 ```
 
-* **The script** is `dist/dropgate-core-worker.js` in the package: a classic worker script, so `new Worker(url)` starts it in every browser, holding `@noble`'s AES-GCM and nothing else of core. The package exports it as `@dropgate/core/worker`, so a bundler can give you its URL (in Vite, `import cryptoWorker from '@dropgate/core/worker?url'`). Serve it from your own site; a worker can't be loaded from another origin. The Dropgate Server's Web UI serves it as `/js/dropgate-core-worker.js`.
+* **The script** is `dist/dropgate-core-worker.js` in the package: a classic worker script, so `new Worker(url)` starts it in every browser, holding `@noble`'s AES-GCM and SHA-256 and nothing else of core. The package exports it as `@dropgate/core/worker`, so a bundler can give you its URL (in Vite, `import cryptoWorker from '@dropgate/core/worker?url'`). Serve it from your own site; a worker can't be loaded from another origin. The Dropgate Server's Web UI serves it as `/js/dropgate-core-worker.js`.
 * **Your Content Security Policy** must allow it: `worker-src 'self'` (the Dropgate Server sends `worker-src 'self' blob:`). With no `worker-src`, `child-src` applies, then `script-src`, then `default-src`.
 * **If it isn't there,** or the policy blocks it, core does the work on the page's thread, with a turn for the page between chunks: slower to paint, never wrong.
