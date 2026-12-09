@@ -1,14 +1,21 @@
 import { DropgateClient } from './dropgate-core.js';
 
+/** Core's crypto worker, beside core in this folder. */
+const CRYPTO_WORKER = '/js/dropgate-core-worker.js';
+
 /**
  * A client for the server this page came from. A page served over plain HTTP
  * from another machine came over a connection that isn't secure, as everything
  * it sends will: the operator chose to serve it that way, and whoever opened it
  * typed or followed an http:// address. So its own server is allowed as it is,
  * and nothing else ever is: there's no other server, and no fallback.
+ *
+ * Without a secure context core encrypts on its own JavaScript crypto, which
+ * would hold the page's thread for every chunk: the crypto worker, served
+ * beside core, does it there instead. With Web Crypto it's never made.
  */
 export function pageClient() {
-  return new DropgateClient({ server: location.origin, allowInsecure: location.protocol === 'http:' });
+  return new DropgateClient({ server: location.origin, cryptoWorker: CRYPTO_WORKER, allowInsecure: location.protocol === 'http:' });
 }
 
 /**
