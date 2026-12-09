@@ -229,8 +229,15 @@ describe('the secure channel over werift, Node to Node, real DTLS on loopback', 
       }
       add(type, listener, options as never);
     }) as typeof channel.addEventListener;
-    const records = Array.from({ length: 24 }, () => random(65519));
-    for (const record of records) await receiver.send(record);
+    // Records sent until werift's buffer is above the low-water mark: on loopback it can drain as fast as
+    // two dozen are sent, so a fixed number may never fill it.
+    const records: Uint8Array[] = [];
+    while (records.length < 24 || channel.bufferedAmount <= LOW_WATER_BYTES) {
+      if (records.length === 400) throw new Error("werift's buffer never filled past the low-water mark");
+      const record = random(65519);
+      records.push(record);
+      await receiver.send(record);
+    }
     expect(channel.bufferedAmount).toBeGreaterThan(LOW_WATER_BYTES);
     await within(receiver.writable(), 10000, 'writable()');
     expect(channel.bufferedAmount).toBeLessThanOrEqual(LOW_WATER_BYTES);
