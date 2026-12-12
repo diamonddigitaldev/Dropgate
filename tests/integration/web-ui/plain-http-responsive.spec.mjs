@@ -17,13 +17,28 @@
 // - A download comes in windows of whole chunks, one at a time under one
 //   lease: the first from byte 0, the rest with the lease and If-Range.
 // - Every file comes back byte for byte.
+//
+// A direct transfer's records are 64 KiB whatever the server's chunks, and
+// come in bursts: core opens or seals each on the page, and hashes each 1 MiB
+// block there, giving the page a turn every 50 ms or so. Chromium's CPU is
+// slowed for these, as a slower device's would be: 4 times receiving, and 10
+// times sending, whose bursts are shorter (the pump stops at 1 MiB buffered).
+//
+// - The receive page at the LAN address, receiving from a home page on
+//   127.0.0.1, and the home page there, sending to a receive page on
+//   127.0.0.1, are never held more than 250 ms at a time (not WebKit on
+//   Windows, which has no WebRTC).
+// - Without the turns, each holds it for longer in Chromium: the same flow,
+//   on a page whose core never takes one. Firefox and WebKit can't be slowed,
+//   and at full speed neither is held long either way: there the same flow
+//   runs without the turns, byte for byte, its hold noted on the test.
 import fs from 'node:fs';
 import { DropgateClient } from '../../../client/src/dropgate-core.js';
 import { madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { download } from '../helpers/webui.mjs';
+import { describePeers, download, openDirectLink, recordPeerConnections, sendDirectFromHomePage } from '../helpers/webui.mjs';
 
 const MIB = 1024 * 1024;
 const CHUNK = 64 * MIB;
@@ -45,9 +60,10 @@ const at = (origin, link) => {
  * A new page whose thread is watched from its first script: start() begins,
  * and stop() gives the longest it was held, as the longest gap between two
  * ticks of a 50 ms interval, less the 50 ms. With `worker` false, its client
- * is made without the crypto worker. `workers` lists the workers it makes.
+ * is made without the crypto worker; with `turns` false, its core never gives
+ * the page a turn in a direct transfer. `workers` lists the workers it makes.
  */
-async function watchedPage(context, { worker = true } = {}) {
+async function watchedPage(context, { worker = true, turns = true } = {}) {
     const page = await context.newPage();
     await page.addInitScript(() => {
         let last = 0;
@@ -76,6 +92,15 @@ async function watchedPage(context, { worker = true } = {}) {
             const named = 'cryptoWorker: CRYPTO_WORKER, ';
             if (!source.includes(named)) throw new Error("page-common.js doesn't name the crypto worker as this test expects.");
             await route.fulfill({ response: res, body: source.replace(named, '') });
+        });
+    }
+    if (!turns) {
+        await page.route('**/js/dropgate-core.js', async (route) => {
+            const res = await route.fetch();
+            const source = await res.text();
+            const budget = 'var TURN_BUDGET_MS = 50;';
+            if (!source.includes(budget)) throw new Error("dropgate-core.js doesn't set the turns' budget as this test expects.");
+            await route.fulfill({ response: res, body: source.replace(budget, 'var TURN_BUDGET_MS = Infinity;') });
         });
     }
     const workers = [];
@@ -245,4 +270,112 @@ test('an encrypted upload never holds the page, downloads byte for byte, and hol
         }
         await page.close();
     }
+});
+
+test.describe('a direct transfer', () => {
+    // Each page is at the one LAN address or on 127.0.0.1, loading and opening its rendezvous sockets: the rate limiter isn't what's tested.
+    test.use({ localStun: true, serverEnv: { RATE_LIMIT_MAX_REQUESTS: '0' } });
+
+    /** How much slower Chromium's CPU is made for each. */
+    const SLOWER = { receive: 4, send: 10 };
+    /** The file each test sends: 48 MiB, a few hundred bursts of records. */
+    const SIZE = 48 * MIB + 3;
+
+    test.beforeEach(async ({ browserName, context, otherContext }) => {
+        test.skip(browserName === 'webkit' && process.platform === 'win32', "Playwright's WebKit on Windows has no RTCPeerConnection");
+        // WebKit hides its addresses behind mDNS names, which the other WebKit would look up on the network.
+        for (const c of [context, otherContext]) await recordPeerConnections(c, { dropMdnsNames: browserName === 'webkit' });
+    });
+
+    /** In Chromium, the page's CPU slowed `rate` times. */
+    async function slowed(page, browserName, rate) {
+        if (browserName !== 'chromium') return;
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+    }
+
+    /** The offer is shown on `receiver`; failing, it says what each peer found and was given. */
+    async function offered(receiver, sender) {
+        await expect(receiver.locator('#download-button')).toBeVisible({ timeout: 30_000 }).catch(async (err) => {
+            throw new Error(`${err.message}\n${await describePeers({ 'the sending page': sender, 'the receive page': receiver })}`);
+        });
+    }
+
+    /** `file` written to this test's own folder, for a sending page to choose by its path: Playwright takes a file over 50 MB only that way. */
+    function onDisk(testInfo, file) {
+        const path = testInfo.outputPath(file.name);
+        fs.writeFileSync(path, file.buffer);
+        return path;
+    }
+
+    /** With the turns, the page was never held more than the limit; without them, in Chromium, longer. */
+    function expectTurns({ heldMs }, turns, what) {
+        test.info().annotations.push({ type: 'held', description: `${what}${turns ? '' : ' without the turns'}: ${heldMs} ms` });
+        if (turns) expect(heldMs, `${what}: the longest the page was held, in ms`).toBeLessThanOrEqual(LIMIT_MS);
+        else if (test.info().project.name === 'chromium') expect(heldMs, `${what} without the turns: the longest the page was held, in ms`).toBeGreaterThan(LIMIT_MS);
+    }
+
+    test("a direct receive never holds the receive page; without the turns, Chromium's is held", async ({ context, otherContext, lanOrigin, browserName }, testInfo) => {
+        test.setTimeout(5 * 60_000);
+        const file = madeUpFile('Received responsively é.bin', SIZE, 21);
+        const path = onDisk(testInfo, file);
+
+        for (const turns of [true, false]) {
+            const sender = await otherContext.newPage();
+            const { link } = await sendDirectFromHomePage(sender, [path]);
+            const { page } = await watchedPage(context, { turns });
+            await openDirectLink(page, at(lanOrigin, link));
+            await (await confirm(page)).click();
+            await offered(page, sender);
+            await slowed(page, browserName, SLOWER.receive);
+            const m = await heldWhile(page, async () => {
+                const got = await download(page, page.locator('#download-button'));
+                await expect(page.locator('#title')).toHaveText('Transfer Handed Over', { timeout: 120_000 });
+                return got;
+            });
+            expect(summary(m.result.bytes), 'byte for byte').toEqual(summary(file.buffer));
+            expectTurns(m, turns, 'a direct receive');
+            await expect(sender.locator('#shareTitle')).toHaveText(/complete/i, { timeout: 30_000 });
+            await page.close();
+            await sender.close();
+        }
+    });
+
+    test("a direct send never holds the home page; without the turns, Chromium's is held", async ({ context, otherContext, lanOrigin, baseURL, browserName }, testInfo) => {
+        test.setTimeout(5 * 60_000);
+        const file = madeUpFile('Sent responsively é.bin', SIZE, 22);
+        const path = onDisk(testInfo, file);
+
+        for (const turns of [true, false]) {
+            const { page } = await watchedPage(context, { turns });
+            secretsOf(page).addFiles([file]);
+            await page.goto(`${lanOrigin}/`);
+            await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
+            await page.locator('#modeP2P').click();
+            await expect(page.locator('#p2pInfo')).toBeVisible();
+            await page.locator('#fileInput').setInputFiles(path);
+            await page.locator('#startBtn').click();
+            await (await confirm(page)).click();
+            await expect(page.locator('#p2pWaitCard')).toBeVisible({ timeout: 15_000 });
+            const link = await page.locator('#p2pLink').inputValue();
+            secretsOf(page).addLink(link);
+            const code = await page.locator('#p2pCode').innerText();
+            if (code) secretsOf(page).addCode(code);
+
+            const receiver = await otherContext.newPage();
+            await openDirectLink(receiver, at(baseURL, link));
+            await offered(receiver, page);
+            await slowed(page, browserName, SLOWER.send);
+            const m = await heldWhile(page, async () => {
+                // On 127.0.0.1 the receive page streams to the browser's download as it comes: its path is there once it's all in.
+                const got = await download(receiver, receiver.locator('#download-button'));
+                await expect(page.locator('#shareTitle')).toHaveText(/complete/i, { timeout: 120_000 });
+                return got;
+            });
+            expect(summary(m.result.bytes), 'byte for byte').toEqual(summary(file.buffer));
+            expectTurns(m, turns, 'a direct send');
+            await receiver.close();
+            await page.close();
+        }
+    });
 });

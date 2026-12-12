@@ -237,8 +237,12 @@ export interface SecureChannel {
   readonly maxRecordBytes: number;
   /** One record to the other side, at most `maxRecordBytes` − 16 bytes. */
   send(plaintext: Uint8Array): Promise<void>;
-  /** The other side's next record. */
-  receive(): Promise<Uint8Array<ArrayBuffer>>;
+  /**
+   * The other side's next record. `due`, if given, is asked once the record
+   * has come and before it's opened, and waited for if it gives a promise: a
+   * turn for the page (turns.ts).
+   */
+  receive(due?: () => Promise<void> | undefined): Promise<Uint8Array<ArrayBuffer>>;
   /** Resolves once the data channel's buffer has room again (`MessagePipe.writable()`); rejects once the channel has ended. */
   writable(): Promise<void>;
   /**
@@ -878,10 +882,13 @@ class Attempt {
           throw attempt.end(err);
         }
       },
-      async receive() {
+      async receive(due?: () => Promise<void> | undefined) {
         if (attempt.#ended) throw ended();
         try {
-          return await transport.decrypt(await attempt.#next(data));
+          const sealed = await attempt.#next(data);
+          const turn = due?.();
+          if (turn) await turn;
+          return await transport.decrypt(sealed);
         } catch (err) {
           throw attempt.end(err);
         }

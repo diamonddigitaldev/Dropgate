@@ -8,6 +8,7 @@ import {
   CLOSE_ACK_WAIT_MS, Deadline, GLOBAL_TIMERS, MIN_NO_ANSWER_MS, NO_ANSWER_RTTS, PING_INTERVAL_MS, STALL_FAILED_MS, STALL_SHOWN_MS,
   type EngineTimers,
 } from './timers.js';
+import type { Turns } from './turns.js';
 import { LOW_WATER_BYTES } from './webrtc.js';
 
 export { GLOBAL_TIMERS, type EngineTimers };
@@ -25,6 +26,11 @@ export { GLOBAL_TIMERS, type EngineTimers };
 // that order; nothing encrypted is ever dropped. The pump stops once about
 // 1 MiB waits in the data channel's buffer, and goes on once it's down to
 // 256 KiB.
+//
+// Turns. On @noble, opening and sealing a record holds the page's thread
+// (turns.ts): the reading loop asks its side's turns as each record comes,
+// before it's opened, and the pump before each it seals, one at a time, so a
+// burst of records gives the page a turn every 50 ms or so.
 //
 // Liveness. A side that has sent nothing for 5 s sends a PING; each PING is
 // answered with a PONG as it arrives, whatever the side is busy with, and the
@@ -65,7 +71,7 @@ export const CREDIT_STEP_BYTES = 262144;
 export const PUMP_HIGH_WATER_BYTES = 1048576;
 /** The sender reads its files a block (1 MiB) at a time, at most this many ahead of what it has sent. */
 export const SOURCE_BLOCKS_AHEAD = 2;
-/** Records encrypted at once, ahead of the data channel. */
+/** Records encrypted at once, ahead of the data channel (on @noble, one: turns.ts). */
 export const ENCRYPT_AHEAD = 8;
 /** File ends the sender may send while the receiver hasn't finished their files. */
 export const MAX_UNFINISHED_FILE_ENDS = 8;
@@ -178,6 +184,10 @@ export class Link {
   readonly #channel: SecureChannel;
   readonly #handlers: LinkHandlers;
   readonly #timers: EngineTimers;
+  /** Asked before each record is opened or sealed: a turn for the page, when one is due (turns.ts). */
+  readonly #due: () => Promise<void> | undefined;
+  /** Records sealed at once: `ENCRYPT_AHEAD`, or on @noble one. */
+  readonly #sealAhead: number;
   readonly #control: Queued[] = [];
   /** The PONG waiting in `#control`, if one is: the next PING's answer takes its place. */
   #pongWaiting: Queued | undefined;
@@ -219,10 +229,12 @@ export class Link {
   #silent = false;
   readonly #acks = new Map<string, (ack: CloseAck | undefined) => void>();
 
-  constructor(channel: SecureChannel, handlers: LinkHandlers, timers: EngineTimers = GLOBAL_TIMERS) {
+  constructor(channel: SecureChannel, handlers: LinkHandlers, timers: EngineTimers = GLOBAL_TIMERS, turns?: Turns) {
     this.#channel = channel;
     this.#handlers = handlers;
     this.#timers = timers;
+    this.#due = turns ? () => turns.due() : () => undefined;
+    this.#sealAhead = turns?.sealAhead ?? ENCRYPT_AHEAD;
     this.generation = channel.generation;
     this.recordBytes = Math.min(channel.maxRecordBytes, channel.peerHello.maxRecord);
     this.#lastSent = timers.now();
@@ -413,7 +425,8 @@ export class Link {
     for (;;) {
       let record: Uint8Array;
       try {
-        record = await this.#channel.receive();
+        // Asked once the record has come, just before it's opened.
+        record = await this.#channel.receive(this.#due);
       } catch (err) {
         // Whatever came before the end is handled first: a CLOSE just before it is still heard.
         this.#lostWith = toDropgateError(err);
@@ -557,13 +570,15 @@ export class Link {
           await this.#channel.writable();
           this.#since = 0;
         }
+        const turn = this.#due();
+        if (turn) await turn;
         if (this.#closed) return;
         const sending = this.#channel.send(record);
         sending.catch(() => undefined);
         this.#inFlight.push(sending);
         this.#since += record.byteLength + NOISE_TAG_BYTES;
         this.#lastSent = this.#timers.now();
-        if (this.#inFlight.length >= ENCRYPT_AHEAD) await this.#inFlight.shift();
+        if (this.#inFlight.length >= this.#sealAhead) await this.#inFlight.shift();
       } catch (err) {
         this.#end(err);
         return;

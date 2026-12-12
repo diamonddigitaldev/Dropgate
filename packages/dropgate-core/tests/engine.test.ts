@@ -12,6 +12,7 @@ import {
 } from '../src/dgdtp/messages.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { SenderSession, sendDirect, type SessionHost } from '../src/dgdtp/send.js';
+import { turnsFor } from '../src/dgdtp/turns.js';
 import type { FileSource } from '../src/source.js';
 import { channels, transfer } from './helpers/channel-checks.js';
 import {
@@ -104,6 +105,7 @@ async function sessionAndReceiver(files: FileSource[], options: { channels?: { s
   const sizes = files.map((f) => f.size);
   const host: SessionHost = {
     provider, files, sizes, totalSize: sizes.reduce((a, b) => a + b, 0), manifest, manifestHash: hash, timers: GLOBAL_TIMERS,
+    turns: turnsFor(provider, GLOBAL_TIMERS),
     accepted: options.accepted ?? (() => true), moved: () => undefined, ended: (_s, o) => { outcomes.push(o); },
   };
   const session = new SenderSession(host, pair.sender);

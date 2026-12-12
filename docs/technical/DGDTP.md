@@ -496,7 +496,9 @@ Dropgate 4's direct transfers work with nothing of Dropgate 3's, and each part o
 | `CREDIT_STEP_BYTES` | 262,144 | The receiver sends CREDIT once what it has written moves this far. |
 | `PUMP_HIGH_WATER_BYTES` | 1,048,576 | A device's pump stops once about this much waits in the data channel's buffer. |
 | `SOURCE_BLOCKS_AHEAD` | 2 | The sender reads a file at most this many blocks ahead of what it has sent. |
-| `ENCRYPT_AHEAD` | 8 | Records encrypted at once, ahead of the data channel. |
+| `ENCRYPT_AHEAD` | 8 | Records encrypted at once, ahead of the data channel (one on `@noble`). |
+| `TURN_BUDGET_MS` | 50 | On `@noble`, how long a device works before it gives the page a turn. |
+| `HASH_PIECE_BYTES` | 65,536 | On `@noble`, the pieces a block is hashed in, a turn possible between each. |
 | `MAX_UNFINISHED_FILE_ENDS` | 8 | File ends the sender sends ahead of the files the receiver has finished. |
 | `MAX_INBOX_RECORDS`, `MAX_INBOX_BYTES` | 4,096, 8,388,608 | Records a device has read from the other and not yet handled, at most, and their bytes: past either, the transfer ends `INVALID_MESSAGE`. |
 | `RESULT_ACK_WAIT_MS` | 2,000 | How long the receiver waits for RESULT_ACK before completing anyway. |
@@ -750,7 +752,7 @@ FILE_END carries the chain after its own step, and FINISH the last; RESULT gives
 
 ## 10. The Pump, Credit and the Sink
 
-- **The pump.** Each device sends its records from one ordered loop. Control records go ahead of any of the stream not yet sent; records are encrypted in the order they go, up to 8 at a time, and none is ever dropped. The loop stops once about 1 MiB waits in the data channel's buffer, and goes on at 256 KiB ([§4.13](#413-what-the-rendezvous-and-the-engine-add)).
+- **The pump.** Each device sends its records from one ordered loop. Control records go ahead of any of the stream not yet sent; records are encrypted in the order they go, up to 8 at a time, and none is ever dropped. On core's JavaScript crypto (`@noble`, a page with no Web Crypto) a device seals one at a time and gives the page a turn about every 50 ms, as it opens records and hashes blocks too, so the page keeps responding ([Crypto](../core/crypto.md)); nothing on the wire changes. The loop stops once about 1 MiB waits in the data channel's buffer, and goes on at 256 KiB ([§4.13](#413-what-the-rendezvous-and-the-engine-add)).
 - **Reading.** The sender reads each file a 1 MiB block at a time, at most 2 blocks ahead of what it has sent, hashing each block and stepping it into the chain. A read that gives other than the bytes asked for is `SOURCE_UNAVAILABLE`.
 - **Credit.** The sender never has more sent and not yet written than the receiver's credit allows: `limit − consumed` is at most 4 MiB. ACCEPT gives the first limit, and CREDIT moves it on as the receiver writes: once what it has written moves 256 KiB, and at once as a file finishes. The receiver writes whole blocks, so no CREDIT waits on a timer. Revisions only rise; a CREDIT that lowers anything, or DATA past the credit given, is `INVALID_MESSAGE`. DATA is counted against the credit as it arrives, not as it's handled, so a sender that ignores credit is refused at once rather than piled up unread.
 - **File ends ahead.** At most 8 FILE_ENDs go ahead of the files the receiver has finished (CREDIT's files done), so a transfer of many small files can't run far ahead of the receiver's disk.

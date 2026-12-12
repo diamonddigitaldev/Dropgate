@@ -54,6 +54,20 @@ export function nobleKeyCopy(key: ContentKey): Uint8Array<ArrayBuffer> {
   return own((ContentKey.handle(key, 'noble') as HeldContentKey).bytes);
 }
 
+/**
+ * A SHA-256 taken in pieces, on @noble: `update()` each piece in order, then
+ * `digest()`, the same 32 bytes as `sha256()` of them all. For a direct
+ * transfer's blocks (dgdtp/turns.ts), so a page can have a turn between
+ * pieces.
+ */
+export function nobleSha256Pieces(): { update(piece: Uint8Array): void; digest(): Uint8Array<ArrayBuffer> } {
+  const hash = nobleSha256.create();
+  return {
+    update: (piece) => { hash.update(piece); },
+    digest: () => asOwn(hash.digest()),
+  };
+}
+
 /** The provider in JavaScript, on @noble, with random numbers from `source`. */
 export function nobleProvider(source: RandomSource): NamedCryptoProvider {
   const name = 'noble' as const;

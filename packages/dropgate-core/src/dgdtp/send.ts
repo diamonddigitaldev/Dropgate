@@ -18,6 +18,7 @@ import {
 } from './messages.js';
 import { NO_PATH, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, LATE_CLOSE_WAIT_MS, OFFER_TIMEOUT_MS } from './timers.js';
+import { turnsFor, type TurnOptions, type Turns } from './turns.js';
 import { SenderTransferRoom, randomUnit, type ResumeAttempt, type TransferRendezvous } from './transfer-room.js';
 
 // The sender's side of one direct transfer.
@@ -103,6 +104,8 @@ export interface DirectSendOptions {
   /** Where this device's network changes are heard: the browser's `online` event by default. */
   network?: NetworkWatch;
   timers?: EngineTimers;
+  /** For tests: the clock and the task a turn for the page waits for, on @noble (turns.ts). */
+  turns?: TurnOptions;
 }
 
 /** What the sender's session needs of the send it's part of. */
@@ -114,6 +117,8 @@ export interface SessionHost {
   readonly manifest: Uint8Array;
   readonly manifestHash: Uint8Array;
   readonly timers: EngineTimers;
+  /** On @noble, a turn for the page every 50 ms or so, shared by every session (turns.ts). */
+  readonly turns: Turns;
   /** A new rendezvous client for the chosen receiver's transfer room, if there is to be one. */
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
   /** Where this device's network changes are heard. */
@@ -241,7 +246,7 @@ export class SenderSession {
       overrun: (err) => this.#fail(err, link.generation),
       silent: () => link === this.#link && this.#silent(),
       heard: () => { if (link === this.#link) this.#tier1?.heard(); },
-    }, this.#host.timers);
+    }, this.#host.timers, this.#host.turns);
     return link;
   }
 
@@ -701,7 +706,7 @@ export class SenderSession {
           const start = blockIndex * BLOCK_BYTES;
           const bytes = await this.#stall.during(readRange(files[fileIndex], start, Math.min(size, start + BLOCK_BYTES)));
           if (!this.#live(g)) return;
-          const hash = await provider.sha256(bytes);
+          const hash = await this.#host.turns.sha256(bytes);
           chain = await chainBlock(provider, chain, { fileIndex, blockIndex, length: bytes.byteLength, hash });
           if (!this.#live(g)) return;
           this.#queue.push({ kind: 'block', fileIndex, blockIndex, bytes, hash, chain, sent: 0 });
@@ -931,6 +936,7 @@ export class DirectSender implements SessionHost {
   readonly manifest: Uint8Array;
   readonly manifestHash: Uint8Array;
   readonly timers: EngineTimers;
+  readonly turns: Turns;
   readonly transferRendezvous: (() => TransferRendezvous) | undefined;
   readonly network: NetworkWatch | undefined;
   readonly peer: () => PeerConnection;
@@ -963,6 +969,7 @@ export class DirectSender implements SessionHost {
     this.manifest = made.manifest;
     this.manifestHash = made.manifestHash;
     this.timers = options.timers ?? GLOBAL_TIMERS;
+    this.turns = turnsFor(provider, this.timers, options.turns);
     this.transferRendezvous = options.transferRendezvous;
     this.network = options.network;
     this.peer = options.peer;

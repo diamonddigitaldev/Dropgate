@@ -20,6 +20,7 @@ import {
 import { NO_PATH, Resumer, Tier1, type NetworkWatch, type RecoveryPath } from './recovery.js';
 import { CLOSE_ACK_WAIT_MS, Deadline, LATE_CLOSE_WAIT_MS, NO_PROGRESS_MS, OFFER_TIMEOUT_MS } from './timers.js';
 import { ReceiverTransferPath, randomUnit } from './transfer-room.js';
+import { turnsFor, type TurnOptions, type Turns } from './turns.js';
 
 // The receiver's side of one direct transfer, once its secure channel is up.
 //
@@ -118,6 +119,8 @@ export interface DirectReceiveOptions {
   /** Where this device's network changes are heard: the browser's `online` event by default. */
   network?: NetworkWatch;
   timers?: EngineTimers;
+  /** For tests: the clock and the task a turn for the page waits for, on @noble (turns.ts). */
+  turns?: TurnOptions;
   /** The most this receiver takes, in bytes: an offer over it is refused as it comes. None or null: no limit. */
   limit?: number | null;
 }
@@ -143,6 +146,8 @@ export class DirectReceiver {
   readonly #peer: (() => PeerConnection) | undefined;
   #link: Link;
   readonly #timers: EngineTimers;
+  /** On @noble, a turn for the page every 50 ms or so (turns.ts). */
+  readonly #turns: Turns;
   /** From ACCEPT, the path in the transfer room. */
   #path: ReceiverTransferPath | undefined;
   /** From ACCEPT, recovery's tier 1. */
@@ -222,6 +227,7 @@ export class DirectReceiver {
     this.#network = options.network;
     this.#peer = typeof options.peer === 'function' ? options.peer : undefined;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
+    this.#turns = turnsFor(provider, this.#timers, options.turns);
     this.#receiveLimit = options.limit ?? null;
     this.#generation = channel.generation;
     const g = this.#generation;
@@ -258,7 +264,7 @@ export class DirectReceiver {
       overrun: (err) => this.#fail(err, link.generation),
       silent: () => link === this.#link && this.#silent(),
       heard: () => { if (link === this.#link) this.#tier1?.heard(); },
-    }, this.#timers);
+    }, this.#timers, this.#turns);
     return link;
   }
 
@@ -688,7 +694,7 @@ export class DirectReceiver {
     const blockLength = this.#blockLength(file);
     if (blockLength <= 0 || this.#blockFill !== blockLength || m.length !== blockLength) throw invalidMessage();
     const block = this.#block as Uint8Array;
-    const hash = await this.#provider.sha256(block);
+    const hash = await this.#turns.sha256(block);
     if (!this.#live(g)) return;
     if (!sameBytes(hash, m.hash)) throw integrityFailed("A block of a file didn't match its hash.");
     const chain = await chainBlock(this.#provider, this.#chain as Uint8Array, { fileIndex: m.fileIndex, blockIndex: m.blockIndex, length: blockLength, hash });

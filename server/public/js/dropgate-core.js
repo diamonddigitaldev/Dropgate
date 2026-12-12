@@ -3678,6 +3678,15 @@ var asOwn = (bytes) => bytes;
 function nobleKeyCopy(key) {
   return own(ContentKey.handle(key, "noble").bytes);
 }
+function nobleSha256Pieces() {
+  const hash = sha256.create();
+  return {
+    update: (piece) => {
+      hash.update(piece);
+    },
+    digest: () => asOwn(hash.digest())
+  };
+}
 function nobleProvider(source) {
   const name = "noble";
   const { randomBytes: randomBytes3, randomUUID } = randomFrom(source);
@@ -8044,11 +8053,14 @@ opened_fn = function(hello, own2) {
         throw attempt.end(err);
       }
     },
-    async receive() {
+    async receive(due) {
       var _a;
       if (__privateGet(attempt, _ended)) throw ended();
       try {
-        return await transport.decrypt(await __privateMethod(_a = attempt, _Attempt_instances, next_fn2).call(_a, data));
+        const sealed = await __privateMethod(_a = attempt, _Attempt_instances, next_fn2).call(_a, data);
+        const turn = due?.();
+        if (turn) await turn;
+        return await transport.decrypt(sealed);
       } catch (err) {
         throw attempt.end(err);
       }
@@ -9085,9 +9097,9 @@ var MAX_PINGS_WAITING = 16;
 var MAX_INBOX_RECORDS = 4096;
 var MAX_INBOX_BYTES = 8388608;
 var STATUS_STATE = Object.freeze({ OFFERED: 1, TRANSFERRING: 2, FINALISING: 3, FINISHED: 4 });
-var _channel3, _handlers, _timers3, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _handled, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _silent, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn2, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
+var _channel3, _handlers, _timers3, _due2, _sealAhead, _control, _pongWaiting, _statusWaiting, _stream, _inFlight, _since, _wake, _busy, _idle, _closed3, _released, _inbox, _inboxBytes, _handling, _handled, _lostWith, _heldClose, _heldTimer, _lastSent, _lastHeard, _srtt, _pings, _nextId, _pingTimer, _answerTimer, _silent, _acks, _Link_instances, outOfBand_fn, takeHeldClose_fn, answer_fn, stop_fn2, read_fn, answered_fn2, takeId_fn, ping_fn, pong_fn, handle_fn, pump_fn, fromStream_fn, settleIdle_fn, end_fn2;
 var Link = class {
-  constructor(channel, handlers, timers = GLOBAL_TIMERS) {
+  constructor(channel, handlers, timers = GLOBAL_TIMERS, turns) {
     __privateAdd(this, _Link_instances);
     __publicField(this, "generation");
     /** The largest record either side may send: the smaller of the two hellos'. */
@@ -9095,6 +9107,10 @@ var Link = class {
     __privateAdd(this, _channel3);
     __privateAdd(this, _handlers);
     __privateAdd(this, _timers3);
+    /** Asked before each record is opened or sealed: a turn for the page, when one is due (turns.ts). */
+    __privateAdd(this, _due2);
+    /** Records sealed at once: `ENCRYPT_AHEAD`, or on @noble one. */
+    __privateAdd(this, _sealAhead);
     __privateAdd(this, _control, []);
     /** The PONG waiting in `#control`, if one is: the next PING's answer takes its place. */
     __privateAdd(this, _pongWaiting);
@@ -9137,6 +9153,8 @@ var Link = class {
     __privateSet(this, _channel3, channel);
     __privateSet(this, _handlers, handlers);
     __privateSet(this, _timers3, timers);
+    __privateSet(this, _due2, turns ? () => turns.due() : () => void 0);
+    __privateSet(this, _sealAhead, turns?.sealAhead ?? ENCRYPT_AHEAD);
     this.generation = channel.generation;
     this.recordBytes = Math.min(channel.maxRecordBytes, channel.peerHello.maxRecord);
     __privateSet(this, _lastSent, timers.now());
@@ -9266,6 +9284,8 @@ var Link = class {
 _channel3 = new WeakMap();
 _handlers = new WeakMap();
 _timers3 = new WeakMap();
+_due2 = new WeakMap();
+_sealAhead = new WeakMap();
 _control = new WeakMap();
 _pongWaiting = new WeakMap();
 _statusWaiting = new WeakMap();
@@ -9352,7 +9372,7 @@ read_fn = async function() {
   for (; ; ) {
     let record;
     try {
-      record = await __privateGet(this, _channel3).receive();
+      record = await __privateGet(this, _channel3).receive(__privateGet(this, _due2));
     } catch (err) {
       __privateSet(this, _lostWith, toDropgateError(err));
       if (!__privateGet(this, _handling)) __privateMethod(this, _Link_instances, end_fn2).call(this, __privateGet(this, _lostWith));
@@ -9473,13 +9493,15 @@ pump_fn = async function() {
         await __privateGet(this, _channel3).writable();
         __privateSet(this, _since, 0);
       }
+      const turn = __privateGet(this, _due2).call(this);
+      if (turn) await turn;
       if (__privateGet(this, _closed3)) return;
       const sending = __privateGet(this, _channel3).send(record);
       sending.catch(() => void 0);
       __privateGet(this, _inFlight).push(sending);
       __privateSet(this, _since, __privateGet(this, _since) + (record.byteLength + NOISE_TAG_BYTES));
       __privateSet(this, _lastSent, __privateGet(this, _timers3).now());
-      if (__privateGet(this, _inFlight).length >= ENCRYPT_AHEAD) await __privateGet(this, _inFlight).shift();
+      if (__privateGet(this, _inFlight).length >= __privateGet(this, _sealAhead)) await __privateGet(this, _inFlight).shift();
     } catch (err) {
       __privateMethod(this, _Link_instances, end_fn2).call(this, err);
       return;
@@ -10957,6 +10979,93 @@ function dropPath(path) {
   close(path.pipe);
 }
 
+// src/dgdtp/turns.ts
+var TURN_BUDGET_MS = 50;
+var HASH_PIECE_BYTES = 65536;
+var _now, _yieldTo, _since2, _turn, _waited, _PageTurns_instances, begin_fn3;
+var PageTurns = class {
+  constructor(now, yieldTo = yieldTask) {
+    __privateAdd(this, _PageTurns_instances);
+    __publicField(this, "sealAhead", 1);
+    __privateAdd(this, _now);
+    __privateAdd(this, _yieldTo);
+    /** When this run of work began. */
+    __privateAdd(this, _since2, 0);
+    /** The task that ends this run; none between runs. */
+    __privateAdd(this, _turn);
+    /** What an ask over the budget waits for: the run's task, then the next run begun. */
+    __privateAdd(this, _waited);
+    __privateSet(this, _now, now);
+    __privateSet(this, _yieldTo, yieldTo);
+  }
+  due() {
+    if (__privateGet(this, _turn) === void 0) {
+      __privateMethod(this, _PageTurns_instances, begin_fn3).call(this);
+      return void 0;
+    }
+    if (__privateGet(this, _now).call(this) - __privateGet(this, _since2) < TURN_BUDGET_MS) return void 0;
+    __privateGet(this, _waited) ?? __privateSet(this, _waited, __privateGet(this, _turn).then(() => {
+      __privateSet(this, _waited, void 0);
+      if (__privateGet(this, _turn) === void 0) __privateMethod(this, _PageTurns_instances, begin_fn3).call(this);
+    }));
+    return __privateGet(this, _waited);
+  }
+  async sha256(block) {
+    const hash = nobleSha256Pieces();
+    for (let at = 0; at < block.byteLength; at += HASH_PIECE_BYTES) {
+      const turn = this.due();
+      if (turn) await turn;
+      hash.update(block.subarray(at, Math.min(block.byteLength, at + HASH_PIECE_BYTES)));
+    }
+    return hash.digest();
+  }
+};
+_now = new WeakMap();
+_yieldTo = new WeakMap();
+_since2 = new WeakMap();
+_turn = new WeakMap();
+_waited = new WeakMap();
+_PageTurns_instances = new WeakSet();
+/** A new run: its task ends it, whether the run lets the thread go by itself or waits for it. */
+begin_fn3 = function() {
+  __privateSet(this, _since2, __privateGet(this, _now).call(this));
+  const turn = __privateGet(this, _yieldTo).call(this).then(() => {
+    if (__privateGet(this, _turn) === turn) __privateSet(this, _turn, void 0);
+  });
+  __privateSet(this, _turn, turn);
+};
+var noTurns = (provider) => ({
+  sealAhead: ENCRYPT_AHEAD,
+  due: () => void 0,
+  sha256: (block) => provider.sha256(block)
+});
+var _turns;
+var ChosenTurns = class {
+  constructor(runtime, chosen, make) {
+    __privateAdd(this, _turns);
+    __privateSet(this, _turns, noTurns(runtime));
+    chosen.then((provider) => {
+      if (provider.name === "noble") __privateSet(this, _turns, make());
+    }, () => void 0);
+  }
+  get sealAhead() {
+    return __privateGet(this, _turns).sealAhead;
+  }
+  due() {
+    return __privateGet(this, _turns).due();
+  }
+  sha256(block) {
+    return __privateGet(this, _turns).sha256(block);
+  }
+};
+_turns = new WeakMap();
+function turnsFor(provider, timers, options = {}) {
+  const make = () => new PageTurns(options.now ?? (() => timers.now()), options.yieldTo ?? yieldTask);
+  const { name, chosen } = provider;
+  if (typeof chosen === "function") return new ChosenTurns(provider, chosen.call(provider), make);
+  return name === "noble" ? make() : noTurns(provider);
+}
+
 // src/dgdtp/receive.ts
 var noLongerOffered = () => new DropgateError({ code: "INVALID_ARGUMENT", message: "There is no offer waiting to be accepted or declined." });
 var cantPause = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has arrived." });
@@ -10965,7 +11074,7 @@ var helloOptions = (hello) => ({
   pauseLimitSeconds: hello.pauseLimitSeconds,
   reconnectWindowSeconds: hello.reconnectWindowSeconds
 });
-var _provider10, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _receiveLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn3, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
+var _provider10, _channel6, _rendezvous4, _network, _peer2, _link, _timers10, _turns2, _path4, _tier1, _resumer, _awaitingResumeOk, _resumes, _generation2, _listeners3, _offer2, _done, _assembler, _maxData, _holds, _stall, _peerPauseLimit, _receiveLimit, _phase, _state3, _outcome, _files, _totalSize, _manifestHash, _chain, _resumeSecret3, _assurance, _result, _sink, _zipOut, _zip, _current, _opened2, _fileIndex, _fileOffset, _blockIndex, _block, _blockFill, _received2, _consumed, _limit, _revision, _filesDone, _creditedAt, _creditOwed, _ackTimer, _offerTimer, _lostTimer, _window, _lingerTimer, _resultAcked, _lastDataAt, _noProgress, _peerStatus, _peerClosed, _pendingClose, _DirectReceiver_instances, makeLink_fn, startRecovery_fn, silent_fn, recoveryChanged_fn, canResume_fn, startResume_fn, writtenOffset_fn, switchTo_fn, resumeOk_fn, arrived_fn, live_fn, take_fn4, manifest_fn, data_fn, blockEnd_fn, fileEnd_fn, finish_fn, resultAck_fn, hold_fn, holdChanged_fn, noProgressDue_fn, status_fn, statusHeard_fn, closeHeard_fn, answerClose_fn, blockLength_fn, openFile_fn, write_fn, zipStep_fn, zipAsync_fn, creditMoved_fn, sendCredit_fn, setState_fn, complete_fn, linger_fn, settle_fn, lost_fn3, fail_fn, clearOfferTimer_fn, quiet_fn, end_fn3, letGo_fn;
 var DirectReceiver = class {
   constructor(provider, channel, options = {}) {
     __privateAdd(this, _DirectReceiver_instances);
@@ -10977,6 +11086,8 @@ var DirectReceiver = class {
     __privateAdd(this, _peer2);
     __privateAdd(this, _link);
     __privateAdd(this, _timers10);
+    /** On @noble, a turn for the page every 50 ms or so (turns.ts). */
+    __privateAdd(this, _turns2);
     /** From ACCEPT, the path in the transfer room. */
     __privateAdd(this, _path4);
     /** From ACCEPT, recovery's tier 1. */
@@ -11051,6 +11162,7 @@ var DirectReceiver = class {
     __privateSet(this, _network, options.network);
     __privateSet(this, _peer2, typeof options.peer === "function" ? options.peer : void 0);
     __privateSet(this, _timers10, options.timers ?? GLOBAL_TIMERS);
+    __privateSet(this, _turns2, turnsFor(provider, __privateGet(this, _timers10), options.turns));
     __privateSet(this, _receiveLimit, options.limit ?? null);
     __privateSet(this, _generation2, channel.generation);
     const g = __privateGet(this, _generation2);
@@ -11269,6 +11381,7 @@ _network = new WeakMap();
 _peer2 = new WeakMap();
 _link = new WeakMap();
 _timers10 = new WeakMap();
+_turns2 = new WeakMap();
 _path4 = new WeakMap();
 _tier1 = new WeakMap();
 _resumer = new WeakMap();
@@ -11341,7 +11454,7 @@ makeLink_fn = function(channel) {
     heard: () => {
       if (link === __privateGet(this, _link)) __privateGet(this, _tier1)?.heard();
     }
-  }, __privateGet(this, _timers10));
+  }, __privateGet(this, _timers10), __privateGet(this, _turns2));
   return link;
 };
 /**
@@ -11599,7 +11712,7 @@ blockEnd_fn = async function(m, g) {
   const blockLength = __privateMethod(this, _DirectReceiver_instances, blockLength_fn).call(this, file);
   if (blockLength <= 0 || __privateGet(this, _blockFill) !== blockLength || m.length !== blockLength) throw invalidMessage2();
   const block = __privateGet(this, _block);
-  const hash = await __privateGet(this, _provider10).sha256(block);
+  const hash = await __privateGet(this, _turns2).sha256(block);
   if (!__privateMethod(this, _DirectReceiver_instances, live_fn).call(this, g)) return;
   if (!sameBytes(hash, m.hash)) throw integrityFailed("A block of a file didn't match its hash.");
   const chain = await chainBlock(__privateGet(this, _provider10), __privateGet(this, _chain), { fileIndex: m.fileIndex, blockIndex: m.blockIndex, length: blockLength, hash });
@@ -12922,7 +13035,7 @@ makeLink_fn2 = function(channel) {
     heard: () => {
       if (link === __privateGet(this, _link2)) __privateGet(this, _tier12)?.heard();
     }
-  }, __privateGet(this, _host).timers);
+  }, __privateGet(this, _host).timers, __privateGet(this, _host).turns);
   return link;
 };
 live_fn2 = function(g) {
@@ -13239,7 +13352,7 @@ produce_fn = async function(g, from) {
         const start2 = blockIndex * BLOCK_BYTES;
         const bytes = await __privateGet(this, _stall2).during(readRange(files[fileIndex], start2, Math.min(size, start2 + BLOCK_BYTES)));
         if (!__privateMethod(this, _SenderSession_instances, live_fn2).call(this, g)) return;
-        const hash = await provider.sha256(bytes);
+        const hash = await __privateGet(this, _host).turns.sha256(bytes);
         chain = await chainBlock(provider, chain, { fileIndex, blockIndex, length: bytes.byteLength, hash });
         if (!__privateMethod(this, _SenderSession_instances, live_fn2).call(this, g)) return;
         __privateGet(this, _queue3).push({ kind: "block", fileIndex, blockIndex, bytes, hash, chain, sent: 0 });
@@ -13433,6 +13546,7 @@ var DirectSender = class {
     __publicField(this, "manifest");
     __publicField(this, "manifestHash");
     __publicField(this, "timers");
+    __publicField(this, "turns");
     __publicField(this, "transferRendezvous");
     __publicField(this, "network");
     __publicField(this, "peer");
@@ -13459,6 +13573,7 @@ var DirectSender = class {
     this.manifest = made.manifest;
     this.manifestHash = made.manifestHash;
     this.timers = options.timers ?? GLOBAL_TIMERS;
+    this.turns = turnsFor(provider, this.timers, options.turns);
     this.transferRendezvous = options.transferRendezvous;
     this.network = options.network;
     this.peer = options.peer;
