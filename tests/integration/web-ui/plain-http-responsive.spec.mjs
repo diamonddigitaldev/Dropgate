@@ -305,8 +305,19 @@ test.describe('a direct transfer', () => {
     function onDisk(testInfo, file) {
         const path = testInfo.outputPath(file.name);
         fs.writeFileSync(path, file.buffer);
+        // Gone once the test is, so the test's results don't carry it.
+        cleanUps.push(() => fs.rmSync(path, { force: true }));
         return path;
     }
+
+    /** What each test leaves on disk, removed after it. */
+    const cleanUps = [];
+    test.afterEach(() => {
+        // A browser on Windows may hold the file a moment longer: then the next run's clean-up of test-results takes it.
+        for (const cleanUp of cleanUps.splice(0)) {
+            try { cleanUp(); } catch { /* still open */ }
+        }
+    });
 
     /** With the turns, the page was never held more than the limit; without them, in Chromium, longer. */
     function expectTurns({ heldMs }, turns, what) {
