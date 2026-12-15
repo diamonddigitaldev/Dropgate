@@ -135,7 +135,7 @@ test.describe('on a server keeping a paused upload 6 minutes', () => {
 
     test('a notification comes 5 minutes before the deadline, naming no file, and the upload stays paused', async ({ desktop, server }) => {
         const { app, window, uploader, chunks } = await startUpload(desktop, 'Warned about é.bin', 42, { encrypted: false, clock: true });
-        const [deadline] = await deadlineTimes(window, 6, { timeOnly: true });
+        const [deadline, aMinuteLater] = await deadlineTimes(window, 6, { timeOnly: true });
         await pauseButton(window).click();
         await expect(uploadStatus(window)).toHaveText(/^Paused\. Kept until .+\.$/);
 
@@ -147,7 +147,7 @@ test.describe('on a server keeping a paused upload 6 minutes', () => {
         await expect.poll(() => pauseNotifications(app).length, { message: 'the notification, 5 minutes before' }).toBe(1);
         const [{ body }] = pauseNotifications(app);
         expect(body).toMatch(/^The server drops it at .+ unless it's resumed\.$/);
-        expect(body, 'the notification gives the deadline').toContain(deadline);
+        expect([deadline, aMinuteLater].some((time) => body.includes(time)), `"${body}" gives the deadline, worked out just before Pause`).toBe(true);
         expect(body, 'the notification names no file').not.toMatch(/Warned about|\.bin/);
 
         // Still paused: nothing resumed it.
