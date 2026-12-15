@@ -62,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       # Releases come from the main branch, or from 4.0.0 until it's merged.
       - name: Check the branch
@@ -200,8 +200,7 @@ jobs:
       - &archives-node
         uses: actions/setup-node@v7
         with:
-          # The server's expected-failure tests use node:test's expectFailure, added in 24.14.
-          node-version: '^24.14'
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             server/package-lock.json
@@ -416,7 +415,7 @@ jobs:
       - &npm-node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: packages/dropgate-core/package-lock.json
 

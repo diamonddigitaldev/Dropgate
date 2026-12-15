@@ -57,7 +57,7 @@ This means you can spin it up, try the Web UI, and choose what features you want
 
 ## Quick Start (Manual)
 
-Requires Node.js 24 or later, which the Docker image runs and the tests run on.
+Requires Node.js 26 or later, which the Docker image runs and the tests run on.
 
 ```bash
 git clone https://github.com/diamonddigitaldev/Dropgate.git
@@ -82,7 +82,7 @@ npm start
 
 ## Running the Tests
 
-Requires Node.js 24.14 or later.
+Requires Node.js 26 or later.
 
 ```bash
 npm ci

@@ -22,7 +22,7 @@ They check that the names line up, and that every privacy claim names a test, no
 
 ## Running Them
 
-Requires Node.js 24.14 or later, and git, which lists the repository's files. There's nothing to install. From this folder:
+Requires Node.js 26 or later, and git, which lists the repository's files. There's nothing to install. From this folder:
 
 ```bash
 npm test

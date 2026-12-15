@@ -267,7 +267,7 @@ The client shares its version with the server and core, and they're released tog
 
 ## Running the Tests
 
-Requires Node.js 24.14 or later.
+Requires Node.js 26 or later.
 
 ```bash
 npm ci

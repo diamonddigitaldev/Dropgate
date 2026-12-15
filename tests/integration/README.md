@@ -90,7 +90,7 @@ Pasting an end-to-end encrypted link into "Enter Sharing Code" used to send its 
 
 ## Running the Tests
 
-Requires Node.js 24 or later. The tests start the server from `server/` and the desktop app from `client/`, and bundle core's crypto checks from `packages/dropgate-core/`, so install their dependencies first. From the repository root:
+Requires Node.js 26 or later. The tests start the server from `server/` and the desktop app from `client/`, and bundle core's crypto checks from `packages/dropgate-core/`, so install their dependencies first. From the repository root:
 
 ```bash
 cd server
