@@ -24,13 +24,14 @@ import * as raw from '../../../server/test/helpers/rendezvous.mjs';
 // The transfer room (src/dgdtp/transfer-room.ts), through the real Dropgate
 // server's rendezvous. From the receiver's ACCEPT, the transfer lives in a
 // room whose ID comes from the resume secret R: the sender opens it on a
-// second socket and closes the link's room once the server has answered, so
-// nobody holding the link reaches it again; the receiver joins it, and its
-// attempt there, whose first frame is PATH, is the transfer's path, which
-// carries the out-of-band close. Either side's socket dropping is opened or
-// joined again on the backoff, the sender's stale one taken back at once by
-// its owner key, and the data channel goes on untouched: the files arrive
-// byte for byte. Over werift (tests/helpers/werift-loopback.ts) end to end;
+// second socket; the receiver joins it, and its attempt there, whose first
+// frame is PATH, is the transfer's path, which carries the out-of-band close,
+// bound to it before PATH goes. Once the sender has taken the path it closes
+// the link's room, so nobody holding the link reaches it again; until then the
+// receiver's close comes through its attempt there. Either side's socket
+// dropping is opened or joined again on the backoff, the sender's stale one
+// taken back at once by its owner key, and the data channel goes on
+// untouched: the files arrive byte for byte. Over werift (tests/helpers/werift-loopback.ts) end to end;
 // the path's own rules over the real server with an in-memory channel pair.
 
 const provider = webCryptoProvider(globalThis.crypto);
@@ -87,6 +88,11 @@ function gate(): { promise: Promise<void>; open: () => void } {
   return { promise, open };
 }
 
+/** The sender's outcome, within 10 s: told the receiver's close, it ends at once; not told, it would reconnect for 2 minutes. */
+function heard<T>(done: Promise<T>): Promise<T> {
+  return Promise.race([done, sleep(10_000).then(() => { throw new Error("The sender wasn't told of the receiver's close."); })]);
+}
+
 const peer = (role: 'receiver' | 'sender') => webRtcPeer({ RTCPeerConnection: Loopback, role });
 
 interface Direct {
@@ -106,9 +112,10 @@ interface Direct {
  * by link, then its path in the transfer room, through the same rendezvous.
  * Offered, not yet accepted; the receiver's second write is held until
  * `release()`, so the transfer stops mid-way with nothing held by either side:
- * the file is bigger than the credit, so the sender waits for it too.
+ * the file is bigger than the credit, so the sender waits for it too. The
+ * receiver's engine uses `receiverProvider`, its channel the test's own.
  */
-async function direct(server: Server, sockets: Sockets, size = 8 * 1048576): Promise<Direct> {
+async function direct(server: Server, sockets: Sockets, size = 8 * 1048576, receiverProvider = provider): Promise<Direct> {
   const url = rendezvousUrl(server.baseUrl);
   const file = patterned(size, 7);
   const sender = await sendDirect(provider, {
@@ -120,7 +127,7 @@ async function direct(server: Server, sockets: Sockets, size = 8 * 1048576): Pro
   const secret = sender.room.linkSecret() as Uint8Array;
   const rendezvous = receiverRendezvous({ url, codeLetters: 2, WebSocket: sockets.cls('receiver') });
   const channel = await connectByLink(provider, { rendezvous, secret, peer: peer('receiver') });
-  const receiver = receiveDirect(provider, channel, { rendezvous });
+  const receiver = receiveDirect(receiverProvider, channel, { rendezvous });
   await receiver.offer();
   const sink = new MemorySink();
   const held = gate();
@@ -162,7 +169,7 @@ describe('the transfer room, end to end over werift through the real server', ()
     await server?.stop();
   });
 
-  it("at acceptance the sender opens the transfer room on a second socket and closes the link's room: a link holder is refused from then on, and the files arrive byte for byte", async () => {
+  it("at acceptance the sender opens the transfer room on a second socket and closes the link's room once it has taken the receiver's path: a link holder is refused from then on, and the files arrive byte for byte", async () => {
     const sockets = new Sockets();
     const t = await direct(server, sockets);
     // Offered: the link's room and the receiver's attempt in it.
@@ -202,6 +209,68 @@ describe('the transfer room, end to end over werift through the real server', ()
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
     // Both ends let go of the transfer room: nothing is held.
+    await heldBecomes(server, { rooms: 0, attempts: 0, sockets: 0 });
+  }, 60_000);
+
+  it("the link's room is kept until the sender takes the receiver's path: a receive closed while its path can't come up tells the sender through its attempt there, \"The recipient closed Dropgate before the transfer finished.\"", async () => {
+    const sockets = new Sockets();
+    const t = await direct(server, sockets);
+    // The receiver's JOINs of the transfer room can't reach the server, so its path never comes up.
+    sockets.blocked.add('receiver');
+    await t.receiver.accept({ sink: t.sink });
+    await until(() => t.sender.transferRoom?.state === 'open' && t.sink.writes === 2, 'the transfer room open, mid-transfer');
+    await sleep(500);
+    // Still there: the link's room, and the receiver's attempt in it, its close's only way.
+    expect(t.sender.transferRoom?.pathUp).toBe(false);
+    expect([sockets.of('sender link')[0].closed, sockets.of('receiver')[0].closed]).toEqual([false, false]);
+    // The page goes: its close sealed and handed to the rendezvous as appClosed() returns, then all it had closed at
+    // once, so the copy inside the data channel never goes.
+    t.receiver.appClosed();
+    t.channel.close();
+    const s = await heard(t.sender.done);
+    expect(s.state === 'failed' && `${s.error.code}: ${s.error.message}`).toBe('PEER_CLOSED: The recipient closed Dropgate before the transfer finished.');
+    expect(said(await t.receiver.done)).toBe('cancelled');
+    t.release();
+    sockets.blocked.delete('receiver');
+    await heldBecomes(server, { rooms: 0, attempts: 0, sockets: 0 });
+  }, 60_000);
+
+  it("the receiver binds its close to a new path before PATH goes: closed just then, its attempt in the link's room gone, the sender still hears it, as the path attempt's first frame", async () => {
+    const sockets = new Sockets();
+    // The receiver's path seals PATH (type 7, the first byte inside) through its engine's provider: held, so it never goes.
+    let sealing = false;
+    const held = gate();
+    const receiverProvider = {
+      ...provider,
+      encryptWithNonce: async (...args: Parameters<typeof provider.encryptWithNonce>) => {
+        if (args[2][0] === 7) {
+          sealing = true;
+          await held.promise;
+        }
+        return provider.encryptWithNonce(...args);
+      },
+    };
+    const t = await direct(server, sockets, undefined, receiverProvider);
+    await t.receiver.accept({ sink: t.sink });
+    await until(() => sealing && t.sink.writes === 2, "the receiver's PATH being sealed, mid-transfer");
+    expect(t.sender.transferRoom?.pathUp).toBe(false);
+    // The receiver's attempt in the link's room goes: the path's attempt is the only way left.
+    const link = sockets.of('receiver')[0];
+    link.drop();
+    await until(() => link.closed, "the receiver's attempt in the link's room closed");
+    t.receiver.appClosed();
+    t.channel.close();
+    const s = await heard(t.sender.done);
+    expect(s.state === 'failed' && `${s.error.code}: ${s.error.message}`).toBe('PEER_CLOSED: The recipient closed Dropgate before the transfer finished.');
+    // It went as the attempt's first frame: a close, 550 bytes, PATH never sent.
+    const path = sockets.of('receiver').at(-1) as TestSocket;
+    expect(path.sent.map((frame) => [frame[0], frame[1], frame.byteLength])).toEqual([
+      [RENDEZVOUS_TYPE.JOIN, 4, 20],
+      [RENDEZVOUS_TYPE.RECEIVER_SEND, 0x11, 551],
+    ]);
+    expect(said(await t.receiver.done)).toBe('cancelled');
+    held.open();
+    t.release();
     await heldBecomes(server, { rooms: 0, attempts: 0, sockets: 0 });
   }, 60_000);
 
@@ -534,20 +603,18 @@ describe("the path's own rules, through the real server", () => {
     pair.receiver.close();
   }, 30_000);
 
-  it("a CREATE that can't reach the server is tried on the backoff (at once, then 1, 2, 4, 8 and 15 s, then every 15 s), and the link's room is let go after the first", async () => {
+  it("a CREATE that can't reach the server is tried on the backoff (at once, then 1, 2, 4, 8 and 15 s, then every 15 s)", async () => {
     const pair = await pairWithoutAttemptPath();
     const sockets = new Sockets();
     sockets.blocked.add('room');
     const clock = new FakeClock();
-    let answered = 0;
     const room = new SenderTransferRoom(provider, {
       rendezvous: senderRendezvous({ url: urlOf(server), codeLetters: 0, WebSocket: sockets.cls('room') }), resumeSecret: provider.randomBytes(32),
-      channel: pair.sender, timers: clock, answered: () => { answered += 1; },
+      channel: pair.sender, timers: clock,
     });
     room.start();
     await until(() => room.opens === 1, 'the first CREATE');
     await until(() => clock.waiting.length === 1, 'the next try');
-    expect(answered).toBe(1);
     const waits: number[] = [];
     for (let i = 0; i < 8; i++) {
       const [next] = clock.waiting;
@@ -560,7 +627,6 @@ describe("the path's own rules, through the real server", () => {
       expect(ms).toBeGreaterThanOrEqual(Math.floor(plan[i] * 0.8));
       expect(ms).toBeLessThanOrEqual(Math.ceil(plan[i] * 1.2));
     });
-    expect(answered).toBe(1);
     // The network returns: the next try opens it.
     sockets.blocked.delete('room');
     await clock.advance(Math.max(1, clock.waiting[0]));

@@ -34,9 +34,11 @@ import { SenderTransferRoom, randomUnit, type ResumeAttempt, type TransferRendez
 //
 // From that ACCEPT the transfer lives in its transfer room (transfer-room.ts),
 // opened on a socket of its own under an ID from the resume secret R; once the
-// server has answered its CREATE, the link's room is closed, so nobody holding
-// the link reaches the sender again. The receiver's path there carries the
-// out-of-band close and recovery's ICE restarts (recovery.ts), and either
+// receiver's path there is taken, the link's room is closed, so nobody holding
+// the link reaches the sender again. Until then the receiver's attempt in the
+// link's room is kept, the one way its out-of-band close can come while its
+// path is being set up (a page closed just after Download). The path carries
+// the out-of-band close and recovery's ICE restarts (recovery.ts), and either
 // socket dropping is opened or joined again on the backoff without touching
 // the data channel. From that ACCEPT a drop makes the transfer reconnecting
 // rather than ending it: nothing more of the stream goes until it's back.
@@ -127,7 +129,7 @@ export interface SessionHost {
   readonly peer: () => PeerConnection;
   /** This side's hello, said again on each new connection. */
   readonly hello: HelloOptions | undefined;
-  /** The transfer room has been answered (open or not): the link's room closes. */
+  /** The receiver's path in the transfer room has been taken: the link's room closes. */
   linkRoomDone(): void;
   /** A receiver accepted: true if it's the one chosen, false if another was. */
   accepted(session: SenderSession): boolean;
@@ -408,8 +410,8 @@ export class SenderSession {
 
   /**
    * From ACCEPT: recovery's tier 1, and the transfer room, opened on its own
-   * socket (the link's room closes once the server has answered it), whose
-   * path carries this side's signalling from now on.
+   * socket (the link's room closes once the receiver's path there is taken),
+   * whose path carries this side's signalling from now on.
    */
   #startRecovery(): void {
     const { provider, timers } = this.#host;
@@ -417,10 +419,12 @@ export class SenderSession {
     // Its events come once it has started, below: by then tier 1 is there.
     const room = make && this.#resumeSecret ? new SenderTransferRoom(provider, {
       rendezvous: make(), resumeSecret: this.#resumeSecret, channel: this.#channel, timers,
-      answered: () => this.#host.linkRoomDone(),
       events: {
         network: () => this.#tier1?.networkChanged(),
-        path: () => this.#tier1?.pathUp(),
+        path: () => {
+          this.#host.linkRoomDone();
+          this.#tier1?.pathUp();
+        },
         signal: (message) => this.#tier1?.signal(message),
         presence: () => { if (this.reconnecting) this.#host.moved(this); },
         resume: (attempt) => { void this.#resumeAttempt(attempt); },

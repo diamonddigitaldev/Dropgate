@@ -283,6 +283,8 @@ export interface SecureChannel {
    * was sent, or nothing is left to keep.
    */
   keepClose(): KeptClose | undefined;
+  /** Whether this side has sent its out-of-band close (`sendClose()`). */
+  readonly closeSent: boolean;
   /** The connection under the channel: its state, and tier 1's ICE restart. */
   readonly connection: ChannelConnection;
   /** Ends the channel: every key let go, the data channel, the pipe and the peer connection closed. */
@@ -920,6 +922,7 @@ class Attempt {
         const body = attempt.#sentClose;
         return secret && body ? keptClose(attempt.#provider, attempt.#role, secret, body) : undefined;
       },
+      get closeSent() { return attempt.#sentClose !== undefined; },
       connection: Object.freeze({
         get state() { return attempt.#peerState; },
         onState(listener: (state: PeerState) => void) {

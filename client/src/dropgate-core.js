@@ -8089,6 +8089,9 @@ opened_fn = function(hello, own2) {
       const body = __privateGet(attempt, _sentClose);
       return secret && body ? keptClose(__privateGet(attempt, _provider6), __privateGet(attempt, _role), secret, body) : void 0;
     },
+    get closeSent() {
+      return __privateGet(attempt, _sentClose) !== void 0;
+    },
     connection: Object.freeze({
       get state() {
         return __privateGet(attempt, _peerState);
@@ -10308,7 +10311,7 @@ function tell(run) {
 function bindClose(channel, path) {
   return channel.closePath({ roomNonce: path.roomNonce, attemptId: path.attemptId, send: (frame) => path.pipe.send(frame) });
 }
-var _provider8, _rendezvous2, _channel4, _timers8, _events, _answered, _resumeSecret, _roomId, _roomNonce4, _state2, _tries3, _timer7, _path2, _peerAway, _attemptIds2, _taking, _opens, _kept, _letGo, _SenderTransferRoom_instances, isClosed_fn, setPeerAway_fn, begin_fn, open_fn, tellAnswered_fn, retry_fn, dropped_fn, attempt_fn3, take_fn3, read_fn2, losePath_fn;
+var _provider8, _rendezvous2, _channel4, _timers8, _events, _resumeSecret, _roomId, _roomNonce4, _state2, _tries3, _timer7, _path2, _peerAway, _attemptIds2, _taking, _opens, _kept, _letGo, _SenderTransferRoom_instances, isClosed_fn, setPeerAway_fn, begin_fn, open_fn, retry_fn, dropped_fn, attempt_fn3, take_fn3, read_fn2, losePath_fn;
 var SenderTransferRoom = class {
   constructor(provider, options) {
     __privateAdd(this, _SenderTransferRoom_instances);
@@ -10317,7 +10320,6 @@ var SenderTransferRoom = class {
     __privateAdd(this, _channel4);
     __privateAdd(this, _timers8);
     __privateAdd(this, _events);
-    __privateAdd(this, _answered);
     __privateAdd(this, _resumeSecret);
     __privateAdd(this, _roomId);
     /** The room's nonce on its socket now: a path attempt's keys are made under it. */
@@ -10345,7 +10347,6 @@ var SenderTransferRoom = class {
     __privateSet(this, _rendezvous2, rendezvous);
     __privateSet(this, _channel4, channel);
     __privateSet(this, _timers8, timers);
-    __privateSet(this, _answered, options.answered);
     __privateSet(this, _events, options.events);
     __privateSet(this, _resumeSecret, new Uint8Array(resumeSecret));
   }
@@ -10432,7 +10433,6 @@ var SenderTransferRoom = class {
   close() {
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) return;
     __privateSet(this, _state2, "closed");
-    __privateSet(this, _answered, void 0);
     __privateGet(this, _timers8).clearTimeout(__privateGet(this, _timer7));
     __privateSet(this, _timer7, void 0);
     __privateGet(this, _timers8).clearTimeout(__privateGet(this, _letGo));
@@ -10465,7 +10465,6 @@ _rendezvous2 = new WeakMap();
 _channel4 = new WeakMap();
 _timers8 = new WeakMap();
 _events = new WeakMap();
-_answered = new WeakMap();
 _resumeSecret = new WeakMap();
 _roomId = new WeakMap();
 _roomNonce4 = new WeakMap();
@@ -10494,7 +10493,6 @@ begin_fn = async function() {
   try {
     __privateSet(this, _roomId, await deriveTransferRoomId(__privateGet(this, _provider8), secret));
   } catch {
-    __privateMethod(this, _SenderTransferRoom_instances, tellAnswered_fn).call(this);
     return;
   }
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this)) {
@@ -10521,20 +10519,13 @@ open_fn = async function() {
     if (first) await __privateGet(this, _rendezvous2).create({ roomId: __privateGet(this, _roomId), roomNonce, code: false }, news);
     else await __privateGet(this, _rendezvous2).reopen(roomNonce);
   } catch {
-    __privateMethod(this, _SenderTransferRoom_instances, tellAnswered_fn).call(this);
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) return;
     __privateMethod(this, _SenderTransferRoom_instances, retry_fn).call(this);
     return;
   }
-  __privateMethod(this, _SenderTransferRoom_instances, tellAnswered_fn).call(this);
   if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) return;
   __privateSet(this, _tries3, 0);
   __privateSet(this, _state2, "open");
-};
-tellAnswered_fn = function() {
-  const answered = __privateGet(this, _answered);
-  __privateSet(this, _answered, void 0);
-  answered?.();
 };
 /** The next try on the backoff. */
 retry_fn = function() {
@@ -10897,8 +10888,11 @@ join_fn = async function() {
       keys.forget();
     }
     const path = { pipe, signal, roomNonce, attemptId, take: () => void 0 };
+    const sentAlready = __privateGet(this, _channel5).closeSent;
+    if (!sentAlready) path.take = await bindClose(__privateGet(this, _channel5), path);
+    if (__privateGet(this, _closed4)) throw insecure5();
     pipe.send(await signal.seal({ type: "path" }));
-    path.take = await bindClose(__privateGet(this, _channel5), path);
+    if (sentAlready) path.take = await bindClose(__privateGet(this, _channel5), path);
     if (__privateGet(this, _closed4)) throw insecure5();
     const old = __privateGet(this, _path3);
     __privateSet(this, _path3, path);
@@ -13077,8 +13071,8 @@ accept_fn = async function(m, g) {
 };
 /**
  * From ACCEPT: recovery's tier 1, and the transfer room, opened on its own
- * socket (the link's room closes once the server has answered it), whose
- * path carries this side's signalling from now on.
+ * socket (the link's room closes once the receiver's path there is taken),
+ * whose path carries this side's signalling from now on.
  */
 startRecovery_fn2 = function() {
   const { provider, timers } = __privateGet(this, _host);
@@ -13088,10 +13082,12 @@ startRecovery_fn2 = function() {
     resumeSecret: __privateGet(this, _resumeSecret4),
     channel: __privateGet(this, _channel7),
     timers,
-    answered: () => __privateGet(this, _host).linkRoomDone(),
     events: {
       network: () => __privateGet(this, _tier12)?.networkChanged(),
-      path: () => __privateGet(this, _tier12)?.pathUp(),
+      path: () => {
+        __privateGet(this, _host).linkRoomDone();
+        __privateGet(this, _tier12)?.pathUp();
+      },
       signal: (message) => __privateGet(this, _tier12)?.signal(message),
       presence: () => {
         if (this.reconnecting) __privateGet(this, _host).moved(this);

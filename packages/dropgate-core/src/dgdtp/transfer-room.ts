@@ -7,7 +7,8 @@ import { CLOSE_KIND, FRAME_HEADER_BYTES, MAX_FRAMES_EACH_WAY, signalChannel, typ
 import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.js';
 
 // The transfer room: where a direct transfer's two devices meet from
-// acceptance to the end, apart from the link's room, which closes then.
+// acceptance to the end, apart from the link's room, which closes once the
+// receiver's path there is up.
 //
 //   Its address. transferRoomId = HKDF-SHA256(R, no salt, "dropgate/4 dgdtp
 //   transfer room"), 16 bytes, from the resume secret R that the receiver
@@ -16,9 +17,10 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 //
 //   The sender, taking the receiver's ACCEPT, opens the room on a socket of
 //   its own (CREATE, a fresh nonce, no code, the room's own owner key). Once
-//   the server has answered that first CREATE, CREATED or not, it closes the
+//   it takes the receiver's path there (events.path), its send closes the
 //   link's room, so every other attempt hears GONE and nobody holding the link
-//   reaches the sender again. A CREATE that fails, or a socket that drops
+//   reaches the sender again; until then the receiver's attempt in the link's
+//   room is the way its close comes. A CREATE that fails, or a socket that drops
 //   later, is tried again on the backoff (at once, then 1, 2, 4, 8 and 15 s,
 //   then every 15 s, jittered), under the same ID and owner key with a new
 //   nonce: the owner key takes the room back at once if the server still
@@ -152,8 +154,6 @@ export interface SenderTransferRoomOptions {
   /** The transfer's secure channel: its out-of-band close moves to the path. */
   channel: SecureChannel;
   timers: EngineTimers;
-  /** Called once, when the server has answered the first CREATE, whether the room opened or not. */
-  answered?: () => void;
   /** Recovery's events. */
   events?: TransferRoomEvents;
 }
@@ -168,7 +168,6 @@ export class SenderTransferRoom {
   #channel: SecureChannel;
   readonly #timers: EngineTimers;
   readonly #events: TransferRoomEvents | undefined;
-  #answered: (() => void) | undefined;
   #resumeSecret: Uint8Array<ArrayBuffer> | undefined;
   #roomId: Uint8Array<ArrayBuffer> | undefined;
   /** The room's nonce on its socket now: a path attempt's keys are made under it. */
@@ -198,7 +197,6 @@ export class SenderTransferRoom {
     this.#rendezvous = rendezvous;
     this.#channel = channel;
     this.#timers = timers;
-    this.#answered = options.answered;
     this.#events = options.events;
     this.#resumeSecret = new Uint8Array(resumeSecret);
   }
@@ -259,7 +257,6 @@ export class SenderTransferRoom {
       this.#roomId = await deriveTransferRoomId(this.#provider, secret);
     } catch {
       // Can't happen with a resume secret of the right length; nothing to open.
-      this.#tellAnswered();
       return;
     }
     if (this.#isClosed()) {
@@ -287,21 +284,13 @@ export class SenderTransferRoom {
       if (first) await this.#rendezvous.create({ roomId: this.#roomId, roomNonce, code: false }, news);
       else await this.#rendezvous.reopen(roomNonce);
     } catch {
-      this.#tellAnswered();
       if (this.#isClosed() || this.#roomNonce !== roomNonce) return;
       this.#retry();
       return;
     }
-    this.#tellAnswered();
     if (this.#isClosed() || this.#roomNonce !== roomNonce) return;
     this.#tries = 0;
     this.#state = 'open';
-  }
-
-  #tellAnswered(): void {
-    const answered = this.#answered;
-    this.#answered = undefined;
-    answered?.();
   }
 
   /** The next try on the backoff. */
@@ -477,7 +466,6 @@ export class SenderTransferRoom {
   close(): void {
     if (this.#isClosed()) return;
     this.#state = 'closed';
-    this.#answered = undefined;
     this.#timers.clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#timers.clearTimeout(this.#letGo);
@@ -660,8 +648,14 @@ export class ReceiverTransferPath {
         keys.forget();
       }
       const path: Path = { pipe, signal, roomNonce, attemptId, take: () => undefined };
+      // The sender closes the link's room once it takes the path, so from then on the path is this side's close's
+      // only way: the close is bound to the attempt before PATH goes, ready for a page closed in between, whose
+      // close then goes first and is heard as a close with no path. One sent already goes after PATH, as ever.
+      const sentAlready = this.#channel.closeSent;
+      if (!sentAlready) path.take = await bindClose(this.#channel, path);
+      if (this.#closed) throw insecure();
       pipe.send(await signal.seal({ type: 'path' }));
-      path.take = await bindClose(this.#channel, path);
+      if (sentAlready) path.take = await bindClose(this.#channel, path);
       if (this.#closed) throw insecure();
       const old = this.#path;
       this.#path = path;
