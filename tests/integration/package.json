@@ -14,10 +14,10 @@
   "author": "Diamond Digital Development <https://diamonddigital.dev>",
   "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.66.0"
   }
 }
