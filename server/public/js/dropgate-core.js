@@ -208,7 +208,7 @@ function guardedFetch(fetchFn) {
 }
 
 // src/version.ts
-var CORE_VERSION = true ? "4.0.0-alpha.2" : "0.0.0-dev";
+var CORE_VERSION = true ? "4.0.0-alpha.3" : "0.0.0-dev";
 var PROTOCOLS = Object.freeze({
   dgup: Object.freeze({ major: 4, minor: 0 }),
   dgdtp: Object.freeze({ major: 4, minor: 0 })
