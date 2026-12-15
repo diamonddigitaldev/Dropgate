@@ -592,61 +592,59 @@ async function loadServerInfo() {
   updateStartEnabled();
 }
 
-function lifetimeMsFromUI() {
+/** The lifetime as its boxes say it, or null when it isn't one: read as the desktop app reads it. */
+function readLifetime() {
   const unit = els.lifetimeUnit.value;
-  if (unit === 'unlimited') return 0;
-  const value = parseFloat(els.lifetimeValue.value);
-  return lifetime.toMs(value, unit);
+  if (unit === 'unlimited') return { value: 0, unit };
+  const raw = els.lifetimeValue.value;
+  const value = Number(raw);
+  return raw.trim() !== '' && Number.isFinite(value) && value > 0 ? { value, unit } : null;
+}
+
+/** Max downloads as its box says it, or null when it isn't a whole number: read as the desktop app reads it. */
+function readMaxDownloads() {
+  const raw = els.maxDownloadsValue.value;
+  const n = Number(raw);
+  return raw.trim() !== '' && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/** The lifetime asked for, in ms (0 for unlimited). Only once validateLifetimeInput() has passed it. */
+function lifetimeMsFromUI() {
+  const life = readLifetime();
+  return !life || life.unit === 'unlimited' ? 0 : lifetime.toMs(life.value, life.unit);
 }
 
 /** Why a lifetime is outside the server's limit of `maxH` hours. */
 const lifetimeTooLong = (maxH) => `Too long: This server keeps files up to ${hours(maxH)}.`;
 
+/**
+ * Lifetime's help line says what the server allows, or in red why the value
+ * isn't one it takes, as the desktop app's does. What's typed is never changed.
+ */
 function validateLifetimeInput() {
   if (!state.uploadEnabled) return true;
   const maxH = state.maxLifetimeHours;
-  const unit = els.lifetimeUnit.value;
+  const limited = Number.isFinite(maxH) && maxH > 0;
+  const life = readLifetime();
+  let why = null;
+  if (!life) why = 'Enter a lifetime of more than 0.';
+  else if (limited && life.unit === 'unlimited') why = `This server doesn't allow unlimited. It keeps files up to ${hours(maxH)}.`;
+  else if (limited && lifetimeMsFromUI() > maxH * 60 * 60 * 1000) why = lifetimeTooLong(maxH);
 
-  if (maxH === 0 && unit === 'unlimited') {
-    els.lifetimeHelp.textContent = 'No time limit on this server.';
-    els.lifetimeHelp.className = 'form-text text-body-secondary';
-    return true;
-  }
-
-  if (maxH > 0 && unit === 'unlimited') {
-    const maxHours = Math.max(1, Math.floor(maxH));
-    els.lifetimeUnit.value = 'hours';
-    els.lifetimeValue.disabled = false;
-    els.lifetimeValue.value = String(Math.min(24, maxHours));
-  }
-
-  const ms = lifetimeMsFromUI();
-  const maxMs = Number.isFinite(maxH) && maxH > 0 ? maxH * 60 * 60 * 1000 : null;
-  if (maxMs && ms > maxMs) {
-    els.lifetimeHelp.textContent = lifetimeTooLong(maxH);
-    els.lifetimeHelp.className = 'form-text text-danger-emphasis';
-    return false;
-  }
-
-  if (maxH === 0) {
-    els.lifetimeHelp.textContent = 'No time limit on this server.';
-  } else if (maxH > 0) {
-    els.lifetimeHelp.textContent = `Up to ${hours(maxH)}.`;
-  }
-  els.lifetimeHelp.className = 'form-text text-body-secondary';
-  return true;
+  if (why) els.lifetimeHelp.textContent = why;
+  else if (maxH === 0) els.lifetimeHelp.textContent = 'No time limit on this server.';
+  else if (limited) els.lifetimeHelp.textContent = `Up to ${hours(maxH)}.`;
+  els.lifetimeHelp.className = why ? 'form-text text-danger-emphasis' : 'form-text text-body-secondary';
+  return !why;
 }
 
 function validateMaxDownloadsInput() {
   if (!state.uploadEnabled || state.mode !== 'standard') return true;
 
   const max = state.maxFileDownloads;
-  // An empty box is put right when it's left, or when the upload starts.
-  const raw = els.maxDownloadsValue.value;
-  const value = raw === '' ? 1 : parseInt(raw, 10);
-
-  // Handle invalid input
-  if (isNaN(value) || value < 0) {
+  // What's typed is never changed: one that isn't a whole number is said in red, as the desktop app does.
+  const value = readMaxDownloads();
+  if (value === null) {
     els.maxDownloadsHelp.textContent = max === 0 ? 'Enter a whole number: 0 or more.' : `Enter a whole number from 1 to ${max}.`;
     els.maxDownloadsHelp.className = 'form-text text-danger-emphasis';
     return false;
@@ -682,23 +680,6 @@ function validateMaxDownloadsInput() {
   els.maxDownloadsHelp.textContent = `Up to ${countOf(max, 'download')}.`;
   els.maxDownloadsHelp.className = 'form-text text-body-secondary';
   return true;
-}
-
-/** Put Lifetime right once it's left: unlimited reads 0, and an empty or non-positive box 0.5. */
-function normaliseLifetimeValue() {
-  if (els.lifetimeUnit.value === 'unlimited') {
-    els.lifetimeValue.value = '0';
-    setDisabled(els.lifetimeValue, true);
-    return;
-  }
-  setDisabled(els.lifetimeValue, false);
-  const value = parseFloat(els.lifetimeValue.value);
-  if (Number.isNaN(value) || value <= 0) els.lifetimeValue.value = '0.5';
-}
-
-/** Put Max downloads right once it's left: an empty box reads 1. */
-function normaliseMaxDownloads() {
-  if (els.maxDownloadsValue.value === '') els.maxDownloadsValue.value = '1';
 }
 
 function showProgress({ title, sub, note = '', percent, doneBytes, totalBytes, icon, iconColor }) {
@@ -848,8 +829,8 @@ async function startStandardUpload() {
     return;
   }
 
-  normaliseLifetimeValue();
-  normaliseMaxDownloads();
+  // Upload is off while either is red; its line says why.
+  if (!validateLifetimeInput() || !validateMaxDownloadsInput()) return;
 
   // Encrypted wherever the server allows it, plain HTTP included.
   const encrypt = state.uploadEnabled && state.e2ee;
@@ -875,11 +856,6 @@ async function startStandardUpload() {
 
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
 
-  if (!validateLifetimeInput()) {
-    showToast(lifetimeTooLong(state.maxLifetimeHours), 'danger');
-    return;
-  }
-
   // Asked once nothing else stops the upload. Over plain HTTP from another
   // machine, the page could be changed: asked first. Then, unencrypted, the
   // server could read the files.
@@ -896,10 +872,7 @@ async function startStandardUpload() {
       files,
       encrypt,
       lifetimeMs,
-      maxDownloads: (() => {
-        const val = parseInt(els.maxDownloadsValue.value, 10);
-        return (Number.isInteger(val) && val >= 0) ? val : 1;
-      })(),
+      maxDownloads: readMaxDownloads(),
     });
 
     // Where the upload is, as the desktop app's card says it: while its chunks
@@ -1288,32 +1261,20 @@ function wireUI() {
     setMode('p2p');
   });
 
-  // Lifetime and Max downloads. A box emptied while it's typed in stays empty, so
-  // its number can be replaced, and is put right when it's left.
+  // Lifetime and Max downloads, as the desktop app's: what's typed is never
+  // changed. A value that isn't one the server takes is said in red, and
+  // Upload is off until it is. Unlimited empties the Lifetime box.
   els.lifetimeValue?.addEventListener('input', () => {
     if (!state.uploadEnabled) return;
     validateLifetimeInput();
     updateStartEnabled();
   });
 
-  for (const event of ['change', 'blur']) {
-    els.lifetimeValue?.addEventListener(event, () => {
-      if (!state.uploadEnabled) return;
-      normaliseLifetimeValue();
-      validateLifetimeInput();
-      updateStartEnabled();
-    });
-    els.maxDownloadsValue?.addEventListener(event, () => {
-      if (!state.uploadEnabled) return;
-      normaliseMaxDownloads();
-      validateMaxDownloadsInput();
-      updateStartEnabled();
-    });
-  }
-
   els.lifetimeUnit?.addEventListener('change', () => {
     if (!state.uploadEnabled) return;
-    normaliseLifetimeValue();
+    const unlimited = els.lifetimeUnit.value === 'unlimited';
+    setDisabled(els.lifetimeValue, unlimited);
+    if (unlimited) els.lifetimeValue.value = '';
     validateLifetimeInput();
     updateStartEnabled();
   });
