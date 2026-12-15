@@ -300,7 +300,7 @@ for (const [label, provider] of PROVIDERS) {
     });
 
     it("maps with @noble/curves' Elligator 2, whose pinned version still exports it by that name", async () => {
-      // An "experimental" name in @noble/curves 2.4.0. If a package sweep finds it
+      // An "experimental" name in @noble/curves 2.5.0. If a package sweep finds it
       // renamed, src/crypto/elligator.ts's import changes with it.
       expect(typeof ed25519._map_to_curve_elligator2_curve25519).toBe('function');
 

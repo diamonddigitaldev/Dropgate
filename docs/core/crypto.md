@@ -33,9 +33,9 @@ The Elligator 2 map that CPace (the exchange a typed code runs) needs is `@noble
 
 | Package | Version | Audits | Checked |
 | --- | --- | --- | --- |
-| `@noble/curves` | 2.4.0 | Trail of Bits, August 2026, of version 2.3.0, everything in the package (no report linked from the package yet). Cure53, September 2024, of version 1.6.0: ed25519, ed448, their add-ons, bls12-381, bn254, hash-to-curve and the low-level `bls`, `tower`, `edwards` and `montgomery` modules ([report](https://cure53.de/audit-report_noble-crypto-libs.pdf)). Earlier: Kudelski Security, September 2023, of version 1.2.0, and Trail of Bits, February 2023, of version 0.7.3, of modules core doesn't use. | 2026-11-07 |
-| `@noble/hashes` | 2.4.0 | Cure53, January 2022, of version 1.0.0: everything but blake3, sha3-addons, sha1 and argon2 ([report](https://cure53.de/pentest-report_hashing-libs.pdf)). | 2026-11-07 |
-| `@noble/ciphers` | 2.4.0 | Cure53, September 2024, of version 1.0.0: everything ([report](https://cure53.de/audit-report_noble-crypto-libs.pdf)). | 2026-11-07 |
+| `@noble/curves` | 2.5.0 | Trail of Bits, August 2026, of version 2.3.0, everything in the package (no report linked from the package yet). Cure53, September 2024, of version 1.6.0: ed25519, ed448, their add-ons, bls12-381, bn254, hash-to-curve and the low-level `bls`, `tower`, `edwards` and `montgomery` modules ([report](https://cure53.de/audit-report_noble-crypto-libs.pdf)). Earlier: Kudelski Security, September 2023, of version 1.2.0, and Trail of Bits, February 2023, of version 0.7.3, of modules core doesn't use. | 2026-12-15 |
+| `@noble/hashes` | 2.5.0 | Cure53, January 2022, of version 1.0.0: everything but blake3, sha3-addons, sha1 and argon2 ([report](https://cure53.de/pentest-report_hashing-libs.pdf)). | 2026-12-15 |
+| `@noble/ciphers` | 2.5.0 | Cure53, September 2024, of version 1.0.0: everything ([report](https://cure53.de/audit-report_noble-crypto-libs.pdf)). | 2026-12-15 |
 
 Each audit is as the package's own README lists it on the date checked. The version core uses is newer than every audited one, so the changes since each audit haven't been audited independently.
 
