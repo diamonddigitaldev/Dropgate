@@ -142,9 +142,15 @@ jobs:
       os: ${{ matrix.os }}
 
   core:
-    name: Core typecheck, lint, build and tests
+    name: Core typecheck, lint, build and tests (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Core runs on Node.js 24 or later (its engines and README), as the desktop
+    # app's Electron does, so it's tested on that floor as well as on 26.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
     defaults:
       run:
         working-directory: packages/dropgate-core
@@ -155,7 +161,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 26
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: packages/dropgate-core/package-lock.json
 
