@@ -20,7 +20,7 @@
 
 ## Overview
 
-**@dropgate/core** is the universal client library for Dropgate. It implements the client side of the Dropgate protocols — [DGUP (Dropgate Upload Protocol)](../../docs/technical/DGUP.md) for hosted uploads and [DGDTP (Dropgate Direct Transfer Protocol)](../../docs/technical/DGDTP.md) for peer-to-peer transfers — and provides all the core functionality for:
+**@dropgate/core** is the universal client library for Dropgate. It implements the client side of the Dropgate protocols, [DGUP (Dropgate Upload Protocol)](../../docs/technical/DGUP.md) for hosted uploads and [DGDTP (Dropgate Direct Transfer Protocol)](../../docs/technical/DGDTP.md) for peer-to-peer transfers. It provides the core functionality for:
 
 - Uploading files to Dropgate servers (with optional E2EE)
 - Downloading files from Dropgate servers
@@ -28,7 +28,7 @@
 - Server capability detection and version checking
 - Utility functions for lifetime conversions, base64 encoding, and more
 
-This package is **headless** and **environment-agnostic** — it contains no DOM manipulation, no browser-specific APIs, and no Node.js-specific code. All environment-specific concerns (loading PeerJS, handling file streams, etc.) are handled by the consumer.
+This package is **headless** and **environment-agnostic**. It contains no DOM manipulation, no browser-specific APIs and no Node.js-specific code. All environment-specific concerns (loading PeerJS, handling file streams, etc.) are handled by the consumer.
 
 ## Installation
 
@@ -64,7 +64,7 @@ const client = new DropgateClient({
 
 ### Connecting to the Server
 
-`connect()` fetches server info, checks version compatibility, and caches the result. All methods call `connect()` internally, so explicit calls are optional — useful for "Test Connection" buttons or eager validation.
+`connect()` fetches server info, checks version compatibility, and caches the result. All methods call `connect()` internally, so explicit calls are optional. They're useful for a "Test Connection" button or an early check.
 
 ```javascript
 const { serverInfo, compatible, message } = await client.connect({ timeoutMs: 5000 });
@@ -149,7 +149,7 @@ const result = await client.downloadFiles({
 
 console.log('Downloaded:', result.filename);
 
-// Or download to memory (for small files — omit onData)
+// Or download to memory (for small files, omit onData)
 const memoryResult = await client.downloadFiles({ fileId: 'abc123' });
 console.log('File size:', memoryResult.data?.length);
 ```
