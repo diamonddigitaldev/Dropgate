@@ -23,10 +23,6 @@ const log = (level, message) => {
     return console.debug(out);
 };
 
-if (rawLogLevel && normalizeLogLevel(rawLogLevel) === 'INFO' && String(rawLogLevel).trim().toUpperCase() !== 'INFO') {
-    log('warn', 'Invalid LOG_LEVEL value. Defaulting to INFO.');
-}
-
 /**
  * What kind of error this is, for a log line: its name and its system code, as
  * in " (Error, ENOENT)". Never its message or stack, which can hold a path, an
@@ -38,6 +34,65 @@ const describeError = (err) => {
     if (/^[A-Z][A-Z0-9_]{1,40}$/.test(String(err?.code))) parts.push(err.code);
     return parts.length ? ` (${parts.join(', ')})` : '';
 };
+
+/**
+ * An on/off setting's value: true or false in any case, its default when it's
+ * unset or empty, or null for anything else, such as a typo.
+ */
+const readOnOff = (raw, defaultValue) => {
+    const text = String(raw ?? '').trim().toLowerCase();
+    if (text === '') return defaultValue;
+    return text === 'true' ? true : (text === 'false' ? false : null);
+};
+const onOffError = (envName) => `Invalid ${envName} environment variable. It must be true or false.`;
+
+const path = require('path');
+const fs = require('fs');
+
+// Everything the server keeps is in data/, one folder to map and back up. Its
+// uploads are in data/uploads/, which default mode clears; the rest of data/
+// is the server's own, never cleaned: the accounts file, with accounts on.
+const dataDir = path.join(__dirname, 'data');
+
+/**
+ * `node server.js admin-invite`: prints an invite for a new admin, and exits.
+ * The server can be running: they share the accounts file. What it prints is
+ * the command's answer and not the server's log, so LOG_LEVEL doesn't apply.
+ */
+const runCommand = (command) => {
+    const fail = (message) => {
+        console.error(message);
+        process.exit(1);
+    };
+    if (command !== 'admin-invite') return fail(`Unknown command: ${command}. The one command is admin-invite.`);
+    const enabled = readOnOff(process.env.ENABLE_ACCOUNTS, false);
+    if (enabled === null) return fail(onOffError('ENABLE_ACCOUNTS'));
+    if (!enabled) return fail('Accounts are off. Set ENABLE_ACCOUNTS=true first.');
+    try {
+        // `docker exec` runs this as root, and the server runs as the data
+        // folder's owner. A file root made would be one the server can't write,
+        // so this becomes that owner before it opens anything.
+        if (process.getuid?.() === 0) {
+            const { uid, gid } = fs.statSync(fs.existsSync(dataDir) ? dataDir : __dirname);
+            process.setgroups([gid]);
+            process.setgid(gid);
+            process.setuid(uid);
+        }
+        const { ADMIN_INVITE_LIFETIME_MS, createAccounts } = require('./accounts');
+        const accounts = createAccounts({ dataDir });
+        const { secret } = accounts.makeInvite({ role: 'admin', lifetimeMs: ADMIN_INVITE_LIFETIME_MS });
+        accounts.close();
+        console.log(`Open /invite#${secret} at this server's address to become an admin. It works once, within 24 hours.`);
+        process.exit(0);
+    } catch (err) {
+        fail(err?.name === 'AccountsError' ? err.message : `Couldn't make the invite${describeError(err)}.`);
+    }
+};
+if (process.argv[2] !== undefined) runCommand(process.argv[2]);
+
+if (rawLogLevel && normalizeLogLevel(rawLogLevel) === 'INFO' && String(rawLogLevel).trim().toUpperCase() !== 'INFO') {
+    log('warn', 'Invalid LOG_LEVEL value. Defaulting to INFO.');
+}
 
 // Node would print the error's stack, outside LOG_LEVEL. The server still stops.
 const stopOnError = (err) => {
@@ -59,8 +114,6 @@ const PROTOCOLS = Object.freeze({
     dgup: Object.freeze({ major: 4, minor: 0 }),
     dgdtp: Object.freeze({ major: 4, minor: 0 }),
 });
-const path = require('path');
-const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
 const net = require('net');
@@ -68,6 +121,7 @@ const express = require('express');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const helmet = require('helmet').default;
 const cors = require('cors');
+const { createAccounts } = require('./accounts');
 const { RENDEZVOUS_PATH, createRendezvous } = require('./rendezvous');
 const { create: contentDisposition } = require('content-disposition');
 const { QuickDB, MemoryDriver, SqliteDriver } = require('quick.db');
@@ -77,9 +131,25 @@ const port = process.env.SERVER_PORT || 52443;
 const serverName = process.env.SERVER_NAME || 'Dropgate Server';
 log('info', `Server Name: ${serverName}`);
 
-const enableWebUI = process.env.ENABLE_WEB_UI !== 'false';
-const enableP2P = process.env.ENABLE_P2P !== 'false';
-const enableUpload = process.env.ENABLE_UPLOAD === 'true';
+/**
+ * Read an on/off setting. Anything but true or false stops the server, so a typo can't quietly mean the default.
+ * @param {string} envName - Name of the env var for error messages
+ * @param {string|undefined} raw - Raw env var value
+ * @param {boolean} defaultValue - Default if not set, or empty
+ * @returns {boolean}
+ */
+const parseEnvOnOff = (envName, raw, defaultValue) => {
+    const value = readOnOff(raw, defaultValue);
+    if (value === null) {
+        log('error', onOffError(envName));
+        process.exit(1);
+    }
+    return value;
+};
+
+const enableWebUI = parseEnvOnOff('ENABLE_WEB_UI', process.env.ENABLE_WEB_UI, true);
+const enableP2P = parseEnvOnOff('ENABLE_P2P', process.env.ENABLE_P2P, true);
+const enableUpload = parseEnvOnOff('ENABLE_UPLOAD', process.env.ENABLE_UPLOAD, false);
 if (!enableUpload && !enableP2P) {
     log('error', 'Both UPLOAD and P2P are disabled. Enable at least one.');
     process.exit(1);
@@ -88,6 +158,28 @@ if (!enableUpload && !enableP2P) {
 log('info', `Upload Protocol Enabled: ${enableUpload}`);
 log('info', `Peer-to-Peer (P2P) Enabled: ${enableP2P}`);
 log('info', `Web UI Enabled: ${enableWebUI}`);
+
+// With accounts on, uploading or starting a direct transfer is for the people
+// an admin has invited. The settings below are read only with accounts on.
+const enableAccounts = parseEnvOnOff('ENABLE_ACCOUNTS', process.env.ENABLE_ACCOUNTS, false);
+log('info', `Accounts Enabled: ${enableAccounts}`);
+let accountsWebAdmin = false;
+let accountsSessionDays = 30;
+if (enableAccounts) {
+    accountsWebAdmin = parseEnvOnOff('ACCOUNTS_ENABLE_WEB_ADMIN', process.env.ACCOUNTS_ENABLE_WEB_ADMIN, true);
+    log('info', `ACCOUNTS_ENABLE_WEB_ADMIN: ${accountsWebAdmin}`);
+
+    // How long a sign-in lasts, in whole days.
+    const sessionDaysRaw = (process.env.ACCOUNTS_SESSION_DAYS ?? '').trim();
+    if (sessionDaysRaw !== '') {
+        accountsSessionDays = Number(sessionDaysRaw);
+        if (!/^\d{1,3}$/.test(sessionDaysRaw) || accountsSessionDays < 1 || accountsSessionDays > 365) {
+            log('error', 'Invalid ACCOUNTS_SESSION_DAYS environment variable. It must be a whole number of days from 1 to 365.');
+            process.exit(1);
+        }
+    }
+    log('info', `ACCOUNTS_SESSION_DAYS: ${accountsSessionDays}`);
+}
 
 // Where Dropgate 3 mounted PeerJS, its direct transfers' signalling. Dropgate 4
 // answers anything there with "update" (fromDropgate3, below).
@@ -215,13 +307,13 @@ if (process.env.PEERJS_DEBUG !== undefined) {
     log('warn', 'PEERJS_DEBUG was removed in Dropgate 4 and is ignored.');
 }
 
-const uploadEnableE2EE = process.env.UPLOAD_ENABLE_E2EE !== 'false';
+const uploadEnableE2EE = enableUpload && parseEnvOnOff('UPLOAD_ENABLE_E2EE', process.env.UPLOAD_ENABLE_E2EE, true);
 if (enableUpload) log('info', `Upload End-to-End Encryption (E2EE) Enabled: ${uploadEnableE2EE}`);
 
 // The server can't tell whether a TLS proxy is in front of it, so it says this
 // whenever a browser's page would encrypt: one opened over plain HTTP from
 // another machine still does, but shows a warning first.
-if ((enableUpload && uploadEnableE2EE) || enableP2P) {
+if (uploadEnableE2EE || enableP2P) {
     log('warn', 'Plain HTTP: browsers on other machines will show a warning. Serve it over HTTPS.');
 }
 
@@ -236,10 +328,6 @@ const app = express();
 // upgrades on the same port.
 const server = http.createServer(app);
 
-// Everything the server keeps is in data/, one folder to map and back up. Its
-// uploads are in data/uploads/, which default mode clears; the rest of data/
-// is the server's own, never cleaned (nothing uses it yet).
-const dataDir = path.join(__dirname, 'data');
 const uploadDir = path.join(dataDir, 'uploads');
 const tmpDir = path.join(uploadDir, 'tmp');
 // Stored uploads, in Dropgate 4's format.
@@ -312,6 +400,18 @@ const removeV3Leftovers = () => {
     return { uploads, removed };
 };
 
+// Opened before the uploads' folders are cleared or made, so a data folder that
+// can't be written stops the server here, saying so, with nothing changed.
+let accounts = null;
+if (enableAccounts) {
+    try {
+        accounts = createAccounts({ dataDir, log, sessionDays: accountsSessionDays });
+    } catch (err) {
+        if (err?.name !== 'AccountsError') throw err;
+        refuseSetting(err.message);
+    }
+}
+
 let preserveUploads = false;
 let maxFileSizeMB = 0;
 let maxStorageGB = 0;
@@ -379,7 +479,7 @@ const CHUNKS_BUSY_RETRY_SECONDS = 1;
 const MAX_BUNDLE_FILES = 1000; // Maximum files per upload
 
 if (enableUpload) {
-    preserveUploads = process.env.UPLOAD_PRESERVE_UPLOADS === 'true';
+    preserveUploads = parseEnvOnOff('UPLOAD_PRESERVE_UPLOADS', process.env.UPLOAD_PRESERVE_UPLOADS, false);
     log('info', `UPLOAD_PRESERVE_UPLOADS: ${preserveUploads}`);
 
     maxFileSizeMB = parseEnvInt('UPLOAD_MAX_FILE_SIZE_MB', process.env.UPLOAD_MAX_FILE_SIZE_MB, 100);
@@ -1573,7 +1673,7 @@ if (enableUpload) {
 
 apiRouter.get('/info', limiter, (req, res) => {
     // The limits are what the operator set. maxSizeMB counts in 1024s, and
-    // maxPauseMinutes is 0 when pausing is off. Nothing asks for a credential yet.
+    // maxPauseMinutes is 0 when pausing is off.
     const uploadCapabilities = enableUpload ? {
         enabled: true,
         e2ee: uploadEnableE2EE,
@@ -1582,17 +1682,16 @@ apiRouter.get('/info', limiter, (req, res) => {
         maxFileDownloads: maxFileDownloads,
         chunkSize: uploadChunkSizeBytes,
         maxPauseMinutes: maxPauseMinutes,
-        credentialRequired: false,
+        credentialRequired: enableAccounts,
     } : { enabled: false };
 
     // codeLetters is how many letters of a code are its locator, so a client
-    // knows how to split one, or 0 with codes off. Nothing asks for a
-    // credential yet.
+    // knows how to split one, or 0 with codes off.
     const p2pCapabilities = enableP2P ? {
         enabled: true,
         iceServers: p2pIceServers,
         codeLetters: p2pMaxCodesPerIp === 0 ? 0 : p2pLocatorLetters,
-        credentialRequired: false,
+        credentialRequired: enableAccounts,
     } : { enabled: false };
 
     res.set('Cache-Control', 'no-store');
@@ -1607,9 +1706,11 @@ apiRouter.get('/info', limiter, (req, res) => {
             webUI: {
                 enabled: enableWebUI
             },
-            accounts: {
-                enabled: false
-            }
+            // webAdmin is whether the Web UI has the page admins manage accounts on. Never how many there are.
+            accounts: enableAccounts ? {
+                enabled: true,
+                webAdmin: enableWebUI && accountsWebAdmin
+            } : { enabled: false }
         }
     });
 });
@@ -1785,6 +1886,11 @@ server.on('error', (err) => {
 });
 
 server.listen(port, () => {
+    // The only secret the server ever logs, and only until it has an admin.
+    const firstAdminInvite = accounts?.makeFirstAdminInvite();
+    if (firstAdminInvite) {
+        log('info', `No admin yet. Open /invite#${firstAdminInvite} at this server's address to become its admin. It works once, within 24 hours.`);
+    }
     log('info', `Dropgate Server v${version} is running. | SERVER_PORT: ${port}`);
 });
 

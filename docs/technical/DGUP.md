@@ -66,14 +66,15 @@ A JSON object containing (at minimum):
 | `capabilities.upload.maxFileDownloads` | `number` | Maximum download limit (0 = unlimited). |
 | `capabilities.upload.chunkSize` | `number` | The chunk size the server takes, in bytes: an encrypted object's header must give the same ([§4.2](#42-the-header)). |
 | `capabilities.upload.maxPauseMinutes` | `number` | How long the server keeps a paused upload or download, in minutes, or `0` when pausing is off ([§5.4](#54-pause-and-resume)). |
-| `capabilities.upload.credentialRequired` | `boolean` | Whether an upload needs a credential ([§3.5](#35-credentials)). Absent means none. This server sends `false`: it asks for no credential yet. |
+| `capabilities.upload.credentialRequired` | `boolean` | Whether an upload needs a credential ([§3.5](#35-credentials)). Absent means none. This server sends `true` with accounts on, and `false` with them off. |
 | `capabilities.p2p.enabled` | `boolean` | Whether direct transfers ([DGDTP](./DGDTP.md)) are on. When it's `false`, `p2p` has no other field. |
 | `capabilities.p2p.iceServers` | `{ urls: string[] }[]` | The STUN servers a device offers its peer connection, as WebRTC's `iceServers`: `stun:` and `stuns:` addresses only, or `[]` when the server offers none. |
 | `capabilities.p2p.codeLetters` | `number` | How many of a direct transfer code's four letters are the server's locator, `2` or `3`, so a client can split a typed code; `0` when the server gives no codes, and direct transfers go by link only ([DGDTP §4.13](./DGDTP.md#413-what-the-rendezvous-and-the-engine-add)). |
-| `capabilities.p2p.credentialRequired` | `boolean` | Whether opening a direct transfer's room needs a credential. This server sends `false`: it asks for no credential yet. |
-| `capabilities.accounts.enabled` | `boolean` | Whether the server has accounts. This server always sends `false`: accounts come later. |
+| `capabilities.p2p.credentialRequired` | `boolean` | Whether opening a direct transfer's room needs a credential. This server sends `true` with accounts on, and `false` with them off. |
+| `capabilities.accounts.enabled` | `boolean` | Whether the server has accounts on. When it's `false`, `accounts` has no other field. |
+| `capabilities.accounts.webAdmin` | `boolean` | Whether the server's Web UI has the page admins manage accounts on. |
 
-The answer is never cached (`Cache-Control: no-store`). It never holds a count of anything. Dropgate 3's `bundleSizeMode` is gone: the size limit always applies to the whole upload. So are its `p2p.peerjsPath` and `p2p.peerjsDebugLogging`.
+The answer is never cached (`Cache-Control: no-store`). It never holds a count of anything, accounts included. Dropgate 3's `bundleSizeMode` is gone: the size limit always applies to the whole upload. So are its `p2p.peerjsPath` and `p2p.peerjsDebugLogging`.
 
 ### 3.3 Compatibility
 
@@ -98,7 +99,7 @@ The client uses the server's address as it was given.
 
 ### 3.5 Credentials
 
-A server can ask for a credential before it accepts an upload, for accounts or quotas, with `capabilities.upload.credentialRequired: true`. This server doesn't yet: accounts come later.
+A server can ask for a credential before it accepts an upload, for accounts or quotas, with `capabilities.upload.credentialRequired: true`. This server does with accounts on. Accounts aren't finished: it has no way to get a credential yet, and it doesn't check for one.
 
 - The client MUST NOT send a credential to a server that doesn't ask for one, nor with any request but an upload's: `POST /api/v4/uploads` and every `/api/v4/upload` request ([§5](#5-uploads)), the status, pause and resume included. Downloads, metadata and the uploader's delete never need one: a link is its own permission, and so is a manage token.
 - It sends the credential only in the `Authorization` header, as `Bearer <token>`: never in a URL, a request body, a link or an encrypted file list, and never to another server (it follows no redirect).
@@ -344,7 +345,7 @@ Responds `204`, with no body: the temporary file, the reservation and the upload
 ### 5.8 Rate Limits and Credentials
 
 - **The start is rate-limited** ([§12.1](#121-rate-limits)). Every request after it skips the limit while its upload is in progress, or just finished; one naming an upload the server doesn't have is limited.
-- **Every upload route has the place a credential is checked** ([§3.5](#35-credentials)), the status, pause and resume included. This server asks for none yet, so they check nothing, and never write one anywhere.
+- **Every upload route has the place a credential is checked** ([§3.5](#35-credentials)), the status, pause and resume included. This server doesn't check one yet, so they check nothing, and never write one anywhere.
 
 ---
 

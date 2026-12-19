@@ -23,7 +23,7 @@ export const serverVersion = JSON.parse(
 // Settings the server reads from the environment. Anything inherited from the
 // shell is dropped so every test starts from the server's own defaults.
 // NODE_ENV matters too: Express stops printing error stacks when it is 'test'.
-const SERVER_ENV = /^(SERVER_|ENABLE_|UPLOAD_|RATE_LIMIT_|P2P_|PEERJS_|TRUST_PROXY$|LOG_LEVEL$|NODE_ENV$)/;
+const SERVER_ENV = /^(SERVER_|ENABLE_|ACCOUNTS_|UPLOAD_|RATE_LIMIT_|P2P_|PEERJS_|TRUST_PROXY$|LOG_LEVEL$|NODE_ENV$)/;
 
 const freePort = () => new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -45,18 +45,23 @@ const freePort = () => new Promise((resolve, reject) => {
  *   a test that uploads a large file doesn't wait while every byte is written down twice.
  * @param {boolean} [opts.held] - Let the test ask what the rendezvous holds, for rendezvousHeld().
  * @param {number} [opts.port] - Try this port first. Another is used if it's taken.
+ * @param {(dir: string) => void} [opts.prepare] - Runs on the copy's folder before the server first starts in it.
  */
-export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, port: firstPort } = {}) {
+export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, port: firstPort, prepare } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dropgate-server-test-'));
-    for (const file of ['server.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
+    for (const file of ['server.js', 'accounts.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
     fs.copyFileSync(path.join(SERVER_DIR, 'package.json'), path.join(dir, 'package.json'));
     fs.cpSync(path.join(SERVER_DIR, 'views'), path.join(dir, 'views'), { recursive: true });
     fs.cpSync(path.join(SERVER_DIR, 'public'), path.join(dir, 'public'), { recursive: true });
     // A junction on Windows, a plain symlink elsewhere. fs.rmSync removes the link, never the target.
     fs.symlinkSync(path.join(SERVER_DIR, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
 
+    prepare?.(dir);
+
     // The server's settings, which restart() can change; the caller's object stays as it was.
     const settings = { ...env };
+    // What the server is started with: this shell's environment less the server's own settings, then this run's.
+    const envWith = (more) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_ENV.test(k))), ...more });
     const preloads = ['--require', LISTENING_PRELOAD];
     if (clock) preloads.push('--require', CLOCK_PRELOAD);
     if (requests) preloads.push('--require', REQUESTS_PRELOAD);
@@ -66,8 +71,7 @@ export async function startServer({ env = {}, clock = false, requests = false, r
     const output = { stdout: '', stderr: '' };
 
     const launch = (port) => {
-        const childEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SERVER_ENV.test(k)));
-        Object.assign(childEnv, { SERVER_PORT: String(port) }, settings);
+        const childEnv = envWith({ SERVER_PORT: String(port), ...settings });
         if (requests) childEnv.DROPGATE_TEST_REQUEST_BODIES = requestBodies ? '1' : '0';
         const child = spawn(process.execPath, [...preloads, 'server.js'], {
             cwd: dir,
@@ -120,6 +124,8 @@ export async function startServer({ env = {}, clock = false, requests = false, r
     };
     const stop = async () => {
         await kill();
+        // A test can have made data/ read-only, and then Linux deletes nothing in it.
+        if (fs.existsSync(path.join(dir, 'data'))) fs.chmodSync(path.join(dir, 'data'), 0o755);
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     };
 
@@ -272,6 +278,20 @@ export async function startServer({ env = {}, clock = false, requests = false, r
             await kill();
             await start();
             server.baseUrl = `http://127.0.0.1:${run.port}`;
+        },
+        /**
+         * Runs `node server.js <args>` beside the running server, with its settings, as `docker exec` would.
+         * @param {string[]} args
+         * @param {Record<string, string>} [env] - Settings changed for this command only.
+         * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
+         */
+        command: async (args, env = {}) => {
+            const child = spawn(process.execPath, ['server.js', ...args], { cwd: dir, env: envWith({ ...settings, ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
+            const said = { stdout: '', stderr: '' };
+            child.stdout.on('data', (d) => { said.stdout += d; });
+            child.stderr.on('data', (d) => { said.stderr += d; });
+            const [exitCode] = await once(child, 'close');
+            return { exitCode, ...said };
         },
         stop,
     };

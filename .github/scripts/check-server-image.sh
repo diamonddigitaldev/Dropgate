@@ -13,6 +13,10 @@
 #   /api/info with server/package.json's version, and its health check must
 #   pass. Its entrypoint must have made /app/data and /app/data/uploads, owned
 #   by the user the server runs as.
+# - `docker exec <container> node server.js admin-invite` runs as root. The
+#   accounts file it makes must still belong to the server's user, and nobody
+#   else may read it. With accounts on, it must print an invite beside the
+#   running server, which must still be able to write to the file after.
 #
 # CI runs it on the image it builds on every push, and the release workflow's
 # dry run on each platform's image. It pushes and publishes nothing, and the
@@ -45,7 +49,8 @@ echo "$label: its license label is $license, as server/package.json gives it."
 
 version=$(node -p "require('./server/package.json').version")
 id=$(docker run -d "${on[@]}" -p 127.0.0.1::52443 "$image")
-trap 'docker rm -f "$id" > /dev/null' EXIT
+with_accounts=
+trap 'docker rm -f "$id" $with_accounts > /dev/null' EXIT
 port=$(docker port "$id" 52443/tcp | head -n 1 | sed 's/.*://')
 
 # Under emulation, another platform's image starts more slowly.
@@ -89,3 +94,59 @@ for dir in /app/data /app/data/uploads; do
     fi
 done
 echo "$label: /app/data and its uploads/ belong to dropgate, the user the server runs as."
+
+# Accounts are off here, so there's no accounts file until the command, as root, makes it.
+file=/app/data/accounts.sqlite
+if docker exec "$id" test -e "$file"; then
+    echo "$label: it made $file with accounts off."
+    exit 1
+fi
+invite='^Open /invite#[A-Za-z0-9_-]{43} at this server'
+said=$(docker exec -u root -e ENABLE_ACCOUNTS=true "$id" node server.js admin-invite 2>&1 || true)
+if ! [[ $said =~ $invite ]]; then
+    echo "$label: admin-invite printed no invite: $said"
+    exit 1
+fi
+made=$(docker exec "$id" stat -c '%U:%G %a' "$file" 2> /dev/null || echo 'no one (it is missing)')
+if [ "$made" != 'dropgate:dropgate 600' ]; then
+    echo "$label: the accounts file admin-invite made as root is $made, not dropgate:dropgate 600."
+    exit 1
+fi
+echo "$label: admin-invite, run as root, makes an accounts file that belongs to dropgate."
+
+with_accounts=$(docker run -d "${on[@]}" -e ENABLE_ACCOUNTS=true "$image")
+log=
+for _ in $(seq 1 90); do
+    log=$(docker logs "$with_accounts" 2>&1)
+    if [[ $log == *'is running.'* ]]; then break; fi
+    sleep 1
+done
+if ! [[ $log =~ 'No admin yet. Open /invite#'[A-Za-z0-9_-]{43}' ' ]]; then
+    echo "$label: with accounts on and no admin, it logged no invite for the first one. The container's log:"
+    printf '%s\n' "$log" | tail -n 40
+    exit 1
+fi
+said=$(docker exec -u root "$with_accounts" node server.js admin-invite 2>&1 || true)
+if ! [[ $said =~ $invite ]]; then
+    echo "$label: admin-invite printed no invite beside the running server: $said"
+    exit 1
+fi
+# An invite that has already expired goes at the server's next sweep, within a
+# minute, if it can still write to the file. The command's own stays.
+docker exec -u dropgate "$with_accounts" node -e "
+    const accounts = require('./accounts').createAccounts({ dataDir: 'data' });
+    accounts.makeInvite({ role: 'user', lifetimeMs: -1 });
+    accounts.close();"
+left=
+for _ in $(seq 1 80); do
+    left=$(docker exec -u dropgate "$with_accounts" node -p "
+        new (require('better-sqlite3'))('data/accounts.sqlite').prepare('SELECT count(*) FROM invites').pluck().get()")
+    if [ "$left" = 1 ]; then break; fi
+    sleep 1
+done
+if [ "$left" != 1 ]; then
+    echo "$label: after admin-invite ran as root, the server didn't remove an expired invite ($left left, not 1). The container's log:"
+    docker logs "$with_accounts" 2>&1 | tail -n 40
+    exit 1
+fi
+echo "$label: after admin-invite ran as root beside it, the server still writes to its accounts file."

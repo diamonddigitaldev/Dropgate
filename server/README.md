@@ -120,16 +120,20 @@ docker run -d \
   willtda/dropgate-server:latest
 ```
 
-Everything the server keeps is in `/app/data`, so that's the one folder to map, as above. Its uploads are in `/app/data/uploads`, cleared at each start unless `UPLOAD_PRESERVE_UPLOADS=true`; the rest of it is the server's own data, which is never cleaned (nothing uses it yet). Without a mapping, it all goes when the container is removed. The entrypoint makes the folder and hands it to the user the server runs as, and [`docker-compose.yml`](docker-compose.yml) keeps it in a named volume, `dropgate-data`.
+Everything the server keeps is in `/app/data`, so that's the one folder to map, as above. Its uploads are in `/app/data/uploads`, cleared at each start unless `UPLOAD_PRESERVE_UPLOADS=true`; the rest of it is the server's own data, which is never cleaned (the accounts file, with [accounts](#accounts) on). Without a mapping, it all goes when the container is removed. The entrypoint makes the folder and hands it to the user the server runs as, and [`docker-compose.yml`](docker-compose.yml) keeps it in a named volume, `dropgate-data`.
 
 **Changed in 4.0:** the image's folder is `/app`, not `/usr/src/app`, and uploads moved into `/app/data`. A mapping of version 3's `/usr/src/app/uploads` does nothing in version 4, whose server can't serve version 3's uploads anyway: map `/app/data` instead, and remove the old folder (see [Upgrading from Dropgate 3](#upgrading-from-dropgate-3)).
 
-The image holds only what the server runs, and its license: the Dockerfile copies the package files, `server.js`, `views/`, `public/`, `LICENSE` and `entrypoint.sh`, and `.dockerignore` keeps the tests, `test/`, out of the build context altogether. Its `org.opencontainers.image.licenses` label is `AGPL-3.0-only`, as `package.json` gives it.
+The image holds only what the server runs, and its license: the Dockerfile copies the package files, `server.js`, `accounts.js`, `rendezvous.js`, `views/`, `public/`, `LICENSE` and `entrypoint.sh`, and `.dockerignore` keeps the tests, `test/`, out of the build context altogether. Its `org.opencontainers.image.licenses` label is `AGPL-3.0-only`, as `package.json` gives it.
 
 Images are built for `linux/amd64` and `linux/arm64`. Each release's image is tagged with its version. A stable release also moves `latest`, and its major and minor tags, so `3` and `3.0` always give the newest 3.x release; pin one of those to stay on a major version. A pre-release is tagged `next` as well, and never `latest`. See [Releases](../README.md#releases) for how an image is built and checked before it's pushed, and checked again after.
 
 
 ## Environment Variables
+
+Every on/off setting takes `true` or `false`, in any case. Unset or empty, it has its default.
+
+**Changed in 4.0:** anything else in one stops the server at startup, naming the setting. Dropgate 3 took a typo such as `ENABLE_UPLOAD=yes` as the default and said nothing.
 
 ### General
 
@@ -176,6 +180,38 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 **The pages.** A sender starts from the home page, which shows the transfer's code and its link (`https://<server>/p2p#<secret>`), with a QR code of the link. The receiver's page is `/p2p`: the server answers it with the same page for every request, since what it receives comes after the `#`, which a browser never sends. A link's page says "Ready to Connect" and asks the server nothing until Connect is clicked. A code typed on the home page opens `/p2p#ABCD-1234`, which the page takes out of the address before asking anything, and connects at once; `/p2p` alone asks for a code, and connects it there. Both pages take the code in eight boxes, which screen readers and password managers see as one field ("Sharing code", `autocomplete="one-time-code"`): four letters (A to Z without I and O), then four digits, any other key refused, and no Go button: it opens once all eight are in. Pasted into it, a code in any form, or text holding exactly one, does the same; a link opens its own page (an upload's with its key, sending nothing about the upload first; a direct transfer's "Ready to Connect"; a Dropgate 3 link the older-version page); another server's link says "URL must be from this server.", and anything else "That isn't a code or a Dropgate link." An upload's bare ID is no longer taken there: its link is. Then the files and their size, Download or Decline, Pause and Resume on both pages, and Cancel. Once the transfer is complete, declined or cancelled, the receiver's page offers Receive More Files, which asks for another code. If the connection drops after Download, both pages say "Reconnecting…" with the time left, or that they're waiting for the other device to come back while it has left the server too, and carry on once it's back. A pause made meanwhile is said in a line under the time left. After 2 minutes still reconnecting, the receive page says "Couldn't reconnect to the sender." and the sending page "Couldn't reconnect to the recipient." A Dropgate 3 direct transfer's link, `/p2p/<code>`, gets the older-version page (410), as a Dropgate 3 bundle's does. With `ENABLE_P2P=false`, `/p2p` is the not-found page.
 
 **Codes.** A sender can ask the rendezvous for a code, such as `ABCD-1234`, which a person can type. Only its first letters, the locator, come from the server's pool; the rest never leaves the sender's device. A code takes one try: the first message a receiver sends by it uses it up. Each locator that leaves a room, used or not, waits 5 minutes before it's handed out again, and an unused code is released 10 minutes after its sender last asked for it or renewed it (the apps renew theirs while they're open). When every code is waiting, or the sender's address holds `P2P_MAX_CODES_PER_IP` of them, the sender gets a link and no code, and its app asks again later. The count by address holds a keyed hash of each address, never the address itself, with a key made at random when the server starts. **Tries by code** are counted the same way: each address has at most 5 in any 10 minutes that don't prove right (a wrong code, or a join that sends nothing or leaves), and past them a receive by code from that address is refused ("Too many codes have been tried from this network.") until the oldest is 10 minutes old. A right code isn't counted, so receiving by code is never held back.
+
+
+### Accounts
+
+> [!WARNING]
+> Accounts aren't finished. Nobody can sign in yet and nothing asks them to, so anyone can still upload. Leave them off for now.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ENABLE_ACCOUNTS` | `false` | Turns accounts on. With them off, the settings below aren't read and no accounts file is made. |
+| `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. The page isn't built yet. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
+| `ACCOUNTS_SESSION_DAYS` | `30` | How long a sign-in lasts, in whole days from `1` to `365`. Anything else stops the server at startup. A restart ends every sign-in sooner. |
+
+**The accounts file** is `data/accounts.sqlite` (`/app/data/accounts.sqlite` in Docker). It's made at the first start with accounts on, and nothing clears it, whatever `UPLOAD_PRESERVE_UPLOADS` says. On Linux only the server's own user can read it. Back it up with the rest of `data/`. Turning accounts off leaves it, and turning them on again uses it. If the server can't write to `data/`, or can't read the file, it stops at startup and says so.
+
+It holds an ID, a role, a name if an admin gave one, whether the account is disabled, and a hash of the account number. A pending invite is kept as its role, its name, when it ends and a hash of its secret. There are no times, addresses or usage in it, and nothing that says which account made an upload. Account numbers are hashed with Argon2id (19 MiB, 2 passes, 1 lane).
+
+**The first admin.** Until there's an admin, each start logs one invite at `INFO`:
+
+```
+No admin yet. Open /invite#<secret> at this server's address to become its admin. It works once, within 24 hours.
+```
+
+It ends at the next start, or as soon as there's an admin. It's never written to the accounts file. It's the only secret the server logs, so treat the log as private until it's used. With `LOG_LEVEL` at `WARN`, `ERROR` or `NONE` it isn't logged, and the command below gives one instead.
+
+**`admin-invite`** prints a new admin invite at any time, whether or not there's an admin, while the server runs:
+
+```bash
+docker exec dropgate-server node server.js admin-invite
+```
+
+Run from a copy of the repository, it's `node server.js admin-invite` in `server/`, with the same `ENABLE_ACCOUNTS=true`. The invite works once, within 24 hours. `docker exec` runs as root, so the command first switches to the user who owns `data/`, and the accounts file stays the server's.
 
 
 ## Server Info Endpoint
@@ -228,7 +264,7 @@ Example response:
 }
 ```
 
-With uploads off, `upload` is `{ "enabled": false }` and nothing more, and the same goes for `p2p` with direct transfer off. `maxSizeMB` is `UPLOAD_MAX_FILE_SIZE_MB` as set, in 1024s, and `maxPauseMinutes` is `0` when pausing is off. `iceServers` is `[]` with `P2P_STUN_SERVERS=none`. `codeLetters` is `P2P_LOCATOR_LETTERS`, how many of a code's letters are the server's, or `0` when `P2P_MAX_CODES_PER_IP=0` turns codes off. Dropgate 3's `peerjsPath` and `peerjsDebugLogging` are gone. Nothing asks for a credential yet, and accounts aren't built yet. The answer is never cached. The [DGUP spec](../docs/technical/DGUP.md#3-capability-discovery) describes each field.
+With uploads off, `upload` is `{ "enabled": false }` and nothing more, and the same goes for `p2p` with direct transfer off. `maxSizeMB` is `UPLOAD_MAX_FILE_SIZE_MB` as set, in 1024s, and `maxPauseMinutes` is `0` when pausing is off. `iceServers` is `[]` with `P2P_STUN_SERVERS=none`. `codeLetters` is `P2P_LOCATOR_LETTERS`, how many of a code's letters are the server's, or `0` when `P2P_MAX_CODES_PER_IP=0` turns codes off. Dropgate 3's `peerjsPath` and `peerjsDebugLogging` are gone. With [accounts](#accounts) on, both `credentialRequired` are `true` and `accounts` is `{ "enabled": true, "webAdmin": true }`, with `webAdmin` as set. It never says how many accounts there are. The answer is never cached. The [DGUP spec](../docs/technical/DGUP.md#3-capability-discovery) describes each field.
 
 
 ## HTTPS / Reverse Proxy Setup
@@ -255,7 +291,7 @@ The Web UI looks and behaves as the desktop app does, and says what it says wher
 - Everything the server keeps is in `data/`, beside `server.js` (`/app/data` in Docker).
 - Uploaded files live in `data/uploads/`. The server writes `data/uploads/dropgate-storage.json` at each start, saying which version's layout the folder holds, and keeps its uploads in `data/uploads/objects/`, one file each, a single file or several alike. With `UPLOAD_PRESERVE_UPLOADS=true`, their records are in `data/uploads/db/objects.sqlite`.
 - Uploads in progress are in `data/uploads/tmp/`, which is cleared at every start.
-- The rest of `data/` is the server's own data. It's never cleaned, and nothing uses it yet.
+- The rest of `data/` is the server's own data, and it's never cleaned. With [accounts](#accounts) on, that's `data/accounts.sqlite`.
 - Files can be set to expire after a certain period or after a certain number of downloads. An upload is gone the moment it expires: from then on the server answers as if it had never existed, and deletes it within a minute.
 - An upload in progress ends 5 minutes after the last chunk it sent (or after its start, until one comes), or, paused after one, when its pause runs out (`UPLOAD_MAX_PAUSE_MINUTES`). Nothing else keeps it: asking about it, or pausing it again with no chunk since, doesn't, so an upload that sends nothing can't hold the storage it reserved. It ends at once: its temporary file and the storage it reserved go.
 - One address has at most `UPLOAD_MAX_IN_PROGRESS_PER_IP` uploads in progress at once (5 by default), paused ones included; one more is refused `429` until one finishes, is cancelled or ends. They're counted by a keyed hash of the address, never the address, under a key made at random at each start.

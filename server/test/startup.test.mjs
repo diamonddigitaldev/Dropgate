@@ -171,7 +171,7 @@ test('everything the server keeps is in data/: its uploads in data/uploads/, wit
             assert.equal(server.uploadsDir, path.join(server.dataDir, 'uploads'));
             assert.ok(fs.statSync(path.join(server.uploadsDir, 'objects')).isDirectory());
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(server.uploadsDir, 'dropgate-storage.json'), 'utf8')), { format: 4 });
-            assert.deepEqual(fs.readdirSync(server.dataDir), ['uploads'], 'data/ holds nothing else yet');
+            assert.deepEqual(fs.readdirSync(server.dataDir), ['uploads'], 'data/ holds nothing else, with accounts off');
             assert.equal(fs.existsSync(path.join(server.dir, 'uploads')), false, 'no uploads/ beside data/');
             assert.deepEqual(server.storedFiles(), []);
         });
