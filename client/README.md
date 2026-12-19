@@ -21,36 +21,36 @@
 ## Overview
 
 **Dropgate Client** is the desktop app for uploading files to a Dropgate Server and downloading them again.
-It’s built to feel simple: drop your files, hit **Upload**, and share the link; paste a link, hit **Download**, and the files are in your folder.
+Drop your files, hit **Upload** and share the link. To download, paste a link, hit **Download** and the files land in your folder.
 
 
 ## Features
 
-* **End-to-End Encryption (E2EE)** | Encrypt on your device before upload, decrypt on the recipient’s device. The server doesn’t need your key.
+* **End-to-End Encryption (E2EE)** - Files are encrypted on your device before upload and decrypted on the recipient’s. The server never needs your key.
 
-* **Server Agnostic** | Connect to any compatible Dropgate Server — whether it’s self-hosted at home, deployed via Docker, or behind a reverse proxy.
+* **Works With Any Server** - Connect to any compatible Dropgate Server, at home, in Docker or behind a reverse proxy.
 
-* **Privacy by Design** | No telemetry, no analytics, and no personal identifiers. It keeps no history: nothing of your uploads or downloads outlives quitting the app, but the files you download. Your data stays between you and your chosen server.
+* **Private by Design** - No telemetry, no analytics and no personal identifiers. It keeps no history, so only the files you download outlast quitting the app. Your data stays between you and your server.
 
-* **Cross-Platform Support** | Available for Windows and Linux.
+* **Windows and Linux** - A desktop app for both.
 
-* **Your Servers** | Save the servers you use, pick one for each upload, and, if you choose, let an upload a server can't take go on to the next one in your list. A server is only contacted when it's used.
+* **Your Servers** - Save the servers you use and pick one for each upload. If you choose, an upload a server can't take goes on to the next server in your list. A server is only contacted when it's used.
 
-* **Downloads** | Paste a Dropgate link to download its file into a folder of your choice, decrypted on your device. A link to several files is saved as files in a folder of their own, or as one ZIP, all of them or those you choose.
+* **Downloads** - Paste a Dropgate link to save its file into a folder you choose, decrypted on your device. A link to several files is saved as files in their own folder, or as one ZIP of all of them or only those you choose.
 
-* **Multi-File Uploads** | Select or drag-and-drop multiple files at once — they're bundled together and uploaded in one go, with one link.
+* **Multi-File Uploads** - Select or drag and drop several files at once. They go up together with one link.
 
-* **Several at Once** | Up to 3 uploads and downloads run at once (up to 6, if you choose), the rest waiting their turn, and they keep going in the tray when you close the window.
+* **Several at Once** - Up to 3 uploads and downloads run at once (up to 6, if you choose) and the rest wait their turn. They keep going in the tray when you close the window.
 
-* **Pause and Resume** | Pause an upload or a download, and pick it up where it stopped, for as long as the server keeps it.
+* **Pause and Resume** - Pause an upload or a download and pick it up where it stopped, for as long as the server keeps it.
 
-* **Delete Your Upload** | A finished upload can be deleted from the server, so its link stops working.
+* **Delete Your Upload** - Delete a finished upload from the server and its link stops working.
 
-* **Network** | Hold Dropgate to one network adapter, such as your VPN's, so nothing it sends ever goes out another way, and see the connection's health and your External IP, with its country and ISP, looked up on your computer. All of it is off until you turn it on.
+* **Network** - Hold Dropgate to one network adapter, such as your VPN's, so nothing it sends goes out another way. It can also show the connection's health and your external IP with its country and ISP, looked up on your computer. All of it is off until you turn it on.
 
-* **Smart Compatibility Checks** | The app reads the server's capabilities (limits, encryption support, etc.) and offers only what it allows, so you don’t run into surprises mid-upload.
+* **Server Checks** - The app reads what the server allows, such as its limits and encryption support, and offers only that, so nothing fails halfway through an upload.
 
-* **Windows Context Menu Integration** | Right-click a file and upload in the background with **Share with Dropgate**.
+* **Windows Context Menu** - Right-click a file and upload it in the background with **Share with Dropgate**.
 
 
 ## Installation

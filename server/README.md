@@ -31,28 +31,24 @@ Install **Dropgate Server** on your favourite home server platform:
 
 **Dropgate Server** is the official backend and reference implementation for secure, privacy-focused file sharing using the Dropgate protocols: [DGUP (Dropgate Upload Protocol)](../docs/technical/DGUP.md) and [DGDTP (Dropgate Direct Transfer Protocol)](../docs/technical/DGDTP.md).
 
-It can be self-hosted easily on:
-- Home servers / NAS boxes
-- VPS instances
-- Docker containers
-- Tunnelled/reverse-proxied setups (Cloudflare Tunnel, Tailscale, etc.)
+It runs on a home server or NAS, a VPS or in Docker, and works behind a tunnel or reverse proxy such as Cloudflare Tunnel or Tailscale.
 
-Dropgate supports **two ways to share files**:
+Files move in one of two ways:
 
-- **Hosted uploads (classic mode)** — you upload a file, share a link, and the server holds it temporarily.
-- **Direct transfer (P2P)** — when enabled, files can transfer device-to-device, with the server only helping peers connect.
+- **Hosted uploads (classic mode)** - you upload a file, share a link, and the server holds it for a while.
+- **Direct transfer (P2P)** - when enabled, files go from one device to another and the server only helps them connect.
 
-When running with **E2EE**, the server acts as a **blind data relay** — the contents are unreadable without the client-side decryption key.
+With **E2EE**, the server is a **blind data relay**. The contents can't be read without the decryption key, which stays on the client.
 
 
-## Defaults (important!)
+## Defaults
 
-Out of the box, the server is conservative:
-- ✅ Web UI is enabled
-- ✅ Direct Transfer (P2P) is enabled
-- ❌ Hosted uploads are disabled (you must opt in)
+Out of the box, the server is cautious:
+- ✅ The Web UI is on
+- ✅ Direct Transfer (P2P) is on
+- ❌ Hosted uploads are off until you turn them on
 
-This means you can spin it up, try the Web UI, and choose what features you want to allow.
+You can start it, try the Web UI and then choose what to allow.
 
 
 ## Quick Start (Manual)
@@ -161,7 +157,7 @@ Images are built for `linux/amd64` and `linux/arm64`. Each release's image is ta
 | `UPLOAD_CHUNK_SIZE_BYTES` | `5242880` | Upload chunk size in bytes (default 5MB). Minimum `65536` (64KB), maximum `67108864` (64MB): outside that, the server doesn't start. Smaller values increase per-chunk overhead; larger values may need proxy body-size adjustments. |
 | `UPLOAD_MAX_PAUSE_MINUTES` | `60` | How long an upload or a download can stay paused before the server drops it, in whole minutes from `1` to `1440` (a day), or `0` to turn pausing off. Anything else stops the server at startup. `GET /api/info` gives it as `maxPauseMinutes`. A paused upload ends at once when its pause runs out, and a restart ends it sooner. A pause holds an upload only once a chunk has arrived since its last pause. |
 | `UPLOAD_MAX_IN_PROGRESS_PER_IP` | `5` | The most uploads one address can have in progress at once, paused ones included (an IPv6 address counts with the rest of its /56 network, as the rate limiter counts it): one more is refused `429` until one finishes, is cancelled or ends. A whole number; `0` for no limit, with a warning. Anything else stops the server at startup. Behind a reverse proxy, set `TRUST_PROXY`, or every client shares the proxy's count. |
-| `UPLOAD_BUNDLE_SIZE_MODE` | — | **Removed in 4.0.** The size limit always applies to the whole upload. Set to `per-file`, the server stops at startup and says why; any other value is ignored, with a warning. |
+| `UPLOAD_BUNDLE_SIZE_MODE` | none | **Removed in 4.0.** The size limit always applies to the whole upload. Set to `per-file`, the server stops at startup and says why; any other value is ignored, with a warning. |
 
 **Removed in 4.0:** `UPLOAD_ZOMBIE_CLEANUP_INTERVAL_MS`. An upload in progress ends at its own deadline instead (see [Storage and Lifecycle](#storage-and-lifecycle)), so nothing sweeps for abandoned ones, and the server ignores the setting.
 
@@ -173,7 +169,7 @@ Images are built for `linux/amd64` and `linux/arm64`. Each release's image is ta
 | `P2P_STUN_SERVERS` | `stun:stun.cloudflare.com:3478` | The STUN servers browsers are offered, to find their way through a router: `stun:` or `stuns:` addresses, each a host and an optional port, separated by commas or spaces. `none` offers none at all, for a server used only on one network or to keep devices' addresses away from a third party. Set to nothing, a `turn:` address or anything else, the server stops at startup and says why. |
 | `P2P_LOCATOR_LETTERS` | `2` | How many of a code's four letters the server hands out: `2` lets 576 codes wait for a receiver at once, `3` lets 13,824 (each then has one letter fewer of its own). A guess at a code is then right 1 time in 5.76 million with `2`, or 1 in 240,000 with `3`; each address has 5 tries by code in 10 minutes that don't prove right, so one address makes about one right guess in 8,000 days with `2`, and in 330 with `3` (many addresses together do better in proportion). Choose `3` for a busy server knowing that; a link can't be guessed. Anything else stops the server at startup. |
 | `P2P_MAX_CODES_PER_IP` | `5` | The most unused codes one address can hold at once (an IPv6 address counts with the rest of its /56 network, as the rate limiter counts it). A sender past it gets a link and no code. A whole number; `0` turns codes off, so direct transfers go by link only. Anything else stops the server at startup. |
-| `PEERJS_DEBUG` | — | **Removed in 4.0.** Set to anything, the server warns once at startup that it's ignored. |
+| `PEERJS_DEBUG` | none | **Removed in 4.0.** Set to anything, the server warns once at startup that it's ignored. |
 
 Dropgate 4's direct transfers find each other through the server's rendezvous, a WebSocket at `/api/v4/rendezvous`, on the server's own port. A reverse proxy in front of the server has to pass WebSocket upgrades through to it (Dropgate 3's PeerJS, at `/peerjs`, needed the same). Each connection counts against `RATE_LIMIT_MAX_REQUESTS` like a request. The rendezvous keeps a transfer's room in memory while the sender is connected, and relays the sealed messages that set up the two devices' own connection without reading them; it writes nothing to disk, and logs only that a room opened or closed, a receiver joined, no code was free, or a join by code was refused after too many tries, at `DEBUG` ([DATA-PROCESSING.md §2.3](../docs/technical/DATA-PROCESSING.md#23-dropgate-server--p2p-signalling-dgdtp)). The Web UI's direct transfers run on it. **PeerJS is gone:** Dropgate 3's direct transfers signalled through it at `/peerjs`, and anything there, over HTTP or as a WebSocket, is now answered 410, `VERSION_UNSUPPORTED`, telling a Dropgate 3 app to update, whether `ENABLE_P2P` is on or off. A code from a Dropgate 3 sender finds no transfer, and the `peer`, `peerjs` and Express 4 packages are no longer installed.
 
