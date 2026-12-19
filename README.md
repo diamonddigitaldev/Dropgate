@@ -32,30 +32,31 @@ Install **Dropgate Server** on your favourite home server platform:
 
 ## Overview
 
-**Dropgate** is a modern, privacy-respecting file sharing system designed to be easy to self-host and easy to use.
+**Dropgate** is a file sharing system you host yourself. It keeps your files private and is easy to set up and use.
 
-It ships as three parts:
-- [**Dropgate Client**](./client/README.md): A lightweight Electron app for uploading, encrypting, and sharing files.
-- [**Dropgate Server**](./server/README.md): A Node.js backend that hosts the API + Web UI, with optional end-to-end encryption and configurable storage.
-- [**@dropgate/core**](./packages/dropgate-core/README.md): A headless TypeScript library that powers the client and server, usable in custom projects.
+It comes in three parts:
 
-Dropgate supports **two ways to transfer files**:
-- **Hosted upload (classic mode)** — you upload to your server, share a link, and the server holds the file temporarily.
-- **Direct transfer (P2P)** — the file can move device-to-device, with the server only helping peers find each other.
+- [**Dropgate Client**](./client/README.md) - A lightweight Electron app for uploading, encrypting and sharing files.
+- [**Dropgate Server**](./server/README.md) - A Node.js backend that hosts the API and Web UI, with optional end-to-end encryption and configurable storage.
+- [**@dropgate/core**](./packages/dropgate-core/README.md) - A headless TypeScript library that powers the client and server, and can be used in your own projects.
 
-In today’s world, privacy and anonymity are more important than ever.
-Dropgate was built to make **secure file sharing accessible**, **transparent**, and **fully self-hostable** — whether on a home NAS, a VPS, or in Docker.
+Files move in one of two ways:
+
+- **Hosted upload (classic mode)** - you upload to your server, share a link, and the server holds the file for a while.
+- **Direct transfer (P2P)** - the file goes from one device to another, and the server only helps them find each other.
+
+Dropgate was built so that sharing a file doesn't mean handing it to someone else's server. It runs on a home NAS, a VPS or in Docker.
 
 
 ## Features
 
-- **End-to-End Encryption (E2EE)** – Encrypt on the sender device, decrypt on the recipient device. Encryption keys never need to reach the server.
-- **Privacy First** – No analytics, no tracking, and no logging of file contents.
-- **Share Links That “Just Work”** – Simple links for recipients that expire based on download count or lifetime.
-- **Direct Transfer (P2P)** – Great for big files or “zero-storage” sharing (when enabled).
-- **Built-in Web UI** – Send and receive from a browser, no install required.
-- **Configurable Server Controls** – Tune size limits, rate limits, retention, and storage caps.
-- **Self-Host Ready** – Works behind common reverse proxies and tunnels.
+- **End-to-End Encryption (E2EE)** - Files are encrypted on the sender's device and decrypted on the recipient's. The keys never need to reach the server.
+- **Privacy First** - No analytics or tracking, and file contents are never logged.
+- **Simple Share Links** - Links expire after a set number of downloads or a set time.
+- **Direct Transfer (P2P)** - Good for big files, and nothing is stored on the server (when enabled).
+- **Built-in Web UI** - Send and receive from a browser with nothing to install.
+- **Server Controls** - Set size and rate limits, how long files are kept and how much storage they can use.
+- **Self-Host Ready** - Works behind common reverse proxies and tunnels.
 
 <div align="center">
 
@@ -103,13 +104,13 @@ See the [core README](./packages/dropgate-core/README.md) for API documentation 
 
 ## Privacy and Security Philosophy
 
-Dropgate’s design is built around **you staying in control of your data**:
+Dropgate is built so you stay in control of your data.
 
-* E2EE means even the server operator can’t read encrypted uploads.
-* Hosted uploads are intended to be temporary (downloaded and/or expired, then removed).
+* With E2EE, even the server operator can’t read encrypted uploads.
+* Hosted uploads are meant to be temporary. They are removed once downloaded or expired.
 * Direct transfer can avoid server storage entirely (when enabled).
 
-If you self-host, you decide how strict you want to be — from private-only to public-facing with limits.
+If you self-host, you decide how strict to be, from private-only to public-facing with limits.
 
 
 ## Docs

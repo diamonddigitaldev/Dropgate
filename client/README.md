@@ -21,26 +21,26 @@
 ## Overview
 
 **Dropgate Client** is the desktop way to upload and share files through a Dropgate Server.
-It’s built to feel simple: pick a file, choose your options, hit upload, and share the link.
+Pick a file, choose your options, hit upload and share the link.
 
 
 ## Features
 
-* **End-to-End Encryption (E2EE)** | Encrypt on your device before upload, decrypt on the recipient’s device. The server doesn’t need your key.
+* **End-to-End Encryption (E2EE)** - Files are encrypted on your device before upload and decrypted on the recipient’s. The server never needs your key.
 
-* **Server Agnostic** | Connect to any compatible Dropgate Server — whether it’s self-hosted at home, deployed via Docker, or behind a reverse proxy.
+* **Works With Any Server** - Connect to any compatible Dropgate Server, at home, in Docker or behind a reverse proxy.
 
-* **Privacy by Design** | No telemetry, no analytics, and no personal identifiers. Your data stays between you and your chosen server.
+* **Private by Design** - No telemetry, no analytics and no personal identifiers. Your data stays between you and your server.
 
-* **Cross-Platform Support** | Available for Windows, macOS, and Linux.
+* **Windows, macOS and Linux** - A desktop app for each.
 
-* **Multi-File Uploads** | Select or drag-and-drop multiple files at once — they're bundled together and uploaded in one go.
+* **Multi-File Uploads** - Select or drag and drop several files at once. They go up together.
 
-* **Fast, Lightweight Interface** | Simple drag-and-drop UI focused on minimalism and clarity.
+* **Light Interface** - A simple drag-and-drop window with little else in it.
 
-* **Smart Compatibility Checks** | The client reads server capabilities (limits, encryption support, etc.) so you don’t run into surprises mid-upload.
+* **Server Checks** - The client reads what the server allows, such as its limits and encryption support, so nothing fails halfway through an upload.
 
-* **Windows Context Menu Integration** | Right-click a file and upload in the background.
+* **Windows Context Menu** - Right-click a file and upload it in the background.
 
 
 ## Installation

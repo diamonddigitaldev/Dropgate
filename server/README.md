@@ -31,28 +31,24 @@ Install **Dropgate Server** on your favourite home server platform:
 
 **Dropgate Server** is the official backend and reference implementation for secure, privacy-focused file sharing using the Dropgate protocols: [DGUP (Dropgate Upload Protocol)](../docs/technical/DGUP.md) and [DGDTP (Dropgate Direct Transfer Protocol)](../docs/technical/DGDTP.md).
 
-It can be self-hosted easily on:
-- Home servers / NAS boxes
-- VPS instances
-- Docker containers
-- Tunnelled/reverse-proxied setups (Cloudflare Tunnel, Tailscale, etc.)
+It runs on a home server or NAS, a VPS or in Docker, and works behind a tunnel or reverse proxy such as Cloudflare Tunnel or Tailscale.
 
-Dropgate supports **two ways to share files**:
+Files move in one of two ways:
 
-- **Hosted uploads (classic mode)** — you upload a file, share a link, and the server holds it temporarily.
-- **Direct transfer (P2P)** — when enabled, files can transfer device-to-device, with the server only helping peers connect.
+- **Hosted uploads (classic mode)** - you upload a file, share a link, and the server holds it for a while.
+- **Direct transfer (P2P)** - when enabled, files go from one device to another and the server only helps them connect.
 
-When running with **E2EE**, the server acts as a **blind data relay** — the contents are unreadable without the client-side decryption key.
+With **E2EE**, the server is a **blind data relay**. The contents can't be read without the decryption key, which stays on the client.
 
 
-## Defaults (important!)
+## Defaults
 
-Out of the box, the server is conservative:
-- ✅ Web UI is enabled
-- ✅ Direct Transfer (P2P) is enabled
-- ❌ Hosted uploads are disabled (you must opt in)
+Out of the box, the server is cautious:
+- ✅ The Web UI is on
+- ✅ Direct Transfer (P2P) is on
+- ❌ Hosted uploads are off until you turn them on
 
-This means you can spin it up, try the Web UI, and choose what features you want to allow.
+You can start it, try the Web UI and then choose what to allow.
 
 
 ## Quick Start (Manual)
