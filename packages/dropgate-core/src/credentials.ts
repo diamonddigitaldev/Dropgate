@@ -1,4 +1,4 @@
-import { DropgateError } from './errors.js';
+import { DropgateError, isCredentialError } from './errors.js';
 
 // The credential boundary: how core asks for a credential, for a
 // server that needs one to accept an operation. It's the boundary only, not
@@ -38,6 +38,18 @@ export interface Credential {
  * expired. Core never keeps a credential beyond the operation it was given for.
  */
 export type CredentialProvider = (request: CredentialRequest) => Promise<Credential | null> | Credential | null;
+
+/** The errors made for a credential the auth provider gave that isn't one. */
+const notCredentials = new WeakSet<object>();
+
+/**
+ * Whether `err` ends an operation whatever else is happening: a credential
+ * error, or the provider's answer that isn't a credential. A pause or a stop
+ * that comes at the same time never hides it.
+ */
+export function isCredentialFailure(err: unknown): boolean {
+  return isCredentialError(err) || (typeof err === 'object' && err !== null && notCredentials.has(err));
+}
 
 const TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
 const MAX_TOKEN_LENGTH = 8192;
@@ -134,10 +146,12 @@ export class OperationCredentials {
     }
     const token = (given as { token?: unknown })?.token;
     if (typeof token !== 'string' || token.length > MAX_TOKEN_LENGTH || !TOKEN68.test(token)) {
-      throw new DropgateError({
+      const err = new DropgateError({
         code: 'INVALID_ARGUMENT',
         message: "The auth provider's credential must be { token }, with a token of letters, digits and -._~+/ (optionally ending in =).",
       });
+      notCredentials.add(err);
+      throw err;
     }
     return token;
   }

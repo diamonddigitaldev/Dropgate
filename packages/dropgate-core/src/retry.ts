@@ -1,4 +1,5 @@
-import { DropgateError, isCredentialFailure, toDropgateError } from './errors.js';
+import { isCredentialFailure } from './credentials.js';
+import { DropgateError, toDropgateError } from './errors.js';
 import { sleep } from './utils/network.js';
 
 // Core retries only what can recover: no answer (the network, or a timeout),

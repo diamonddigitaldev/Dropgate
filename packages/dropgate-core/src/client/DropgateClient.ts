@@ -1,5 +1,5 @@
 import { DEFAULT_CHUNK_SIZE, INSECURE_RECEIVE_LIMIT } from '../constants.js';
-import { DropgateError, errorFromStatus, isCredentialFailure, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
+import { DropgateError, errorFromStatus, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
 import { guardedFetch, insecureTransportNotAllowed, isSecureServerUrl } from '../transport.js';
 import type { Transport } from '../transport.js';
 import { CORE_VERSION, PROTOCOLS, checkProtocol } from '../version.js';
@@ -56,7 +56,7 @@ import { bytesToBase64url, base64urlToBytes } from '../utils/base64.js';
 import { cryptoProvider } from '../crypto/index.js';
 import type { CryptoProvider } from '../crypto/index.js';
 import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../crypto/chunk-cipher.js';
-import { OperationCredentials, credentialExpired } from '../credentials.js';
+import { OperationCredentials, credentialExpired, isCredentialFailure } from '../credentials.js';
 import type { CredentialProvider } from '../credentials.js';
 import { StreamingZipWriter, writeChunkWithCrc } from '../zip/stream-zip.js';
 import { accountApi, adminApi } from './accounts.js';

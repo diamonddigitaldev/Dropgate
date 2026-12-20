@@ -483,6 +483,22 @@ describe('Outcomes', () => {
     expect(settled.sort()).toEqual(['download', 'upload']);
   });
 
+  it('cancelled as its own sink throws, a download still ends cancelled', async () => {
+    const server = fakeServer();
+    server.answer(CONTENT, endlessBody);
+    const controller = new AbortController();
+    const sink: DownloadSink = {
+      async write() {
+        controller.abort();
+        throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'The sink is full.' });
+      },
+      async close() {},
+      abort() {},
+    };
+    const outcome = await createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink, signal: controller.signal }).result;
+    expect(outcome.status).toBe('cancelled');
+  });
+
   it('a download whose signal is aborted ends as cancelled by signal', async () => {
     const server = fakeServer();
     server.answer(CONTENT, endlessBody);

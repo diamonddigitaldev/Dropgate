@@ -189,9 +189,6 @@ function toDropgateError(err, fallback = "UNEXPECTED_ERROR", message) {
   if (name === "AbortError") return new DropgateError({ code: "OPERATION_CANCELLED", cause: err });
   return new DropgateError({ code: fallback, cause: err, ...message ? { message } : {} });
 }
-function isCredentialFailure(err) {
-  return isCredentialError(err) || DropgateError.is(err, "INVALID_ARGUMENT");
-}
 function isCredentialError(err) {
   return err instanceof DropgateError && SERVER_CREDENTIAL_CODES.has(err.code);
 }
@@ -251,6 +248,119 @@ function checkProtocol(client, given) {
     };
   }
   return { compatible: true, client, server, message: "This server works with this version of Dropgate." };
+}
+
+// src/credentials.ts
+var notCredentials = /* @__PURE__ */ new WeakSet();
+function isCredentialFailure(err) {
+  return isCredentialError(err) || typeof err === "object" && err !== null && notCredentials.has(err);
+}
+var TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
+var MAX_TOKEN_LENGTH = 8192;
+var _provider, _operation, _baseUrl, _token, _renewed, _OperationCredentials_instances, ask_fn;
+var _OperationCredentials = class _OperationCredentials {
+  constructor(provider, operation, baseUrl) {
+    __privateAdd(this, _OperationCredentials_instances);
+    __privateAdd(this, _provider);
+    __privateAdd(this, _operation);
+    __privateAdd(this, _baseUrl);
+    __privateAdd(this, _token, null);
+    __privateAdd(this, _renewed, false);
+    __privateSet(this, _provider, provider);
+    __privateSet(this, _operation, operation);
+    __privateSet(this, _baseUrl, baseUrl);
+  }
+  /**
+   * The credential for an operation the server says needs one, from the
+   * provider.
+   * @throws {DropgateError} AUTH_REQUIRED if there's no provider, it gives none, or it fails;
+   * INVALID_ARGUMENT if what it gives isn't a credential; OPERATION_CANCELLED.
+   */
+  static async required(provider, operation, baseUrl, signal) {
+    var _a;
+    if (!provider) {
+      throw new DropgateError({
+        code: "AUTH_REQUIRED",
+        message: "This server needs a credential for this, and the client was given no auth provider."
+      });
+    }
+    const credentials = new _OperationCredentials(provider, operation, baseUrl);
+    __privateSet(credentials, _token, await __privateMethod(_a = credentials, _OperationCredentials_instances, ask_fn).call(_a, "required", signal));
+    return credentials;
+  }
+  /** The token alone, for the one place a direct send carries it (its CREATE message): null if there isn't one. */
+  token() {
+    return __privateGet(this, _token);
+  }
+  /** The headers that carry the credential: none if there isn't one. */
+  headers() {
+    return __privateGet(this, _token) === null ? {} : { Authorization: `Bearer ${__privateGet(this, _token)}` };
+  }
+  /**
+   * After the server said the credential had expired: asks the provider once
+   * more, the first time only. Whether the request may be made again.
+   */
+  async renew(signal) {
+    if (!__privateGet(this, _provider) || __privateGet(this, _renewed)) return false;
+    __privateSet(this, _renewed, true);
+    __privateSet(this, _token, await __privateMethod(this, _OperationCredentials_instances, ask_fn).call(this, "expired", signal));
+    return true;
+  }
+  toJSON() {
+    return "[Credentials]";
+  }
+  toString() {
+    return "[Credentials]";
+  }
+  [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
+    return "[Credentials]";
+  }
+};
+_provider = new WeakMap();
+_operation = new WeakMap();
+_baseUrl = new WeakMap();
+_token = new WeakMap();
+_renewed = new WeakMap();
+_OperationCredentials_instances = new WeakSet();
+ask_fn = async function(reason, signal) {
+  if (signal.aborted) throw signal.reason;
+  const request2 = Object.freeze({ operation: __privateGet(this, _operation), reason, baseUrl: __privateGet(this, _baseUrl), signal });
+  let given;
+  let stopWatching = () => {
+  };
+  const cancelled = new Promise((_, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    stopWatching = () => signal.removeEventListener("abort", onAbort);
+  });
+  try {
+    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider).call(this, request2)), cancelled]);
+  } catch {
+    if (signal.aborted) throw signal.reason;
+    throw new DropgateError({ code: "AUTH_REQUIRED", origin: "local", message: "The auth provider couldn't give a credential." });
+  } finally {
+    stopWatching();
+  }
+  if (signal.aborted) throw signal.reason;
+  if (given === null || given === void 0) {
+    throw new DropgateError({ code: "AUTH_REQUIRED", message: "This server needs a credential for this, and the auth provider gave none." });
+  }
+  const token = given?.token;
+  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH || !TOKEN68.test(token)) {
+    const err = new DropgateError({
+      code: "INVALID_ARGUMENT",
+      message: "The auth provider's credential must be { token }, with a token of letters, digits and -._~+/ (optionally ending in =)."
+    });
+    notCredentials.add(err);
+    throw err;
+  }
+  return token;
+};
+/** For an operation the server doesn't ask a credential for: nothing is ever sent. */
+__publicField(_OperationCredentials, "none", new _OperationCredentials(null, "hosted.upload", ""));
+var OperationCredentials = _OperationCredentials;
+function credentialExpired(status, json) {
+  return status === 401 && Boolean(json) && typeof json === "object" && json.code === "AUTH_EXPIRED";
 }
 
 // src/utils/network.ts
@@ -1277,20 +1387,20 @@ var sha512 = /* @__PURE__ */ sha512Wrap(
 );
 
 // src/crypto/common.ts
-var _label, _provider, _handle;
+var _label, _provider2, _handle;
 var ProviderKey = class {
   constructor(label, provider, handle) {
     __privateAdd(this, _label);
-    __privateAdd(this, _provider);
+    __privateAdd(this, _provider2);
     __privateAdd(this, _handle);
     __privateSet(this, _label, label);
-    __privateSet(this, _provider, provider);
+    __privateSet(this, _provider2, provider);
     __privateSet(this, _handle, handle);
     Object.freeze(this);
   }
   /** The provider's own handle, for the provider that made it, if the key is of this kind. */
   static handle(key, provider) {
-    if (!(key instanceof this) || __privateGet(key, _provider) !== provider) {
+    if (!(key instanceof this) || __privateGet(key, _provider2) !== provider) {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: "That key wasn't made by this crypto provider, or isn't for this." });
     }
     return __privateGet(key, _handle);
@@ -1306,7 +1416,7 @@ var ProviderKey = class {
   }
 };
 _label = new WeakMap();
-_provider = new WeakMap();
+_provider2 = new WeakMap();
 _handle = new WeakMap();
 var ContentKey = class extends ProviderKey {
   constructor(provider, handle) {
@@ -4414,7 +4524,7 @@ async function settle(scope, work, transport) {
 // src/pause.ts
 var PAUSE_REASON = new DropgateError({ code: "OPERATION_CANCELLED", message: "Paused." });
 var unavailable = (message) => new DropgateError({ code: "PAUSE_UNAVAILABLE", message });
-var _state, _hooks, _allowed, _turnedOff, _operation, _update, _snapshot, _segment, _unlink, _stopped, _waiting, _timer, _deadline, _status, _text, _pending, _PauseControl_instances, pauseAgain_fn, ending_fn, paused_fn, run_fn, arm_fn, disarm_fn, newSegment_fn, untilEnded_fn;
+var _state, _hooks, _allowed, _turnedOff, _operation2, _update, _snapshot, _segment, _unlink, _stopped, _waiting, _timer, _deadline, _status, _text, _pending, _PauseControl_instances, pauseAgain_fn, ending_fn, paused_fn, run_fn, arm_fn, disarm_fn, newSegment_fn, untilEnded_fn;
 var PauseControl = class {
   constructor(operation, update, snapshot) {
     __privateAdd(this, _PauseControl_instances);
@@ -4422,7 +4532,7 @@ var PauseControl = class {
     __privateAdd(this, _hooks, null);
     __privateAdd(this, _allowed, false);
     __privateAdd(this, _turnedOff, false);
-    __privateAdd(this, _operation);
+    __privateAdd(this, _operation2);
     __privateAdd(this, _update);
     __privateAdd(this, _snapshot);
     __privateAdd(this, _segment, new AbortController());
@@ -4439,7 +4549,7 @@ var PauseControl = class {
     __privateAdd(this, _text, "");
     /** Pauses and resumes still settling, rejected if the operation ends first. */
     __privateAdd(this, _pending, /* @__PURE__ */ new Set());
-    __privateSet(this, _operation, operation);
+    __privateSet(this, _operation2, operation);
     __privateSet(this, _update, update);
     __privateSet(this, _snapshot, snapshot);
     __privateMethod(this, _PauseControl_instances, newSegment_fn).call(this);
@@ -4467,7 +4577,7 @@ var PauseControl = class {
   }
   /** Whether `signal` aborted for a pause, and not a cancel: the work then goes to its checkpoint. */
   get interrupted() {
-    return __privateGet(this, _segment).signal.aborted && __privateGet(this, _state) !== "running" && !__privateGet(this, _operation).aborted;
+    return __privateGet(this, _segment).signal.aborted && __privateGet(this, _state) !== "running" && !__privateGet(this, _operation2).aborted;
   }
   /**
    * Where the work can stop, between steps. While running, it goes on at once
@@ -4476,7 +4586,7 @@ var PauseControl = class {
    */
   async checkpoint() {
     if (__privateGet(this, _state) === "running" || __privateGet(this, _state) === "ended") return false;
-    const operation = __privateGet(this, _operation);
+    const operation = __privateGet(this, _operation2);
     if (operation.aborted) throw operation.reason;
     await new Promise((resolve, reject) => {
       var _a;
@@ -4577,7 +4687,7 @@ _state = new WeakMap();
 _hooks = new WeakMap();
 _allowed = new WeakMap();
 _turnedOff = new WeakMap();
-_operation = new WeakMap();
+_operation2 = new WeakMap();
 _update = new WeakMap();
 _snapshot = new WeakMap();
 _segment = new WeakMap();
@@ -4610,7 +4720,7 @@ pauseAgain_fn = async function() {
  * operation then fails with.
  */
 ending_fn = function(err) {
-  if (__privateGet(this, _state) === "ended" || __privateGet(this, _operation).aborted) return true;
+  if (__privateGet(this, _state) === "ended" || __privateGet(this, _operation2).aborted) return true;
   if (!DropgateError.is(err, "NOT_FOUND")) return false;
   __privateSet(this, _state, "ending");
   __privateMethod(this, _PauseControl_instances, disarm_fn).call(this);
@@ -4650,7 +4760,7 @@ disarm_fn = function() {
 newSegment_fn = function() {
   __privateGet(this, _unlink).call(this);
   const segment = new AbortController();
-  const operation = __privateGet(this, _operation);
+  const operation = __privateGet(this, _operation2);
   const onAbort = () => segment.abort(operation.reason);
   if (operation.aborted) segment.abort(operation.reason);
   else operation.addEventListener("abort", onAbort, { once: true });
@@ -5404,18 +5514,18 @@ function yieldTask() {
   });
 }
 var GONE = /* @__PURE__ */ Symbol("the crypto worker is gone");
-var _provider2, _script, _workerClass, _worker, _failed, _next, _pending2, _CryptoWorker_instances, run_fn2, started_fn, answered_fn, lost_fn;
+var _provider3, _script, _workerClass, _worker, _failed, _next, _pending2, _CryptoWorker_instances, run_fn2, started_fn, answered_fn, lost_fn;
 var CryptoWorker = class {
   constructor(provider, script, workerClass) {
     __privateAdd(this, _CryptoWorker_instances);
-    __privateAdd(this, _provider2);
+    __privateAdd(this, _provider3);
     __privateAdd(this, _script);
     __privateAdd(this, _workerClass);
     __privateAdd(this, _worker, null);
     __privateAdd(this, _failed, false);
     __privateAdd(this, _next, 1);
     __privateAdd(this, _pending2, /* @__PURE__ */ new Map());
-    __privateSet(this, _provider2, provider);
+    __privateSet(this, _provider3, provider);
     __privateSet(this, _script, script);
     __privateSet(this, _workerClass, workerClass);
   }
@@ -5433,7 +5543,7 @@ var CryptoWorker = class {
     return new DataView(out.buffer, out.byteOffset, out.byteLength).getUint32(0);
   }
 };
-_provider2 = new WeakMap();
+_provider3 = new WeakMap();
 _script = new WeakMap();
 _workerClass = new WeakMap();
 _worker = new WeakMap();
@@ -5442,7 +5552,7 @@ _next = new WeakMap();
 _pending2 = new WeakMap();
 _CryptoWorker_instances = new WeakSet();
 run_fn2 = async function(call, data) {
-  const provider = await __privateGet(this, _provider2).call(this);
+  const provider = await __privateGet(this, _provider3).call(this);
   const inline = async () => {
     if (call.op === "digest") return provider.sha256(data);
     if (call.op === "crc32") {
@@ -5536,113 +5646,6 @@ lost_fn = function() {
   __privateGet(this, _pending2).clear();
   for (const call of waiting) call.reject(GONE);
 };
-
-// src/credentials.ts
-var TOKEN68 = /^[A-Za-z0-9\-._~+/]+=*$/;
-var MAX_TOKEN_LENGTH = 8192;
-var _provider3, _operation2, _baseUrl, _token, _renewed, _OperationCredentials_instances, ask_fn;
-var _OperationCredentials = class _OperationCredentials {
-  constructor(provider, operation, baseUrl) {
-    __privateAdd(this, _OperationCredentials_instances);
-    __privateAdd(this, _provider3);
-    __privateAdd(this, _operation2);
-    __privateAdd(this, _baseUrl);
-    __privateAdd(this, _token, null);
-    __privateAdd(this, _renewed, false);
-    __privateSet(this, _provider3, provider);
-    __privateSet(this, _operation2, operation);
-    __privateSet(this, _baseUrl, baseUrl);
-  }
-  /**
-   * The credential for an operation the server says needs one, from the
-   * provider.
-   * @throws {DropgateError} AUTH_REQUIRED if there's no provider, it gives none, or it fails;
-   * INVALID_ARGUMENT if what it gives isn't a credential; OPERATION_CANCELLED.
-   */
-  static async required(provider, operation, baseUrl, signal) {
-    var _a;
-    if (!provider) {
-      throw new DropgateError({
-        code: "AUTH_REQUIRED",
-        message: "This server needs a credential for this, and the client was given no auth provider."
-      });
-    }
-    const credentials = new _OperationCredentials(provider, operation, baseUrl);
-    __privateSet(credentials, _token, await __privateMethod(_a = credentials, _OperationCredentials_instances, ask_fn).call(_a, "required", signal));
-    return credentials;
-  }
-  /** The token alone, for the one place a direct send carries it (its CREATE message): null if there isn't one. */
-  token() {
-    return __privateGet(this, _token);
-  }
-  /** The headers that carry the credential: none if there isn't one. */
-  headers() {
-    return __privateGet(this, _token) === null ? {} : { Authorization: `Bearer ${__privateGet(this, _token)}` };
-  }
-  /**
-   * After the server said the credential had expired: asks the provider once
-   * more, the first time only. Whether the request may be made again.
-   */
-  async renew(signal) {
-    if (!__privateGet(this, _provider3) || __privateGet(this, _renewed)) return false;
-    __privateSet(this, _renewed, true);
-    __privateSet(this, _token, await __privateMethod(this, _OperationCredentials_instances, ask_fn).call(this, "expired", signal));
-    return true;
-  }
-  toJSON() {
-    return "[Credentials]";
-  }
-  toString() {
-    return "[Credentials]";
-  }
-  [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
-    return "[Credentials]";
-  }
-};
-_provider3 = new WeakMap();
-_operation2 = new WeakMap();
-_baseUrl = new WeakMap();
-_token = new WeakMap();
-_renewed = new WeakMap();
-_OperationCredentials_instances = new WeakSet();
-ask_fn = async function(reason, signal) {
-  if (signal.aborted) throw signal.reason;
-  const request2 = Object.freeze({ operation: __privateGet(this, _operation2), reason, baseUrl: __privateGet(this, _baseUrl), signal });
-  let given;
-  let stopWatching = () => {
-  };
-  const cancelled = new Promise((_, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    stopWatching = () => signal.removeEventListener("abort", onAbort);
-  });
-  try {
-    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider3).call(this, request2)), cancelled]);
-  } catch {
-    if (signal.aborted) throw signal.reason;
-    throw new DropgateError({ code: "AUTH_REQUIRED", origin: "local", message: "The auth provider couldn't give a credential." });
-  } finally {
-    stopWatching();
-  }
-  if (signal.aborted) throw signal.reason;
-  if (given === null || given === void 0) {
-    throw new DropgateError({ code: "AUTH_REQUIRED", message: "This server needs a credential for this, and the auth provider gave none." });
-  }
-  const token = given?.token;
-  if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH || !TOKEN68.test(token)) {
-    throw new DropgateError({
-      code: "INVALID_ARGUMENT",
-      message: "The auth provider's credential must be { token }, with a token of letters, digits and -._~+/ (optionally ending in =)."
-    });
-  }
-  return token;
-};
-/** For an operation the server doesn't ask a credential for: nothing is ever sent. */
-__publicField(_OperationCredentials, "none", new _OperationCredentials(null, "hosted.upload", ""));
-var OperationCredentials = _OperationCredentials;
-function credentialExpired(status, json) {
-  return status === 401 && Boolean(json) && typeof json === "object" && json.code === "AUTH_EXPIRED";
-}
 
 // src/zip/stream-zip.ts
 var LOCAL_HEADER = 67324752;
