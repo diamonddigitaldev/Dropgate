@@ -62,10 +62,13 @@ export const msg = {
  * @param {boolean} [opts.autoPong] - Answer the server's pings (as every WebSocket does); false for a silent client.
  * @param {Record<string, string>} [opts.headers] - Sent with the upgrade, such as a proxy's X-Forwarded-For.
  * @param {string} [opts.path] - Another path, to see it refused.
+ * @param {number} [opts.localPort] - The port to connect from, rather than one the system picks.
  */
-export async function connect(server, { autoPong = true, headers = {}, path = RENDEZVOUS_PATH } = {}) {
+export async function connect(server, { autoPong = true, headers = {}, path = RENDEZVOUS_PATH, localPort } = {}) {
     const url = `${server.baseUrl.replace(/^http/, 'ws')}${path}`;
-    const ws = new WebSocket(url, { autoPong, headers, perMessageDeflate: false, maxPayload: 1024 * 1024 });
+    const ws = new WebSocket(url, {
+        autoPong, headers, perMessageDeflate: false, maxPayload: 1024 * 1024, ...(localPort ? { localAddress: '127.0.0.1', localPort } : {}),
+    });
     const received = [];
     const waiting = [];
     let closedWith = null;
@@ -83,6 +86,8 @@ export async function connect(server, { autoPong = true, headers = {}, path = RE
     const pings = [];
     ws.on('ping', () => pings.push(Date.now()));
     ws.on('error', () => {});
+    let socket;
+    ws.once('upgrade', (res) => { socket = res.socket; });
     await once(ws, 'open');
     return {
         ws,
@@ -104,6 +109,8 @@ export async function connect(server, { autoPong = true, headers = {}, path = RE
         /** Everything sent to it so far and not yet taken. */
         pending: () => received.splice(0),
         close: () => ws.close(),
+        /** Drops the connection with no goodbye, which leaves no port in TIME_WAIT. */
+        reset: () => socket.resetAndDestroy(),
     };
 }
 

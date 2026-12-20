@@ -912,18 +912,36 @@ const joinRefused = async (server, locator, code, what) => {
     await refusedWith(client, code, what);
 };
 
-/** Opens many rooms at once, a code asked for in each. */
+/**
+ * Opens many rooms at once, a code asked for in each. They connect from ports
+ * picked here, below the ones the system gives out, which on Windows are fewer
+ * than the most rooms and the rest of the suite need together.
+ */
 const openRooms = async (server, count, opts = {}) => {
+    let localPort = 10_000;
+    const open = async () => {
+        for (;;) {
+            try {
+                return await openRoom(server, { code: true, localPort: localPort++, ...opts });
+            } catch (err) {
+                // Something else has that port, or the system keeps it.
+                if (!['EADDRINUSE', 'EACCES'].includes(err.code)) throw err;
+            }
+        }
+    };
     const rooms = [];
     for (let at = 0; at < count; at += 200) {
-        rooms.push(...await Promise.all(Array.from({ length: Math.min(200, count - at) }, () => openRoom(server, { code: true, ...opts }))));
+        rooms.push(...await Promise.all(Array.from({ length: Math.min(200, count - at) }, open)));
     }
     return rooms;
 };
 
-/** Closes every room's sender, and waits until each is closed. */
+/**
+ * Drops every room's sender, and waits until each is closed. They're reset, not
+ * closed, so their ports are free at once for the next rooms opened.
+ */
 const closeRooms = async (rooms) => {
-    for (const room of rooms) room.sender.close();
+    for (const room of rooms) room.sender.reset();
     await Promise.all(rooms.map((room) => room.sender.closed));
 };
 
