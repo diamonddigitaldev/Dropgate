@@ -11,7 +11,7 @@ import { startServer, waitFor } from './helpers/harness.mjs';
 import { downloads, encryptedObject, fileBytes, uploadObject } from './helpers/dgup4.mjs';
 
 const ORIGIN = 'https://integrator.example';
-const ALLOWED = ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token'];
+const ALLOWED = ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token', 'Dropgate-Account', 'Dropgate-Invite'];
 const EXPOSED = ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'];
 
 const headerList = (value) => (value ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean).sort();
@@ -122,6 +122,8 @@ describe('CORS', () => {
             assert.equal(res.status, 204, route);
             assert.equal(res.headers.get('access-control-allow-origin'), '*', route);
             assert.deepEqual(headerList(res.headers.get('access-control-allow-headers')), lowerSorted(ALLOWED), route);
+            const methods = headerList(res.headers.get('access-control-allow-methods'));
+            for (const method of ['get', 'put', 'patch', 'post', 'delete']) assert.ok(methods.includes(method), `${route}: ${method}`);
         }
     });
 

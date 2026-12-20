@@ -73,6 +73,8 @@ class AccountsError extends Error {
 
 const randomId = () => crypto.randomBytes(16).toString('base64url');
 const randomSecret = () => crypto.randomBytes(32).toString('base64url');
+/** An account's row as the rest of the server sees it. */
+const fromRow = ({ id, role, name, disabled }) => ({ id, role, name, disabled: disabled === 1 });
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest();
 
 /**
@@ -166,6 +168,12 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         accountByNumber: db.prepare('SELECT id, role, name, disabled FROM accounts WHERE number_hash = ?'),
         addAccount: db.prepare('INSERT INTO accounts (id, role, name, number_hash) VALUES (?, ?, ?, ?)'),
         setNumber: db.prepare('UPDATE accounts SET number_hash = ? WHERE id = ?'),
+        // By their random IDs, so a list doesn't show the order they were made in.
+        allAccounts: db.prepare('SELECT id, role, name, disabled FROM accounts ORDER BY id'),
+        otherWorkingAdmin: db.prepare("SELECT 1 FROM accounts WHERE role = 'admin' AND disabled = 0 AND id <> ? LIMIT 1"),
+        changeAccount: db.prepare('UPDATE accounts SET role = ?, name = ?, disabled = ? WHERE id = ?'),
+        removeAccount: db.prepare('DELETE FROM accounts WHERE id = ?'),
+        allInvites: db.prepare('SELECT id, role, name, expires_at AS expiresAt FROM invites WHERE expires_at > ? ORDER BY id'),
         inviteBySecret: db.prepare('SELECT id, role, name FROM invites WHERE secret_hash = ? AND expires_at > ?'),
         addInvite: db.prepare('INSERT INTO invites (id, secret_hash, role, name, expires_at) VALUES (?, ?, ?, ?, ?)'),
         removeInvite: db.prepare('DELETE FROM invites WHERE id = ?'),
@@ -344,6 +352,65 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         return { number: made.number, ...startSession(made.id), role: made.role, name: made.name };
     };
 
+    /** The invites still waiting, as [{ id, role, name, expiresAt }]. The first admin's isn't one of them. */
+    const listInvites = () => sql.allInvites.all(now());
+
+    /** Withdraws an invite, so it no longer works. Gives whether there was one with this ID. */
+    const withdrawInvite = (id) => sql.removeInvite.run(id).changes > 0;
+
+    // ===== Managing accounts =====
+
+    const accountWith = (id) => {
+        const row = sql.accountById.get(id);
+        return row ? fromRow(row) : null;
+    };
+
+    const listAccounts = () => sql.allAccounts.all().map(fromRow);
+
+    const isWorkingAdmin = ({ role, disabled }) => role === 'admin' && !disabled;
+    /** Whether this account is the only admin that isn't disabled. Asked in the transaction that changes it. */
+    const isLastAdmin = (account) => isWorkingAdmin(account) && !sql.otherWorkingAdmin.get(account.id);
+
+    /**
+     * Changes what's given of an account's name (null for none), role and
+     * disabled, and gives the account as it is then. Disabling it ends its
+     * sign-ins. The last admin can't be made a user or disabled.
+     * @param {string} id
+     * @param {{ name?: string | null, role?: 'admin' | 'user', disabled?: boolean }} changes
+     */
+    const changeAccount = (id, { name: given, role, disabled }) => {
+        const name = parseName(given);
+        if ((given === undefined && role === undefined && disabled === undefined) || name === undefined
+            || (role !== undefined && !ROLES.has(role)) || (disabled !== undefined && typeof disabled !== 'boolean')) {
+            return { refused: 'INVALID_REQUEST' };
+        }
+        const changed = db.transaction(() => {
+            const before = accountWith(id);
+            if (!before) return { refused: 'NOT_FOUND' };
+            const after = {
+                id, role: role ?? before.role, name: given === undefined ? before.name : name, disabled: disabled ?? before.disabled,
+            };
+            if (isLastAdmin(before) && !isWorkingAdmin(after)) return { refused: 'LAST_ADMIN' };
+            sql.changeAccount.run(after.role, after.name, after.disabled ? 1 : 0, id);
+            return after;
+        }).immediate();
+        if (changed.disabled) endSessions(id);
+        return changed;
+    };
+
+    /** Removes an account and ends its sign-ins. The last admin can't be. */
+    const removeAccount = (id) => {
+        const removed = db.transaction(() => {
+            const account = accountWith(id);
+            if (!account) return { refused: 'NOT_FOUND' };
+            if (isLastAdmin(account)) return { refused: 'LAST_ADMIN' };
+            sql.removeAccount.run(id);
+            return {};
+        }).immediate();
+        if (!removed.refused) endSessions(id);
+        return removed;
+    };
+
     // ===== What has expired =====
 
     const sweep = () => {
@@ -369,11 +436,13 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         makeInvite,
         makeFirstAdminInvite,
         redeem,
+        listInvites,
+        withdrawInvite,
         /** The account with this ID, as { id, role, name, disabled }, or null. */
-        account: (id) => {
-            const found = sql.accountById.get(id);
-            return found ? { ...found, disabled: found.disabled === 1 } : null;
-        },
+        account: accountWith,
+        listAccounts,
+        changeAccount,
+        removeAccount,
         close: () => {
             clearInterval(sweeping);
             db.close();

@@ -11,6 +11,7 @@ import {
     HOUR_MS, MINUTE_MS, QUIET_MS, SMALL_CHUNKS, answer, bytesOf, downloads, encryptedObject, fileBytes, manageToken,
     openChunk, plainObject, startBody, takeLease, uploadObject, uploads,
 } from './helpers/dgup4.mjs';
+import { join, signedInTo } from './helpers/accounts.mjs';
 
 const CHUNK = Number(SMALL_CHUNKS);
 // Persistent, so each test can read the records; and no server limit, so each upload sets its own.
@@ -711,9 +712,14 @@ describe('a browser\'s own downloads, with the lease in the URL', () => {
     });
 });
 
-describe('the uploader\'s delete', () => {
+for (const accounts of ['off', 'on']) describe(`the uploader's delete, with accounts ${accounts}`, () => {
+    // With accounts on, the uploads are someone's signed in, and the delete sends no sign-in.
+    const start = async (env) => {
+        const started = await startServer({ env: accounts === 'on' ? { ...env, ENABLE_ACCOUNTS: 'true' } : env });
+        return accounts === 'on' ? signedInTo(started, (await join(started)).token) : started;
+    };
     let server;
-    before(async () => { server = await startServer({ env: { ...BASE, UPLOAD_MAX_STORAGE_GB: '0.0002' } }); });
+    before(async () => { server = await start({ ...BASE, UPLOAD_MAX_STORAGE_GB: '0.0002' }); });
     after(() => server?.stop());
 
     test('the upload\'s manage token is 204: its bytes, record and storage go at once, and an open lease is 404 at its next request', async () => {
@@ -755,7 +761,7 @@ describe('the uploader\'s delete', () => {
     test('a download in progress stops when its upload is deleted', async () => {
         // Larger than the connection holds, so most of it is still to be sent when it's deleted.
         const big = plainObject({ files: [{ name: 'big.bin', bytes: fileBytes(16 * 1024 * 1024, 11) }] });
-        const stopped = await startServer({ env: BASE });
+        const stopped = await start(BASE);
         try {
             const stored = await uploadObject(stopped, big);
             const res = await downloads.content(stopped, stored.id, await takeLease(stopped, stored.id));

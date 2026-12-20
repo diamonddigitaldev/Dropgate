@@ -110,7 +110,7 @@ A server can ask for a credential before it accepts an upload, for accounts or q
 
 ### 3.6 Accounts
 
-With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#accounts)), uploading and starting a direct transfer need a sign-in. These routes give and end one. With accounts off they're `404`, `NOT_FOUND`, like any path that isn't a route.
+With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#accounts)), uploading and starting a direct transfer need a sign-in. These routes give and end one, and an admin's manage the accounts. With accounts off they're all `404`, `NOT_FOUND`, like any path that isn't a route.
 
 | Route | Token | Body | Answer |
 |-------|-------|------|--------|
@@ -119,15 +119,25 @@ With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#acc
 | `GET /api/v4/account` | Yes | None | `200`, `{ role, name, expiresAt }` |
 | `POST /api/v4/account/number` | Yes | None | `201`, `{ number, token, expiresAt }` |
 | `POST /api/v4/account/sign-out` | Yes | None | `204` |
+| `GET /api/v4/admin/accounts` | An admin's | None | `200`, `{ accounts: [{ id, role, name, disabled, you }], invites: [{ id, role, name, expiresAt }] }` |
+| `POST /api/v4/admin/invites` | An admin's | `{ role, name? }` | `201`, `{ id, secret, expiresAt }` |
+| `DELETE /api/v4/admin/invite` | An admin's | None. `Dropgate-Invite: <id>` | `204` |
+| `PATCH /api/v4/admin/account` | An admin's | `{ name?, role?, disabled? }`. `Dropgate-Account: <id>` | `200`, `{ id, role, name, disabled, you }` |
+| `DELETE /api/v4/admin/account` | An admin's | None. `Dropgate-Account: <id>` | `204` |
 
 - **An invite** is 32 random bytes, base64url. It comes after the `#` of an invite link, and goes only in this body. It makes one account, then it's gone. A used, expired, withdrawn, unknown or malformed one is `404`, `INVITE_INVALID`, and nothing but redeeming it says whether it works.
 - **The account number** is 16 random digits, and all a person signs in with. It's given only as it's made. Spaces and hyphens in a typed one don't matter. A wrong, malformed or missing number is `401`, `SIGN_IN_FAILED`. A disabled account's is `403`, `ACCOUNT_DISABLED`.
-- **The token** is 32 random bytes, base64url, sent as `Authorization: Bearer <token>`. The server keeps only its SHA-256, in memory. It lasts until `expiresAt` (milliseconds since 1970), which is `ACCOUNTS_SESSION_DAYS` after the sign-in. It ends sooner when it's signed out, when the server restarts, or at its next use once its account has been removed or disabled.
+- **The token** is 32 random bytes, base64url, sent as `Authorization: Bearer <token>`. The server keeps only its SHA-256, in memory. It lasts until `expiresAt` (milliseconds since 1970), which is `ACCOUNTS_SESSION_DAYS` after the sign-in. It ends sooner when it's signed out, when the server restarts, or when its account is removed or disabled.
 - **`role`** is `admin` or `user`, and **`name`** is what an admin called the account, or `null`.
 - **A new number** replaces the old one at once and ends every sign-in of the account. The answer's token is the asking device's new one.
+- **The admin routes** need an admin's token. A user's is `403`, `AUTH_DENIED`. An account or invite is named by its ID, 16 random bytes in base64url, in the `Dropgate-Account` or `Dropgate-Invite` header and never in a URL. One that isn't there is `404`, `NOT_FOUND`.
+- **The list** is in the order of the random IDs, so it doesn't show which came first. `you` marks the asking admin's own account. An invite's secret is given only as it's made.
+- **An invite an admin makes** lasts 7 days, and its account gets its `role` and `name`. A name is up to 64 characters, with no control characters. `null` or an empty one is none. Withdrawing an invite stops it working.
+- **A change** sets what's given and leaves the rest. It's `400`, `INVALID_REQUEST`, with nothing given or anything wrong, and then none of it is made. Disabling or removing an account ends its sign-ins at once.
+- **There's always an admin.** The only one that isn't disabled can't be disabled, removed or made a user: `409`, `LAST_ADMIN`.
 - **Failed tries are limited.** After 10 failed sign-ins or redeems together from one address in 15 minutes, both are `429`, `RATE_LIMITED`, until the oldest is 15 minutes old. Ones that work don't count, but ones still being checked do until they're answered, so a burst can be refused with `Retry-After: 1`. `Retry-After` gives the seconds left. At most 2 numbers are hashed at once and 16 wait. Past those the answer is the same `429`, with `Retry-After: 1`, and isn't counted.
 - **The general rate limit covers every one of these routes** ([§12.1](#121-rate-limits)).
-- **The log never holds** a number, token, invite, name or address from them. At `DEBUG` each is an event with a time. Over 50 failed tries in 15 minutes, across every address, are one `WARN` with no more than that.
+- **The log never holds** a number, token, invite, name, ID or address from them. At `DEBUG` each is an event with a time. Over 50 failed tries in 15 minutes, across every address, are one `WARN` with no more than that.
 
 ---
 
@@ -653,7 +663,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 
 | Status | Code | When |
 |--------|------|------|
-| `400` | `INVALID_REQUEST` | A request body that can't be read, such as malformed JSON; or, starting an upload, a field missing or wrong ([§5.1](#51-start)). |
+| `400` | `INVALID_REQUEST` | A request body that can't be read, such as malformed JSON; or a field missing or wrong, starting an upload ([§5.1](#51-start)), making an invite or changing an account ([§3.6](#36-accounts)). |
 | `400` | `E2EE_DISABLED` | An encrypted upload, with E2EE off. |
 | `400` | `UNSUPPORTED_OBJECT` | An upload whose header isn't version 4's. |
 | `400` | `CHUNK_SIZE_MISMATCH` | An upload whose header's chunk size isn't the server's. |
@@ -665,11 +675,13 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `401` | `AUTH_EXPIRED` | The same with a token the server doesn't hold, or one that has ended. |
 | `401` | `SIGN_IN_FAILED` | Signing in with a number that's wrong, malformed or missing ([§3.6](#36-accounts)). |
 | `403` | `ACCOUNT_DISABLED` | Signing in to an account an admin has disabled. |
+| `403` | `AUTH_DENIED` | An admin route with a user's token. |
 | `403` | `MANAGE_DENIED` | The uploader's delete with a manage token that isn't the upload's ([§7](#7-the-uploaders-delete)). |
 | `404` | `INVITE_INVALID` | An invite that's used, expired, withdrawn, unknown or malformed. |
-| `404` | `NOT_FOUND` | Anything under `/api/` that isn't a route; an upload that's unknown, ended, dropped, expired, deleted or at its limit; and a download lease that's unknown or ended: one answer, so nothing says which. |
+| `404` | `NOT_FOUND` | Anything under `/api/` that isn't a route; an upload that's unknown, ended, dropped, expired, deleted or at its limit; and a download lease that's unknown or ended: one answer, so nothing says which. For an admin, also an account or invite that isn't there. |
 | `409` | `CHUNK_CONFLICT` | Different bytes for a chunk the server already holds. |
 | `409` | `UPLOAD_INCOMPLETE` | A finish before every chunk is held, with `details.received`. |
+| `409` | `LAST_ADMIN` | Disabling, removing or making a user of the only admin that isn't disabled. |
 | `409` | `PAUSE_DISABLED` | A pause of an upload or a download, on a server with pausing off. |
 | `410` | `VERSION_UNSUPPORTED` | A Dropgate 3 API path ([§13](#13-dropgate-3-clients-and-links)): "This server runs Dropgate 4. Update the app to use it." |
 | `413` | `TOO_LARGE` | A JSON request body over its limit (1 MiB, or 2 MiB for an upload's start), or an upload over the maximum upload size. |
@@ -684,14 +696,14 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | Code | Context |
 |------|---------|
 | `200` | Success. |
-| `201` | An upload started, or finished; a download lease taken; a sign-in, an account or a new account number made. |
-| `204` | An upload cancelled, or deleted by its uploader; a download lease released; a sign-in ended. |
+| `201` | An upload started, or finished; a download lease taken; a sign-in, an account, a new account number or an invite made. |
+| `204` | An upload cancelled, or deleted by its uploader; a download lease released; a sign-in ended; an account removed, or an invite withdrawn. |
 | `206` | One range of an upload's bytes. |
 | `400` | A malformed request or invalid field. |
 | `401` | No sign-in, one that has ended, or a wrong account number. |
-| `403` | The uploader's delete with the wrong manage token, or signing in to a disabled account. |
-| `404` | An upload, upload in progress or download lease not found, an invalid invite, or no such route under `/api/`. |
-| `409` | A chunk conflict, a finish too soon, or pausing off. |
+| `403` | The uploader's delete with the wrong manage token, signing in to a disabled account, or an admin route with a user's token. |
+| `404` | An upload, upload in progress, download lease, account or invite not found, an invalid invite, or no such route under `/api/`. |
+| `409` | A chunk conflict, a finish too soon, pausing off, or a change that would leave no admin. |
 | `410` | A Dropgate 3 API path, or a Dropgate 3 bundle's link ([§13](#13-dropgate-3-clients-and-links)). |
 | `413` | A request body, or an upload, over its size limit. |
 | `416` | A range the server can't send. |
@@ -719,7 +731,7 @@ Failed sign-ins have a stricter limit of their own ([§3.6](#36-accounts)). Like
 
 ### 12.2 Cross-Origin Requests
 
-Everything under `/api/` answers any origin (`Access-Control-Allow-Origin: *`), because the desktop app and other integrators call it from their own. No cookie is ever set or sent, so another site has nothing to borrow. A request may send `Content-Type`, `Content-Digest`, `Range`, `If-Range`, `Authorization`, `Dropgate-Upload`, `Dropgate-Lease` and `Dropgate-Manage-Token`, and a script may read `ETag`, `Content-Range`, `Accept-Ranges`, `Retry-After` and `Content-Length` from the answer. Dropgate 3's `/upload/` paths answer the same way, so a Dropgate 3 app can read that it needs to update. Pages and the Web UI's files get no CORS headers. Every API answer is `Cache-Control: no-store`.
+Everything under `/api/` answers any origin (`Access-Control-Allow-Origin: *`), because the desktop app and other integrators call it from their own. No cookie is ever set or sent, so another site has nothing to borrow. A request may send `Content-Type`, `Content-Digest`, `Range`, `If-Range`, `Authorization`, `Dropgate-Upload`, `Dropgate-Lease`, `Dropgate-Manage-Token`, `Dropgate-Account` and `Dropgate-Invite`, and a script may read `ETag`, `Content-Range`, `Accept-Ranges`, `Retry-After`, `Content-Length` and `Dropgate-Lease` from the answer. Dropgate 3's `/upload/` paths answer the same way, so a Dropgate 3 app can read that it needs to update. Pages and the Web UI's files get no CORS headers. Every API answer is `Cache-Control: no-store`.
 
 ---
 

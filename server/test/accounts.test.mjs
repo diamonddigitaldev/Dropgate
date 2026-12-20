@@ -399,6 +399,122 @@ describe('sign-ins', () => {
     });
 });
 
+describe('managing accounts', () => {
+    const idOf = (accounts, token) => accounts.session(token).accountId;
+    const admin = { role: 'admin' };
+
+    test('a change keeps what isn\'t given, null or an empty name removes it, and one that can\'t be used changes nothing', async (t) => {
+        const accounts = open(t);
+        await join(accounts, admin);
+        const id = idOf(accounts, (await join(accounts, { role: 'user', name: 'Priya' })).token);
+        for (const [changes, after] of [
+            [{ name: '  Sam  ' }, { role: 'user', name: 'Sam', disabled: false }],
+            [{ role: 'admin' }, { role: 'admin', name: 'Sam', disabled: false }],
+            [{ name: null, role: 'user' }, { role: 'user', name: null, disabled: false }],
+            [{ name: 'é'.repeat(64) }, { role: 'user', name: 'é'.repeat(64), disabled: false }],
+            [{ name: ' ' }, { role: 'user', name: null, disabled: false }],
+            [{ disabled: true, name: 'Priya' }, { role: 'user', name: 'Priya', disabled: true }],
+            [{ disabled: false }, { role: 'user', name: 'Priya', disabled: false }],
+        ]) {
+            assert.deepEqual(accounts.changeAccount(id, changes), { id, ...after }, JSON.stringify(changes));
+            assert.deepEqual(accounts.account(id), { id, ...after });
+        }
+        const before = accounts.account(id);
+        for (const changes of [
+            {}, { role: 'owner' }, { role: null }, { role: 'admin', name: 'x'.repeat(65) }, { name: 'a\u0000b' }, { name: 'a\nb' }, { name: 7 },
+            { disabled: 1 }, { disabled: 'true' }, { disabled: null },
+        ]) {
+            assert.deepEqual(accounts.changeAccount(id, changes), { refused: 'INVALID_REQUEST' }, JSON.stringify(changes));
+            assert.deepEqual(accounts.account(id), before);
+        }
+        for (const unknown of ['', 'nope', undefined]) {
+            assert.deepEqual(accounts.changeAccount(unknown, { disabled: true }), { refused: 'NOT_FOUND' });
+            assert.deepEqual(accounts.removeAccount(unknown), { refused: 'NOT_FOUND' });
+        }
+    });
+
+    test('disabling or removing an account ends its sign-ins for good, and nobody else\'s', async (t) => {
+        const accounts = open(t);
+        const boss = await join(accounts, admin);
+        const one = await join(accounts);
+        const second = (await accounts.signIn(one.number)).token;
+        const other = await join(accounts);
+        const id = idOf(accounts, one.token);
+        accounts.changeAccount(id, { disabled: true });
+        // No use of either token in between, which would end them too.
+        accounts.changeAccount(id, { disabled: false });
+        assert.deepEqual([accounts.session(one.token), accounts.session(second)], [null, null]);
+        const { token } = await accounts.signIn(one.number);
+        // A change of name or role leaves a sign-in, which has the new one at once.
+        accounts.changeAccount(id, { name: 'Sam', role: 'admin' });
+        assert.deepEqual([accounts.session(token).name, accounts.session(token).role], ['Sam', 'admin']);
+        assert.deepEqual(accounts.removeAccount(id), {});
+        assert.equal(accounts.session(token), null);
+        assert.deepEqual(await accounts.signIn(one.number), { refused: 'SIGN_IN_FAILED' });
+        assert.ok(accounts.session(boss.token) && accounts.session(other.token));
+    });
+
+    test('the last admin not disabled can\'t be made a user, disabled or removed, and a disabled one doesn\'t count', async (t) => {
+        const accounts = open(t);
+        const [first, second] = [await join(accounts, admin), await join(accounts, admin)].map(({ token }) => idOf(accounts, token));
+        await join(accounts);
+        const refused = () => {
+            const before = rows(accounts.file, 'accounts');
+            for (const changes of [{ role: 'user' }, { disabled: true }, { role: 'user', disabled: true, name: 'Sam' }]) {
+                assert.deepEqual(accounts.changeAccount(first, changes), { refused: 'LAST_ADMIN' }, JSON.stringify(changes));
+            }
+            assert.deepEqual(accounts.removeAccount(first), { refused: 'LAST_ADMIN' });
+            assert.deepEqual(rows(accounts.file, 'accounts'), before);
+        };
+        accounts.changeAccount(second, { disabled: true });
+        refused();
+        assert.equal(accounts.changeAccount(first, { name: 'Priya', role: 'admin', disabled: false }).name, 'Priya', 'what leaves it an admin is fine');
+        // The disabled one can go, or be made a user, as it isn't the last.
+        assert.equal(accounts.changeAccount(second, { role: 'user' }).role, 'user');
+        accounts.changeAccount(second, { role: 'admin', disabled: false });
+        assert.equal(accounts.changeAccount(first, { role: 'user' }).role, 'user', 'with another admin it can');
+        accounts.changeAccount(first, { role: 'admin' });
+        assert.deepEqual(accounts.removeAccount(second), {});
+        refused();
+    });
+
+    test('the last admin is looked for and changed in one step, whatever another process does', async (t) => {
+        const accounts = open(t);
+        const ids = [await join(accounts, admin), await join(accounts, admin)].map(({ token }) => idOf(accounts, token));
+        // Another process has the file, disables the second admin, and lets go a moment later.
+        const other = spawn(process.execPath, ['-e', `
+            const db = new (require('better-sqlite3'))(process.argv[1]);
+            db.exec('BEGIN IMMEDIATE');
+            db.prepare('UPDATE accounts SET disabled = 1 WHERE id = ?').run(process.argv[2]);
+            console.log('held');
+            setTimeout(() => { db.exec('COMMIT'); db.close(); }, 400);
+        `, accounts.file, ids[1]], { cwd: path.dirname(fileURLToPath(new URL('../accounts.js', import.meta.url))), stdio: ['ignore', 'pipe', 'inherit'] });
+        const closed = once(other, 'close');
+        await once(other.stdout, 'data');
+        assert.deepEqual(accounts.removeAccount(ids[0]), { refused: 'LAST_ADMIN' });
+        assert.deepEqual(await closed, [0, null]);
+        assert.equal(accounts.account(ids[0]).disabled, false);
+    });
+
+    test('an invite is listed until it\'s used, withdrawn or over, with no secret, and a withdrawn one makes no account', async (t) => {
+        const accounts = open(t);
+        const made = accounts.makeInvite({ role: 'admin', name: 'Priya' });
+        const later = accounts.makeInvite({ role: 'user', lifetimeMs: 8 * DAY });
+        const listed = [{ id: made.id, role: 'admin', name: 'Priya', expiresAt: made.expiresAt }, { id: later.id, role: 'user', name: null, expiresAt: later.expiresAt }];
+        assert.deepEqual(accounts.listInvites(), listed.sort((a, b) => (a.id < b.id ? -1 : 1)));
+        // Over, though the sweep hasn't removed it.
+        accounts.clock.now = made.expiresAt;
+        assert.deepEqual(accounts.listInvites().map(({ id }) => id), [later.id]);
+        // Withdrawn while its redeem is hashing.
+        const redeeming = accounts.redeem(later.secret);
+        assert.equal(accounts.withdrawInvite(later.id), true);
+        assert.deepEqual(await redeeming, { refused: 'INVITE_INVALID' });
+        assert.deepEqual(accounts.listInvites(), []);
+        assert.deepEqual(accounts.listAccounts(), []);
+        for (const id of [later.id, '', 'nope']) assert.equal(accounts.withdrawInvite(id), false);
+    });
+});
+
 describe('the accounts file', () => {
     test('it holds an ID, a role, a name, disabled or not and a hash for each account, and nothing else', async (t) => {
         const accounts = open(t);

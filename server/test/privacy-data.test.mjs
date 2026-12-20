@@ -6,6 +6,8 @@ import { after, before, describe, test } from 'node:test';
 import { startServer } from './helpers/harness.mjs';
 import { CLIENT_IP, USER_AGENT, createClient, createRecorder, fixtureFiles, runFixture } from './helpers/fixture.mjs';
 import { HOUR_MS, SMALL_CHUNKS, runDownloads, runUploads } from './helpers/dgup4.mjs';
+import { runAccounts, runSql, signedInTo, withAccounts } from './helpers/accounts.mjs';
+import { runRendezvous } from './helpers/rendezvous.mjs';
 
 // Every field a stored record may have, for a file and a bundle alike: no path (the ID names the object), no
 // creation time. A new field has to be added here deliberately.
@@ -211,5 +213,97 @@ describe('responses, and what is left after the download limit', () => {
         assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${bundle.id}`)).status, 404, 'the bundle is gone');
         assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${bundle.id}/leases`, { method: 'POST' })).status, 404, 'and no lease is given');
         assert.equal(fs.existsSync(path.join(server.uploadsDir, 'objects', bundle.id)), false, 'and none of it is stored');
+    });
+});
+
+describe('what the server stores with accounts on, after everything an admin and someone signed in do', () => {
+    let server;
+    let run;
+    let records = [];
+    const uploadSecrets = new Set();
+
+    before(async () => {
+        server = await startServer({
+            env: {
+                ENABLE_ACCOUNTS: 'true', ENABLE_UPLOAD: 'true', UPLOAD_PRESERVE_UPLOADS: 'true', UPLOAD_CHUNK_SIZE_BYTES: SMALL_CHUNKS,
+                TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '0',
+            },
+        });
+        run = await runAccounts(server);
+        const signedIn = signedInTo(server, run.token);
+        const fixture = await runFixture(signedIn);
+        assert.ok(fixture.credentialRequests.length >= 3, 'each upload asked for the sign-in');
+        for (const { secrets } of [fixture, await runDownloads(signedIn), await runRendezvous(signedIn), await runUploads(signedIn)]) {
+            for (const secret of secrets) uploadSecrets.add(secret);
+        }
+        records = server.records('objects.sqlite');
+    });
+
+    after(() => server?.stop());
+
+    /** A value as a file could hold it: as itself, URL-encoded, JSON-escaped, or in hex or base64. */
+    const formsOf = (value) => {
+        if (Buffer.isBuffer(value)) return [value, ...['hex', 'base64', 'base64url'].map((encoding) => Buffer.from(value.toString(encoding).replace(/=+$/, '')))];
+        const json = JSON.stringify(value).slice(1, -1);
+        const ascii = json.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+        return [...new Set([value, encodeURIComponent(value), json, ascii])].map((form) => Buffer.from(form));
+    };
+    const filesIn = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+        .flatMap((entry) => (entry.isDirectory() ? filesIn(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+    /** Where anything of `values` is in these files, or in their names. */
+    const found = (files, values) => files.flatMap((file) => {
+        const bytes = fs.readFileSync(file);
+        return values.filter(([, value]) => formsOf(value).some((form) => bytes.includes(form) || file.includes(form.toString('latin1'))))
+            .map(([what]) => `${path.relative(server.dataDir, file)} holds ${what}`);
+    });
+    const named = (values) => [...values].map((value) => [JSON.stringify(value), value]);
+
+    test('an account is an ID, a role, a name, disabled or not and a hash, an invite its ID, hash, role, name and end, and nothing is kept beside them', () => {
+        const accounts = runSql(server, 'SELECT * FROM accounts');
+        const invites = runSql(server, 'SELECT * FROM invites');
+        assert.deepEqual([accounts.length, invites.length], [2, 1], 'the admin and whoever stayed, and the invite still waiting');
+        for (const row of accounts) assert.deepEqual(Object.keys(row), ['id', 'role', 'name', 'disabled', 'number_hash']);
+        for (const row of invites) assert.deepEqual(Object.keys(row), ['id', 'secret_hash', 'role', 'name', 'expires_at']);
+        assert.deepEqual(runSql(server, 'SELECT key FROM server ORDER BY key'), [{ key: 'format' }, { key: 'salt' }]);
+        assert.deepEqual(runSql(server, 'SELECT name FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name'), ['accounts', 'invites', 'server'].map((name) => ({ name })));
+        assert.deepEqual(fs.readdirSync(server.dataDir).sort(), ['accounts.sqlite', 'uploads']);
+    });
+
+    test('no file the server keeps holds an account number, a token, an invite\'s secret, an address or a user agent', () => {
+        assert.ok(run.neverKept.size > 20, 'the run gave what it used');
+        assert.deepEqual(found(filesIn(server.dataDir), named(run.neverKept)), []);
+        // What the accounts file does hold is found this way.
+        assert.equal(found([path.join(server.dataDir, 'accounts.sqlite')], [['the admin', 'zq7 Réception desk']]).length, 1);
+    });
+
+    test('nothing of a used or withdrawn invite, a removed account, or a name or number it had is left in any of them', () => {
+        assert.equal(Object.keys(run.gone).length, 11);
+        assert.deepEqual(found(filesIn(server.dataDir), Object.entries(run.gone)), []);
+    });
+
+    test('the accounts file holds nothing of an upload or a direct transfer, and what\'s stored of an upload nothing of an account', () => {
+        assert.ok(uploadSecrets.size > 40);
+        assert.deepEqual(found([path.join(server.dataDir, 'accounts.sqlite')], named(uploadSecrets)), []);
+        const kept = runSql(server, 'SELECT * FROM accounts').flatMap(({ id, name, number_hash: hash }) => [['an account\'s ID', id], ['an account\'s name', name], ['a number\'s hash', hash]]);
+        assert.deepEqual(found(filesIn(server.uploadsDir), kept), []);
+        assert.ok(records.length >= 2, 'the uploads were stored');
+        for (const { value } of records) assert.deepEqual(Object.keys(value).filter((field) => !OBJECT_FIELDS.has(field)), []);
+    });
+
+    test('accounts and invites come back by their random IDs, not in the order they were made in', async () => {
+        const made = { accounts: [], invites: [] };
+        await withAccounts(server, async (accounts) => {
+            for (let i = 0; i < 12; i++) made.accounts.push(accounts.session((await accounts.redeem(accounts.makeInvite({ role: 'user' }).secret)).token).accountId);
+            for (let i = 0; i < 12; i++) made.invites.push(accounts.makeInvite({ role: 'user' }).id);
+            const listed = { accounts: accounts.listAccounts(), invites: accounts.listInvites() };
+            for (const [table, ids] of Object.entries(made)) {
+                // As the file has them, and as the list gives them.
+                for (const rows of [runSql(server, `SELECT id FROM ${table}`), listed[table]]) {
+                    const order = rows.map(({ id }) => id);
+                    assert.deepEqual(order, [...order].sort(), table);
+                    assert.notDeepEqual(order.filter((id) => ids.includes(id)), ids, `${table}: the order they were made in`);
+                }
+            }
+        });
     });
 });

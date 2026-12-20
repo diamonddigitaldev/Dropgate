@@ -60,14 +60,15 @@ export function completed(outcome) {
 /**
  * A client on the web UI's own copy of dropgate-core, plus an upload helper. It
  * has an auth provider, as an app with accounts would: the server needs no
- * credential, so it must never be asked, and nothing must be sent.
+ * credential, so it must never be asked, and nothing must be sent. On a server
+ * given by signedInTo() (accounts.mjs), it gives that sign-in.
  */
 export async function createClient(server, recorder) {
     const { DropgateClient } = await server.loadCore();
     const credentialRequests = [];
     const auth = async (request) => {
         credentialRequests.push(request.operation);
-        return { token: CREDENTIAL_TOKEN };
+        return { token: server.signInToken ?? CREDENTIAL_TOKEN };
     };
     const client = new DropgateClient({ server: server.baseUrl, fetchFn: recorder.fetch, auth });
     const upload = async (files, encrypt) => {

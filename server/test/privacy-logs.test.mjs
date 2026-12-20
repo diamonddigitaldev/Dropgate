@@ -6,7 +6,7 @@ import { startServer, waitFor } from './helpers/harness.mjs';
 import { runFixture } from './helpers/fixture.mjs';
 import { QUIET_MS, SMALL_CHUNKS, plainObject, fileBytes, runDownloads, runUploads, sendChunks, startUpload } from './helpers/dgup4.mjs';
 import { openRoom, runRendezvous } from './helpers/rendezvous.mjs';
-import { runAccounts, runSql } from './helpers/accounts.mjs';
+import { runAccounts, runSql, signedInTo } from './helpers/accounts.mjs';
 
 // Each run's uploads and downloads are within the rate limit, which stays on.
 // Behind one reverse proxy, as the fixtures' X-Forwarded-For says: the client's address reaches the rate limiter and the counts.
@@ -47,6 +47,8 @@ const KNOWN_EVENTS = [
     String.raw`Account made from an invite\.`,
     String.raw`Invite refused\.`,
     String.raw`Account number rotated\.`,
+    String.raw`Invite (made|withdrawn)\.`,
+    String.raw`Account (changed|removed)\.`,
     String.raw`A sign-in or invite was refused after too many failed\.`,
     String.raw`More than 50 sign-ins or invites failed in the last 15 minutes\.`,
     String.raw`A direct transfer's sign-in couldn't be checked\.`,
@@ -198,49 +200,79 @@ describe('what DEBUG logs', () => {
     });
 });
 
-describe('with accounts on, at every log level', () => {
+describe('with accounts on, everything above run by someone signed in, at every log level', () => {
     const runs = new Map();
 
     before(async () => {
         for (const level of LEVELS) {
-            const server = await startServer({ env: { ENABLE_ACCOUNTS: 'true', TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '100', LOG_LEVEL: level } });
+            // INFO is the default, so that run doesn't set it.
+            const env = { ...UPLOADS, ENABLE_ACCOUNTS: 'true', RATE_LIMIT_MAX_REQUESTS: '1000', ...(level === 'INFO' ? {} : { LOG_LEVEL: level }) };
+            const server = await startServer({ env });
             try {
                 // Nothing of the start: the first admin's invite is one of its lines.
                 if (['INFO', 'DEBUG'].includes(level)) await waitFor(() => server.output.stdout.includes('is running'), { what: 'the startup log' });
                 else await sleep(500);
                 const mark = server.mark();
                 const { secrets, token } = await runAccounts(server);
-                // A direct send by someone signed in, and one whose sign-in can't be checked.
-                (await openRoom(server, { credential: token })).sender.close();
-                runSql(server, 'DROP TABLE accounts');
-                await openRoom(server, { credential: token }).then(() => assert.fail('it opened'), () => {});
+                const signedIn = signedInTo(server, token);
+                for (const run of [await runFixture(signedIn), await runUploads(signedIn), await runDownloads(signedIn), await runRendezvous(signedIn)]) {
+                    for (const secret of run.secrets) secrets.add(secret);
+                }
                 await sleep(500);
-                runs.set(level, { secrets, lines: linesOf(server.since(mark)) });
+                const lines = linesOf(server.since(mark));
+
+                // The same faults as above, and a sign-in that can't be checked.
+                const faultsMark = server.mark();
+                for (const run of [await runFixture(signedIn, { faults: true }), await runUploads(signedIn, { faults: true })]) {
+                    for (const secret of run.secrets) secrets.add(secret);
+                }
+                runSql(server, 'DROP TABLE accounts');
+                await openRoom(signedIn).then(() => assert.fail('it opened'), () => {});
+                const info = await (await fetch(`${server.baseUrl}/api/info`)).json();
+                await sleep(500);
+                runs.set(level, { secrets, lines, faults: linesOf(server.since(faultsMark)), reportedLevel: info.logLevel });
             } finally {
                 await server.stop();
             }
         }
     });
 
-    const messagesAt = (level) => runs.get(level).lines.map((l) => l.match(OWN_LINE)?.[2] ?? `(not a log line) ${l}`);
+    const messagesOf = (lines) => lines.map((l) => l.match(OWN_LINE)?.[2] ?? `(not a log line) ${l}`);
 
-    test('no line holds an account number, a token, an invite, a name, an account\'s ID or an address', () => {
+    test('the runs are at each level, and the default is one of them', () => {
+        assert.deepEqual([...runs.values()].map((r) => r.reportedLevel), LEVELS);
+    });
+
+    test('no line holds an account number, a token, an invite, a name, an account\'s or invite\'s ID, an address, or anything of an upload or a direct transfer', () => {
         const leaks = [];
-        for (const [level, { secrets, lines }] of runs) {
-            assert.ok(secrets.size > 15, 'the run gave what it used');
-            for (const line of lines) for (const secret of secrets) if (line.includes(secret)) leaks.push(`${level}: "${secret}" in: ${line}`);
+        for (const [level, { secrets, lines, faults }] of runs) {
+            assert.ok(secrets.size > 80, `the run gave what it used (${secrets.size})`);
+            for (const line of [...lines, ...faults]) for (const secret of secrets) if (line.includes(secret)) leaks.push(`${level}: "${secret}" in: ${line}`);
         }
         assert.deepEqual(leaks, []);
     });
 
-    test('nothing is logged of a sign-in, an invite or an account but at DEBUG, where each is a known event', () => {
-        assert.deepEqual(messagesAt('NONE'), []);
-        for (const level of ['ERROR', 'WARN', 'INFO']) assert.deepEqual(messagesAt(level), ["A direct transfer's sign-in couldn't be checked."], level);
-        const messages = messagesAt('DEBUG');
+    test('nothing is logged of a sign-in, an invite, an admin\'s change, an upload or a direct transfer but at DEBUG', () => {
+        for (const level of ['NONE', 'ERROR', 'WARN', 'INFO']) assert.deepEqual(runs.get(level).lines, [], level);
+    });
+
+    test('at NONE nothing is written, faults and all; above it each fault is, and only through LOG_LEVEL', () => {
+        assert.deepEqual(runs.get('NONE').faults, []);
+        for (const level of ['ERROR', 'WARN', 'INFO']) {
+            const faults = messagesOf(runs.get(level).faults);
+            assert.deepEqual(faults.filter((m) => !KNOWN_EVENTS.some((re) => re.test(m))), [], level);
+            assert.ok(faults.includes("A direct transfer's sign-in couldn't be checked."), level);
+        }
+    });
+
+    test('every DEBUG message is a known event, and each thing done with accounts is one', () => {
+        const messages = messagesOf([...runs.get('DEBUG').lines, ...runs.get('DEBUG').faults]);
         assert.deepEqual(messages.filter((m) => !KNOWN_EVENTS.some((re) => re.test(m))), []);
+        assert.deepEqual(messages.filter((m) => FILE_COUNT.test(m) || /\b\d+ files?\b/.test(m)), []);
         for (const expected of [
             'Signed in.', 'Sign-in failed.', 'Signed out.', 'Account made from an invite.', 'Invite refused.', 'Account number rotated.',
-            'A sign-in or invite was refused after too many failed.',
+            'A sign-in or invite was refused after too many failed.', 'Invite made.', 'Invite withdrawn.', 'Account changed.', 'Account removed.',
+            'Upload deleted by its uploader.', "A direct transfer's room opened.",
         ]) assert.ok(messages.includes(expected), `no message ${expected}`);
     });
 });

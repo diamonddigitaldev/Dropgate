@@ -673,7 +673,7 @@ app.use((req, res, next) => {
 // another site to borrow. It allows the headers Dropgate's requests send, and
 // lets a script read the ones its answers carry. Pages get no CORS headers.
 const API_CORS = {
-    allowedHeaders: ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token'],
+    allowedHeaders: ['Content-Type', 'Content-Digest', 'Range', 'If-Range', 'Authorization', 'Dropgate-Upload', 'Dropgate-Lease', 'Dropgate-Manage-Token', 'Dropgate-Account', 'Dropgate-Invite'],
     exposedHeaders: ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'],
 };
 app.use('/api', cors(API_CORS));
@@ -908,9 +908,13 @@ const signInRefusal = (token) => {
 const ACCOUNT_REFUSALS = {
     AUTH_REQUIRED: (res) => res.status(401).json({ code: 'AUTH_REQUIRED', error: 'Sign in first.' }),
     AUTH_EXPIRED: (res) => res.status(401).json({ code: 'AUTH_EXPIRED', error: 'Your sign-in has ended. Sign in again.' }),
+    AUTH_DENIED: (res) => res.status(403).json({ code: 'AUTH_DENIED', error: 'Only an admin can do this.' }),
     SIGN_IN_FAILED: (res) => res.status(401).json({ code: 'SIGN_IN_FAILED', error: 'No account has that number.' }),
     ACCOUNT_DISABLED: (res) => res.status(403).json({ code: 'ACCOUNT_DISABLED', error: 'This account is disabled. Ask the server\'s admin.' }),
     INVITE_INVALID: (res) => res.status(404).json({ code: 'INVITE_INVALID', error: 'This invite is invalid. Ask for a new one.' }),
+    LAST_ADMIN: (res) => res.status(409).json({ code: 'LAST_ADMIN', error: 'A server needs at least one admin.' }),
+    INVALID_REQUEST: (res) => res.status(400).json({ code: 'INVALID_REQUEST', error: 'A field of the request is missing or wrong.' }),
+    NOT_FOUND: (res, { what }) => res.status(404).json({ code: 'NOT_FOUND', error: `The server has no such ${what}.` }),
     RATE_LIMITED: (res, { retryAfterSeconds }) => res.set('Retry-After', String(retryAfterSeconds)).status(429)
         .json({ code: 'RATE_LIMITED', error: 'Too many attempts. Try again later.' }),
 };
@@ -970,14 +974,19 @@ if (accounts) {
         return refuseAccount(res, result);
     };
 
-    /** A route for the person signed in: `handler` is given their token and their sign-in. */
+    /** A route for the person signed in: `handler` is given the request, their token and their sign-in. */
     const forSignedIn = (handler) => (req, res) => {
         const token = bearerToken(req);
         if (token === null) return refuseAccount(res, { refused: 'AUTH_REQUIRED' });
         const signedIn = accounts.session(token);
         if (!signedIn) return refuseAccount(res, { refused: 'AUTH_EXPIRED' });
-        return handler(res, token, signedIn);
+        return handler(req, res, token, signedIn);
     };
+
+    /** A route for an admin: `handler` is given the request and the admin's account ID. Nothing of the request is looked at first. */
+    const forAdmin = (handler) => forSignedIn((req, res, _token, { role, accountId }) => (
+        role === 'admin' ? handler(req, res, accountId) : refuseAccount(res, { refused: 'AUTH_DENIED' })
+    ));
 
     // A wrong, malformed or missing number gets one answer, after the same work.
     v4Router.post('/account/sign-in', limiter, (req, res) => answerTry(req, res, () => accounts.signIn(req.body?.number), {
@@ -988,9 +997,9 @@ if (accounts) {
         worked: 'Account made from an invite.', failed: 'Invite refused.',
     }));
 
-    v4Router.get('/account', limiter, forSignedIn((res, _token, { role, name, expiresAt }) => res.status(200).json({ role, name, expiresAt })));
+    v4Router.get('/account', limiter, forSignedIn((_req, res, _token, { role, name, expiresAt }) => res.status(200).json({ role, name, expiresAt })));
 
-    v4Router.post('/account/sign-out', limiter, forSignedIn((res, token) => {
+    v4Router.post('/account/sign-out', limiter, forSignedIn((_req, res, token) => {
         accounts.signOut(token);
         log('debug', 'Signed out.');
         return res.status(204).end();
@@ -998,11 +1007,48 @@ if (accounts) {
 
     // The new number comes with a new token for the device that asked. The old
     // number and every other sign-in of the account stop working.
-    v4Router.post('/account/number', limiter, forSignedIn(async (res, token) => {
+    v4Router.post('/account/number', limiter, forSignedIn(async (_req, res, token) => {
         const rotated = await accounts.rotateNumber(token);
         if (rotated.refused) return refuseAccount(res, rotated);
         log('debug', 'Account number rotated.');
         return res.status(201).json(rotated);
+    }));
+
+    // Managing accounts and invites. Which one is named in a header, never in
+    // the URL, so a reverse proxy's log doesn't hold its ID.
+    v4Router.get('/admin/accounts', limiter, forAdmin((_req, res, ownId) => res.status(200).json({
+        accounts: accounts.listAccounts().map((account) => ({ ...account, you: account.id === ownId })),
+        invites: accounts.listInvites(),
+    })));
+
+    // The only answer that ever holds the invite's secret.
+    v4Router.post('/admin/invites', limiter, forAdmin((req, res) => {
+        const { role, name } = req.body ?? {};
+        const invite = accounts.makeInvite({ role, name });
+        if (invite.refused) return refuseAccount(res, invite);
+        log('debug', 'Invite made.');
+        return res.status(201).json(invite);
+    }));
+
+    v4Router.delete('/admin/invite', limiter, forAdmin((req, res) => {
+        if (!accounts.withdrawInvite(req.get('Dropgate-Invite') ?? '')) return refuseAccount(res, { refused: 'NOT_FOUND', what: 'invite' });
+        log('debug', 'Invite withdrawn.');
+        return res.status(204).end();
+    }));
+
+    v4Router.patch('/admin/account', limiter, forAdmin((req, res, ownId) => {
+        const { name, role, disabled } = req.body ?? {};
+        const account = accounts.changeAccount(req.get('Dropgate-Account') ?? '', { name, role, disabled });
+        if (account.refused) return refuseAccount(res, { ...account, what: 'account' });
+        log('debug', 'Account changed.');
+        return res.status(200).json({ ...account, you: account.id === ownId });
+    }));
+
+    v4Router.delete('/admin/account', limiter, forAdmin((req, res) => {
+        const removed = accounts.removeAccount(req.get('Dropgate-Account') ?? '');
+        if (removed.refused) return refuseAccount(res, { ...removed, what: 'account' });
+        log('debug', 'Account removed.');
+        return res.status(204).end();
     }));
 }
 

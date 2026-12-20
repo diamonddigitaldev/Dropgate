@@ -153,22 +153,24 @@ export function startBody(object, { lifetimeMs = HOUR_MS, maxDownloads, manageTo
 }
 
 const json = { 'Content-Type': 'application/json' };
+/** The sign-in of a server given by signedInTo() (accounts.mjs), as a header. Only an upload's requests send it. */
+const signIn = ({ signInToken }) => (signInToken === undefined ? {} : { Authorization: `Bearer ${signInToken}` });
 const naming = (uploadId) => (uploadId === undefined ? {} : { 'Dropgate-Upload': uploadId });
 
 /** The upload routes, called as a client would, with any other request headers, such as a proxy's X-Forwarded-For. Each gives the fetch Response. */
 export const uploads = {
-    start: (server, body, headers = {}) => fetch(`${server.baseUrl}/api/v4/uploads`, { method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify(body) }),
+    start: (server, body, headers = {}) => fetch(`${server.baseUrl}/api/v4/uploads`, { method: 'POST', headers: { ...json, ...signIn(server), ...headers }, body: JSON.stringify(body) }),
     /** Chunk `index`'s bytes, with their digest unless `digest` gives another (null: none). */
     chunk: (server, uploadId, index, bytes, { digest = contentDigest(bytes), headers = {} } = {}) => fetch(`${server.baseUrl}/api/v4/upload/chunks/${index}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream', ...naming(uploadId), ...(digest === null ? {} : { 'Content-Digest': digest }), ...headers },
+        headers: { 'Content-Type': 'application/octet-stream', ...naming(uploadId), ...signIn(server), ...(digest === null ? {} : { 'Content-Digest': digest }), ...headers },
         body: bytes,
     }),
-    status: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload`, { headers: { ...naming(uploadId), ...headers } }),
-    pause: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/pause`, { method: 'POST', headers: { ...naming(uploadId), ...headers } }),
-    resume: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/resume`, { method: 'POST', headers: { ...naming(uploadId), ...headers } }),
-    complete: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/complete`, { method: 'POST', headers: { ...naming(uploadId), ...headers } }),
-    cancel: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload`, { method: 'DELETE', headers: { ...naming(uploadId), ...headers } }),
+    status: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload`, { headers: { ...naming(uploadId), ...signIn(server), ...headers } }),
+    pause: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/pause`, { method: 'POST', headers: { ...naming(uploadId), ...signIn(server), ...headers } }),
+    resume: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/resume`, { method: 'POST', headers: { ...naming(uploadId), ...signIn(server), ...headers } }),
+    complete: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload/complete`, { method: 'POST', headers: { ...naming(uploadId), ...signIn(server), ...headers } }),
+    cancel: (server, uploadId, headers = {}) => fetch(`${server.baseUrl}/api/v4/upload`, { method: 'DELETE', headers: { ...naming(uploadId), ...signIn(server), ...headers } }),
 };
 
 const withLease = (lease) => (lease === undefined ? {} : { 'Dropgate-Lease': lease });

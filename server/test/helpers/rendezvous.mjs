@@ -153,7 +153,7 @@ export function locatorOf(message, type) {
  * locator it was given (null for none) and the owner key it sent. Without a
  * code asked for, CREATED has to carry none.
  */
-export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, credential = '', ...opts } = {}) {
+export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, credential = server.signInToken ?? '', ...opts } = {}) {
     const sender = await connect(server, opts);
     sender.send(msg.create({ roomId, roomNonce, ownerKey, code, credential }));
     const created = await sender.next();
@@ -209,7 +209,7 @@ export async function expectError(client, code) {
 export const RENDEZVOUS_CLIENT_IP = '203.0.113.78';
 /** In every frame runRendezvous() sends, so a test can look for it. */
 export const FRAME_MARKER = 'zq7FRAMEmarker';
-/** runRendezvous()'s credential, which a server with accounts off doesn't ask for. */
+/** runRendezvous()'s credential on a server with accounts off, which doesn't ask for one. */
 export const RENDEZVOUS_CREDENTIAL = 'zq7RENDEZVOUScredential';
 
 /**
@@ -228,7 +228,9 @@ export const RENDEZVOUS_CREDENTIAL = 'zq7RENDEZVOUScredential';
  */
 export async function runRendezvous(server) {
     const headers = { 'X-Forwarded-For': RENDEZVOUS_CLIENT_IP, 'User-Agent': 'DropgateTestAgent/1.0' };
-    const secrets = new Set([RENDEZVOUS_CLIENT_IP, FRAME_MARKER, RENDEZVOUS_CREDENTIAL, 'QXW']);
+    // On a server given by signedInTo() (accounts.mjs), every room is opened with its sign-in.
+    const credential = server.signInToken ?? RENDEZVOUS_CREDENTIAL;
+    const secrets = new Set([RENDEZVOUS_CLIENT_IP, FRAME_MARKER, credential, 'QXW']);
     const locators = new Set();
     const note = (b) => {
         for (const encoding of ['hex', 'base64', 'base64url']) secrets.add(Buffer.from(b).toString(encoding).replace(/=+$/, ''));
@@ -248,7 +250,7 @@ export async function runRendezvous(server) {
     const ownerKey = randomBytes(16);
     noteOwned({ roomId, roomNonce, ownerKey });
     const sender = await connect(server, { headers });
-    sender.send(msg.create({ roomId, roomNonce, ownerKey, code: true, credential: RENDEZVOUS_CREDENTIAL }));
+    sender.send(msg.create({ roomId, roomNonce, ownerKey, code: true, credential }));
     const locator = locatorOf(await sender.next(), TYPE.CREATED);
     if (!locator) throw new Error("The run's first room was given no code.");
     locators.add(locator);
@@ -324,7 +326,7 @@ export async function runRendezvous(server) {
     const wrongKey = await connect(server, { headers });
     const otherKey = randomBytes(16);
     note(otherKey);
-    wrongKey.send(msg.create({ roomId: owned.roomId, ownerKey: otherKey }));
+    wrongKey.send(msg.create({ roomId: owned.roomId, ownerKey: otherKey, credential }));
     await ended(wrongKey);
     reopened.sender.close();
     await ended(reopened.sender);
@@ -383,7 +385,7 @@ export async function runRendezvous(server) {
     noteOwned(taken);
     const notTheOwner = randomBytes(16);
     note(notTheOwner);
-    await refused(msg.create({ roomId: taken.roomId, ownerKey: notTheOwner }));
+    await refused(msg.create({ roomId: taken.roomId, ownerKey: notTheOwner, credential }));
     taken.sender.close();
     await ended(taken.sender);
 
