@@ -432,7 +432,7 @@ async function retrying(run, o) {
     try {
       return await run(attempt);
     } catch (thrown) {
-      if (o.signal.aborted) throw o.signal.reason ?? new DropgateError({ code: "OPERATION_CANCELLED" });
+      if (o.signal.aborted && !isCredentialError(thrown)) throw o.signal.reason ?? new DropgateError({ code: "OPERATION_CANCELLED" });
       const err = toDropgateError(thrown);
       if (!isRecoverable(err)) throw err;
       if (o.policy.retries !== void 0 && attempt > o.policy.retries) throw err;
@@ -16013,20 +16013,12 @@ var DropgateClient = class {
     const totalSizeBytes = files.reduce((sum, f) => sum + f.size, 0);
     let credentials = OperationCredentials.none;
     const cancelObjectUpload = async (uploadId) => {
-      const attempt = () => fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
-        method: "DELETE",
-        timeoutMs: 5e3,
-        headers: { Accept: "application/json", "Dropgate-Upload": uploadId, ...credentials.headers() }
-      });
       try {
-        const { res, json } = await attempt();
-        if (!credentialExpired(res.status, json)) return;
-        const { signal: renewing, cleanup } = makeAbortSignal(null, QUIET_MS);
-        try {
-          if (await credentials.renew(renewing)) await attempt();
-        } finally {
-          cleanup();
-        }
+        await fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
+          method: "DELETE",
+          timeoutMs: 5e3,
+          headers: { Accept: "application/json", "Dropgate-Upload": uploadId, ...credentials.headers() }
+        });
       } catch {
       }
     };
@@ -16291,7 +16283,7 @@ var DropgateClient = class {
         );
         heardDeadline(said, window.end);
       } catch (err) {
-        if (p.pausing.interrupted) continue;
+        if (p.pausing.interrupted && !isCredentialError(err)) continue;
         throw err;
       }
       held[i] = 1;

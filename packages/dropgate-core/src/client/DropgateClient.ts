@@ -1,9 +1,9 @@
 import { DEFAULT_CHUNK_SIZE, INSECURE_RECEIVE_LIMIT } from '../constants.js';
-import { DropgateError, errorFromStatus, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
+import { DropgateError, errorFromStatus, isCredentialError, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
 import { guardedFetch, insecureTransportNotAllowed, isSecureServerUrl } from '../transport.js';
 import type { Transport } from '../transport.js';
 import { CORE_VERSION, PROTOCOLS, checkProtocol } from '../version.js';
-import { QUIET_MS, RetryWindow, retrying, retryPolicy, withRetryAfter } from '../retry.js';
+import { RetryWindow, retrying, retryPolicy, withRetryAfter } from '../retry.js';
 import type { RetryPolicy } from '../retry.js';
 import type { ProtocolName, Protocols } from '../version.js';
 import { startOperation } from '../operation.js';
@@ -1037,22 +1037,15 @@ export class DropgateClient {
     // the upload makes, its cancel included, carries it, and nothing else does.
     let credentials = OperationCredentials.none;
 
+    // Sent once, with the credential the upload has. It never asks for
+    // another: that would ask someone to sign in after they cancelled. If the
+    // server refuses it, it drops the upload at its deadline anyway.
     const cancelObjectUpload = async (uploadId: string): Promise<void> => {
-      const attempt = () => fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
-        method: 'DELETE', timeoutMs: 5000,
-        headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId, ...credentials.headers() },
-      });
       try {
-        const { res, json } = await attempt();
-        if (!credentialExpired(res.status, json)) return;
-        // The upload's own signal has aborted, so this has one of its own: it
-        // ends once the server would have dropped the upload anyway.
-        const { signal: renewing, cleanup } = makeAbortSignal(null, QUIET_MS);
-        try {
-          if (await credentials.renew(renewing)) await attempt();
-        } finally {
-          cleanup();
-        }
+        await fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
+          method: 'DELETE', timeoutMs: 5000,
+          headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId, ...credentials.headers() },
+        });
       } catch { /* Best effort */ }
     };
 
@@ -1367,7 +1360,8 @@ export class DropgateClient {
         heardDeadline(said, window.end);
       } catch (err) {
         // Stopped for a pause: the same bytes go once it's resumed, if the server hasn't got them.
-        if (p.pausing.interrupted) continue;
+        // A sign-in that ended with no other given ends the upload, paused or not.
+        if (p.pausing.interrupted && !isCredentialError(err)) continue;
         throw err;
       }
       held[i] = 1;

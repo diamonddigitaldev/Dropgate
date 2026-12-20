@@ -102,7 +102,7 @@ const client = new DropgateClient({
 });
 ```
 
-* It's asked once as each upload starts (`operation: 'hosted.upload'`, `reason: 'required'`), and once more if the server says the credential has expired (`reason: 'expired'`). The request is then made again with the new one. Cancelling an upload can ask too, if its credential has expired and it hasn't been asked again before: the server only drops the upload for whoever may. Core keeps no credential beyond the upload it was given for.
+* It's asked once as each upload starts (`operation: 'hosted.upload'`, `reason: 'required'`), and once more if the server says the credential has expired (`reason: 'expired'`). The request is then made again with the new one. Cancelling never asks, so nobody is asked to sign in after they cancel: the cancel goes with the credential the upload has, and if that has expired, the server drops the upload at its deadline anyway ([Pausing](#pausing)). Core keeps no credential beyond the upload it was given for.
 * It's asked once as each direct send starts (`operation: 'direct.send'`, `reason: 'required'`), on a server that says a send needs one, and once more if the server says it has expired (`reason: 'expired'`): as the send starts, as a receiver accepts, or as its connection to the server is opened again part-way. The token goes in the message that opens the send's transfer on the server's rendezvous, each time it's opened, and nowhere else. If none is given once a receiver has accepted, the transfer goes on, but can't be picked up again if its connection drops. Receiving never asks: whoever holds a link or a code can use it.
 * It's only asked when the server asks for a credential. A server that doesn't say so is sent none, so it never learns who is uploading or sending. Downloads, metadata, links and codes never need one: whoever holds a link can use it.
 * The token is sent only to the client's own server: for an upload, only as `Authorization: Bearer <token>`, on each of its requests (its cancel included); for a direct send, only in the rendezvous message that opens it. It must be [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)'s token68: letters, digits and `-._~+/`, optionally ending in `=`.
@@ -110,7 +110,7 @@ const client = new DropgateClient({
 
 An upload whose server asks for a credential fails with `AUTH_REQUIRED` if there's no `auth`, or it gives `null` or throws. What it threw isn't kept, not even as the `cause`, since it could quote the credential. A credential that isn't `{ token }` fails with `INVALID_ARGUMENT`, before anything is sent. The server can answer `AUTH_REQUIRED`, `AUTH_EXPIRED` (a second time), `AUTH_DENIED` or `QUOTA_EXCEEDED` ([Errors](errors.md#codes)); none is retried as it is. A direct send whose server asks fails the same way, `send()` rejecting before its transfer is opened.
 
-`signal` aborts when nothing needs the answer any more, as when the upload or send is cancelled: close a sign-in screen you opened for it. Pausing an upload doesn't abort it, since the pause needs the new credential too.
+`signal` aborts when nothing needs the answer any more, as when the upload or send is cancelled: close a sign-in screen you opened for it. Pausing an upload doesn't abort it, since the pause needs the new credential too: the pause waits for it. If `auth` then gives none, the upload fails with `AUTH_REQUIRED`.
 
 ### client.hosted
 
