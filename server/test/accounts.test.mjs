@@ -508,6 +508,29 @@ describe('managing accounts', () => {
         }
     });
 
+    test('removing an admin who\'s already disabled leaves the admin invites made since', async (t) => {
+        const accounts = open(t);
+        await join(accounts, admin);
+        const id = idOf(accounts, (await join(accounts, admin)).token);
+        accounts.changeAccount(id, { disabled: true });
+        const { id: inviteId } = accounts.makeInvite(admin);
+        assert.deepEqual(accounts.removeAccount(id), {});
+        assert.deepEqual(accounts.listInvites().map((invite) => invite.id), [inviteId]);
+    });
+
+    test('if the admin invites can\'t be withdrawn, the admin isn\'t removed, disabled or made a user either', async (t) => {
+        const accounts = open(t);
+        await join(accounts, admin);
+        const id = idOf(accounts, (await join(accounts, admin)).token);
+        accounts.makeInvite(admin);
+        inFile(accounts.file, (db) => db.exec("CREATE TRIGGER no_withdrawing BEFORE DELETE ON invites BEGIN SELECT RAISE(ABORT, 'refused'); END"));
+        const before = accounts.account(id);
+        for (const act of [() => accounts.removeAccount(id), () => accounts.changeAccount(id, { disabled: true }), () => accounts.changeAccount(id, { role: 'user' })]) {
+            assert.throws(act, /refused/);
+            assert.deepEqual(accounts.account(id), before);
+        }
+    });
+
     test('a refused change to the last admin leaves the admin invites', async (t) => {
         const accounts = open(t);
         const id = idOf(accounts, (await join(accounts, admin)).token);
