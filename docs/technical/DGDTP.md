@@ -563,11 +563,13 @@ The rendezvous is the Dropgate Server's part in a direct transfer ([`server/rend
 | 4 | `MALFORMED` | A message that isn't one, or isn't one this socket sends now |
 | 5 | `LIMIT` | An attempt's 4,105th frame one way |
 | 6 | `AUTH_REQUIRED` | The server asks for a credential, and `CREATE` gave none |
-| 7 | `AUTH_EXPIRED` | The credential has expired |
-| 8 | `AUTH_DENIED` | The credential was refused |
+| 7 | `AUTH_EXPIRED` | The credential has ended, or isn't one the server holds |
+| 8 | `AUTH_DENIED` | The credential was refused. Dropgate's server never sends it |
 | 9 | `TOO_MANY_TRIES` | A `JOIN` by a locator from an address that has had 5 tries by code in the last 10 minutes that didn't prove right ([§6](#6-codes-and-the-pool)), whatever the locator |
 
-The socket closes with 1002 after `MALFORMED` and 1008 after any other `ERROR`; 1003 for a text message and 1009 for one too big. Core reads every message the server sends at its exact length; anything else ends the room or the attempt with `INVALID_RESPONSE`. `ERROR`'s codes reach the app as core's errors ([§4.10](#410-errors)): `VERSION_UNSUPPORTED` saying which side needs updating, `NOT_FOUND`, `BUSY` as `REQUEST_REJECTED`, `MALFORMED` and `LIMIT` as `INVALID_RESPONSE`, `TOO_MANY_TRIES` as `RATE_LIMITED`, and the three credential codes as `AUTH_REQUIRED`, `AUTH_EXPIRED` and `AUTH_DENIED`. No Dropgate server asks for a credential yet (`capabilities.p2p.credentialRequired` is `false`).
+The socket closes with 1002 after `MALFORMED` and 1008 after any other `ERROR`; 1003 for a text message and 1009 for one too big; and 1011, with no `ERROR`, if the server couldn't check the credential. Core reads every message the server sends at its exact length; anything else ends the room or the attempt with `INVALID_RESPONSE`. `ERROR`'s codes reach the app as core's errors ([§4.10](#410-errors)): `VERSION_UNSUPPORTED` saying which side needs updating, `NOT_FOUND`, `BUSY` as `REQUEST_REJECTED`, `MALFORMED` and `LIMIT` as `INVALID_RESPONSE`, `TOO_MANY_TRIES` as `RATE_LIMITED`, and the three credential codes as `AUTH_REQUIRED`, `AUTH_EXPIRED` and `AUTH_DENIED`.
+
+**The credential.** With accounts on (`capabilities.p2p.credentialRequired` is `true`), it's the token a sign-in gives ([DGUP §3.6](./DGUP.md#36-accounts)). The server checks it in every `CREATE`: the link's room's, the transfer room's ([§5.4](#54-the-transfer-room)), and one that opens a room again. It does so once it has read the message and its version, and before it looks for the room, so a `CREATE` it refuses makes no room and changes none. A room that's open stays open when its sign-in ends. A `JOIN` carries no credential, so receiving never needs a sign-in. The server keeps nothing of the token or its account with the room, and one sent to a server with accounts off is ignored.
 
 ### 5.3 Rooms and Attempts
 

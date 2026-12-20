@@ -14,7 +14,7 @@ COPY package*.json ./
 RUN npm ci
 
 # Copy application source, and its license
-COPY server.js accounts.js rendezvous.js ./
+COPY server.js accounts.js address-counts.js rendezvous.js ./
 COPY views/ ./views/
 COPY public/ ./public/
 COPY LICENSE ./

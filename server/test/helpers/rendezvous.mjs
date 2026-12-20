@@ -15,7 +15,7 @@ export const TYPE = Object.freeze({
     JOINED: 0x91, FRAME_TO_RECEIVER: 0x92, GONE_TO_RECEIVER: 0x93,
     ERROR: 0xff,
 });
-export const ERROR = Object.freeze({ VERSION_UNSUPPORTED: 1, NOT_FOUND: 2, BUSY: 3, MALFORMED: 4, LIMIT: 5, TOO_MANY_TRIES: 9 });
+export const ERROR = Object.freeze({ VERSION_UNSUPPORTED: 1, NOT_FOUND: 2, BUSY: 3, MALFORMED: 4, LIMIT: 5, AUTH_REQUIRED: 6, AUTH_EXPIRED: 7, TOO_MANY_TRIES: 9 });
 export const BY = Object.freeze({ LINK: 1, CODE: 2 });
 
 export const MAX_FRAME_BYTES = 8230;
@@ -146,9 +146,9 @@ export function locatorOf(message, type) {
  * locator it was given (null for none) and the owner key it sent. Without a
  * code asked for, CREATED has to carry none.
  */
-export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, ...opts } = {}) {
+export async function openRoom(server, { roomId = randomBytes(16), roomNonce = randomBytes(16), ownerKey = randomBytes(16), code = false, credential = '', ...opts } = {}) {
     const sender = await connect(server, opts);
-    sender.send(msg.create({ roomId, roomNonce, ownerKey, code }));
+    sender.send(msg.create({ roomId, roomNonce, ownerKey, code, credential }));
     const created = await sender.next();
     const locator = locatorOf(created, TYPE.CREATED);
     if (!code && locator !== null) throw new Error(`CREATE was answered ${created.toString('hex')}.`);
@@ -202,7 +202,7 @@ export async function expectError(client, code) {
 export const RENDEZVOUS_CLIENT_IP = '203.0.113.78';
 /** In every frame runRendezvous() sends, so a test can look for it. */
 export const FRAME_MARKER = 'zq7FRAMEmarker';
-/** runRendezvous()'s credential, which nothing asks for. */
+/** runRendezvous()'s credential, which a server with accounts off doesn't ask for. */
 export const RENDEZVOUS_CREDENTIAL = 'zq7RENDEZVOUScredential';
 
 /**

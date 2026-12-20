@@ -49,7 +49,7 @@ const freePort = () => new Promise((resolve, reject) => {
  */
 export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, port: firstPort, prepare } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dropgate-server-test-'));
-    for (const file of ['server.js', 'accounts.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
+    for (const file of ['server.js', 'accounts.js', 'address-counts.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
     fs.copyFileSync(path.join(SERVER_DIR, 'package.json'), path.join(dir, 'package.json'));
     fs.cpSync(path.join(SERVER_DIR, 'views'), path.join(dir, 'views'), { recursive: true });
     fs.cpSync(path.join(SERVER_DIR, 'public'), path.join(dir, 'public'), { recursive: true });

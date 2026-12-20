@@ -99,11 +99,35 @@ The client uses the server's address as it was given.
 
 ### 3.5 Credentials
 
-A server can ask for a credential before it accepts an upload, for accounts or quotas, with `capabilities.upload.credentialRequired: true`. This server does with accounts on. Accounts aren't finished: it has no way to get a credential yet, and it doesn't check for one.
+A server can ask for a credential before it accepts an upload, for accounts or quotas, with `capabilities.upload.credentialRequired: true`. This server does with accounts on, and the credential is the token a sign-in gives ([§3.6](#36-accounts)).
 
 - The client MUST NOT send a credential to a server that doesn't ask for one, nor with any request but an upload's: `POST /api/v4/uploads` and every `/api/v4/upload` request ([§5](#5-uploads)), the status, pause and resume included. Downloads, metadata and the uploader's delete never need one: a link is its own permission, and so is a manage token.
 - It sends the credential only in the `Authorization` header, as `Bearer <token>`: never in a URL, a request body, a link or an encrypted file list, and never to another server (it follows no redirect).
 - A server that refuses an upload's credential answers with an error whose JSON `code` is `AUTH_REQUIRED`, `AUTH_EXPIRED`, `AUTH_DENIED` or `QUOTA_EXCEEDED`. After `AUTH_EXPIRED`, the client may get a new credential once and make the request again; it retries none of the others as they are.
+- This server checks the token on every one of those requests. Without an `Authorization` header, or with one that isn't `Bearer <token>`, the answer is `AUTH_REQUIRED`. With a token it doesn't hold, it's `AUTH_EXPIRED`, whether the sign-in ended or the token never was one. It sends neither `AUTH_DENIED` nor `QUOTA_EXCEEDED`. An upload refused part-way stays as it was until its deadline ([§5.7](#57-how-long-an-upload-lasts)), so a new sign-in can carry it on.
+- A credential sent with any other request, or to a server that asks for none, is ignored.
+- Nothing about the account is kept with an upload, in progress or stored.
+
+### 3.6 Accounts
+
+With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#accounts)), uploading and starting a direct transfer need a sign-in. These routes give and end one. With accounts off they're `404`, `NOT_FOUND`, like any path that isn't a route.
+
+| Route | Token | Body | Answer |
+|-------|-------|------|--------|
+| `POST /api/v4/account/redeem` | None | `{ invite }` | `201`, `{ number, token, expiresAt, role, name }` |
+| `POST /api/v4/account/sign-in` | None | `{ number }` | `201`, `{ token, expiresAt, role, name }` |
+| `GET /api/v4/account` | Yes | None | `200`, `{ role, name, expiresAt }` |
+| `POST /api/v4/account/number` | Yes | None | `201`, `{ number, token, expiresAt }` |
+| `POST /api/v4/account/sign-out` | Yes | None | `204` |
+
+- **An invite** is 32 random bytes, base64url. It comes after the `#` of an invite link, and goes only in this body. It makes one account, then it's gone. A used, expired, withdrawn, unknown or malformed one is `404`, `INVITE_INVALID`, and nothing but redeeming it says whether it works.
+- **The account number** is 16 random digits, and all a person signs in with. It's given only as it's made. Spaces and hyphens in a typed one don't matter. A wrong, malformed or missing number is `401`, `SIGN_IN_FAILED`. A disabled account's is `403`, `ACCOUNT_DISABLED`.
+- **The token** is 32 random bytes, base64url, sent as `Authorization: Bearer <token>`. The server keeps only its SHA-256, in memory. It lasts until `expiresAt` (milliseconds since 1970), which is `ACCOUNTS_SESSION_DAYS` after the sign-in. It ends sooner when it's signed out, when the server restarts, or at its next use once its account has been removed or disabled.
+- **`role`** is `admin` or `user`, and **`name`** is what an admin called the account, or `null`.
+- **A new number** replaces the old one at once and ends every sign-in of the account. The answer's token is the asking device's new one.
+- **Failed tries are limited.** After 10 failed sign-ins or redeems together from one address in 15 minutes, both are `429`, `RATE_LIMITED`, until the oldest is 15 minutes old. Ones that work don't count. `Retry-After` gives the seconds left. At most 2 numbers are hashed at once and 16 wait. Past those the answer is the same `429`, with `Retry-After: 1`, and isn't counted.
+- **The general rate limit covers every one of these routes** ([§12.1](#121-rate-limits)).
+- **The log never holds** a number, token, invite, name or address from them. At `DEBUG` each is an event with a time. Over 50 failed tries in 15 minutes, across every address, are one `WARN` with no more than that.
 
 ---
 
@@ -345,7 +369,7 @@ Responds `204`, with no body: the temporary file, the reservation and the upload
 ### 5.8 Rate Limits and Credentials
 
 - **The start is rate-limited** ([§12.1](#121-rate-limits)). Every request after it skips the limit while its upload is in progress, or just finished; one naming an upload the server doesn't have is limited.
-- **Every upload route has the place a credential is checked** ([§3.5](#35-credentials)), the status, pause and resume included. This server doesn't check one yet, so they check nothing, and never write one anywhere.
+- **With accounts on, every upload route checks its sign-in** ([§3.5](#35-credentials)), the status, pause and resume included, after the rate limit and before anything else. So an upload stops at its next request once its sign-in has ended.
 
 ---
 
@@ -586,9 +610,10 @@ data/
     objects/<id>            stored uploads
     tmp/<uploadId>          uploads in progress; cleared at each start
     db/objects.sqlite       persistent mode only: the records
+  accounts.sqlite           with accounts on: the accounts and invites
 ```
 
-The rest of `data/` is the server's own, never cleaned (nothing uses it yet).
+Only `data/uploads/` is ever cleaned. The accounts file stays until it's deleted by hand ([Dropgate Server README](../../server/README.md#accounts)).
 
 - **Default mode** (`UPLOAD_PRESERVE_UPLOADS=false`) clears `data/uploads/` at each start and as the server stops (`SIGINT` or `SIGTERM`), and keeps records in memory.
 - **Persistent mode** (`UPLOAD_PRESERVE_UPLOADS=true`) keeps `objects/` and `db/objects.sqlite` across restarts. Uploads in progress never survive one ([§5.7](#57-how-long-an-upload-lasts)).
@@ -636,7 +661,12 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `400` | `DOWNLOADS_NOT_ALLOWED` | An upload's download limit over the server's, or none where it has one. |
 | `400` | `INVALID_CHUNK` | A chunk index out of range, or a chunk of the wrong length ([§5.2](#52-chunks)). |
 | `400` | `DIGEST_MISMATCH` | A chunk with no SHA-256 `Content-Digest`, or one that doesn't match it. |
+| `401` | `AUTH_REQUIRED` | With accounts on, an upload or account request that needs a sign-in, without one ([§3.5](#35-credentials)). |
+| `401` | `AUTH_EXPIRED` | The same with a token the server doesn't hold, or one that has ended. |
+| `401` | `SIGN_IN_FAILED` | Signing in with a number that's wrong, malformed or missing ([§3.6](#36-accounts)). |
+| `403` | `ACCOUNT_DISABLED` | Signing in to an account an admin has disabled. |
 | `403` | `MANAGE_DENIED` | The uploader's delete with a manage token that isn't the upload's ([§7](#7-the-uploaders-delete)). |
+| `404` | `INVITE_INVALID` | An invite that's used, expired, withdrawn, unknown or malformed. |
 | `404` | `NOT_FOUND` | Anything under `/api/` that isn't a route; an upload that's unknown, ended, dropped, expired, deleted or at its limit; and a download lease that's unknown or ended: one answer, so nothing says which. |
 | `409` | `CHUNK_CONFLICT` | Different bytes for a chunk the server already holds. |
 | `409` | `UPLOAD_INCOMPLETE` | A finish before every chunk is held, with `details.received`. |
@@ -645,7 +675,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `413` | `TOO_LARGE` | A JSON request body over its limit (1 MiB, or 2 MiB for an upload's start), or an upload over the maximum upload size. |
 | `416` | `RANGE_NOT_SATISFIABLE` | A `Range` the server can't send, with `Content-Range: bytes */<size>` ([§6.4](#64-the-bytes)). |
 | `423` | `DOWNLOADS_BUSY` | A new lease, or the bytes asked for with none, while open leases and counted downloads make the upload's limit, with `Retry-After` ([§6.3](#63-leases-and-counting)). |
-| `429` | `RATE_LIMITED` | Too many requests ([§12.1](#121-rate-limits)), too many of an upload's chunks at once ([§5.2](#52-chunks)), or a start from an address with as many uploads in progress as the server allows ([§5.1](#51-start)). |
+| `429` | `RATE_LIMITED` | Too many requests ([§12.1](#121-rate-limits)), too many of an upload's chunks at once ([§5.2](#52-chunks)), a start from an address with as many uploads in progress as the server allows ([§5.1](#51-start)), or too many failed sign-ins ([§3.6](#36-accounts)). |
 | `500` | `SERVER_ERROR` | Anything unexpected while answering. The server logs the error's kind and the route's pattern, never its message, which can hold a path or part of the request ([PRIVACY.md](../PRIVACY.md)). |
 | `507` | `SERVER_FULL` | Not enough storage for an upload. |
 
@@ -654,12 +684,13 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | Code | Context |
 |------|---------|
 | `200` | Success. |
-| `201` | An upload started, or finished; a download lease taken. |
-| `204` | An upload cancelled, or deleted by its uploader; a download lease released. |
+| `201` | An upload started, or finished; a download lease taken; a sign-in, an account or a new account number made. |
+| `204` | An upload cancelled, or deleted by its uploader; a download lease released; a sign-in ended. |
 | `206` | One range of an upload's bytes. |
 | `400` | A malformed request or invalid field. |
-| `403` | The uploader's delete with the wrong manage token. |
-| `404` | An upload, upload in progress or download lease not found, or no such route under `/api/`. |
+| `401` | No sign-in, one that has ended, or a wrong account number. |
+| `403` | The uploader's delete with the wrong manage token, or signing in to a disabled account. |
+| `404` | An upload, upload in progress or download lease not found, an invalid invite, or no such route under `/api/`. |
 | `409` | A chunk conflict, a finish too soon, or pausing off. |
 | `410` | A Dropgate 3 API path, or a Dropgate 3 bundle's link ([§13](#13-dropgate-3-clients-and-links)). |
 | `413` | A request body, or an upload, over its size limit. |
@@ -683,6 +714,8 @@ The server enforces a request rate limit to protect against abuse. The defaults 
 | Maximum requests per window | 25 |
 
 Rate limits are applied per IP address, in memory: the connection's, or, with `TRUST_PROXY` set to how many reverse proxies are in front, the one the first of them adds to `X-Forwarded-For` (an IPv6 address counts with the rest of its /56). When triggered, the server responds with HTTP 429, `RATE_LIMITED`, and `Retry-After` gives the seconds until the window resets. Uploads and downloads skip the limit for an upload in progress, a stored upload that's there, and an open download lease ([§5.8](#58-rate-limits-and-credentials), [§6.6](#66-rate-limits)).
+
+Failed sign-ins have a stricter limit of their own ([§3.6](#36-accounts)). Like the uploads in progress, they're counted by a keyed hash of the address, under a key made at random at each start, and never by the address itself.
 
 ### 12.2 Cross-Origin Requests
 
@@ -741,6 +774,10 @@ Dropgate 4 works with no Dropgate 3 client, link or upload. Each gets a clear "u
 | Nonce | 12 bytes | AES-GCM. |
 | Keys | 256 bits | AES-256-GCM and HMAC-SHA256, from HKDF-SHA256. |
 | Secret, lease, manage token | 32 bytes each | Random. |
+| Account token, invite | 32 bytes each | Random. |
+| Account number | 16 digits | Random. |
+| Sign-in | 30 days | `ACCOUNTS_SESSION_DAYS`, 1 to 365. |
+| Failed sign-ins per address | 10 in 15 minutes | Redeemed invites included. |
 
 ---
 

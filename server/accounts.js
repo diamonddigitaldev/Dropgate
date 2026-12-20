@@ -232,11 +232,21 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         for (const [key, held] of sessions) if (held.accountId === accountId) sessions.delete(key);
     };
 
-    /** The sign-in this token is for, as { accountId, expiresAt }, or null if there's none or it has ended. */
+    /**
+     * The sign-in this token is for, as { accountId, expiresAt, role, name }, or
+     * null if there's none or it has ended. The account is read from the file, so
+     * one removed or disabled there is signed out, whatever changed it.
+     */
     const session = (token) => {
         if (typeof token !== 'string' || !SECRET.test(token)) return null;
         const held = sessions.get(sha256(token).toString('base64url'));
-        return held && held.expiresAt > now() ? { ...held } : null;
+        if (!held || held.expiresAt <= now()) return null;
+        const account = sql.accountById.get(held.accountId);
+        if (!account || account.disabled) {
+            endSessions(held.accountId);
+            return null;
+        }
+        return { ...held, role: account.role, name: account.name };
     };
 
     /** Signs in with an account number: { token, expiresAt, role, name }. */

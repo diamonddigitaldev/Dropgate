@@ -90,7 +90,7 @@ describe('the rendezvous', () => {
             room.sender.close();
         });
 
-        test('a CREATE with a credential in the right shape opens its room; nothing asks for one yet', async () => {
+        test('a CREATE with a credential in the right shape opens its room, as accounts are off and nothing asks for one', async () => {
             const sender = await connect(server);
             sender.send(msg.create({ roomId: randomBytes(16), credential: 'zq7Credential.token-_~+/=' }));
             assert.equal(hex(await sender.next()), '8100');
@@ -586,29 +586,27 @@ describe('the rendezvous', () => {
             const attempt = code.match(/const attempt = \{[^}]*\};/g);
             assert.equal(attempt?.length, 1, 'one place makes an attempt');
             assert.deepEqual(fieldsOf(attempt[0].replace(/^[^{]*/, '')), ['room', 'tag', 'by', 'receiver', 'live', 'toSender', 'toReceiver', 'firstFrameDue', 'try']);
-            // A try holds its address's keyed hash and its timer, nothing else.
-            const counted = code.match(/const counted = \{[^}]*\};/g);
-            assert.equal(counted?.length, 1, 'one place makes a try');
-            assert.deepEqual(fieldsOf(counted[0].replace(/^[^{]*/, '')), ['key', 'timer']);
-            assert.equal(code.match(/tryOf\(/g).length, 1, 'made in one place, from the receiver\'s keyed hash');
-            assert.match(code, /attempt\.try = tryOf\(peer\.counted\);/);
-            assert.equal(code.match(/tries\.set\(/g).length, 1, 'and one place sets a try\'s count');
+            assert.equal(code.match(/tries\.add\(/g).length, 1, 'one place makes a try, from the receiver\'s keyed hash');
+            assert.match(code, /attempt\.try = tries\.add\(peer\.counted\);/);
             const peer = code.match(/const peer = \{[^}]*\};/g);
             assert.equal(peer?.length, 1, 'one place makes a socket\'s state');
             assert.deepEqual(fieldsOf(peer[0].replace(/^[^{]*/, '')), ['ws', 'role', 'room', 'attempt', 'heardAt', 'finished', 'counted']);
             assert.equal(code.match(/rooms\.set\(/g).length, 1, 'and nothing else adds a room');
-            assert.equal(code.match(/counts\.set\(/g).length, 1, 'or sets a count');
+            assert.deepEqual(code.match(/counts\.add\([^)]*\)/g), ['counts.add(key, 1)', 'counts.add(room.sender.counted, -1)'], 'and a code is counted by its sender\'s keyed hash');
+
+            // CREATE's token is checked and goes nowhere else. The check gives back only why it's refused.
+            assert.equal(code.match(/\btoken\b/g).length, 4, 'the token is read, checked for its shape, and checked');
+            assert.match(code, /const token = credentialBytes > 0 \? data\.toString\('latin1', at\) : null;/);
+            assert.match(code, /refused = credential\(token\);/);
 
             // The upgrade's request is handed to ws and never kept: a socket's state is made from the socket and
             // its address's keyed hash. The address is hashed as the socket connects, and goes nowhere else.
             assert.equal(code.match(/\breq\b/g).length, 2, 'the request is only passed on');
-            assert.equal(code.match(/\baddress\b/g).length, 4, 'the address is only hashed');
+            assert.equal(code.match(/\baddress\b(?!-)/g).length, 2, 'the address is only hashed');
             assert.match(code, /handleUpgrade: \(req, socket, head, address\) => \{\n\s*const counted = countKeyOf\(address\);\n\s*sockets\.handleUpgrade\(req, socket, head, \(ws\) => connect\(ws, counted\)\);\n\s*\}/);
-            assert.match(code, /const countKeyOf = \(address\) => createHmac\('sha256', countKey\)\.update\(String\(address \?\? ''\)\)\.digest\(\)\.toString\('latin1', 0, COUNT_KEY_BYTES\);/);
-            assert.match(code, /const countKey = randomBytes\(32\);/);
-            assert.equal(code.match(/\bcountKey\b/g).length, 2, 'the key is made and used, never written or handed out');
+            assert.match(code, /const countKeyOf = createCountKeys\(\);/);
             assert.match(code, /const connect = \(ws, counted\) =>/);
-            assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['crypto', 'ws'], 'no file system, nothing but crypto and ws');
+            assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['crypto', 'ws', './address-counts'], 'no file system, nothing but crypto, ws and the counts');
         });
     });
 });

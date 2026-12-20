@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { startServer, waitFor } from './helpers/harness.mjs';
+import { withAccounts } from './helpers/accounts.mjs';
 
 const { createAccounts } = createRequire(import.meta.url)('../accounts.js');
 
@@ -49,16 +50,6 @@ const COMMAND_INVITE = /^Open \/invite#([A-Za-z0-9_-]{43}) at this server's addr
 
 /** The secrets of the first admin's invites in this output, in order. */
 const firstAdminInvites = (text) => linesNaming(text, '/invite').map((line) => line.match(FIRST_ADMIN)?.[1] ?? `unexpected: ${line}`);
-
-/** Runs `use` on a running server's accounts from outside it, as its file allows. */
-const withAccounts = async (server, use) => {
-    const accounts = createAccounts({ dataDir: server.dataDir });
-    try {
-        return await use(accounts);
-    } finally {
-        accounts.close();
-    }
-};
 
 test('every on/off setting takes true or false in any case, and its default unset or empty', async () => {
     const on = { ENABLE_WEB_UI: 'TRUE', ENABLE_P2P: ' True ', ENABLE_UPLOAD: 'tRuE', UPLOAD_ENABLE_E2EE: 'True', UPLOAD_PRESERVE_UPLOADS: 'TRUE', ENABLE_ACCOUNTS: 'True', ACCOUNTS_ENABLE_WEB_ADMIN: 'TRUE' };

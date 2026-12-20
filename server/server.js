@@ -118,10 +118,11 @@ const crypto = require('crypto');
 const http = require('http');
 const net = require('net');
 const express = require('express');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const helmet = require('helmet').default;
 const cors = require('cors');
 const { createAccounts } = require('./accounts');
+const { createCountKeys, createCounts, createTries } = require('./address-counts');
 const { RENDEZVOUS_PATH, createRendezvous } = require('./rendezvous');
 const { create: contentDisposition } = require('content-disposition');
 const { QuickDB, MemoryDriver, SqliteDriver } = require('quick.db');
@@ -430,19 +431,10 @@ let objectDatabase = null;
 // will be, the chunks the server holds with their digests, its deadline, and
 // its address's count key (below). Nothing in one says who sent it.
 let v4Uploads = null;
-// How many uploads each address has in progress, by the address's count key:
-// HMAC-SHA-256 of the address (an IPv6 address by its /56, as the rate limiter
-// counts it) under a key made at random as the server starts and never
-// written anywhere, cut to 16 bytes. The address goes no further than its
-// request, and an entry goes when its count reaches 0.
-const UPLOAD_COUNT_KEY = crypto.randomBytes(32);
-const uploadCountKeyOf = (address) => crypto.createHmac('sha256', UPLOAD_COUNT_KEY).update(ipKeyGenerator(String(address ?? ''))).digest().toString('latin1', 0, 16);
-const uploadsByAddress = new Map();
-const countUpload = (key, by) => {
-    const count = (uploadsByAddress.get(key) ?? 0) + by;
-    if (count > 0) uploadsByAddress.set(key, count);
-    else uploadsByAddress.delete(key);
-};
+// How many uploads each address has in progress, by the address's count key
+// (address-counts.js). The address goes no further than its request.
+const uploadCountKeyOf = createCountKeys();
+const uploadsByAddress = createCounts();
 // A finished upload's answer, by upload ID, kept a few minutes so that
 // finishing again gets the same answer.
 let v4Finished = null;
@@ -889,11 +881,138 @@ const receivedRanges = (upload) => {
 // download, gets the same answer, so nothing says which.
 const uploadNotFound = (res) => res.status(404).json({ code: 'NOT_FOUND', error: 'The server has no such upload.' });
 
+// ===== Accounts =====
+// With accounts on, uploading and opening a direct transfer's room need a
+// sign-in (accounts.js), whose token comes as `Authorization: Bearer`, or in
+// the rendezvous's CREATE. Nothing else needs one, and one sent with anything
+// else is ignored. What the sign-in is checked for never learns whose it is,
+// so no upload or room holds an account. Nothing here may log a token, a
+// number, an invite, a name or an account's ID.
+
+const BEARER = /^Bearer +([A-Za-z0-9\-._~+/]+=*)$/i;
+/** The request's bearer token, or null if it has none. */
+const bearerToken = (req) => BEARER.exec(req.get('Authorization') ?? '')?.[1] ?? null;
+
+/**
+ * Why this token (null for none) can't upload or send: an error code, or null
+ * if it can, as anyone can with accounts off. A token the server doesn't hold
+ * is AUTH_EXPIRED, as it can't tell one that has ended from one it never gave.
+ */
+const signInRefusal = (token) => {
+    if (!accounts) return null;
+    if (token === null) return 'AUTH_REQUIRED';
+    return accounts.session(token) ? null : 'AUTH_EXPIRED';
+};
+
+/** Each refusal's answer, by its code. */
+const ACCOUNT_REFUSALS = {
+    AUTH_REQUIRED: (res) => res.status(401).json({ code: 'AUTH_REQUIRED', error: 'Sign in first.' }),
+    AUTH_EXPIRED: (res) => res.status(401).json({ code: 'AUTH_EXPIRED', error: 'Your sign-in has ended. Sign in again.' }),
+    SIGN_IN_FAILED: (res) => res.status(401).json({ code: 'SIGN_IN_FAILED', error: 'No account has that number.' }),
+    ACCOUNT_DISABLED: (res) => res.status(403).json({ code: 'ACCOUNT_DISABLED', error: 'This account is disabled. Ask the server\'s admin.' }),
+    INVITE_INVALID: (res) => res.status(404).json({ code: 'INVITE_INVALID', error: 'This invite is invalid. Ask for a new one.' }),
+    RATE_LIMITED: (res, { retryAfterSeconds }) => res.set('Retry-After', String(retryAfterSeconds)).status(429)
+        .json({ code: 'RATE_LIMITED', error: 'Too many attempts. Try again later.' }),
+};
+const refuseAccount = (res, refusal) => ACCOUNT_REFUSALS[refusal.refused](res, refusal);
+
+if (accounts) {
+    // An address's failed sign-ins and redeems count together. Past these it
+    // waits until its oldest is 15 minutes old. Right ones don't count.
+    const MAX_FAILED_TRIES = 10;
+    const FAILED_TRY_MEMORY_MS = 15 * 60 * 1000;
+    // More than this many in that time, across every address, is warned of.
+    const MANY_FAILED_TRIES = 50;
+
+    const tryKeyOf = createCountKeys();
+    const failedTries = createTries(FAILED_TRY_MEMORY_MS);
+    // Those still being checked, so many at once can't go past the limit.
+    const tryingNow = createCounts();
+
+    let warnedAt = -Infinity;
+    const warnOfManyFailures = () => {
+        if (failedTries.total() <= MANY_FAILED_TRIES || Date.now() - warnedAt < FAILED_TRY_MEMORY_MS) return;
+        warnedAt = Date.now();
+        log('warn', `More than ${MANY_FAILED_TRIES} sign-ins or invites failed in the last 15 minutes.`);
+    };
+
+    /**
+     * Answers a sign-in or a redeem, which `attempt` makes.
+     * @param {() => Promise<object>} attempt
+     * @param {{ worked: string, failed: string }} events - What DEBUG logs of it.
+     */
+    const answerTry = async (req, res, attempt, events) => {
+        const key = tryKeyOf(req.ip);
+        const failed = failedTries.of(key);
+        if (failed + tryingNow.of(key) >= MAX_FAILED_TRIES) {
+            log('debug', 'A sign-in or invite was refused after too many failed.');
+            // With some still being checked, there may be room again in a moment.
+            const waitMs = failed >= MAX_FAILED_TRIES ? failedTries.msLeft(key) : 0;
+            return refuseAccount(res, { refused: 'RATE_LIMITED', retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) });
+        }
+        tryingNow.add(key, 1);
+        let result;
+        try {
+            result = await attempt();
+        } finally {
+            tryingNow.add(key, -1);
+        }
+        if (!result.refused) {
+            log('debug', events.worked);
+            return res.status(201).json(result);
+        }
+        // One refused because too many hashes are waiting was never tried.
+        if (result.refused !== 'RATE_LIMITED') {
+            failedTries.add(key);
+            log('debug', events.failed);
+            warnOfManyFailures();
+        }
+        return refuseAccount(res, result);
+    };
+
+    /** A route for the person signed in: `handler` is given their token and their sign-in. */
+    const forSignedIn = (handler) => (req, res) => {
+        const token = bearerToken(req);
+        if (token === null) return refuseAccount(res, { refused: 'AUTH_REQUIRED' });
+        const signedIn = accounts.session(token);
+        if (!signedIn) return refuseAccount(res, { refused: 'AUTH_EXPIRED' });
+        return handler(res, token, signedIn);
+    };
+
+    // A wrong, malformed or missing number gets one answer, after the same work.
+    v4Router.post('/account/sign-in', limiter, (req, res) => answerTry(req, res, () => accounts.signIn(req.body?.number), {
+        worked: 'Signed in.', failed: 'Sign-in failed.',
+    }));
+
+    v4Router.post('/account/redeem', limiter, (req, res) => answerTry(req, res, () => accounts.redeem(req.body?.invite), {
+        worked: 'Account made from an invite.', failed: 'Invite refused.',
+    }));
+
+    v4Router.get('/account', limiter, forSignedIn((res, _token, { role, name, expiresAt }) => res.status(200).json({ role, name, expiresAt })));
+
+    v4Router.post('/account/sign-out', limiter, forSignedIn((res, token) => {
+        accounts.signOut(token);
+        log('debug', 'Signed out.');
+        return res.status(204).end();
+    }));
+
+    // The new number comes with a new token for the device that asked. The old
+    // number and every other sign-in of the account stop working.
+    v4Router.post('/account/number', limiter, forSignedIn(async (res, token) => {
+        const rotated = await accounts.rotateNumber(token);
+        if (rotated.refused) return refuseAccount(res, rotated);
+        log('debug', 'Account number rotated.');
+        return res.status(201).json(rotated);
+    }));
+}
+
 if (enableUpload) {
-    // An upload's credential is checked here, on every upload route, once the
-    // server can ask for one (capabilities.upload.credentialRequired). It asks
-    // for none yet, so this checks nothing. It must never log the credential.
-    const uploadCredential = (_req, _res, next) => next();
+    // On every upload route, so an upload stops at its next request once its
+    // sign-in has ended. It passes on nothing about the account.
+    const uploadCredential = (req, res, next) => {
+        const refused = signInRefusal(bearerToken(req));
+        return refused ? refuseAccount(res, { refused }) : next();
+    };
 
     // The routes after the start skip the rate limiter for an upload that's
     // in progress, or just finished, as Dropgate 3's did.
@@ -915,7 +1034,7 @@ if (enableUpload) {
     const letGoOfUpload = (upload) => {
         if (v4Uploads.get(upload.id) !== upload) return;
         v4Uploads.delete(upload.id);
-        countUpload(upload.counted, -1);
+        uploadsByAddress.add(upload.counted, -1);
     };
 
     /** Ends an upload: its timer, its temp file and its reservation go. */
@@ -1042,7 +1161,7 @@ if (enableUpload) {
         const releaseLock = await acquireQuotaLock();
         let upload;
         try {
-            if (maxUploadsPerAddress !== 0 && (uploadsByAddress.get(counted) ?? 0) >= maxUploadsPerAddress) {
+            if (maxUploadsPerAddress !== 0 && uploadsByAddress.of(counted) >= maxUploadsPerAddress) {
                 log('debug', 'Upload rejected: its address has as many uploads in progress as it may.');
                 return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many uploads in progress from this address. Finish or cancel one first.' });
             }
@@ -1079,7 +1198,7 @@ if (enableUpload) {
                 counted,
             };
             v4Uploads.set(id, upload);
-            countUpload(counted, 1);
+            uploadsByAddress.add(counted, 1);
             setDeadline(upload, UPLOAD_QUIET_MS);
         } finally {
             releaseLock();
@@ -1730,6 +1849,7 @@ const rendezvous = enableP2P ? createRendezvous({
     log,
     locatorLetters: p2pLocatorLetters,
     maxCodesPerAddress: p2pMaxCodesPerIp,
+    credential: signInRefusal,
 }) : null;
 
 /**
@@ -1780,11 +1900,10 @@ if (enableP2P) server.on('upgrade', (req, socket, head) => {
     }
     if (pathname === RENDEZVOUS_PATH) {
         // The rendezvous counts a sender's codes by the address the rate limiter
-        // counts it by: an IPv4 address, or an IPv6 address's /56 network, which
-        // one line is often given whole. It keeps only a keyed hash of it.
+        // counts it by, and keeps only a keyed hash of it (address-counts.js).
         return limitUpgrade(req, socket, (request, response) => {
             response.detachSocket(socket);
-            rendezvous.handleUpgrade(req, socket, head, ipKeyGenerator(request.ip));
+            rendezvous.handleUpgrade(req, socket, head, request.ip);
         });
     }
     if (pathname === PEERJS_PATH || pathname.startsWith(`${PEERJS_PATH}/`)) {

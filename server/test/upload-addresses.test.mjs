@@ -118,11 +118,9 @@ test('the count holds no address: nothing in memory, on disk or in the log is on
     fs.rmSync(snapshot);
     for (const address of addresses) for (const text of forms(address)) assert.ok(!heap.includes(text), `the server's memory holds ${text}`);
 
-    // The upload holds its address's key, made by the keyed hash and nothing else.
+    // The upload holds its address's key, made by the keyed hash (address-counts.test.mjs) and nothing else.
     const source = fs.readFileSync(path.join(server.dir, 'server.js'), 'utf8');
-    assert.match(source, /const UPLOAD_COUNT_KEY = crypto\.randomBytes\(32\);/, 'the key is 32 random bytes, made at each start');
-    assert.equal(source.match(/UPLOAD_COUNT_KEY/g).length, 2, 'and used only by the keyed hash');
-    assert.match(source, /const uploadCountKeyOf = \(address\) => crypto\.createHmac\('sha256', UPLOAD_COUNT_KEY\)\.update\(ipKeyGenerator\(String\(address \?\? ''\)\)\)\.digest\(\)\.toString\('latin1', 0, 16\);/);
+    assert.match(source, /const uploadCountKeyOf = createCountKeys\(\);/);
     assert.match(source, /const counted = uploadCountKeyOf\(req\.ip\);/);
     assert.equal(source.match(/uploadCountKeyOf\(/g).length, 1, 'made in one place, the start');
 

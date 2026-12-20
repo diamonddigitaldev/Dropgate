@@ -5,7 +5,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer, waitFor } from './helpers/harness.mjs';
 import { runFixture } from './helpers/fixture.mjs';
 import { QUIET_MS, SMALL_CHUNKS, plainObject, fileBytes, runDownloads, runUploads, sendChunks, startUpload } from './helpers/dgup4.mjs';
-import { runRendezvous } from './helpers/rendezvous.mjs';
+import { openRoom, runRendezvous } from './helpers/rendezvous.mjs';
+import { runAccounts, runSql } from './helpers/accounts.mjs';
 
 // Each run's uploads and downloads are within the rate limit, which stays on.
 // Behind one reverse proxy, as the fixtures' X-Forwarded-For says: the client's address reaches the rate limiter and the counts.
@@ -41,6 +42,14 @@ const KNOWN_EVENTS = [
     String.raw`A receiver joined\.`,
     String.raw`No code was free\.`,
     String.raw`A join by code was refused after too many tries\.`,
+    String.raw`Signed (in|out)\.`,
+    String.raw`Sign-in failed\.`,
+    String.raw`Account made from an invite\.`,
+    String.raw`Invite refused\.`,
+    String.raw`Account number rotated\.`,
+    String.raw`A sign-in or invite was refused after too many failed\.`,
+    String.raw`More than 50 sign-ins or invites failed in the last 15 minutes\.`,
+    String.raw`A direct transfer's sign-in couldn't be checked\.`,
 ].map((source) => new RegExp(`^${source}$`));
 const FILE_COUNT = /\(\d+ files|\d+ member files/;
 
@@ -186,5 +195,52 @@ describe('what DEBUG logs', () => {
         assert.ok(messages.some((m) => /^Upload started\./.test(m)), 'the uploads logged');
         const counted = messages.filter((m) => FILE_COUNT.test(m) || /\b\d+ files?\b/.test(m));
         assert.deepEqual(counted, []);
+    });
+});
+
+describe('with accounts on, at every log level', () => {
+    const runs = new Map();
+
+    before(async () => {
+        for (const level of LEVELS) {
+            const server = await startServer({ env: { ENABLE_ACCOUNTS: 'true', TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '100', LOG_LEVEL: level } });
+            try {
+                // Nothing of the start: the first admin's invite is one of its lines.
+                if (['INFO', 'DEBUG'].includes(level)) await waitFor(() => server.output.stdout.includes('is running'), { what: 'the startup log' });
+                else await sleep(500);
+                const mark = server.mark();
+                const { secrets, token } = await runAccounts(server);
+                // A direct send by someone signed in, and one whose sign-in can't be checked.
+                (await openRoom(server, { credential: token })).sender.close();
+                runSql(server, 'DROP TABLE accounts');
+                await openRoom(server, { credential: token }).then(() => assert.fail('it opened'), () => {});
+                await sleep(500);
+                runs.set(level, { secrets, lines: linesOf(server.since(mark)) });
+            } finally {
+                await server.stop();
+            }
+        }
+    });
+
+    const messagesAt = (level) => runs.get(level).lines.map((l) => l.match(OWN_LINE)?.[2] ?? `(not a log line) ${l}`);
+
+    test('no line holds an account number, a token, an invite, a name, an account\'s ID or an address', () => {
+        const leaks = [];
+        for (const [level, { secrets, lines }] of runs) {
+            assert.ok(secrets.size > 15, 'the run gave what it used');
+            for (const line of lines) for (const secret of secrets) if (line.includes(secret)) leaks.push(`${level}: "${secret}" in: ${line}`);
+        }
+        assert.deepEqual(leaks, []);
+    });
+
+    test('nothing is logged of a sign-in, an invite or an account but at DEBUG, where each is a known event', () => {
+        assert.deepEqual(messagesAt('NONE'), []);
+        for (const level of ['ERROR', 'WARN', 'INFO']) assert.deepEqual(messagesAt(level), ["A direct transfer's sign-in couldn't be checked."], level);
+        const messages = messagesAt('DEBUG');
+        assert.deepEqual(messages.filter((m) => !KNOWN_EVENTS.some((re) => re.test(m))), []);
+        for (const expected of [
+            'Signed in.', 'Sign-in failed.', 'Signed out.', 'Account made from an invite.', 'Invite refused.', 'Account number rotated.',
+            'A sign-in or invite was refused after too many failed.',
+        ]) assert.ok(messages.includes(expected), `no message ${expected}`);
     });
 });

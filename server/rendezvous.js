@@ -47,13 +47,18 @@
 // room to the new one. With another key, or none, it's BUSY. The server keeps
 // only the key's SHA-256, with the room, and never logs it.
 //
+// With accounts on, opening a room needs a sign-in: every CREATE carries its
+// token, checked before anything is looked up. A receiver's JOIN never does.
+// The token and the account it's for are never kept with the room.
+//
 // What the server holds is in memory only, while the sockets are open: the
 // room's ID, its public nonce, its owner key's hash, its unused code's
 // locator, each attempt's socket and tag, and the counts by hash (the tries
 // for 10 minutes). Nothing is written to disk, and nothing about a room is
 // logged but that something happened.
-const { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } = require('crypto');
+const { createHash, randomInt, timingSafeEqual } = require('crypto');
 const { WebSocketServer } = require('ws');
+const { createCountKeys, createCounts, createTries } = require('./address-counts');
 
 /** The rendezvous's one path. Nothing about a room is ever in its URL. */
 const RENDEZVOUS_PATH = '/api/v4/rendezvous';
@@ -89,8 +94,6 @@ const CODE_FIRST_FRAME_MS = 10_000;
 const QUARANTINE_MS = 5 * 60_000;
 /** An unused code is released this long after its sender last asked for it (CREATE or CODE) or renewed it. */
 const RELEASE_MS = 10 * 60_000;
-/** The per-address count's key, from HMAC-SHA-256, is cut to this many bytes. */
-const COUNT_KEY_BYTES = 16;
 /** The most tries by code one address has in CODE_TRY_MEMORY_MS: a JOIN by code past them is refused. */
 const MAX_CODE_TRIES = 5;
 /** How long a try by code stays counted, unless it proves right. */
@@ -135,7 +138,9 @@ const ERROR = Object.freeze({
     BUSY: 3,
     MALFORMED: 4,
     LIMIT: 5,
-    // 6 to 8 are a credential's, which no Dropgate server asks for yet.
+    // A credential's: CREATE gave none, or one that has ended. 8, for one that's refused, is never sent.
+    AUTH_REQUIRED: 6,
+    AUTH_EXPIRED: 7,
     TOO_MANY_TRIES: 9,
 });
 
@@ -152,6 +157,8 @@ const CLOSE = Object.freeze({
     UNSUPPORTED_DATA: 1003,
     /** After any other ERROR. */
     POLICY_VIOLATION: 1008,
+    /** The server couldn't check the credential. */
+    INTERNAL_ERROR: 1011,
 });
 
 /** A credential, when one is sent: RFC 6750's token68. */
@@ -166,8 +173,10 @@ const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
  * @param {(level: string, message: string) => void} opts.log - The server's logger.
  * @param {2 | 3} [opts.locatorLetters] - How many letters a locator has: 576 codes at once with 2, 13,824 with 3.
  * @param {number} [opts.maxCodesPerAddress] - The most unused codes one address holds at once; 0 turns codes off.
+ * @param {(token: string | null) => 'AUTH_REQUIRED' | 'AUTH_EXPIRED' | null} [opts.credential] - Checks CREATE's
+ *   credential (null for none): why it can't open a room, or null if it can. Without it, none is asked for.
  */
-function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress = 5 }) {
+function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress = 5, credential = () => null }) {
     const sockets = new WebSocketServer({
         noServer: true,
         maxPayload: MAX_MESSAGE_BYTES,
@@ -189,12 +198,12 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
     /** Each locator waiting out its quarantine, with its timer. */
     const quarantined = new Map();
 
-    /** The per-address count's key: made at random for this run, and never written anywhere. */
-    const countKey = randomBytes(32);
-    /** How many unused codes each address holds, by the address's keyed hash; an entry goes when it reaches 0. */
-    const counts = new Map();
-    /** How many tries by code each address has had in the last 10 minutes, by the same keyed hash; an entry goes at 0. */
-    const tries = new Map();
+    /** An address's count key, its keyed hash (address-counts.js), under a key of this run's own. */
+    const countKeyOf = createCountKeys();
+    /** How many unused codes each address holds, by its count key. */
+    const counts = createCounts();
+    /** Each address's tries by code in the last 10 minutes, by the same count key. */
+    const tries = createTries(CODE_TRY_MEMORY_MS);
 
     const message = (...bytes) => Buffer.from(bytes);
     /** CREATED or CODE_IS: the locator's length, then the locator; 0 and nothing when there's none. */
@@ -271,37 +280,10 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         return tag;
     };
 
-    /** The count's key for an address: HMAC-SHA-256 under this run's key, cut to 16 bytes. */
-    const countKeyOf = (address) => createHmac('sha256', countKey).update(String(address ?? '')).digest().toString('latin1', 0, COUNT_KEY_BYTES);
-
-    const countCode = (key, by) => {
-        const count = (counts.get(key) ?? 0) + by;
-        if (count > 0) counts.set(key, count);
-        else counts.delete(key);
-    };
-
-    const countTry = (key, by) => {
-        const count = (tries.get(key) ?? 0) + by;
-        if (count > 0) tries.set(key, count);
-        else tries.delete(key);
-    };
-
-    /** An attempt by code is a try for its receiver's address, for 10 minutes. Gives the try, to let go of if it proves right. */
-    const tryOf = (key) => {
-        countTry(key, 1);
-        const counted = { key, timer: null };
-        counted.timer = setTimeout(() => countTry(key, -1), CODE_TRY_MEMORY_MS);
-        counted.timer.unref?.();
-        return counted;
-    };
-
     /** The attempt proved its code right: its try no longer counts. */
     const rightTry = (attempt) => {
-        const counted = attempt.try;
-        if (!counted) return;
+        tries.forget(attempt.try);
         attempt.try = null;
-        clearTimeout(counted.timer);
-        countTry(counted.key, -1);
     };
 
     /** Restarts an unused code's 10 minutes. When they run out, the code is released and its sender told. */
@@ -322,7 +304,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
      */
     const giveCode = (room) => {
         const key = room.sender.counted;
-        if ((counts.get(key) ?? 0) >= maxCodesPerAddress || free.length === 0) {
+        if (counts.of(key) >= maxCodesPerAddress || free.length === 0) {
             log('debug', 'No code was free.');
             return null;
         }
@@ -333,7 +315,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         const code = { locator, attempt: null, release: null };
         room.code = code;
         codes.set(locator, room);
-        countCode(key, 1);
+        counts.add(key, 1);
         renew(room);
         return locator;
     };
@@ -349,7 +331,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         room.code = null;
         clearTimeout(code.release);
         codes.delete(code.locator);
-        countCode(room.sender.counted, -1);
+        counts.add(room.sender.counted, -1);
         const back = setTimeout(() => {
             quarantined.delete(code.locator);
             free.push(code.locator);
@@ -391,8 +373,18 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         // Bit 0 asks for a code; the rest are 0.
         if (flags & 0xfe) return fail(peer, ERROR.MALFORMED);
         if (credentialBytes > MAX_CREDENTIAL_BYTES || data.length !== at + credentialBytes) return fail(peer, ERROR.MALFORMED);
-        // Nothing asks for a credential yet, so one sent is only checked for its shape, and never kept.
-        if (credentialBytes > 0 && !TOKEN68.test(data.toString('latin1', at))) return fail(peer, ERROR.MALFORMED);
+        const token = credentialBytes > 0 ? data.toString('latin1', at) : null;
+        if (token !== null && !TOKEN68.test(token)) return fail(peer, ERROR.MALFORMED);
+        // Checked before anything is looked up, so one that's refused changes no room. The room never keeps it.
+        let refused;
+        try {
+            refused = credential(token);
+        } catch {
+            log('error', "A direct transfer's sign-in couldn't be checked.");
+            peer.ws.close(CLOSE.INTERNAL_ERROR);
+            return finish(peer);
+        }
+        if (refused) return fail(peer, ERROR[refused]);
 
         const id = roomId.toString('hex');
         const ownerHash = ownerKeyHashOf(ownerKey);
@@ -435,7 +427,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
             const locator = data.toString('latin1', 5);
             if ([...locator].some((c) => !CODE_LETTERS.includes(c))) return fail(peer, ERROR.MALFORMED);
             // An address past its tries is refused before anything is looked up, so it learns nothing of any code.
-            if ((tries.get(peer.counted) ?? 0) >= MAX_CODE_TRIES) {
+            if (tries.of(peer.counted) >= MAX_CODE_TRIES) {
                 log('debug', 'A join by code was refused after too many tries.');
                 return fail(peer, ERROR.TOO_MANY_TRIES);
             }
@@ -459,7 +451,7 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
         if (by === BY.CODE) {
             room.code.attempt = attempt;
             // A try for its address from now, whatever comes of it, unless it proves right.
-            attempt.try = tryOf(peer.counted);
+            attempt.try = tries.add(peer.counted);
             // Its first frame comes within 10 seconds, or the attempt ends, both devices told GONE, and the code is left unused.
             attempt.firstFrameDue = setTimeout(() => endAttempt(attempt, { tellSender: true }), CODE_FIRST_FRAME_MS);
             attempt.firstFrameDue.unref?.();
@@ -581,13 +573,13 @@ function createRendezvous({ version, log, locatorLetters = 2, maxCodesPerAddress
             codes: codes.size,
             quarantined: quarantined.size,
             free: free.length,
-            counted: counts.size,
-            tried: tries.size,
+            counted: counts.size(),
+            tried: tries.size(),
         }),
         /** The per-address counts, each key in hex: for the tests, to show what they hold. */
-        counted: () => [...counts].map(([key, count]) => [Buffer.from(key, 'latin1').toString('hex'), count]),
+        counted: () => counts.entries().map(([key, count]) => [Buffer.from(key, 'latin1').toString('hex'), count]),
         /** The per-address tries by code, each key in hex: for the tests, to show what they hold. */
-        tried: () => [...tries].map(([key, count]) => [Buffer.from(key, 'latin1').toString('hex'), count]),
+        tried: () => tries.entries().map(([key, count]) => [Buffer.from(key, 'latin1').toString('hex'), count]),
     };
 }
 

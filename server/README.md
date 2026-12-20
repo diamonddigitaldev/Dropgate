@@ -124,7 +124,7 @@ Everything the server keeps is in `/app/data`, so that's the one folder to map, 
 
 **Changed in 4.0:** the image's folder is `/app`, not `/usr/src/app`, and uploads moved into `/app/data`. A mapping of version 3's `/usr/src/app/uploads` does nothing in version 4, whose server can't serve version 3's uploads anyway: map `/app/data` instead, and remove the old folder (see [Upgrading from Dropgate 3](#upgrading-from-dropgate-3)).
 
-The image holds only what the server runs, and its license: the Dockerfile copies the package files, `server.js`, `accounts.js`, `rendezvous.js`, `views/`, `public/`, `LICENSE` and `entrypoint.sh`, and `.dockerignore` keeps the tests, `test/`, out of the build context altogether. Its `org.opencontainers.image.licenses` label is `AGPL-3.0-only`, as `package.json` gives it.
+The image holds only what the server runs, and its license: the Dockerfile copies the package files, `server.js`, `accounts.js`, `address-counts.js`, `rendezvous.js`, `views/`, `public/`, `LICENSE` and `entrypoint.sh`, and `.dockerignore` keeps the tests, `test/`, out of the build context altogether. Its `org.opencontainers.image.licenses` label is `AGPL-3.0-only`, as `package.json` gives it.
 
 Images are built for `linux/amd64` and `linux/arm64`. Each release's image is tagged with its version. A stable release also moves `latest`, and its major and minor tags, so `3` and `3.0` always give the newest 3.x release; pin one of those to stay on a major version. A pre-release is tagged `next` as well, and never `latest`. See [Releases](../README.md#releases) for how an image is built and checked before it's pushed, and checked again after.
 
@@ -185,13 +185,15 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 ### Accounts
 
 > [!WARNING]
-> Accounts aren't finished. Nobody can sign in yet and nothing asks them to, so anyone can still upload. Leave them off for now.
+> Accounts aren't finished. Uploading and sending directly need a sign-in with them on, and the Web UI and the desktop app can't sign in yet. Leave them off for now.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ENABLE_ACCOUNTS` | `false` | Turns accounts on. With them off, the settings below aren't read and no accounts file is made. |
+| `ENABLE_ACCOUNTS` | `false` | Turns accounts on, so uploading and sending directly need a sign-in. Receiving never does. With them off, the settings below aren't read and no accounts file is made. |
 | `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. The page isn't built yet. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
 | `ACCOUNTS_SESSION_DAYS` | `30` | How long a sign-in lasts, in whole days from `1` to `365`. Anything else stops the server at startup. A restart ends every sign-in sooner. |
+
+**Signing in** is by account number, which is made when an invite is redeemed. The routes are in [DGUP §3.6](../docs/technical/DGUP.md#36-accounts). After 10 failed sign-ins or invites from one address in 15 minutes, the server refuses more from it until the oldest is 15 minutes old. If over 50 fail in that time across every address, it logs one `WARN`.
 
 **The accounts file** is `data/accounts.sqlite` (`/app/data/accounts.sqlite` in Docker). It's made at the first start with accounts on, and nothing clears it, whatever `UPLOAD_PRESERVE_UPLOADS` says. On Linux only the server's own user can read it. Back it up with the rest of `data/`. Turning accounts off leaves it, and turning them on again uses it. If the server can't write to `data/`, or can't read the file, it stops at startup and says so.
 
