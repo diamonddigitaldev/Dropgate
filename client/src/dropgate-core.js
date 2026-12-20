@@ -189,6 +189,9 @@ function toDropgateError(err, fallback = "UNEXPECTED_ERROR", message) {
   if (name === "AbortError") return new DropgateError({ code: "OPERATION_CANCELLED", cause: err });
   return new DropgateError({ code: fallback, cause: err, ...message ? { message } : {} });
 }
+function isCredentialFailure(err) {
+  return isCredentialError(err) || DropgateError.is(err, "INVALID_ARGUMENT");
+}
 function isCredentialError(err) {
   return err instanceof DropgateError && SERVER_CREDENTIAL_CODES.has(err.code);
 }
@@ -432,7 +435,7 @@ async function retrying(run, o) {
     try {
       return await run(attempt);
     } catch (thrown) {
-      if (o.signal.aborted && !isCredentialError(thrown)) throw o.signal.reason ?? new DropgateError({ code: "OPERATION_CANCELLED" });
+      if (o.signal.aborted && !isCredentialFailure(thrown)) throw o.signal.reason ?? new DropgateError({ code: "OPERATION_CANCELLED" });
       const err = toDropgateError(thrown);
       if (!isRecoverable(err)) throw err;
       if (o.policy.retries !== void 0 && attempt > o.policy.retries) throw err;
@@ -16283,7 +16286,7 @@ var DropgateClient = class {
         );
         heardDeadline(said, window.end);
       } catch (err) {
-        if (p.pausing.interrupted && !isCredentialError(err)) continue;
+        if (p.pausing.interrupted && !isCredentialFailure(err)) continue;
         throw err;
       }
       held[i] = 1;

@@ -1,4 +1,4 @@
-import { DropgateError, isCredentialError, toDropgateError } from './errors.js';
+import { DropgateError, isCredentialFailure, toDropgateError } from './errors.js';
 import { sleep } from './utils/network.js';
 
 // Core retries only what can recover: no answer (the network, or a timeout),
@@ -114,7 +114,7 @@ export async function retrying<T>(run: (attempt: number) => Promise<T>, o: Retry
     } catch (thrown) {
       // Stopped from outside: that's how it ended, unless a credential error
       // ended it first, which no pause or retry would get past.
-      if (o.signal.aborted && !isCredentialError(thrown)) throw o.signal.reason ?? new DropgateError({ code: 'OPERATION_CANCELLED' });
+      if (o.signal.aborted && !isCredentialFailure(thrown)) throw o.signal.reason ?? new DropgateError({ code: 'OPERATION_CANCELLED' });
       const err = toDropgateError(thrown);
       if (!isRecoverable(err)) throw err;
       if (o.policy.retries !== undefined && attempt > o.policy.retries) throw err;

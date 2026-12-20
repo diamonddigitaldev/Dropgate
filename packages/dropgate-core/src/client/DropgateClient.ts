@@ -1,5 +1,5 @@
 import { DEFAULT_CHUNK_SIZE, INSECURE_RECEIVE_LIMIT } from '../constants.js';
-import { DropgateError, errorFromStatus, isCredentialError, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
+import { DropgateError, errorFromStatus, isCredentialFailure, receiveTooLarge, toDropgateError, withTransport } from '../errors.js';
 import { guardedFetch, insecureTransportNotAllowed, isSecureServerUrl } from '../transport.js';
 import type { Transport } from '../transport.js';
 import { CORE_VERSION, PROTOCOLS, checkProtocol } from '../version.js';
@@ -1361,7 +1361,7 @@ export class DropgateClient {
       } catch (err) {
         // Stopped for a pause: the same bytes go once it's resumed, if the server hasn't got them.
         // A sign-in that ended with no other given ends the upload, paused or not.
-        if (p.pausing.interrupted && !isCredentialError(err)) continue;
+        if (p.pausing.interrupted && !isCredentialFailure(err)) continue;
         throw err;
       }
       held[i] = 1;

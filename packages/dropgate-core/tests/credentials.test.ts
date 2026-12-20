@@ -338,13 +338,16 @@ describe('Paused while it asks for another credential', () => {
   });
 });
 
-describe('Paused while it asks, then given none', () => {
-  it('fails AUTH_REQUIRED, as it would have unpaused, and is never shown as paused', async () => {
+describe('Paused while it asks, then given none or a credential that is not one', () => {
+  it.each([
+    [null, 'AUTH_REQUIRED'],
+    [{ token: 'not a token!' }, 'INVALID_ARGUMENT'],
+  ])('given %j: fails %s, as it would have unpaused, and is never shown as paused', async (answer, code) => {
     const server = fakeServer({ credentialRequired: true });
     let give = (): void => {};
     const auth = vi.fn<CredentialProvider>(({ reason }) => {
       if (reason === 'required') return { token: TOKEN };
-      return new Promise((resolve) => { give = () => resolve(null); });
+      return new Promise((resolve) => { give = () => resolve(answer); });
     });
     server.answer('PUT /api/v4/upload/chunks/:index', () => server.json(401, { code: 'AUTH_EXPIRED' }));
     server.answer('POST /api/v4/upload/pause', () => server.json(401, { code: 'AUTH_EXPIRED' }));
@@ -356,7 +359,7 @@ describe('Paused while it asks, then given none', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     give();
     const outcome = await handle.result;
-    expect(outcome.status === 'failed' && outcome.error.code).toBe('AUTH_REQUIRED');
+    expect(outcome.status === 'failed' && outcome.error.code).toBe(code);
     await pausing;
     expect(seen).not.toContain('paused');
     expect(auth).toHaveBeenCalledTimes(2);

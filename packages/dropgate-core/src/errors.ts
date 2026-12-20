@@ -223,6 +223,15 @@ export function toDropgateError(err: unknown, fallback: DropgateErrorCode = 'UNE
   return new DropgateError({ code: fallback, cause: err, ...(message ? { message } : {}) });
 }
 
+/**
+ * Whether `err` ends an operation whatever else is happening: a credential
+ * error, or a credential the auth provider gave that isn't one. A pause or a
+ * stop that comes at the same time never hides it.
+ */
+export function isCredentialFailure(err: unknown): boolean {
+  return isCredentialError(err) || DropgateError.is(err, 'INVALID_ARGUMENT');
+}
+
 /** Whether `err` is about a credential, which is never retried as it is. */
 export function isCredentialError(err: unknown): boolean {
   return err instanceof DropgateError && SERVER_CREDENTIAL_CODES.has(err.code);
