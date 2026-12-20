@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startServer, waitFor } from './helpers/harness.mjs';
@@ -214,6 +215,36 @@ describe('uploads', () => {
             assert.ok((await bytesOf(await downloads.content(big, outcome.value.id, taken.body.lease))).bytes.equals(bytes));
         } finally {
             await big.stop();
+        }
+    });
+
+    test('a chunk refused for its sign-in or the rate limit keeps the connection for a body no longer than a chunk, and closes it for any other', async () => {
+        /** The answer to a chunk's headers and first byte, with the rest of its body never sent. */
+        const refused = (to, length, headers = {}) => new Promise((resolve, reject) => {
+            const req = http.request(`${to.baseUrl}/api/v4/upload/chunks/0`, {
+                method: 'PUT', agent: new http.Agent({ keepAlive: true }),
+                headers: { 'Dropgate-Upload': madeUp(), ...(length === null ? {} : { 'Content-Length': length }), ...headers },
+            }, (res) => {
+                resolve([res.statusCode, res.headers.connection]);
+                req.destroy();
+            });
+            req.on('error', reject);
+            req.write('x');
+        });
+        const longest = Number(SMALL_CHUNKS) + 16;
+        for (const headers of [{}, bearer(madeUp())]) {
+            assert.deepEqual(await refused(server, longest, headers), [401, 'keep-alive']);
+            assert.deepEqual(await refused(server, longest + 1, headers), [401, 'close']);
+            assert.deepEqual(await refused(server, null, headers), [401, 'close'], 'no length given');
+        }
+
+        const limited = await startServer({ env: { ...ENV, RATE_LIMIT_MAX_REQUESTS: '1' } });
+        try {
+            await refused(limited, longest);
+            assert.deepEqual(await refused(limited, longest), [429, 'keep-alive']);
+            assert.deepEqual(await refused(limited, longest + 1), [429, 'close']);
+        } finally {
+            await limited.stop();
         }
     });
 

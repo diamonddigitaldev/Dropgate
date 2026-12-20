@@ -1208,7 +1208,17 @@ if (enableUpload) {
         res.status(201).json({ uploadId: upload.id, chunks, chunkSize: upload.chunkSize, deadline: upload.deadline });
     });
 
-    v4Router.put('/upload/chunks/:index', v4UploadAuth, uploadCredential, async (req, res) => {
+    // A chunk refused for its sign-in or the rate limit is refused before its
+    // body is read. A client still sending one when the connection closes loses
+    // the answer, and it needs AUTH_EXPIRED to sign in again. So a body no longer
+    // than a chunk is read and dropped, and anything else closes the connection.
+    const closeOnLongBody = (req, res, next) => {
+        const declared = Number(req.get('Content-Length'));
+        if (!(declared <= uploadChunkSizeBytes + CHUNK_TAG_BYTES)) res.set('Connection', 'close');
+        next();
+    };
+
+    v4Router.put('/upload/chunks/:index', closeOnLongBody, v4UploadAuth, uploadCredential, async (req, res) => {
         // An answer before the body is read closes the connection, so the rest
         // of the body is never read.
         res.set('Connection', 'close');
