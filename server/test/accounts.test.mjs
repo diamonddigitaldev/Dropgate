@@ -478,6 +478,44 @@ describe('managing accounts', () => {
         refused();
     });
 
+    test('an admin removed, disabled or made a user takes every admin invite with them, even one being redeemed; users\' invites stay', async (t) => {
+        for (const [how, act] of Object.entries({
+            removed: (accounts, id) => accounts.removeAccount(id),
+            disabled: (accounts, id) => accounts.changeAccount(id, { disabled: true }),
+            demoted: (accounts, id) => accounts.changeAccount(id, { role: 'user' }),
+        })) {
+            const accounts = open(t);
+            await join(accounts, admin);
+            const id = idOf(accounts, (await join(accounts, admin)).token);
+            const user = idOf(accounts, (await join(accounts)).token);
+            const kept = accounts.makeInvite(admin);
+            const forUser = accounts.makeInvite({ role: 'user' });
+            // What leaves every admin one leaves the invites.
+            accounts.changeAccount(id, { name: 'Sam' });
+            accounts.changeAccount(user, { disabled: true });
+            accounts.removeAccount(user);
+            assert.equal(accounts.listInvites().length, 2, how);
+            const redeeming = accounts.redeem(kept.secret);
+            assert.equal(act(accounts, id).refused, undefined);
+            assert.deepEqual(await redeeming, { refused: 'INVITE_INVALID' }, how);
+            assert.deepEqual(accounts.listInvites().map((invite) => invite.id), [forUser.id], how);
+            if (how === 'removed') continue;
+            // Already no admin: whatever else is changed, a new invite stays.
+            const later = accounts.makeInvite(admin);
+            accounts.changeAccount(id, { role: 'user', disabled: true });
+            accounts.removeAccount(id);
+            assert.ok(accounts.listInvites().some((invite) => invite.id === later.id), how);
+        }
+    });
+
+    test('a refused change to the last admin leaves the admin invites', async (t) => {
+        const accounts = open(t);
+        const id = idOf(accounts, (await join(accounts, admin)).token);
+        const { id: inviteId } = accounts.makeInvite(admin);
+        assert.deepEqual([accounts.removeAccount(id), accounts.changeAccount(id, { disabled: true })], [{ refused: 'LAST_ADMIN' }, { refused: 'LAST_ADMIN' }]);
+        assert.deepEqual(accounts.listInvites().map((invite) => invite.id), [inviteId]);
+    });
+
     test('the last admin is looked for and changed in one step, whatever another process does', async (t) => {
         const accounts = open(t);
         const ids = [await join(accounts, admin), await join(accounts, admin)].map(({ token }) => idOf(accounts, token));

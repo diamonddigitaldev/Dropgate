@@ -983,7 +983,7 @@ if (accounts) {
         return handler(req, res, token, signedIn);
     };
 
-    /** A route for an admin: `handler` is given the request and the admin's account ID. Nothing of the request is looked at first. */
+    /** A route for an admin: `handler` is given the request and the admin's account ID, once they're known to be one. */
     const forAdmin = (handler) => forSignedIn((req, res, _token, { role, accountId }) => (
         role === 'admin' ? handler(req, res, accountId) : refuseAccount(res, { refused: 'AUTH_DENIED' })
     ));

@@ -177,6 +177,7 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         inviteBySecret: db.prepare('SELECT id, role, name FROM invites WHERE secret_hash = ? AND expires_at > ?'),
         addInvite: db.prepare('INSERT INTO invites (id, secret_hash, role, name, expires_at) VALUES (?, ?, ?, ?, ?)'),
         removeInvite: db.prepare('DELETE FROM invites WHERE id = ?'),
+        removeAdminInvites: db.prepare("DELETE FROM invites WHERE role = 'admin'"),
         removeExpiredInvites: db.prepare('DELETE FROM invites WHERE expires_at <= ?'),
     };
 
@@ -374,7 +375,9 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
     /**
      * Changes what's given of an account's name (null for none), role and
      * disabled, and gives the account as it is then. Disabling it ends its
-     * sign-ins. The last admin can't be made a user or disabled.
+     * sign-ins. The last admin can't be made a user or disabled. Any other who
+     * is could have kept an admin invite to come back by, and an invite doesn't
+     * say who made it, so every one waiting is withdrawn.
      * @param {string} id
      * @param {{ name?: string | null, role?: 'admin' | 'user', disabled?: boolean }} changes
      */
@@ -392,19 +395,21 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
             };
             if (isLastAdmin(before) && !isWorkingAdmin(after)) return { refused: 'LAST_ADMIN' };
             sql.changeAccount.run(after.role, after.name, after.disabled ? 1 : 0, id);
+            if (isWorkingAdmin(before) && !isWorkingAdmin(after)) sql.removeAdminInvites.run();
             return after;
         }).immediate();
         if (changed.disabled) endSessions(id);
         return changed;
     };
 
-    /** Removes an account and ends its sign-ins. The last admin can't be. */
+    /** Removes an account and ends its sign-ins, withdrawing admin invites as above. The last admin can't be. */
     const removeAccount = (id) => {
         const removed = db.transaction(() => {
             const account = accountWith(id);
             if (!account) return { refused: 'NOT_FOUND' };
             if (isLastAdmin(account)) return { refused: 'LAST_ADMIN' };
             sql.removeAccount.run(id);
+            if (isWorkingAdmin(account)) sql.removeAdminInvites.run();
             return {};
         }).immediate();
         if (!removed.refused) endSessions(id);

@@ -224,6 +224,15 @@ describe('the admin routes', () => {
         assert.deepEqual(await answer(await admin.list(server, as)), AUTH_EXPIRED);
     });
 
+    test('an admin who is removed can\'t come back by an admin invite they kept', async () => {
+        const sam = await join(server, { role: 'admin', name: 'Sam' });
+        const { body: kept } = await answer(await admin.invite(server, { role: 'admin' }, bearer(sam.token)));
+        const { body: forUser } = await answer(await admin.invite(server, { role: 'user' }, as));
+        assert.equal((await admin.remove(server, idNamed('Sam'), as)).status, 204);
+        assert.deepEqual(await answer(await account.redeem(server, kept.secret)), INVITE_INVALID);
+        assert.deepEqual((await listed()).invites.map(({ id }) => id), [forUser.id]);
+    });
+
     test('two admins removing each other at once leave one', async () => {
         const sam = await join(server, { role: 'admin', name: 'Sam' });
         const samId = idNamed('Sam');

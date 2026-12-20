@@ -134,6 +134,7 @@ With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#acc
 - **The list** is in the order of the random IDs, so it doesn't show which came first. `you` marks the asking admin's own account. An invite's secret is given only as it's made.
 - **An invite an admin makes** lasts 7 days, and its account gets its `role` and `name`. A name is up to 64 characters, with no control characters. `null` or an empty one is none. Withdrawing an invite stops it working.
 - **A change** sets what's given and leaves the rest. It's `400`, `INVALID_REQUEST`, with nothing given or anything wrong, and then none of it is made. Disabling or removing an account ends its sign-ins at once.
+- **When an admin is disabled, removed or made a user,** every waiting admin invite is withdrawn, whoever made it, so none they kept lets them back in. Users' invites stay.
 - **There's always an admin.** The only one that isn't disabled can't be disabled, removed or made a user: `409`, `LAST_ADMIN`.
 - **Failed tries are limited.** After 10 failed sign-ins or redeems together from one address in 15 minutes, both are `429`, `RATE_LIMITED`, until the oldest is 15 minutes old. Ones that work don't count, but ones still being checked do until they're answered, so a burst can be refused with `Retry-After: 1`. `Retry-After` gives the seconds left. At most 2 numbers are hashed at once and 16 wait. Past those the answer is the same `429`, with `Retry-After: 1`, and isn't counted.
 - **The general rate limit covers every one of these routes** ([§12.1](#121-rate-limits)).
