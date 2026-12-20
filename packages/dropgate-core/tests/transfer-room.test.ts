@@ -8,6 +8,7 @@ import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { RENDEZVOUS_TYPE, receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
 import { signalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
 import { sendDirect, type DirectSender } from '../src/dgdtp/send.js';
+import { DropgateError } from '../src/errors.js';
 import { GLOBAL_TIMERS, NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from '../src/dgdtp/timers.js';
 import { ReceiverTransferPath, SenderTransferRoom, isGone } from '../src/dgdtp/transfer-room.js';
 import { webRtcPeer } from '../src/dgdtp/webrtc.js';
@@ -635,6 +636,27 @@ describe("the path's own rules, through the real server", () => {
     expect(clock.waiting).toEqual([]);
     pair.sender.close();
     pair.receiver.close();
+  }, 30_000);
+
+  it('a CREATE refused for its sign-in, with no other to give, is never tried again; any other refusal is', async () => {
+    for (const [code, tried] of [['AUTH_EXPIRED', false], ['AUTH_REQUIRED', false], ['AUTH_DENIED', false], ['RATE_LIMITED', true], ['INVALID_RESPONSE', true]] as const) {
+      const pair = await pairWithoutAttemptPath();
+      const clock = new FakeClock();
+      let closed = 0;
+      const refuse = async () => { throw new DropgateError({ code }); };
+      const room = new SenderTransferRoom(provider, {
+        rendezvous: { create: refuse, reopen: refuse, close: () => { closed += 1; } }, resumeSecret: provider.randomBytes(32),
+        channel: pair.sender, timers: clock,
+      });
+      room.start();
+      await until(() => room.opens === 1, 'the CREATE');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(clock.waiting.length, code).toBe(tried ? 1 : 0);
+      room.close();
+      expect(closed).toBe(1);
+      pair.sender.close();
+      pair.receiver.close();
+    }
   }, 30_000);
 
   it('the backoff: each step moved by at most 20% either way, its last step on and on; GONE is told apart from a socket that closed', () => {

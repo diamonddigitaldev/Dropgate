@@ -67,7 +67,7 @@ function fakeServer({ credentialRequired = false, accept = TOKEN }: { credential
         return json(200, {
           name: 'Test server', version: '4.0.0',
           protocols: { dgup: { major: 4, minor: 0 }, dgdtp: { major: 4, minor: 0 } },
-          capabilities: { upload: { enabled: true, maxSizeMB: 0, maxLifetimeHours: 0, e2ee: true, chunkSize: CHUNK_SIZE, credentialRequired } },
+          capabilities: { upload: { enabled: true, maxSizeMB: 0, maxLifetimeHours: 0, e2ee: true, chunkSize: CHUNK_SIZE, maxPauseMinutes: 60, credentialRequired } },
         });
       default: return pass(request);
     }
@@ -285,6 +285,123 @@ describe('An expired credential is renewed once', () => {
     expect(outcome.status === 'failed' && outcome.error.code).toBe('AUTH_EXPIRED');
     expect(auth).toHaveBeenCalledTimes(2);
     expect(server.uploads().filter((r) => r.path === CHUNK)).toHaveLength(2);
+  });
+});
+
+describe("An upload's cancel, its credential expired", () => {
+  /** An upload whose first chunk the server never answers, with its cancel answered by `cancel`. */
+  async function cancelled(auth: CredentialProvider, server = fakeServer({ credentialRequired: true })) {
+    server.answer('PUT /api/v4/upload/chunks/:index', (r) => new Promise((_, reject) => {
+      r.init.signal!.addEventListener('abort', () => reject(r.init.signal!.reason as Error), { once: true });
+    }));
+    server.answer(`DELETE ${CANCEL}`, (r) => (r.headers.Authorization === `Bearer ${RENEWED}` ? server.pass(r) : server.json(401, { code: 'AUTH_EXPIRED' })));
+    const handle = upload(make(server, auth));
+    await expect.poll(() => server.uploads().some((r) => r.path === CHUNK)).toBe(true);
+    handle.cancel();
+    return { handle, server, cancels: () => server.seen.filter((r) => r.method === 'DELETE').map((r) => r.headers.Authorization.slice(7)) };
+  }
+
+  it('asks once more, with a signal that has not aborted, and cancels again with the new one', async () => {
+    const auth = giving(TOKEN, RENEWED);
+    const { handle, cancels } = await cancelled(auth);
+    expect((await handle.result).status).toBe('cancelled');
+    await expect.poll(cancels).toEqual([TOKEN, RENEWED]);
+    expect(auth.mock.calls.map(([r]) => r.reason)).toEqual(['required', 'expired']);
+    expect(auth.mock.calls[1][0].signal.aborted).toBe(false);
+  });
+
+  it('lets it be with none given, or if it expires again', async () => {
+    for (const next of [null, 'zq7STILLENDED']) {
+      const auth = giving(TOKEN, next);
+      const { handle, cancels } = await cancelled(auth);
+      expect((await handle.result).status).toBe('cancelled');
+      await expect.poll(() => auth.mock.calls.length).toBe(2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(cancels()).toEqual(next ? [TOKEN, next] : [TOKEN]);
+      expect(auth).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('refused for anything but an expired one, it lets it be', async () => {
+    const server = fakeServer({ credentialRequired: true });
+    const auth = giving(TOKEN, RENEWED);
+    const cancelling = cancelled(auth, server);
+    server.answer(`DELETE ${CANCEL}`, () => server.json(403, { code: 'AUTH_DENIED' }));
+    const { handle, cancels } = await cancelling;
+    expect((await handle.result).status).toBe('cancelled');
+    await expect.poll(cancels).toEqual([TOKEN]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(auth).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops asking once the server would have dropped the upload anyway', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const signals: AbortSignal[] = [];
+      const { handle } = await cancelled(({ reason, signal }) => {
+        if (reason === 'required') return { token: TOKEN };
+        signals.push(signal);
+        return new Promise(() => {});
+      });
+      expect((await handle.result).status).toBe('cancelled');
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(signals[0].aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(signals[0].aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("isn't asked again once the upload has: cancelled while it waits for one, the cancel goes with the one it had", async () => {
+    const server = fakeServer({ credentialRequired: true });
+    const signals: AbortSignal[] = [];
+    const auth = vi.fn<CredentialProvider>(({ reason, signal }) => {
+      if (reason === 'required') return { token: TOKEN };
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    server.answer('PUT /api/v4/upload/chunks/:index', () => server.json(401, { code: 'AUTH_EXPIRED' }));
+    server.answer(`DELETE ${CANCEL}`, () => server.json(401, { code: 'AUTH_EXPIRED' }));
+    const handle = upload(make(server, auth));
+    await expect.poll(() => signals.length).toBe(1);
+    handle.cancel();
+    expect((await handle.result).status).toBe('cancelled');
+    expect(signals[0].aborted).toBe(true);
+    await expect.poll(() => server.seen.filter((r) => r.method === 'DELETE').length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(auth).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Paused while it asks for another credential', () => {
+  it('goes on asking, pauses with the new one, and finishes once resumed, asking no more', async () => {
+    const server = fakeServer({ credentialRequired: true });
+    let give = (): void => {};
+    const signals: AbortSignal[] = [];
+    const auth = vi.fn<CredentialProvider>(({ reason, signal }) => {
+      if (reason === 'required') return { token: TOKEN };
+      signals.push(signal);
+      return new Promise((resolve) => { give = () => resolve({ token: RENEWED }); });
+    });
+    let ended = false;
+    server.answer('PUT /api/v4/upload/chunks/:index', (r) => {
+      if (!ended) { ended = true; server.state.accept = RENEWED; }
+      return r.headers.Authorization === `Bearer ${RENEWED}` ? server.pass(r) : server.json(401, { code: 'AUTH_EXPIRED' });
+    });
+    const handle = upload(make(server, auth));
+    await expect.poll(() => signals.length).toBe(1);
+    const pausing = handle.pause();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(signals[0].aborted).toBe(false);
+    give();
+    await pausing;
+    expect(handle.snapshot.pausedBy).toBe('self');
+    await handle.resume();
+    expect((await handle.result).status).toBe('completed');
+    expect(auth).toHaveBeenCalledTimes(2);
+    expect(server.uploads().filter((r) => r.path.endsWith('/pause')).map((r) => r.headers.Authorization)).toEqual([`Bearer ${RENEWED}`]);
   });
 });
 

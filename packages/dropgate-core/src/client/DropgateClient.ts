@@ -3,7 +3,7 @@ import { DropgateError, errorFromStatus, receiveTooLarge, toDropgateError, withT
 import { guardedFetch, insecureTransportNotAllowed, isSecureServerUrl } from '../transport.js';
 import type { Transport } from '../transport.js';
 import { CORE_VERSION, PROTOCOLS, checkProtocol } from '../version.js';
-import { RetryWindow, retrying, retryPolicy, withRetryAfter } from '../retry.js';
+import { QUIET_MS, RetryWindow, retrying, retryPolicy, withRetryAfter } from '../retry.js';
 import type { RetryPolicy } from '../retry.js';
 import type { ProtocolName, Protocols } from '../version.js';
 import { startOperation } from '../operation.js';
@@ -59,6 +59,10 @@ import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '
 import { OperationCredentials, credentialExpired } from '../credentials.js';
 import type { CredentialProvider } from '../credentials.js';
 import { StreamingZipWriter, writeChunkWithCrc } from '../zip/stream-zip.js';
+import { accountApi, adminApi } from './accounts.js';
+import type {
+  AccountApi, AccountsHost, AdminApi, InviteOptions, RedeemOptions, RemoveAccountOptions, RevokeInviteOptions, SignInOptions, TokenOptions, UpdateAccountOptions,
+} from './accounts.js';
 import { DEFAULT_DIRECT_SETTINGS, appClosing, directSettings, startDirectReceive, startDirectSend } from './direct.js';
 import type { DirectHost, DirectSettings } from './direct.js';
 import { createObject, openObject, checkFiles, ObjectLayout, isChunkSize, HEADER_BYTES, SECRET_BYTES, MAX_FILES, TAG_BYTES } from '../object/index.js';
@@ -205,8 +209,8 @@ export interface DirectApi {
    * @throws {DropgateError} (rejects) INVALID_ARGUMENT for no files, a file that isn't one, or a
    * `direct` setting out of range; INVALID_FILENAME; RUNTIME_UNSUPPORTED with no RTCPeerConnection
    * or WebSocket here; VERSION_UNSUPPORTED; CAPABILITY_UNSUPPORTED if the server has direct
-   * transfers off; AUTH_REQUIRED if it needs a credential and none is given; OPERATION_CANCELLED;
-   * or connect()'s and the rendezvous's errors.
+   * transfers off; AUTH_REQUIRED if it needs a credential and none is given, or AUTH_EXPIRED if
+   * it has expired and so has the one `auth` gave next; OPERATION_CANCELLED; or connect()'s and the rendezvous's errors.
    */
   send(opts: DirectSendOptions): Promise<DirectSendHandle>;
   /**
@@ -498,8 +502,9 @@ function retryAfterMs(res: Response, fallback: number): number {
  * Headless, environment-agnostic client for Dropgate file operations, by
  * feature: `client.hosted` uploads and downloads through the server,
  * `client.direct` transfers from one device to another, `client.links`
- * resolves sharing codes and links, `client.server` is the server, and
- * `client.operations` is what's running.
+ * resolves sharing codes and links, `client.account` signs in to a server
+ * that uses accounts, `client.admin` manages them, `client.server` is the
+ * server, and `client.operations` is what's running.
  *
  * Server connection is configured once in the constructor — every call uses
  * the stored server URL and cached server info automatically.
@@ -538,6 +543,10 @@ export class DropgateClient {
   readonly direct: DirectApi;
   /** Sharing codes and links. */
   readonly links: LinksApi;
+  /** Signing in, on a server that uses accounts. Core keeps no token: each call takes the one it acts with. */
+  readonly account: AccountApi;
+  /** Managing a server's accounts and invites, with an admin's token. */
+  readonly admin: AdminApi;
   /** The server the client was made for. */
   readonly server: ServerApi;
   /** What's running on the client, by each operation's ID. */
@@ -691,6 +700,23 @@ export class DropgateClient {
     });
     this.links = Object.freeze({
       resolve: stamped((value: string, o?: RequestOptions) => this._resolve(value, o)),
+    });
+    const accountsHost: AccountsHost = Object.freeze({ fetchFn: this.fetchFn, baseUrl: this.baseUrl, base64: this.base64, transport });
+    const account = accountApi(accountsHost);
+    this.account = Object.freeze({
+      signIn: stamped((o: SignInOptions) => account.signIn(o)),
+      signOut: stamped((o: TokenOptions) => account.signOut(o)),
+      session: stamped((o: TokenOptions) => account.session(o)),
+      redeem: stamped((o: RedeemOptions) => account.redeem(o)),
+      rotateNumber: stamped((o: TokenOptions) => account.rotateNumber(o)),
+    });
+    const admin = adminApi(accountsHost);
+    this.admin = Object.freeze({
+      list: stamped((o: TokenOptions) => admin.list(o)),
+      invite: stamped((o: InviteOptions) => admin.invite(o)),
+      revokeInvite: stamped((o: RevokeInviteOptions) => admin.revokeInvite(o)),
+      update: stamped((o: UpdateAccountOptions) => admin.update(o)),
+      remove: stamped((o: RemoveAccountOptions) => admin.remove(o)),
     });
     this.operations = this._registry.api;
   }
@@ -1012,11 +1038,21 @@ export class DropgateClient {
     let credentials = OperationCredentials.none;
 
     const cancelObjectUpload = async (uploadId: string): Promise<void> => {
+      const attempt = () => fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
+        method: 'DELETE', timeoutMs: 5000,
+        headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId, ...credentials.headers() },
+      });
       try {
-        await fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
-          method: 'DELETE', timeoutMs: 5000,
-          headers: { Accept: 'application/json', 'Dropgate-Upload': uploadId, ...credentials.headers() },
-        });
+        const { res, json } = await attempt();
+        if (!credentialExpired(res.status, json)) return;
+        // The upload's own signal has aborted, so this has one of its own: it
+        // ends once the server would have dropped the upload anyway.
+        const { signal: renewing, cleanup } = makeAbortSignal(null, QUIET_MS);
+        try {
+          if (await credentials.renew(renewing)) await attempt();
+        } finally {
+          cleanup();
+        }
       } catch { /* Best effort */ }
     };
 
@@ -1326,7 +1362,7 @@ export class DropgateClient {
             },
             body: new Blob([body]),
           },
-          { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 60000, signal: p.pausing.signal, progress, chunkIndex: i, credentials: p.credentials },
+          { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 60000, signal: p.pausing.signal, cancelled: p.signal, progress, chunkIndex: i, credentials: p.credentials },
         );
         heardDeadline(said, window.end);
       } catch (err) {
@@ -2141,10 +2177,7 @@ export class DropgateClient {
       connect: (o: RequestOptions) => this._connect(o),
       requireDirect: (compat: ServerConnection) => this._requireCompatible(compat, 'dgdtp'),
       appClosers: new Set<() => void>(),
-      credential: async (signal: AbortSignal): Promise<string> => {
-        const credentials = await OperationCredentials.required(auth, 'direct.send', baseUrl, signal);
-        return credentials.token() as string;
-      },
+      credentials: (signal: AbortSignal) => OperationCredentials.required(auth, 'direct.send', baseUrl, signal),
     });
   }
 
@@ -2161,13 +2194,16 @@ export class DropgateClient {
       policy: RetryPolicy;
       window: RetryWindow;
       timeoutMs: number;
+      /** Stops the chunk, for a pause or a cancel. */
       signal: AbortSignal;
+      /** The upload's own: a cancel only. */
+      cancelled: AbortSignal;
       progress: (patch: Partial<UploadSnapshot>) => void;
       chunkIndex: number;
       credentials: OperationCredentials;
     }
   ): Promise<unknown> {
-    const { policy, window, timeoutMs, signal, progress, chunkIndex, credentials } = opts;
+    const { policy, window, timeoutMs, signal, cancelled, progress, chunkIndex, credentials } = opts;
     const counted = (attempt: number) => (policy.retries !== undefined ? `(${attempt}/${policy.retries})` : `(retry ${attempt})`);
 
     return retrying(async () => {
@@ -2194,8 +2230,9 @@ export class DropgateClient {
           }
           const err = errorFromStatus(res.status, said, `Chunk ${chunkIndex + 1} failed (HTTP ${res.status}).`);
           // An expired credential is renewed once, and the chunk sent again at
-          // once; any other credential error stands.
-          if (DropgateError.is(err, 'AUTH_EXPIRED') && await credentials.renew(signal)) continue;
+          // once; any other credential error stands. A pause doesn't end the
+          // asking: it needs the new credential itself, and it's asked for once.
+          if (DropgateError.is(err, 'AUTH_EXPIRED') && await credentials.renew(cancelled)) continue;
           if (err.code === 'NOT_FOUND') throw droppedUpload(err);
           throw withRetryAfter(err, res);
         } finally {

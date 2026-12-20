@@ -78,6 +78,10 @@ var ERROR_CODES = {
   AUTH_EXPIRED: { origin: "server", retryable: false, message: "The credential has expired." },
   AUTH_DENIED: { origin: "server", retryable: false, message: "The credential doesn't allow this." },
   QUOTA_EXCEEDED: { origin: "server", retryable: false, message: "This would go over your quota." },
+  SIGN_IN_FAILED: { origin: "server", retryable: false, message: "No account has that number." },
+  ACCOUNT_DISABLED: { origin: "server", retryable: false, message: "This account is disabled. Ask the server's admin." },
+  INVITE_INVALID: { origin: "server", retryable: false, message: "This invite is invalid. Ask for a new one." },
+  LAST_ADMIN: { origin: "server", retryable: false, message: "A server needs at least one admin." },
   NOT_FOUND: { origin: "server", retryable: false, message: "The upload wasn't found. It may have expired." },
   REQUEST_REJECTED: { origin: "server", retryable: false, message: "The server refused the request." },
   RATE_LIMITED: { origin: "server", retryable: true, message: "Too many requests. Try again later." },
@@ -147,6 +151,7 @@ function withTransport(err, transport) {
   return error;
 }
 var SERVER_CREDENTIAL_CODES = /* @__PURE__ */ new Set(["AUTH_REQUIRED", "AUTH_EXPIRED", "AUTH_DENIED", "QUOTA_EXCEEDED"]);
+var SERVER_ACCOUNT_CODES = /* @__PURE__ */ new Set(["SIGN_IN_FAILED", "ACCOUNT_DISABLED", "INVITE_INVALID", "LAST_ADMIN"]);
 var SERVER_CODES = Object.freeze({
   E2EE_DISABLED: "CAPABILITY_UNSUPPORTED",
   PAUSE_DISABLED: "CAPABILITY_UNSUPPORTED",
@@ -158,7 +163,7 @@ var SERVER_CODES = Object.freeze({
 });
 function errorFromStatus(status, json, fallback) {
   const named = json && typeof json === "object" ? json.code : void 0;
-  if (status >= 400 && status < 500 && typeof named === "string" && SERVER_CREDENTIAL_CODES.has(named)) {
+  if (status >= 400 && status < 500 && (SERVER_CREDENTIAL_CODES.has(named) || SERVER_ACCOUNT_CODES.has(named))) {
     return new DropgateError({ code: named, status });
   }
   if (status === 401) return new DropgateError({ code: "AUTH_REQUIRED", status });
@@ -183,6 +188,9 @@ function toDropgateError(err, fallback = "UNEXPECTED_ERROR", message) {
   if (name === "TimeoutError") return new DropgateError({ code: "TIMED_OUT", cause: err });
   if (name === "AbortError") return new DropgateError({ code: "OPERATION_CANCELLED", cause: err });
   return new DropgateError({ code: fallback, cause: err, ...message ? { message } : {} });
+}
+function isCredentialError(err) {
+  return err instanceof DropgateError && SERVER_CREDENTIAL_CODES.has(err.code);
 }
 
 // src/transport.ts
@@ -5059,23 +5067,23 @@ var WINDOWS_ILLEGAL = /[<>:"/\\|?*]/g;
 var RESERVED = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\s*)(\..*)?$/i;
 var TRAILING_DOTS_AND_SPACES = /[. ]+$/;
 function validateFilename(filename, where = {}) {
-  const invalid11 = (message) => new DropgateError({
+  const invalid12 = (message) => new DropgateError({
     code: "INVALID_FILENAME",
     message,
     ...where.origin ? { origin: where.origin } : {},
     ...where.index === void 0 ? {} : { details: { index: where.index } }
   });
   if (typeof filename !== "string" || filename.trim().length === 0) {
-    throw invalid11("A file name is empty.");
+    throw invalid12("A file name is empty.");
   }
   if (utf8Length(filename) > MAX_FILENAME_BYTES) {
-    throw invalid11(`A file name is longer than ${MAX_FILENAME_BYTES} bytes.`);
+    throw invalid12(`A file name is longer than ${MAX_FILENAME_BYTES} bytes.`);
   }
   if (CONTROL.test(filename)) {
-    throw invalid11("A file name has a control character in it.");
+    throw invalid12("A file name has a control character in it.");
   }
   if (/[/\\]/.test(filename)) {
-    throw invalid11("A file name has a path in it.");
+    throw invalid12("A file name has a path in it.");
   }
 }
 function splitExtension(name) {
@@ -5451,12 +5459,12 @@ run_fn2 = async function(call, data) {
   if (sealing) checkNonce(call.nonce);
   const keyCopy = sealing ? nobleKeyCopy(call.key) : null;
   const id = __privateWrapper(this, _next)._++;
-  const request = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : call.op === "crc32" ? { id, op: "crc32", data: data.slice().buffer, crc: call.crc } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
+  const request2 = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : call.op === "crc32" ? { id, op: "crc32", data: data.slice().buffer, crc: call.crc } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
   try {
     return await new Promise((resolve, reject) => {
       __privateGet(this, _pending2).set(id, { resolve, reject, op: call.op });
       try {
-        worker.postMessage(request, "key" in request ? [request.key, request.data] : [request.data]);
+        worker.postMessage(request2, "key" in request2 ? [request2.key, request2.data] : [request2.data]);
       } catch {
         __privateMethod(this, _CryptoWorker_instances, lost_fn).call(this);
       }
@@ -5596,7 +5604,7 @@ _renewed = new WeakMap();
 _OperationCredentials_instances = new WeakSet();
 ask_fn = async function(reason, signal) {
   if (signal.aborted) throw signal.reason;
-  const request = Object.freeze({ operation: __privateGet(this, _operation2), reason, baseUrl: __privateGet(this, _baseUrl), signal });
+  const request2 = Object.freeze({ operation: __privateGet(this, _operation2), reason, baseUrl: __privateGet(this, _baseUrl), signal });
   let given;
   let stopWatching = () => {
   };
@@ -5606,7 +5614,7 @@ ask_fn = async function(reason, signal) {
     stopWatching = () => signal.removeEventListener("abort", onAbort);
   });
   try {
-    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider3).call(this, request)), cancelled]);
+    given = await Promise.race([Promise.resolve().then(() => __privateGet(this, _provider3).call(this, request2)), cancelled]);
   } catch {
     if (signal.aborted) throw signal.reason;
     throw new DropgateError({ code: "AUTH_REQUIRED", origin: "local", message: "The auth provider couldn't give a credential." });
@@ -5858,6 +5866,218 @@ var StreamingZipWriter = class {
 };
 writeChunkWithCrc = (writer, data, crc) => writer.writeBytes(data, crc);
 
+// src/client/accounts.ts
+var API = "/api/v4";
+var INVITE_PATH = "/invite";
+var TIMEOUT_MS = 15e3;
+var TOKEN_BYTES = 32;
+var INVITE_SECRET_BYTES = 32;
+var ID_BYTES = 16;
+var MAX_NAME_CHARACTERS = 64;
+var invalid3 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var notUnderstood = () => new DropgateError({ code: "INVALID_RESPONSE" });
+function accountNumber(number) {
+  const digits = typeof number === "string" ? number.replace(/[\s-]/g, "") : "";
+  if (!/^[0-9]{16}$/.test(digits)) throw invalid3("An account number is 16 digits.");
+  return digits;
+}
+function checkedToken({ base64 }, token) {
+  if (!base64urlToBytes(token, TOKEN_BYTES, base64)) throw invalid3("This needs the token signing in gave.");
+  return token;
+}
+function checkedId({ base64 }, id, what) {
+  if (!base64urlToBytes(id, ID_BYTES, base64)) throw invalid3(`This needs the ${what}'s ID, as list() gives it.`);
+  return id;
+}
+function checkedRole(role) {
+  if (role !== "user" && role !== "admin") throw invalid3("A role is 'user' or 'admin'.");
+  return role;
+}
+function checkedName(name) {
+  if (name === null) return null;
+  const trimmed = typeof name === "string" ? name.trim() : void 0;
+  if (trimmed === void 0 || [...trimmed].length > MAX_NAME_CHARACTERS || /\p{Cc}/u.test(trimmed)) {
+    throw invalid3(`A name is up to ${MAX_NAME_CHARACTERS} characters.`);
+  }
+  return trimmed || null;
+}
+function inviteSecret({ baseUrl, base64 }, invite) {
+  const notAnInvite = () => invalid3("That isn't an invite link for this server.");
+  if (typeof invite !== "string") throw notAnInvite();
+  let secret = invite.trim();
+  if (secret.startsWith(`${INVITE_PATH}#`)) {
+    secret = secret.slice(INVITE_PATH.length + 1);
+  } else if (secret.includes("/")) {
+    let url;
+    try {
+      url = new URL(secret);
+    } catch {
+      throw notAnInvite();
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:" || url.host !== new URL(baseUrl).host || url.pathname !== INVITE_PATH || url.search !== "" || url.username !== "" || url.password !== "") throw notAnInvite();
+    secret = url.hash.slice(1);
+  }
+  if (!base64urlToBytes(secret, INVITE_SECRET_BYTES, base64)) throw notAnInvite();
+  return secret;
+}
+var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isRole = (value) => value === "user" || value === "admin";
+function read(value, shape) {
+  if (!isObject(value)) throw notUnderstood();
+  const out = {};
+  for (const key of Object.keys(shape)) {
+    if (!shape[key](value[key])) throw notUnderstood();
+    out[key] = value[key];
+  }
+  return out;
+}
+var isName = (value) => value === null || typeof value === "string";
+var isTime = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+var isNumber = (value) => typeof value === "string" && /^[0-9]{16}$/.test(value);
+var isBoolean = (value) => typeof value === "boolean";
+function shapes({ base64 }) {
+  const isToken = (value) => base64urlToBytes(value, TOKEN_BYTES, base64) !== null;
+  const isId = (value) => base64urlToBytes(value, ID_BYTES, base64) !== null;
+  const isSecret = (value) => base64urlToBytes(value, INVITE_SECRET_BYTES, base64) !== null;
+  const session = { role: isRole, name: isName, expiresAt: isTime };
+  return {
+    session,
+    signIn: { token: isToken, ...session },
+    newAccount: { number: isNumber, token: isToken, ...session },
+    newNumber: { number: isNumber, token: isToken, expiresAt: isTime },
+    account: { id: isId, role: isRole, name: isName, disabled: isBoolean, you: isBoolean },
+    invite: { id: isId, role: isRole, name: isName, expiresAt: isTime },
+    newInvite: { id: isId, secret: isSecret, expiresAt: isTime }
+  };
+}
+function waitOf(res) {
+  const header2 = res.headers.get("Retry-After")?.trim() ?? "";
+  return /^\d{1,9}$/.test(header2) ? { retryAfterMs: Number(header2) * 1e3 } : void 0;
+}
+function refusal(res, json, about) {
+  const { code } = errorFromStatus(res.status, json);
+  const { status } = res;
+  if (code === "NOT_FOUND") {
+    if (about) return new DropgateError({ code, status, message: `The server has no such ${about.what}.` });
+    return new DropgateError({
+      code: "CAPABILITY_UNSUPPORTED",
+      status,
+      message: "This server doesn't use accounts.",
+      details: { capability: "accounts" }
+    });
+  }
+  return new DropgateError({ code, status, details: code === "RATE_LIMITED" ? waitOf(res) : void 0 });
+}
+async function request(host, opts) {
+  const { method, path, token, body, about, done, signal, timeoutMs = TIMEOUT_MS } = opts;
+  if (signal?.aborted) throw new DropgateError({ code: "OPERATION_CANCELLED" });
+  let answer;
+  try {
+    answer = await fetchJson(host.fetchFn, `${host.baseUrl}${API}${path}`, {
+      method,
+      timeoutMs,
+      signal,
+      headers: {
+        Accept: "application/json",
+        ...body ? { "Content-Type": "application/json" } : {},
+        ...token ? { Authorization: `Bearer ${token}` } : {},
+        ...about ? { [about.what === "account" ? "Dropgate-Account" : "Dropgate-Invite"]: about.id } : {}
+      },
+      ...body ? { body: JSON.stringify(body) } : {}
+    });
+  } catch (err) {
+    if (signal?.aborted) throw new DropgateError({ code: "OPERATION_CANCELLED" });
+    const { code, status } = err;
+    throw new DropgateError({ code, status });
+  }
+  if (!answer.res.ok) throw refusal(answer.res, answer.json, about);
+  if (answer.res.status !== done) throw notUnderstood();
+  return answer.json;
+}
+function accountApi(host) {
+  const shape = shapes(host);
+  const { transport } = host;
+  return {
+    async signIn(opts) {
+      const { number, timeoutMs, signal } = opts ?? {};
+      const body = { number: accountNumber(number) };
+      const said = await request(host, { method: "POST", path: "/account/sign-in", body, done: 201, timeoutMs, signal });
+      return { ...read(said, shape.signIn), transport };
+    },
+    async signOut(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      await request(host, { method: "POST", path: "/account/sign-out", token: checkedToken(host, opts?.token), done: 204, timeoutMs, signal });
+    },
+    async session(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const said = await request(host, { method: "GET", path: "/account", token: checkedToken(host, opts?.token), done: 200, timeoutMs, signal });
+      return { ...read(said, shape.session), transport };
+    },
+    async redeem(opts) {
+      const { invite, timeoutMs, signal } = opts ?? {};
+      const body = { invite: inviteSecret(host, invite) };
+      const said = await request(host, { method: "POST", path: "/account/redeem", body, done: 201, timeoutMs, signal });
+      return { ...read(said, shape.newAccount), transport };
+    },
+    async rotateNumber(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const said = await request(host, { method: "POST", path: "/account/number", token: checkedToken(host, opts?.token), done: 201, timeoutMs, signal });
+      return { ...read(said, shape.newNumber), transport };
+    }
+  };
+}
+function adminApi(host) {
+  const shape = shapes(host);
+  const { transport } = host;
+  return {
+    async list(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const said = await request(host, { method: "GET", path: "/admin/accounts", token: checkedToken(host, opts?.token), done: 200, timeoutMs, signal });
+      if (!isObject(said) || !Array.isArray(said.accounts) || !Array.isArray(said.invites)) throw notUnderstood();
+      return {
+        accounts: said.accounts.map((account) => read(account, shape.account)),
+        invites: said.invites.map((invite) => read(invite, shape.invite)),
+        transport
+      };
+    },
+    async invite(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const token = checkedToken(host, opts?.token);
+      const body = { role: checkedRole(opts.role), name: checkedName(opts.name ?? null) };
+      const said = await request(host, { method: "POST", path: "/admin/invites", token, body, done: 201, timeoutMs, signal });
+      const { id, secret, expiresAt } = read(said, shape.newInvite);
+      return { id, link: `${host.baseUrl}${INVITE_PATH}#${secret}`, expiresAt, transport };
+    },
+    async revokeInvite(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const token = checkedToken(host, opts?.token);
+      const about = { what: "invite", id: checkedId(host, opts.id, "invite") };
+      await request(host, { method: "DELETE", path: "/admin/invite", token, about, done: 204, timeoutMs, signal });
+    },
+    async update(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const token = checkedToken(host, opts?.token);
+      const about = { what: "account", id: checkedId(host, opts.id, "account") };
+      const { name, role, disabled } = opts;
+      if (name === void 0 && role === void 0 && disabled === void 0) throw invalid3("Changing an account needs a name, role or disabled.");
+      if (disabled !== void 0 && typeof disabled !== "boolean") throw invalid3("disabled is true or false.");
+      const body = {
+        ...name !== void 0 ? { name: checkedName(name) } : {},
+        ...role !== void 0 ? { role: checkedRole(role) } : {},
+        ...disabled !== void 0 ? { disabled } : {}
+      };
+      const said = await request(host, { method: "PATCH", path: "/admin/account", token, about, body, done: 200, timeoutMs, signal });
+      return { ...read(said, shape.account), transport };
+    },
+    async remove(opts) {
+      const { timeoutMs, signal } = opts ?? {};
+      const token = checkedToken(host, opts?.token);
+      const about = { what: "account", id: checkedId(host, opts.id, "account") };
+      await request(host, { method: "DELETE", path: "/admin/account", token, about, done: 204, timeoutMs, signal });
+    }
+  };
+}
+
 // src/dgdtp/cpace.ts
 var DSI = "CPace255";
 var DSI_ISK = "CPace255_ISK";
@@ -5940,7 +6160,7 @@ var ROLE_SENDER = 2;
 var CI_LABEL = "dropgate/4 dgdtp cpace";
 var MAC_LABEL = "CPaceMac";
 var mismatch = () => new DropgateError({ code: "CODE_MISMATCH" });
-var invalid3 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid4 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var cpaceAbort = () => new Uint8Array(0);
 var isAbort = (message) => message instanceof Uint8Array && message.byteLength === 0;
 function checkCpaceAbort(message) {
@@ -6006,14 +6226,14 @@ async function handIskOn(isk, handOn2) {
 var isBytes4 = (value, length) => value instanceof Uint8Array && value.byteLength === length;
 var isByte = (n) => Number.isInteger(n) && n >= 0 && n <= 255;
 function settingsOf(options, role) {
-  if (!(options?.password instanceof CodePassword)) throw invalid3("A CPace exchange takes a code's password.");
+  if (!(options?.password instanceof CodePassword)) throw invalid4("A CPace exchange takes a code's password.");
   const { locator } = options;
   if (typeof locator !== "string" || locator.length !== 2 && locator.length !== 3 || [...locator].some((c) => !CODE_LETTERS.includes(c))) {
-    throw invalid3("A locator is 2 or 3 of a code's letters.");
+    throw invalid4("A locator is 2 or 3 of a code's letters.");
   }
-  if (!isBytes4(options.roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid3(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+  if (!isBytes4(options.roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid4(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
   const version = options.version ?? PROTOCOLS.dgdtp;
-  if (!isByte(version?.major) || !isByte(version?.minor)) throw invalid3("A DGDTP version is a major and a minor, each 0 to 255.");
+  if (!isByte(version?.major) || !isByte(version?.minor)) throw invalid4("A DGDTP version is a major and a minor, each 0 to 255.");
   return {
     password: options.password,
     ci: channelIdentifier(locator),
@@ -6022,7 +6242,7 @@ function settingsOf(options, role) {
   };
 }
 function checkHandOn(handOn2) {
-  if (typeof handOn2 !== "function") throw invalid3("The ISK is handed on to a function.");
+  if (typeof handOn2 !== "function") throw invalid4("The ISK is handed on to a function.");
 }
 function stepper(cleanUp, outOfTurn) {
   let step = "ready";
@@ -6048,14 +6268,14 @@ function stepper(cleanUp, outOfTurn) {
 }
 function cpaceInitiator(provider, options) {
   const settings = settingsOf(options, ROLE_RECEIVER);
-  if (!isBytes4(options.attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid3(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
+  if (!isBytes4(options.attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid4(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
   const attemptId = new Uint8Array(options.attemptId);
   const sid = concat(settings.roomNonce, attemptId);
   let own2;
   const turn = stepper(() => {
     settings.password.forget();
     own2 = void 0;
-  }, () => invalid3("That CPace message is out of turn."));
+  }, () => invalid4("That CPace message is out of turn."));
   return Object.freeze({
     writeMessage1() {
       return turn.run("ready", "sent", async () => {
@@ -6155,22 +6375,22 @@ var INFO = {
   closeS2R: "dropgate/4 dgdtp close s>r"
 };
 var info = (label) => new TextEncoder().encode(label);
-var invalid4 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid5 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var isBytes5 = (value, length) => value instanceof Uint8Array && value.byteLength === length;
 function contextOf(roomNonce, attemptId) {
-  if (!isBytes5(roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid4(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
-  if (!isBytes5(attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid4(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
+  if (!isBytes5(roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid5(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+  if (!isBytes5(attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid5(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
   const ctx = new Uint8Array(CPACE_ROOM_NONCE_BYTES + CPACE_ATTEMPT_ID_BYTES);
   ctx.set(roomNonce);
   ctx.set(attemptId, CPACE_ROOM_NONCE_BYTES);
   return ctx;
 }
 async function deriveRoomId(provider, secret) {
-  if (!isBytes5(secret, LINK_SECRET_BYTES)) throw invalid4(`A link's secret is ${LINK_SECRET_BYTES} bytes.`);
+  if (!isBytes5(secret, LINK_SECRET_BYTES)) throw invalid5(`A link's secret is ${LINK_SECRET_BYTES} bytes.`);
   return provider.hkdf(secret, new Uint8Array(0), info(INFO.room), ROOM_ID_BYTES);
 }
 async function deriveTransferRoomId(provider, resumeSecret) {
-  if (!isBytes5(resumeSecret, RESUME_SECRET_BYTES)) throw invalid4(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
+  if (!isBytes5(resumeSecret, RESUME_SECRET_BYTES)) throw invalid5(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
   return provider.hkdf(resumeSecret, new Uint8Array(0), info(INFO.transferRoom), ROOM_ID_BYTES);
 }
 var _roomNonce, _attemptId, _sealR2S, _sealS2R, _psk, _AttemptKeys_instances, need_fn;
@@ -6214,9 +6434,9 @@ var AttemptKeys = class {
    * `forget()`, INVALID_ARGUMENT.
    */
   async usePsk(use) {
-    if (typeof use !== "function") throw invalid4("The PSK is handed to a function.");
+    if (typeof use !== "function") throw invalid5("The PSK is handed to a function.");
     const psk = __privateGet(this, _psk);
-    if (!psk) throw invalid4("This attempt's PSK was already used, or its keys let go.");
+    if (!psk) throw invalid5("This attempt's PSK was already used, or its keys let go.");
     __privateSet(this, _psk, void 0);
     try {
       return await use(psk);
@@ -6248,14 +6468,14 @@ _sealS2R = new WeakMap();
 _psk = new WeakMap();
 _AttemptKeys_instances = new WeakSet();
 need_fn = function(key) {
-  if (!key) throw invalid4("This attempt's keys were let go.");
+  if (!key) throw invalid5("This attempt's keys were let go.");
   return key;
 };
 async function deriveAttemptKeys(provider, options) {
   const mode = options?.mode;
-  if (!Object.prototype.hasOwnProperty.call(BASE_BYTES, mode)) throw invalid4("An attempt is by link, by code or a resume.");
+  if (!Object.prototype.hasOwnProperty.call(BASE_BYTES, mode)) throw invalid5("An attempt is by link, by code or a resume.");
   const baseBytes = BASE_BYTES[mode];
-  if (!isBytes5(options.base, baseBytes)) throw invalid4(`A ${mode} attempt's base secret is ${baseBytes} bytes.`);
+  if (!isBytes5(options.base, baseBytes)) throw invalid5(`A ${mode} attempt's base secret is ${baseBytes} bytes.`);
   const ctx = contextOf(options.roomNonce, options.attemptId);
   const { base } = options;
   const [psk, sealR2S, sealS2R] = await Promise.allSettled([
@@ -6327,11 +6547,11 @@ _closeR2S = new WeakMap();
 _closeS2R = new WeakMap();
 _CloseKeys_instances = new WeakSet();
 need_fn2 = function(key) {
-  if (!key) throw invalid4("These close keys were let go.");
+  if (!key) throw invalid5("These close keys were let go.");
   return key;
 };
 async function deriveCloseKeys(provider, options) {
-  if (!isBytes5(options?.closeSecret, CLOSE_SECRET_BYTES)) throw invalid4(`A close secret is ${CLOSE_SECRET_BYTES} bytes.`);
+  if (!isBytes5(options?.closeSecret, CLOSE_SECRET_BYTES)) throw invalid5(`A close secret is ${CLOSE_SECRET_BYTES} bytes.`);
   const ctx = contextOf(options.roomNonce, options.attemptId);
   const [closeR2S, closeS2R] = await Promise.allSettled([
     provider.hkdf(options.closeSecret, ctx, info(INFO.closeR2S), CLOSE_KEY_BYTES),
@@ -6367,7 +6587,7 @@ var concat2 = (...parts) => {
   }
   return out;
 };
-var invalid5 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid6 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var insecure = () => new DropgateError({ code: "SECURITY_POLICY_MISMATCH" });
 var exhausted = () => new DropgateError({
   code: "SECURITY_POLICY_MISMATCH",
@@ -6563,7 +6783,7 @@ var Direction = class {
   }
   seal(plaintext) {
     if (plaintext.byteLength > NOISE_MAX_RECORD_PLAINTEXT_BYTES) {
-      return Promise.reject(invalid5(`A record holds at most ${NOISE_MAX_RECORD_PLAINTEXT_BYTES} bytes.`));
+      return Promise.reject(invalid6(`A record holds at most ${NOISE_MAX_RECORD_PLAINTEXT_BYTES} bytes.`));
     }
     const copy = new Uint8Array(plaintext);
     return __privateMethod(this, _Direction_instances, next_fn).call(this, async () => {
@@ -6629,28 +6849,28 @@ function transportOf(send, receive, handshakeHash) {
   return transport;
 }
 function settingsOf2(options) {
-  if (!(options?.prologue instanceof Uint8Array)) throw invalid5("A Noise prologue is bytes.");
-  if (!(options.psk instanceof Uint8Array) || options.psk.byteLength !== KEY_BYTES) throw invalid5("A Noise PSK is 32 bytes.");
+  if (!(options?.prologue instanceof Uint8Array)) throw invalid6("A Noise prologue is bytes.");
+  if (!(options.psk instanceof Uint8Array) || options.psk.byteLength !== KEY_BYTES) throw invalid6("A Noise PSK is 32 bytes.");
   let rekeyEvery = BigInt(NOISE_REKEY_INTERVAL);
   let ephemeral;
   if (options.testing !== void 0) {
-    if (!TEST_BUILD) throw invalid5("A fixed ephemeral key and a lowered rekey interval are for tests only.");
+    if (!TEST_BUILD) throw invalid6("A fixed ephemeral key and a lowered rekey interval are for tests only.");
     const { ephemeral: scalar, rekeyEvery: every } = options.testing;
     if (scalar !== void 0) {
-      if (!(scalar instanceof Uint8Array) || scalar.byteLength !== KEY_BYTES) throw invalid5("An X25519 scalar is 32 bytes.");
+      if (!(scalar instanceof Uint8Array) || scalar.byteLength !== KEY_BYTES) throw invalid6("An X25519 scalar is 32 bytes.");
       ephemeral = new Uint8Array(scalar);
     }
     if (every !== void 0) {
-      if (!Number.isInteger(every) || every < 1 || every > NOISE_REKEY_INTERVAL) throw invalid5("A rekey interval is 1 to 65,536 records.");
+      if (!Number.isInteger(every) || every < 1 || every > NOISE_REKEY_INTERVAL) throw invalid6("A rekey interval is 1 to 65,536 records.");
       rekeyEvery = BigInt(every);
     }
   }
   return { prologue: new Uint8Array(options.prologue), psk: new Uint8Array(options.psk), ephemeral, rekeyEvery };
 }
 function checkPayload(payload) {
-  if (!(payload instanceof Uint8Array)) throw invalid5("A handshake payload is bytes.");
+  if (!(payload instanceof Uint8Array)) throw invalid6("A handshake payload is bytes.");
   if (payload.byteLength > NOISE_MAX_HANDSHAKE_PAYLOAD_BYTES) {
-    throw invalid5(`A handshake payload is at most ${NOISE_MAX_HANDSHAKE_PAYLOAD_BYTES} bytes.`);
+    throw invalid6(`A handshake payload is at most ${NOISE_MAX_HANDSHAKE_PAYLOAD_BYTES} bytes.`);
   }
 }
 async function ephemeralKey(provider, settings) {
@@ -6675,7 +6895,7 @@ function stepper2(cleanUp) {
   let step = "ready";
   return async (expected, next, run) => {
     if (step === "failed") throw insecure();
-    if (step !== expected) throw invalid5("That Noise handshake message is out of turn.");
+    if (step !== expected) throw invalid6("That Noise handshake message is out of turn.");
     step = "busy";
     try {
       const result = await run();
@@ -6810,8 +7030,8 @@ var MAX_MANIFEST_BYTES = 1048576;
 var MAX_MEDIA_TYPE_BYTES = 127;
 var MANIFEST_START_BYTES = 1 + 4 + 4 + 8;
 var SHA256_BYTES = 32;
-var ID_BYTES = 16;
-var RESULT_BODY_BYTES = ID_BYTES + 1 + 4 + 8 + SHA256_BYTES;
+var ID_BYTES2 = 16;
+var RESULT_BODY_BYTES = ID_BYTES2 + 1 + 4 + 8 + SHA256_BYTES;
 var RESUME_BYTES = 1 + SHA256_BYTES + 4 + 8 + SHA256_BYTES + 4 + 8 + 1 + 1;
 var RESUME_OK_BYTES = 1 + 4 + 8 + 1;
 var MANIFEST_LABEL = "dropgate/4 dgdtp manifest";
@@ -6981,7 +7201,7 @@ function decodeHello(bytes) {
 }
 function checkResult(result) {
   if (!result || typeof result !== "object") throw invalidArgument("A result is required.");
-  checkFixed(result.commitId, ID_BYTES, "A result's commit ID");
+  checkFixed(result.commitId, ID_BYTES2, "A result's commit ID");
   if (!ASSURANCES.includes(result.assurance)) throw invalidArgument("A result's assurance is saved or handed-off.");
   checkU32(result.fileCount, "A result's file count");
   checkSize(result.totalSize, "A result's total size");
@@ -6989,7 +7209,7 @@ function checkResult(result) {
 }
 var writeResult = (w, result) => w.raw(result.commitId).u8(ASSURANCES.indexOf(result.assurance) + 1).u32(result.fileCount).u64(result.totalSize).raw(result.chain);
 function readResult(r) {
-  const commitId = r.raw(ID_BYTES);
+  const commitId = r.raw(ID_BYTES2);
   const assurance = ASSURANCES[r.u8() - 1];
   if (!assurance) throw invalidMessage();
   return { commitId, assurance, fileCount: r.u32(), totalSize: r.size(), chain: r.raw(SHA256_BYTES) };
@@ -7053,14 +7273,14 @@ function encodeMessage(message) {
       checkResult(m);
       return writeResult(new Writer(1 + RESULT_BODY_BYTES).u8(MESSAGE_TYPE.RESULT), m).done();
     case "result-ack":
-      checkFixed(m.commitId, ID_BYTES, "RESULT_ACK's commit ID");
+      checkFixed(m.commitId, ID_BYTES2, "RESULT_ACK's commit ID");
       return new Writer(17).u8(MESSAGE_TYPE.RESULT_ACK).raw(m.commitId).done();
     case "hold":
       checkFlag(m.held, "HOLD's held");
       if (m.reason !== "person" && m.reason !== "app") throw invalidArgument("HOLD's reason is person or app.");
       return new Writer(3).u8(MESSAGE_TYPE.HOLD).u8(m.held ? 1 : 0).u8(m.reason === "app" ? 2 : 1).done();
     case "close": {
-      checkFixed(m.operationId, ID_BYTES, "CLOSE's operation ID");
+      checkFixed(m.operationId, ID_BYTES2, "CLOSE's operation ID");
       const reason = CLOSE_REASONS.indexOf(m.reason) + 1;
       if (reason === 0) throw invalidArgument("CLOSE's reason isn't one.");
       let detail = 0;
@@ -7071,7 +7291,7 @@ function encodeMessage(message) {
       return new Writer(19).u8(MESSAGE_TYPE.CLOSE).raw(m.operationId).u8(reason).u8(detail).done();
     }
     case "close-ack": {
-      checkFixed(m.operationId, ID_BYTES, "CLOSE_ACK's operation ID");
+      checkFixed(m.operationId, ID_BYTES2, "CLOSE_ACK's operation ID");
       checkFlag(m.finished, "CLOSE_ACK's finished");
       if (!m.finished) return new Writer(18).u8(MESSAGE_TYPE.CLOSE_ACK).raw(m.operationId).u8(0).done();
       checkResult(m.result);
@@ -7123,11 +7343,11 @@ function flag(value) {
 function decodeMessage(record, closeReasons = CLOSE_REASONS) {
   if (!(record instanceof Uint8Array) || record.byteLength < 1) throw invalidMessage();
   const r = new Reader(record, 1, invalidMessage);
-  const message = read(record[0], r, closeReasons);
+  const message = read2(record[0], r, closeReasons);
   if (r.left !== 0) throw invalidMessage();
   return message;
 }
-function read(type, r, closeReasons) {
+function read2(type, r, closeReasons) {
   switch (type) {
     case MESSAGE_TYPE.BIND:
       return { type: "bind", closeSecret: r.raw(CLOSE_SECRET_BYTES), hello: readHello(r) };
@@ -7177,18 +7397,18 @@ function read(type, r, closeReasons) {
     case MESSAGE_TYPE.RESULT:
       return { type: "result", ...readResult(r) };
     case MESSAGE_TYPE.RESULT_ACK:
-      return { type: "result-ack", commitId: r.raw(ID_BYTES) };
+      return { type: "result-ack", commitId: r.raw(ID_BYTES2) };
     case MESSAGE_TYPE.HOLD:
       return { type: "hold", held: flag(r.u8()), reason: r.u8() === 2 ? "app" : "person" };
     case MESSAGE_TYPE.CLOSE: {
-      const operationId = r.raw(ID_BYTES);
+      const operationId = r.raw(ID_BYTES2);
       const reason = closeReasons[r.u8() - 1];
       const detail = CLOSE_DETAILS[r.u8() - 1];
       if (!reason) return { type: "close", operationId, reason: "FAILED" };
       return reason === "FAILED" && detail ? { type: "close", operationId, reason, detail } : { type: "close", operationId, reason };
     }
     case MESSAGE_TYPE.CLOSE_ACK: {
-      const operationId = r.raw(ID_BYTES);
+      const operationId = r.raw(ID_BYTES2);
       const finished = flag(r.u8());
       return finished ? { type: "close-ack", operationId, finished, result: readResult(r) } : { type: "close-ack", operationId, finished };
     }
@@ -7394,7 +7614,7 @@ var LABEL = new TextEncoder().encode("dropgate/4 dgdtp prologue");
 var MODE_BYTE = Object.freeze({ link: 1, code: 2, resume: 3 });
 var MAX_GENERATION = (1n << 64n) - 1n;
 var SHA256_FINGERPRINT = /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}$/;
-var invalid6 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid7 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var insecure2 = () => new DropgateError({ code: "SECURITY_POLICY_MISMATCH" });
 var isBytes7 = (value, length) => value instanceof Uint8Array && value.byteLength === length;
 function sdpFingerprint(sdp) {
@@ -7417,16 +7637,16 @@ function sdpFingerprint(sdp) {
 }
 function buildPrologue(input) {
   const mode = input?.mode;
-  if (!Object.prototype.hasOwnProperty.call(MODE_BYTE, mode)) throw invalid6("An attempt is by link, by code or a resume.");
-  if (!isBytes7(input.roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid6(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
-  if (!isBytes7(input.attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid6(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
+  if (!Object.prototype.hasOwnProperty.call(MODE_BYTE, mode)) throw invalid7("An attempt is by link, by code or a resume.");
+  if (!isBytes7(input.roomNonce, CPACE_ROOM_NONCE_BYTES)) throw invalid7(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+  if (!isBytes7(input.attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid7(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
   const { generation } = input;
-  if (typeof generation !== "bigint" || generation < 0n || generation > MAX_GENERATION) throw invalid6("A generation is 0 to 2^64 - 1.");
+  if (typeof generation !== "bigint" || generation < 0n || generation > MAX_GENERATION) throw invalid7("A generation is 0 to 2^64 - 1.");
   if (!isBytes7(input.receiverFingerprint, FINGERPRINT_BYTES) || !isBytes7(input.senderFingerprint, FINGERPRINT_BYTES)) {
-    throw invalid6(`A fingerprint is ${FINGERPRINT_BYTES} bytes.`);
+    throw invalid7(`A fingerprint is ${FINGERPRINT_BYTES} bytes.`);
   }
   const major = input.major ?? PROTOCOLS.dgdtp.major;
-  if (!Number.isInteger(major) || major < 0 || major > 255) throw invalid6("A DGDTP major is 0 to 255.");
+  if (!Number.isInteger(major) || major < 0 || major > 255) throw invalid7("A DGDTP major is 0 to 255.");
   const out = new Uint8Array(PROLOGUE_BYTES);
   let at = 0;
   const put = (bytes) => {
@@ -7553,7 +7773,7 @@ var SENT_BY = Object.freeze({
 var TYPE_NAMES = new Map(
   Object.keys(SENT_BY).map((name) => [TYPE[name], name])
 );
-var invalid7 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid8 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var insecure3 = () => new DropgateError({ code: "SECURITY_POLICY_MISMATCH" });
 var tooMany = () => new DropgateError({
   code: "SECURITY_POLICY_MISMATCH",
@@ -7572,7 +7792,7 @@ function bucketFor(type, length) {
 function inside(type, body) {
   const bucket = bucketFor(type, INSIDE_HEADER_BYTES + body.byteLength);
   if (bucket === void 0) {
-    throw invalid7(type === TYPE.offer || type === TYPE.answer ? `An offer or answer is at most ${LARGE_BUCKET_BYTES - INSIDE_HEADER_BYTES} bytes.` : `That message is at most ${SMALL_BUCKET_BYTES - INSIDE_HEADER_BYTES} bytes.`);
+    throw invalid8(type === TYPE.offer || type === TYPE.answer ? `An offer or answer is at most ${LARGE_BUCKET_BYTES - INSIDE_HEADER_BYTES} bytes.` : `That message is at most ${SMALL_BUCKET_BYTES - INSIDE_HEADER_BYTES} bytes.`);
   }
   const out = new Uint8Array(bucket);
   out[0] = type;
@@ -7600,19 +7820,19 @@ var isText = (value) => typeof value === "string";
 var isTextOrNull = (value) => value === null || typeof value === "string";
 function encode(message, role) {
   const name = message?.type;
-  if (typeof name !== "string" || !Object.prototype.hasOwnProperty.call(SENT_BY, name)) throw invalid7("That isn't a signalling message.");
+  if (typeof name !== "string" || !Object.prototype.hasOwnProperty.call(SENT_BY, name)) throw invalid8("That isn't a signalling message.");
   const type = name;
-  if (!SENT_BY[type].includes(role)) throw invalid7(`The ${role} doesn't send that signalling message.`);
+  if (!SENT_BY[type].includes(role)) throw invalid8(`The ${role} doesn't send that signalling message.`);
   switch (message.type) {
     case "offer":
     case "answer":
-      if (!isText(message.sdp)) throw invalid7("An offer or answer is its SDP.");
+      if (!isText(message.sdp)) throw invalid8("An offer or answer is its SDP.");
       return { type: TYPE[type], body: encoder3.encode(message.sdp) };
     case "candidate": {
       const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = message;
-      if (!isText(candidate) || !isTextOrNull(sdpMid) || !isTextOrNull(usernameFragment)) throw invalid7("A candidate is its string, sdpMid and usernameFragment.");
+      if (!isText(candidate) || !isTextOrNull(sdpMid) || !isTextOrNull(usernameFragment)) throw invalid8("A candidate is its string, sdpMid and usernameFragment.");
       if (sdpMLineIndex !== null && !(Number.isInteger(sdpMLineIndex) && sdpMLineIndex >= 0 && sdpMLineIndex < NO_LINE_INDEX)) {
-        throw invalid7(`A candidate's sdpMLineIndex is 0 to ${NO_LINE_INDEX - 1}, or null.`);
+        throw invalid8(`A candidate's sdpMLineIndex is 0 to ${NO_LINE_INDEX - 1}, or null.`);
       }
       const index = new Uint8Array(2);
       new DataView(index.buffer).setUint16(0, sdpMLineIndex ?? NO_LINE_INDEX, false);
@@ -7735,12 +7955,12 @@ function queue(onFail) {
 }
 var otherSide = (role) => role === "receiver" ? "sender" : "receiver";
 function checkRole(role) {
-  if (role !== "receiver" && role !== "sender") throw invalid7("A side is the receiver or the sender.");
+  if (role !== "receiver" && role !== "sender") throw invalid8("A side is the receiver or the sender.");
 }
 function signalChannel(provider, options) {
   const { keys, role } = options ?? {};
   checkRole(role);
-  if (!keys || typeof keys !== "object" || !("sealR2S" in keys)) throw invalid7("Signalling is sealed under an attempt's keys.");
+  if (!keys || typeof keys !== "object" || !("sealR2S" in keys)) throw invalid8("Signalling is sealed under an attempt's keys.");
   let sendKey = role === "receiver" ? keys.sealR2S : keys.sealS2R;
   let receiveKey = role === "receiver" ? keys.sealS2R : keys.sealR2S;
   const ctx = { roomNonce: keys.roomNonce, attemptId: keys.attemptId, kind: SIGNAL_KIND };
@@ -7818,7 +8038,7 @@ function signalChannel(provider, options) {
 function closeChannel(options) {
   const { keys, role } = options ?? {};
   checkRole(role);
-  if (!(keys instanceof CloseKeys)) throw invalid7("A close is sealed under the close keys.");
+  if (!(keys instanceof CloseKeys)) throw invalid8("A close is sealed under the close keys.");
   let sendKey = role === "receiver" ? keys.closeR2S : keys.closeS2R;
   let receiveKey = role === "receiver" ? keys.closeS2R : keys.closeR2S;
   const ctx = { roomNonce: keys.roomNonce, attemptId: keys.attemptId, kind: CLOSE_KIND };
@@ -7828,10 +8048,10 @@ function closeChannel(options) {
   const letGo = (key) => key?.fill(0);
   return Object.freeze({
     seal(body) {
-      if (!(body instanceof Uint8Array)) throw invalid7("A close's body is bytes.");
-      if (body.byteLength > MAX_CLOSE_BODY_BYTES) throw invalid7(`A close's body is at most ${MAX_CLOSE_BODY_BYTES} bytes.`);
+      if (!(body instanceof Uint8Array)) throw invalid8("A close's body is bytes.");
+      if (body.byteLength > MAX_CLOSE_BODY_BYTES) throw invalid8(`A close's body is at most ${MAX_CLOSE_BODY_BYTES} bytes.`);
       const key = sendKey;
-      if (!key) throw invalid7("A connection has one close each way.");
+      if (!key) throw invalid8("A connection has one close each way.");
       sendKey = void 0;
       const padded = inside(CLOSE_TYPE, body);
       try {
@@ -7881,7 +8101,7 @@ var CODE_MISMATCH_WORDING = Object.freeze({
   receiver: "That code didn't match. Ask the sender for the new one.",
   sender: "Someone entered the wrong code. Here's a new one."
 });
-var invalid8 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid9 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var insecure4 = () => new DropgateError({ code: "SECURITY_POLICY_MISMATCH" });
 var lost = () => new DropgateError({ code: "CONNECTION_LOST" });
 var couldntConnect = () => new DropgateError({ code: "TIMED_OUT", message: "Couldn't connect to the other device." });
@@ -7891,7 +8111,7 @@ function keptClose(provider, role, closeSecret, body) {
   const close2 = new Uint8Array(body);
   return Object.freeze({
     async seal(context) {
-      if (!secret) throw invalid8("This close has been let go.");
+      if (!secret) throw invalid9("This close has been let go.");
       const keys = await deriveCloseKeys(provider, { closeSecret: secret, roomNonce: context.roomNonce, attemptId: context.attemptId });
       let sealer;
       try {
@@ -7915,7 +8135,7 @@ function keptClose(provider, role, closeSecret, body) {
   });
 }
 function checkHello2(options) {
-  if (options !== void 0 && (options === null || typeof options !== "object")) throw invalid8("A hello is its options.");
+  if (options !== void 0 && (options === null || typeof options !== "object")) throw invalid9("A hello is its options.");
   const o = options ?? {};
   const fields = {
     major: o.major ?? PROTOCOLS.dgdtp.major,
@@ -7949,11 +8169,11 @@ function otherVersion(role, own2, theirs) {
   });
 }
 function checkPeer(peer) {
-  if (!peer || typeof peer.dataChannel !== "function") throw invalid8("A direct transfer needs a peer connection.");
+  if (!peer || typeof peer.dataChannel !== "function") throw invalid9("A direct transfer needs a peer connection.");
 }
 function checkPipe(pipe) {
   if (!pipe || typeof pipe.receive !== "function" || typeof pipe.send !== "function") {
-    throw invalid8("An attempt needs the rendezvous's pipe.");
+    throw invalid9("An attempt needs the rendezvous's pipe.");
   }
 }
 function roomNonceOf(value) {
@@ -7961,7 +8181,7 @@ function roomNonceOf(value) {
   return new Uint8Array(value);
 }
 function nextGeneration(previous) {
-  if (typeof previous !== "bigint" || previous < 0n || previous >= MAX_GENERATION) throw invalid8("A previous generation is 0 to 2^64 - 2.");
+  if (typeof previous !== "bigint" || previous < 0n || previous >= MAX_GENERATION) throw invalid9("A previous generation is 0 to 2^64 - 2.");
   return previous + 1n;
 }
 var _provider6, _role, _pipe, _peer, _generation, _candidates, _reached, _timers2, _keys, _signal, _close, _transport, _data, _maxRecord, _error, _ended, _handedOver, _lingering, _timer2, _outgoing, _offer, _answer, _earlyCandidates, _fail2, _failed2, _closeBody, _closeSecret, _sentClose, _pathClose, _route, _peerState, _stateListeners, _restart, _Attempt_instances, race_fn, next_fn2, sendSignal_fn, within_fn, sendCandidate_fn, described_fn, readPipe_fn, take_fn, answerOffer_fn, prologue_fn, openData_fn, readMessage1_fn, readResumeMessage1_fn, tellReached_fn, closeKeys_fn, opened_fn, takePath_fn, closeOn_fn, sendOnPath_fn, restartIce_fn, settleRestart_fn, takeSignal_fn, forgetCloses_fn, release_fn;
@@ -8110,19 +8330,19 @@ var Attempt = class {
     try {
       if (bind[0] !== MESSAGE_TYPE.BIND) throw insecure4();
       checkMajor(bind[BIND_HELLO_AT], fields.major, "sender");
-      let read2;
+      let read3;
       try {
-        read2 = decodeMessage(bind);
+        read3 = decodeMessage(bind);
       } catch {
         throw insecure4();
       }
       try {
-        await __privateMethod(this, _Attempt_instances, closeKeys_fn).call(this, read2.closeSecret);
-        __privateSet(this, _closeSecret, new Uint8Array(read2.closeSecret));
+        await __privateMethod(this, _Attempt_instances, closeKeys_fn).call(this, read3.closeSecret);
+        __privateSet(this, _closeSecret, new Uint8Array(read3.closeSecret));
       } finally {
-        read2.closeSecret.fill(0);
+        read3.closeSecret.fill(0);
       }
-      return __privateMethod(this, _Attempt_instances, opened_fn).call(this, read2.hello, hello);
+      return __privateMethod(this, _Attempt_instances, opened_fn).call(this, read3.hello, hello);
     } finally {
       bind.fill(0);
     }
@@ -8430,7 +8650,7 @@ opened_fn = function(hello, own2) {
     async send(plaintext) {
       if (__privateGet(attempt, _ended)) throw ended();
       if (plaintext instanceof Uint8Array && plaintext.byteLength > maxPlaintext) {
-        throw invalid8(`A record here holds at most ${maxPlaintext} bytes.`);
+        throw invalid9(`A record here holds at most ${maxPlaintext} bytes.`);
       }
       try {
         data.send(await transport.encrypt(plaintext));
@@ -8565,7 +8785,7 @@ sendOnPath_fn = function() {
   }
 };
 restartIce_fn = async function() {
-  if (__privateGet(this, _role) !== "receiver") throw invalid8("Only the receiver restarts ICE: it makes the offers.");
+  if (__privateGet(this, _role) !== "receiver") throw invalid9("Only the receiver restarts ICE: it makes the offers.");
   if (__privateGet(this, _ended) || !__privateGet(this, _handedOver)) throw __privateGet(this, _error) ?? lost();
   const peer = __privateGet(this, _peer);
   if (typeof peer.restartIce !== "function" || peer.canRestartIce === false) {
@@ -8731,7 +8951,7 @@ function pipeError(err) {
 async function connectByLink(provider, options) {
   const { rendezvous, peer, secret } = options ?? {};
   checkPeer(peer);
-  if (!isBytes8(secret, LINK_SECRET_BYTES)) throw invalid8(`A link's secret is ${LINK_SECRET_BYTES} bytes.`);
+  if (!isBytes8(secret, LINK_SECRET_BYTES)) throw invalid9(`A link's secret is ${LINK_SECRET_BYTES} bytes.`);
   const hello = checkHello2(options.hello);
   const timers = timersOf(options);
   let pipe;
@@ -8789,7 +9009,7 @@ async function reconnect(provider, options) {
   const { pipe, peer, resumeSecret } = options ?? {};
   checkPeer(peer);
   checkPipe(pipe);
-  if (!isBytes8(resumeSecret, RESUME_SECRET_BYTES)) throw invalid8(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
+  if (!isBytes8(resumeSecret, RESUME_SECRET_BYTES)) throw invalid9(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
   const generation = nextGeneration(options.previousGeneration);
   const hello = checkHello2(options.hello);
   const timers = timersOf(options);
@@ -8806,7 +9026,7 @@ async function resumeAttempt(provider, options) {
   checkPeer(peer);
   checkPipe(pipe);
   if (!Array.isArray(candidates) || candidates.length === 0 || !candidates.every((g) => typeof g === "bigint" && g >= 1n && g <= MAX_GENERATION)) {
-    throw invalid8("A resume tries generations from 1 to 2^64 - 1.");
+    throw invalid9("A resume tries generations from 1 to 2^64 - 1.");
   }
   const hello = checkHello2(options.hello);
   const timers = timersOf(options);
@@ -9000,7 +9220,7 @@ var SenderRoom = class {
     }
     if (attempt.by === "resume") {
       const { resumeSecret } = attempt;
-      if (!isBytes8(resumeSecret, RESUME_SECRET_BYTES)) throw invalid8(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
+      if (!isBytes8(resumeSecret, RESUME_SECRET_BYTES)) throw invalid9(`A resume secret is ${RESUME_SECRET_BYTES} bytes.`);
       const generation = nextGeneration(attempt.previousGeneration);
       return guarded("sender", open, async () => {
         const first = await firstMessage(pipe);
@@ -9010,10 +9230,10 @@ var SenderRoom = class {
         return senderAttempt(provider, keys, pipe, peer, generation, hello, timers, first);
       }, timers);
     }
-    if (attempt.by !== "link") throw invalid8("An attempt comes by link, by code or as a resume.");
+    if (attempt.by !== "link") throw invalid9("An attempt comes by link, by code or as a resume.");
     return guarded("sender", open, async () => {
       const secret = __privateGet(this, _secret);
-      if (!secret) throw invalid8("This room is closed.");
+      if (!secret) throw invalid9("This room is closed.");
       const first = await firstMessage(pipe);
       const attemptId = attemptIdIn(first);
       __privateMethod(this, _SenderRoom_instances, takeAttemptId_fn).call(this, attemptId);
@@ -9125,7 +9345,7 @@ function attemptIdIn(frame) {
 }
 async function openRoom(provider, options) {
   const { rendezvous } = options ?? {};
-  if (!rendezvous || typeof rendezvous.create !== "function") throw invalid8("A room is opened on the rendezvous.");
+  if (!rendezvous || typeof rendezvous.create !== "function") throw invalid9("A room is opened on the rendezvous.");
   const secret = provider.randomBytes(LINK_SECRET_BYTES);
   const roomNonce = provider.randomBytes(CPACE_ROOM_NONCE_BYTES);
   const news = new NewsRelay();
@@ -10904,8 +11124,9 @@ open_fn = async function() {
   try {
     if (first) await __privateGet(this, _rendezvous2).create({ roomId: __privateGet(this, _roomId), roomNonce, code: false }, news);
     else await __privateGet(this, _rendezvous2).reopen(roomNonce);
-  } catch {
+  } catch (err) {
     if (__privateMethod(this, _SenderTransferRoom_instances, isClosed_fn).call(this) || __privateGet(this, _roomNonce4) !== roomNonce) return;
+    if (isCredentialError(err)) return;
     __privateMethod(this, _SenderTransferRoom_instances, retry_fn).call(this);
     return;
   }
@@ -12506,14 +12727,14 @@ var GLOBAL_TIMERS2 = {
 var runtimeRandom = (length) => cryptoProvider().randomBytes(length);
 function rendezvousUrl(baseUrl) {
   const url = new URL(baseUrl);
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw invalid9("A server address is http: or https:.");
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw invalid10("A server address is http: or https:.");
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${RENDEZVOUS_PATH}`;
   url.search = "";
   url.hash = "";
   return url.toString();
 }
-var invalid9 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid10 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var invalidResponse = () => new DropgateError({ code: "INVALID_RESPONSE" });
 var lost3 = () => new DropgateError({ code: "CONNECTION_LOST" });
 var gone = () => new DropgateError({ code: "CONNECTION_LOST", details: { gone: true } });
@@ -12534,18 +12755,18 @@ function bytesOf2(...parts) {
 }
 function checkVersion(version) {
   for (const n of [version?.major, version?.minor]) {
-    if (!Number.isInteger(n) || n < 0 || n > 255) throw invalid9("A protocol version is two numbers, 0 to 255.");
+    if (!Number.isInteger(n) || n < 0 || n > 255) throw invalid10("A protocol version is two numbers, 0 to 255.");
   }
 }
 function checkFrame(frame) {
-  if (!(frame instanceof Uint8Array) || frame.byteLength > MAX_FRAME_BYTES) throw invalid9(`A frame is at most ${MAX_FRAME_BYTES} bytes.`);
+  if (!(frame instanceof Uint8Array) || frame.byteLength > MAX_FRAME_BYTES) throw invalid10(`A frame is at most ${MAX_FRAME_BYTES} bytes.`);
 }
 function checkTag(tag) {
-  if (!Number.isInteger(tag) || tag < 1 || tag > 255) throw invalid9("A tag is 1 to 255.");
+  if (!Number.isInteger(tag) || tag < 1 || tag > 255) throw invalid10("A tag is 1 to 255.");
 }
 function checkCredential(credential) {
   if (typeof credential !== "string" || credential.length > MAX_CREDENTIAL_BYTES || credential !== "" && !TOKEN682.test(credential)) {
-    throw invalid9("A credential is an RFC 6750 token68 of at most 8,192 characters.");
+    throw invalid10("A credential is an RFC 6750 token68 of at most 8,192 characters.");
   }
 }
 var isLocator = (value) => typeof value === "string" && (value.length === 2 || value.length === 3) && [...value].every((c) => CODE_LETTERS.includes(c));
@@ -12557,9 +12778,9 @@ var rendezvousMessage = Object.freeze({
   create(options) {
     const { version, roomId, roomNonce, ownerKey, code, credential = "" } = options;
     checkVersion(version);
-    if (!(roomId instanceof Uint8Array) || roomId.byteLength !== ROOM_ID_BYTES) throw invalid9(`A room ID is ${ROOM_ID_BYTES} bytes.`);
-    if (!(roomNonce instanceof Uint8Array) || roomNonce.byteLength !== CPACE_ROOM_NONCE_BYTES) throw invalid9(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
-    if (!(ownerKey instanceof Uint8Array) || ownerKey.byteLength !== OWNER_KEY_BYTES) throw invalid9(`An owner key is ${OWNER_KEY_BYTES} bytes.`);
+    if (!(roomId instanceof Uint8Array) || roomId.byteLength !== ROOM_ID_BYTES) throw invalid10(`A room ID is ${ROOM_ID_BYTES} bytes.`);
+    if (!(roomNonce instanceof Uint8Array) || roomNonce.byteLength !== CPACE_ROOM_NONCE_BYTES) throw invalid10(`A room nonce is ${CPACE_ROOM_NONCE_BYTES} bytes.`);
+    if (!(ownerKey instanceof Uint8Array) || ownerKey.byteLength !== OWNER_KEY_BYTES) throw invalid10(`An owner key is ${OWNER_KEY_BYTES} bytes.`);
     checkCredential(credential);
     const length = Uint8Array.of(credential.length >> 8, credential.length & 255);
     return bytesOf2(RENDEZVOUS_TYPE.CREATE, version.major, version.minor, roomId, roomNonce, ownerKey, code ? 1 : 0, length, ascii3(credential));
@@ -12569,10 +12790,10 @@ var rendezvousMessage = Object.freeze({
     const { version } = options;
     checkVersion(version);
     if ("roomId" in options) {
-      if (!(options.roomId instanceof Uint8Array) || options.roomId.byteLength !== ROOM_ID_BYTES) throw invalid9(`A room ID is ${ROOM_ID_BYTES} bytes.`);
+      if (!(options.roomId instanceof Uint8Array) || options.roomId.byteLength !== ROOM_ID_BYTES) throw invalid10(`A room ID is ${ROOM_ID_BYTES} bytes.`);
       return bytesOf2(RENDEZVOUS_TYPE.JOIN, version.major, version.minor, BY.link, options.roomId);
     }
-    if (!isLocator(options.locator)) throw invalid9("A locator is 2 or 3 of a code's letters.");
+    if (!isLocator(options.locator)) throw invalid10("A locator is 2 or 3 of a code's letters.");
     return bytesOf2(RENDEZVOUS_TYPE.JOIN, version.major, version.minor, BY.code, options.locator.length, ascii3(options.locator));
   },
   code: () => bytesOf2(RENDEZVOUS_TYPE.CODE),
@@ -12813,9 +13034,9 @@ _readers2 = new WeakMap();
 _closed5 = new WeakMap();
 _ended5 = new WeakMap();
 function checkCodeLetters(codeLetters) {
-  if (codeLetters !== 0 && codeLetters !== 2 && codeLetters !== 3) throw invalid9("A server's code letters are 0, 2 or 3.");
+  if (codeLetters !== 0 && codeLetters !== 2 && codeLetters !== 3) throw invalid10("A server's code letters are 0, 2 or 3.");
 }
-var _options2, _version, _codeLetters, _timers11, _random2, _socket, _room, _news, _created, _attempts2, _wantCode, _locked, _ended6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, open_fn2, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn4, frame_fn, gone_fn, dropped_fn2, settleCode_fn, end_fn4;
+var _options2, _version, _codeLetters, _timers11, _random2, _socket, _room, _news, _created, _attempts2, _wantCode, _locked, _ended6, _opening, _closed6, _renewTimer, _askTimer, _SenderRendezvousClient_instances, open_fn2, tryOpen_fn, message_fn, takeLocator_fn, noCode_fn, askForCode_fn, stopTimers_fn, attempt_fn4, frame_fn, gone_fn, dropped_fn2, settleCode_fn, end_fn4;
 var SenderRendezvousClient = class {
   constructor(options) {
     __privateAdd(this, _SenderRendezvousClient_instances);
@@ -12833,11 +13054,15 @@ var SenderRendezvousClient = class {
     __privateAdd(this, _wantCode, false);
     __privateAdd(this, _locked, false);
     __privateAdd(this, _ended6);
+    /** From create() or reopen() until it settles, asking for another credential included. */
+    __privateAdd(this, _opening, false);
+    /** Aborts as the room is closed, for good. */
+    __privateAdd(this, _closed6, new AbortController());
     __privateAdd(this, _renewTimer);
     __privateAdd(this, _askTimer);
     /** Whether the server gives codes: its code letters aren't 0. */
     __publicField(this, "givesCodes");
-    if (!options || typeof options.url !== "string") throw invalid9("The rendezvous needs its address.");
+    if (!options || typeof options.url !== "string") throw invalid10("The rendezvous needs its address.");
     checkCodeLetters(options.codeLetters);
     __privateSet(this, _options2, options);
     __privateSet(this, _version, options.version ?? PROTOCOLS.dgdtp);
@@ -12846,17 +13071,17 @@ var SenderRendezvousClient = class {
     this.givesCodes = options.codeLetters !== 0;
     __privateSet(this, _timers11, options.timers ?? GLOBAL_TIMERS2);
     __privateSet(this, _random2, options.random ?? runtimeRandom);
-    if (options.credential !== void 0) checkCredential(options.credential);
+    if (options.credential !== void 0) checkCredential(options.credential.token());
   }
   /**
    * Opens the room: a code asked for only when one is wanted and the server
    * gives them. Resolves with the code's locator, if one was free.
    */
   async create(room, news) {
-    if (__privateGet(this, _room)) throw invalid9("A rendezvous opens one room.");
+    if (__privateGet(this, _room)) throw invalid10("A rendezvous opens one room.");
     const wantCode = room?.code === true && __privateGet(this, _codeLetters) !== 0;
     const ownerKey = new Uint8Array(__privateGet(this, _random2).call(this, OWNER_KEY_BYTES));
-    rendezvousMessage.create({ version: __privateGet(this, _version), roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: __privateGet(this, _options2).credential });
+    rendezvousMessage.create({ version: __privateGet(this, _version), roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: __privateGet(this, _options2).credential?.token() });
     __privateSet(this, _room, { roomId: new Uint8Array(room.roomId), ownerKey });
     __privateSet(this, _news, news);
     __privateSet(this, _wantCode, wantCode);
@@ -12870,11 +13095,11 @@ var SenderRendezvousClient = class {
    * code's locator, if one is wanted and one was free.
    */
   async reopen(roomNonce) {
-    if (!__privateGet(this, _room)) throw invalid9("Only a room that was opened is opened again.");
-    if (__privateGet(this, _ended6)?.code === "OPERATION_CANCELLED") throw invalid9("A closed room isn't opened again.");
-    if (__privateGet(this, _locked)) throw invalid9("A locked room isn't opened again.");
-    if (__privateGet(this, _created)) throw invalid9("The room is still opening.");
-    rendezvousMessage.create({ version: __privateGet(this, _version), ...__privateGet(this, _room), roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options2).credential });
+    if (!__privateGet(this, _room)) throw invalid10("Only a room that was opened is opened again.");
+    if (__privateGet(this, _closed6).signal.aborted) throw invalid10("A closed room isn't opened again.");
+    if (__privateGet(this, _locked)) throw invalid10("A locked room isn't opened again.");
+    if (__privateGet(this, _opening)) throw invalid10("The room is still opening.");
+    rendezvousMessage.create({ version: __privateGet(this, _version), ...__privateGet(this, _room), roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options2).credential?.token() });
     __privateMethod(this, _SenderRendezvousClient_instances, stopTimers_fn).call(this);
     __privateGet(this, _socket)?.close();
     for (const attempt of __privateGet(this, _attempts2).values()) attempt.pipe.end(lost3());
@@ -12898,7 +13123,9 @@ var SenderRendezvousClient = class {
   }
   /** Closes the room's socket: every attempt's pipe ends. The room is never opened again, so its owner key goes. */
   close() {
-    __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, new DropgateError({ code: "OPERATION_CANCELLED" }));
+    const cancelled = new DropgateError({ code: "OPERATION_CANCELLED" });
+    __privateGet(this, _closed6).abort(cancelled);
+    __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, cancelled);
     __privateGet(this, _room)?.ownerKey.fill(0);
   }
   toJSON() {
@@ -12924,12 +13151,29 @@ _attempts2 = new WeakMap();
 _wantCode = new WeakMap();
 _locked = new WeakMap();
 _ended6 = new WeakMap();
+_opening = new WeakMap();
+_closed6 = new WeakMap();
 _renewTimer = new WeakMap();
 _askTimer = new WeakMap();
 _SenderRendezvousClient_instances = new WeakSet();
 open_fn2 = async function(roomNonce) {
+  __privateSet(this, _opening, true);
+  try {
+    try {
+      return await __privateMethod(this, _SenderRendezvousClient_instances, tryOpen_fn).call(this, roomNonce);
+    } catch (err) {
+      if (!DropgateError.is(err, "AUTH_EXPIRED") || !await __privateGet(this, _options2).credential?.renew(__privateGet(this, _closed6).signal)) throw err;
+    }
+    if (__privateGet(this, _closed6).signal.aborted) throw __privateGet(this, _closed6).signal.reason;
+    __privateSet(this, _ended6, void 0);
+    return await __privateMethod(this, _SenderRendezvousClient_instances, tryOpen_fn).call(this, roomNonce);
+  } finally {
+    __privateSet(this, _opening, false);
+  }
+};
+tryOpen_fn = async function(roomNonce) {
   const room = __privateGet(this, _room);
-  const create = rendezvousMessage.create({ version: __privateGet(this, _version), ...room, roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options2).credential });
+  const create = rendezvousMessage.create({ version: __privateGet(this, _version), ...room, roomNonce, code: __privateGet(this, _wantCode), credential: __privateGet(this, _options2).credential?.token() });
   const socket = new Socket(__privateGet(this, _options2), (bytes) => __privateMethod(this, _SenderRendezvousClient_instances, message_fn).call(this, bytes), () => __privateMethod(this, _SenderRendezvousClient_instances, end_fn4).call(this, lost3()));
   __privateSet(this, _socket, socket);
   const created = new Promise((resolve, reject) => {
@@ -13094,7 +13338,7 @@ function senderRendezvous(options) {
   return new SenderRendezvousClient(options);
 }
 function receiverRendezvous(options) {
-  if (!options || typeof options.url !== "string") throw invalid9("The rendezvous needs its address.");
+  if (!options || typeof options.url !== "string") throw invalid10("The rendezvous needs its address.");
   checkCodeLetters(options.codeLetters);
   const version = options.version ?? PROTOCOLS.dgdtp;
   checkVersion(version);
@@ -13105,7 +13349,7 @@ function receiverRendezvous(options) {
         if (codeLetters === 0) {
           throw new DropgateError({ code: "CAPABILITY_UNSUPPORTED", message: "This server doesn't use codes. Ask the sender for the link." });
         }
-        if (typeof by.locator !== "string" || by.locator.length !== codeLetters) throw invalid9(`This server's codes have ${codeLetters} locator letters.`);
+        if (typeof by.locator !== "string" || by.locator.length !== codeLetters) throw invalid10(`This server's codes have ${codeLetters} locator letters.`);
       }
       const join = rendezvousMessage.join({ version, ...by });
       let joined;
@@ -14212,31 +14456,31 @@ var MIN_RECONNECT_WINDOW_MS = 1e4;
 var MAX_RECONNECT_WINDOW_MS = 36e5;
 var DIRECT_LINK_PATH = "/p2p";
 var SETTINGS = ["pauseLimitMs", "reconnectWindowMs", "stun"];
-var invalid10 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
+var invalid11 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var cantResume = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "This device hasn't paused the transfer, so there's nothing for it to resume." });
 var cantPauseYet = () => new DropgateError({ code: "PAUSE_UNAVAILABLE", message: "A direct transfer can be paused once it has been accepted, until all its data has arrived." });
-var hasEnded = () => invalid10("This transfer has ended.");
+var hasEnded = () => invalid11("This transfer has ended.");
 function wholeSecondsWithin(ms, min, max) {
   return typeof ms === "number" && Number.isSafeInteger(ms) && ms % 1e3 === 0 && ms >= min && ms <= max;
 }
 function directSettings(value, base) {
   if (value === void 0) return base;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw invalid10("direct is an object of pauseLimitMs, reconnectWindowMs and stun, each optional.");
+    throw invalid11("direct is an object of pauseLimitMs, reconnectWindowMs and stun, each optional.");
   }
   for (const key of Object.keys(value)) {
-    if (!SETTINGS.includes(key)) throw invalid10("direct takes pauseLimitMs, reconnectWindowMs and stun only.");
+    if (!SETTINGS.includes(key)) throw invalid11("direct takes pauseLimitMs, reconnectWindowMs and stun only.");
   }
   const pauseLimitMs = value.pauseLimitMs === void 0 ? base.pauseLimitMs : value.pauseLimitMs;
   if (pauseLimitMs !== null && !wholeSecondsWithin(pauseLimitMs, MIN_PAUSE_LIMIT_MS, MAX_PAUSE_LIMIT_MS)) {
-    throw invalid10("direct.pauseLimitMs is null for no limit, or a whole number of seconds from one minute to one week, in milliseconds (60000 to 604800000).");
+    throw invalid11("direct.pauseLimitMs is null for no limit, or a whole number of seconds from one minute to one week, in milliseconds (60000 to 604800000).");
   }
   const reconnectWindowMs = value.reconnectWindowMs === void 0 ? base.reconnectWindowMs : value.reconnectWindowMs;
   if (!wholeSecondsWithin(reconnectWindowMs, MIN_RECONNECT_WINDOW_MS, MAX_RECONNECT_WINDOW_MS)) {
-    throw invalid10("direct.reconnectWindowMs is a whole number of seconds from 10 seconds to one hour, in milliseconds (10000 to 3600000).");
+    throw invalid11("direct.reconnectWindowMs is a whole number of seconds from 10 seconds to one hour, in milliseconds (10000 to 3600000).");
   }
   const stun = value.stun === void 0 ? base.stun : value.stun;
-  if (typeof stun !== "boolean") throw invalid10("direct.stun is true or false.");
+  if (typeof stun !== "boolean") throw invalid11("direct.stun is true or false.");
   return Object.freeze({ pauseLimitMs, reconnectWindowMs, stun });
 }
 function helloOf(settings) {
@@ -14249,7 +14493,7 @@ function directLink(baseUrl, secret, base64) {
   return `${baseUrl}${DIRECT_LINK_PATH}#${bytesToBase64url(secret, base64)}`;
 }
 function linkSecret(link, baseUrl, base64) {
-  const notALink = () => invalid10("That isn't a direct transfer link: it's https://<server>/p2p#, then the secret.");
+  const notALink = () => invalid11("That isn't a direct transfer link: it's https://<server>/p2p#, then the secret.");
   if (typeof link !== "string") throw notALink();
   let url;
   try {
@@ -14258,7 +14502,7 @@ function linkSecret(link, baseUrl, base64) {
     throw notALink();
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw notALink();
-  if (url.host !== new URL(baseUrl).host) throw invalid10("URL must be from this server.");
+  if (url.host !== new URL(baseUrl).host) throw invalid11("URL must be from this server.");
   if (url.pathname !== DIRECT_LINK_PATH || url.search !== "" || url.username !== "" || url.password !== "") throw notALink();
   const secret = base64urlToBytes(url.hash.slice(1), LINK_SECRET_BYTES, base64);
   if (!secret) throw notALink();
@@ -14401,11 +14645,28 @@ function stamped(transport, step) {
     });
   };
 }
+function sendCredential(credentials, cancelled) {
+  return {
+    token: () => credentials.token() ?? "",
+    renew: async (closed) => {
+      const either = new AbortController();
+      const onAbort = () => either.abort((cancelled.aborted ? cancelled : closed).reason);
+      const signals = [cancelled, closed];
+      for (const signal of signals) signal.addEventListener("abort", onAbort, { once: true });
+      if (signals.some((signal) => signal.aborted)) onAbort();
+      try {
+        return await credentials.renew(either.signal);
+      } finally {
+        for (const signal of signals) signal.removeEventListener("abort", onAbort);
+      }
+    }
+  };
+}
 async function startDirectSend(host, opts) {
-  if (opts === null || typeof opts !== "object") throw invalid10("A direct send takes its options: { files }.");
+  if (opts === null || typeof opts !== "object") throw invalid11("A direct send takes its options: { files }.");
   const files = toFileSources(opts.files);
-  if (files.length === 0) throw invalid10("At least one file is required.");
-  if (opts.code !== void 0 && typeof opts.code !== "boolean") throw invalid10("code is true or false.");
+  if (files.length === 0) throw invalid11("At least one file is required.");
+  if (opts.code !== void 0 && typeof opts.code !== "boolean") throw invalid11("code is true or false.");
   const settings = directSettings(opts.direct, host.settings);
   const RTCPeerConnection = peerConnectionClass(host.RTCPeerConnection);
   const WebSocket = webSocketClass();
@@ -14416,13 +14677,13 @@ async function startDirectSend(host, opts) {
   try {
     scope.throwIfCancelled();
     const server = directServer(host, await host.connect({ signal: scope.signal }));
-    const credential = server.credentialRequired ? await host.credential(scope.signal) : void 0;
+    const credentials = server.credentialRequired ? await host.credentials(scope.signal) : void 0;
     scope.throwIfCancelled();
     const rendezvousOptions = {
       url: rendezvousUrl(host.baseUrl),
       WebSocket,
       random: (length) => host.provider.randomBytes(length),
-      ...credential !== void 0 ? { credential } : {}
+      ...credentials ? { credential: sendCredential(credentials, scope.signal) } : {}
     };
     const opening = sendDirect(host.provider, {
       files,
@@ -14553,9 +14814,9 @@ _peer3 = new WeakMap();
 _pipe3 = new WeakMap();
 _stop = new WeakMap();
 async function startDirectReceive(host, opts) {
-  if (opts === null || typeof opts !== "object") throw invalid10("A direct receive takes the sender's link or code: { link } or { code }.");
+  if (opts === null || typeof opts !== "object") throw invalid11("A direct receive takes the sender's link or code: { link } or { code }.");
   const byLink = opts.link !== void 0;
-  if (byLink === (opts.code !== void 0)) throw invalid10("A direct receive takes the sender's link or its code, one of the two.");
+  if (byLink === (opts.code !== void 0)) throw invalid11("A direct receive takes the sender's link or its code, one of the two.");
   const secret = byLink ? linkSecret(opts.link, host.baseUrl, host.base64) : void 0;
   const code = byLink ? void 0 : normalizeCode(opts.code);
   const settings = directSettings(opts.direct, host.settings);
@@ -14643,17 +14904,17 @@ async function startDirectReceive(host, opts) {
   };
   const answering = () => {
     if (ended) throw hasEnded();
-    if (answered) throw invalid10("The offer has already been accepted or declined.");
+    if (answered) throw invalid11("The offer has already been accepted or declined.");
     answered = true;
   };
   const offer = () => engine.promise.then((r) => r.offer());
   const accept = async (options) => {
     const { sink, asZip = false, handOff = false } = options ?? {};
     if (typeof sink !== "function" && !isDownloadSink(sink)) {
-      throw invalid10("A direct transfer is received into a sink, with write() and close(), or a function giving one for each file.");
+      throw invalid11("A direct transfer is received into a sink, with write() and close(), or a function giving one for each file.");
     }
-    if (typeof asZip !== "boolean" || typeof handOff !== "boolean") throw invalid10("asZip and handOff are true or false.");
-    if (asZip && typeof sink === "function") throw invalid10("Files received as a ZIP need one sink, with write() and close().");
+    if (typeof asZip !== "boolean" || typeof handOff !== "boolean") throw invalid11("asZip and handOff are true or false.");
+    if (asZip && typeof sink === "function") throw invalid11("Files received as a ZIP need one sink, with write() and close().");
     answering();
     const r = await engine.promise;
     try {
@@ -15334,6 +15595,10 @@ var DropgateClient = class {
     __publicField(this, "direct");
     /** Sharing codes and links. */
     __publicField(this, "links");
+    /** Signing in, on a server that uses accounts. Core keeps no token: each call takes the one it acts with. */
+    __publicField(this, "account");
+    /** Managing a server's accounts and invites, with an admin's token. */
+    __publicField(this, "admin");
     /** The server the client was made for. */
     __publicField(this, "server");
     /** What's running on the client, by each operation's ID. */
@@ -15459,6 +15724,23 @@ var DropgateClient = class {
     });
     this.links = Object.freeze({
       resolve: stamped2((value, o) => this._resolve(value, o))
+    });
+    const accountsHost = Object.freeze({ fetchFn: this.fetchFn, baseUrl: this.baseUrl, base64: this.base64, transport });
+    const account = accountApi(accountsHost);
+    this.account = Object.freeze({
+      signIn: stamped2((o) => account.signIn(o)),
+      signOut: stamped2((o) => account.signOut(o)),
+      session: stamped2((o) => account.session(o)),
+      redeem: stamped2((o) => account.redeem(o)),
+      rotateNumber: stamped2((o) => account.rotateNumber(o))
+    });
+    const admin = adminApi(accountsHost);
+    this.admin = Object.freeze({
+      list: stamped2((o) => admin.list(o)),
+      invite: stamped2((o) => admin.invite(o)),
+      revokeInvite: stamped2((o) => admin.revokeInvite(o)),
+      update: stamped2((o) => admin.update(o)),
+      remove: stamped2((o) => admin.remove(o))
     });
     this.operations = this._registry.api;
   }
@@ -15731,12 +16013,20 @@ var DropgateClient = class {
     const totalSizeBytes = files.reduce((sum, f) => sum + f.size, 0);
     let credentials = OperationCredentials.none;
     const cancelObjectUpload = async (uploadId) => {
+      const attempt = () => fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
+        method: "DELETE",
+        timeoutMs: 5e3,
+        headers: { Accept: "application/json", "Dropgate-Upload": uploadId, ...credentials.headers() }
+      });
       try {
-        await fetchJson(this.fetchFn, `${this.baseUrl}/api/v4/upload`, {
-          method: "DELETE",
-          timeoutMs: 5e3,
-          headers: { Accept: "application/json", "Dropgate-Upload": uploadId, ...credentials.headers() }
-        });
+        const { res, json } = await attempt();
+        if (!credentialExpired(res.status, json)) return;
+        const { signal: renewing, cleanup } = makeAbortSignal(null, QUIET_MS);
+        try {
+          if (await credentials.renew(renewing)) await attempt();
+        } finally {
+          cleanup();
+        }
       } catch {
       }
     };
@@ -15997,7 +16287,7 @@ var DropgateClient = class {
             },
             body: new Blob([body])
           },
-          { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 6e4, signal: p.pausing.signal, progress, chunkIndex: i, credentials: p.credentials }
+          { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 6e4, signal: p.pausing.signal, cancelled: p.signal, progress, chunkIndex: i, credentials: p.credentials }
         );
         heardDeadline(said, window.end);
       } catch (err) {
@@ -16109,7 +16399,7 @@ var DropgateClient = class {
     const compat = await this._connect(opts);
     this._requireCompatible(compat, "dgup");
     const { baseUrl } = compat;
-    const read2 = await this._readObject(id, secret, compat, opts);
+    const read3 = await this._readObject(id, secret, compat, opts);
     let lease = null;
     let taking = null;
     let renewTimer = null;
@@ -16248,11 +16538,11 @@ var DropgateClient = class {
     };
     const hidden2 = "[DropgateOpenedUpload]";
     return Object.freeze({
-      metadata: read2.meta,
+      metadata: read3.meta,
       download: (o) => {
         try {
           if (closed) throw new DropgateError({ code: "INVALID_ARGUMENT", message: "This upload has been closed." });
-          const handle = this._startDownload(o ?? {}, { read: async () => read2, lease: shared });
+          const handle = this._startDownload(o ?? {}, { read: async () => read3, lease: shared });
           running.add(handle);
           void handle.result.finally(() => running.delete(handle));
           return handle;
@@ -16715,10 +17005,7 @@ var DropgateClient = class {
       connect: (o) => this._connect(o),
       requireDirect: (compat) => this._requireCompatible(compat, "dgdtp"),
       appClosers: /* @__PURE__ */ new Set(),
-      credential: async (signal) => {
-        const credentials = await OperationCredentials.required(auth, "direct.send", baseUrl, signal);
-        return credentials.token();
-      }
+      credentials: (signal) => OperationCredentials.required(auth, "direct.send", baseUrl, signal)
     });
   }
   /**
@@ -16728,7 +17015,7 @@ var DropgateClient = class {
    * Gives the deadline the server's answer gave.
    */
   async _attemptChunkUpload(url, fetchOptions, opts) {
-    const { policy, window, timeoutMs, signal, progress, chunkIndex, credentials } = opts;
+    const { policy, window, timeoutMs, signal, cancelled, progress, chunkIndex, credentials } = opts;
     const counted = (attempt) => policy.retries !== void 0 ? `(${attempt}/${policy.retries})` : `(retry ${attempt})`;
     return retrying(async () => {
       for (; ; ) {
@@ -16754,7 +17041,7 @@ var DropgateClient = class {
             return deadline;
           }
           const err = errorFromStatus(res.status, said, `Chunk ${chunkIndex + 1} failed (HTTP ${res.status}).`);
-          if (DropgateError.is(err, "AUTH_EXPIRED") && await credentials.renew(signal)) continue;
+          if (DropgateError.is(err, "AUTH_EXPIRED") && await credentials.renew(cancelled)) continue;
           if (err.code === "NOT_FOUND") throw droppedUpload(err);
           throw withRetryAfter(err, res);
         } finally {

@@ -45,6 +45,10 @@ export const ERROR_CODES = {
   AUTH_EXPIRED: { origin: 'server', retryable: false, message: 'The credential has expired.' },
   AUTH_DENIED: { origin: 'server', retryable: false, message: "The credential doesn't allow this." },
   QUOTA_EXCEEDED: { origin: 'server', retryable: false, message: 'This would go over your quota.' },
+  SIGN_IN_FAILED: { origin: 'server', retryable: false, message: 'No account has that number.' },
+  ACCOUNT_DISABLED: { origin: 'server', retryable: false, message: "This account is disabled. Ask the server's admin." },
+  INVITE_INVALID: { origin: 'server', retryable: false, message: 'This invite is invalid. Ask for a new one.' },
+  LAST_ADMIN: { origin: 'server', retryable: false, message: 'A server needs at least one admin.' },
   NOT_FOUND: { origin: 'server', retryable: false, message: "The upload wasn't found. It may have expired." },
   REQUEST_REJECTED: { origin: 'server', retryable: false, message: 'The server refused the request.' },
   RATE_LIMITED: { origin: 'server', retryable: true, message: 'Too many requests. Try again later.' },
@@ -149,6 +153,9 @@ export function withTransport(err: unknown, transport: Transport): DropgateError
 /** The credential codes a server's answer can name, as `{ code }`. */
 const SERVER_CREDENTIAL_CODES = new Set<DropgateErrorCode>(['AUTH_REQUIRED', 'AUTH_EXPIRED', 'AUTH_DENIED', 'QUOTA_EXCEEDED']);
 
+/** The account codes a server's answer can name, as `{ code }`. */
+const SERVER_ACCOUNT_CODES = new Set<DropgateErrorCode>(['SIGN_IN_FAILED', 'ACCOUNT_DISABLED', 'INVITE_INVALID', 'LAST_ADMIN']);
+
 /**
  * The codes a Dropgate 4 server names in its errors, as core's own, where
  * they're more than the status says. Any other is read from the status.
@@ -166,13 +173,13 @@ const SERVER_CODES: Readonly<Record<string, DropgateErrorCode>> = Object.freeze(
 /**
  * The error for a server's error status. The server's own message is kept,
  * because the server writes it for people (it never knows a key, nor an
- * encrypted upload's file names), but only a short one. A credential error
- * (any 401, or a 4xx naming a credential code) keeps core's own message
- * instead, so nothing the server says about a credential is repeated.
+ * encrypted upload's file names), but only a short one. A credential or
+ * account error (any 401, or a 4xx naming one of their codes) keeps core's own
+ * message instead, so nothing the server says about either is repeated.
  */
 export function errorFromStatus(status: number, json: unknown, fallback?: string): DropgateError {
   const named = json && typeof json === 'object' ? (json as { code?: unknown }).code : undefined;
-  if (status >= 400 && status < 500 && typeof named === 'string' && SERVER_CREDENTIAL_CODES.has(named as DropgateErrorCode)) {
+  if (status >= 400 && status < 500 && (SERVER_CREDENTIAL_CODES.has(named as DropgateErrorCode) || SERVER_ACCOUNT_CODES.has(named as DropgateErrorCode))) {
     return new DropgateError({ code: named as DropgateErrorCode, status });
   }
   if (status === 401) return new DropgateError({ code: 'AUTH_REQUIRED', status });

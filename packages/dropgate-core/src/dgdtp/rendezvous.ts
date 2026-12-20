@@ -121,6 +121,18 @@ const GLOBAL_TIMERS: RendezvousTimers = {
 /** Random bytes from the runtime's crypto provider. */
 const runtimeRandom = (length: number): Uint8Array => cryptoProvider().randomBytes(length);
 
+/** A sender's credential: what each CREATE carries, and another once the server says that has expired. */
+export interface RoomCredential {
+  /** The credential to send now: an RFC 6750 token68. */
+  token(): string;
+  /**
+   * The server said AUTH_EXPIRED: gets another for `token()` to give, if it
+   * can. False if it can't, and it rejects if it tried and failed. `signal`
+   * aborts if the room closes meanwhile.
+   */
+  renew(signal: AbortSignal): Promise<boolean>;
+}
+
 export interface RendezvousOptions {
   /** The rendezvous's address: `rendezvousUrl()` of the server's. */
   url: string;
@@ -130,8 +142,8 @@ export interface RendezvousOptions {
   WebSocket?: WebSocketClass;
   /** The DGDTP version to say: core's. */
   version?: ProtocolVersion;
-  /** The sender's credential, when the server asks for one: an RFC 6750 token68. */
-  credential?: string;
+  /** The sender's credential, when the server asks for one. */
+  credential?: RoomCredential;
   /** Where a room's owner key comes from: the client's crypto provider's random bytes, or the runtime provider's if not given. */
   random?: (length: number) => Uint8Array;
   /** For tests. */
@@ -532,6 +544,10 @@ export class SenderRendezvousClient implements SenderRendezvous {
   #wantCode = false;
   #locked = false;
   #ended: DropgateError | undefined;
+  /** From create() or reopen() until it settles, asking for another credential included. */
+  #opening = false;
+  /** Aborts as the room is closed, for good. */
+  readonly #closed = new AbortController();
   #renewTimer: unknown;
   #askTimer: unknown;
 
@@ -548,7 +564,7 @@ export class SenderRendezvousClient implements SenderRendezvous {
     this.givesCodes = options.codeLetters !== 0;
     this.#timers = options.timers ?? GLOBAL_TIMERS;
     this.#random = options.random ?? runtimeRandom;
-    if (options.credential !== undefined) checkCredential(options.credential);
+    if (options.credential !== undefined) checkCredential(options.credential.token());
   }
 
   /**
@@ -560,7 +576,7 @@ export class SenderRendezvousClient implements SenderRendezvous {
     const wantCode = room?.code === true && this.#codeLetters !== 0;
     // A fresh owner key for this room: checked with the rest as CREATE is made.
     const ownerKey = new Uint8Array(this.#random(OWNER_KEY_BYTES));
-    rendezvousMessage.create({ version: this.#version, roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: this.#options.credential });
+    rendezvousMessage.create({ version: this.#version, roomId: room?.roomId, roomNonce: room?.roomNonce, ownerKey, code: wantCode, credential: this.#options.credential?.token() });
     this.#room = { roomId: new Uint8Array(room.roomId), ownerKey };
     this.#news = news;
     this.#wantCode = wantCode;
@@ -576,11 +592,11 @@ export class SenderRendezvousClient implements SenderRendezvous {
    */
   async reopen(roomNonce: Uint8Array): Promise<{ locator?: string }> {
     if (!this.#room) throw invalid('Only a room that was opened is opened again.');
-    if (this.#ended?.code === 'OPERATION_CANCELLED') throw invalid('A closed room isn\'t opened again.');
+    if (this.#closed.signal.aborted) throw invalid('A closed room isn\'t opened again.');
     if (this.#locked) throw invalid('A locked room isn\'t opened again.');
-    if (this.#created) throw invalid('The room is still opening.');
+    if (this.#opening) throw invalid('The room is still opening.');
     // Checked before anything is let go.
-    rendezvousMessage.create({ version: this.#version, ...this.#room, roomNonce, code: this.#wantCode, credential: this.#options.credential });
+    rendezvousMessage.create({ version: this.#version, ...this.#room, roomNonce, code: this.#wantCode, credential: this.#options.credential?.token() });
     // The old socket goes quietly, if it hasn't already: the server ends its attempts, and so does this side.
     this.#stopTimers();
     this.#socket?.close();
@@ -590,10 +606,32 @@ export class SenderRendezvousClient implements SenderRendezvous {
     return this.#open(roomNonce);
   }
 
-  /** A new socket for the room, and its CREATE. */
+  /**
+   * Opens the room, and once more if the server says the credential has
+   * expired and there's another: it made no room for the first, so the second
+   * is the same but for its credential.
+   */
   async #open(roomNonce: Uint8Array): Promise<{ locator?: string }> {
+    this.#opening = true;
+    try {
+      try {
+        return await this.#tryOpen(roomNonce);
+      } catch (err) {
+        if (!DropgateError.is(err, 'AUTH_EXPIRED') || !await this.#options.credential?.renew(this.#closed.signal)) throw err;
+      }
+      // Closed while it asked.
+      if (this.#closed.signal.aborted) throw this.#closed.signal.reason;
+      this.#ended = undefined;
+      return await this.#tryOpen(roomNonce);
+    } finally {
+      this.#opening = false;
+    }
+  }
+
+  /** A new socket for the room, and its CREATE. */
+  async #tryOpen(roomNonce: Uint8Array): Promise<{ locator?: string }> {
     const room = this.#room as { roomId: Uint8Array<ArrayBuffer>; ownerKey: Uint8Array<ArrayBuffer> };
-    const create = rendezvousMessage.create({ version: this.#version, ...room, roomNonce, code: this.#wantCode, credential: this.#options.credential });
+    const create = rendezvousMessage.create({ version: this.#version, ...room, roomNonce, code: this.#wantCode, credential: this.#options.credential?.token() });
     const socket = new Socket(this.#options, (bytes) => this.#message(bytes), () => this.#end(lost()));
     this.#socket = socket;
     const created = new Promise<string | undefined>((resolve, reject) => { this.#created = { resolve, reject }; });
@@ -626,7 +664,9 @@ export class SenderRendezvousClient implements SenderRendezvous {
 
   /** Closes the room's socket: every attempt's pipe ends. The room is never opened again, so its owner key goes. */
   close(): void {
-    this.#end(new DropgateError({ code: 'OPERATION_CANCELLED' }));
+    const cancelled = new DropgateError({ code: 'OPERATION_CANCELLED' });
+    this.#closed.abort(cancelled);
+    this.#end(cancelled);
     this.#room?.ownerKey.fill(0);
   }
 

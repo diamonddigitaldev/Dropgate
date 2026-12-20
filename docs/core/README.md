@@ -6,6 +6,7 @@
 - Downloading files from Dropgate servers
 - Direct peer-to-peer file transfers (P2P)
 - Server capability detection and version checking
+- Signing in to a server that uses accounts, and managing them
 - Helpers for lifetimes, upload sizes, file names, direct transfer codes and ZIP archives
 
 This package is **headless** and **environment-agnostic** — it contains no DOM manipulation, no browser-specific APIs, and no Node.js-specific code. All environment-specific concerns (where received files are written, the screen, and in Node the `RTCPeerConnection` a direct transfer uses) are handled by the consumer.
@@ -14,7 +15,7 @@ This package is **headless** and **environment-agnostic** — it contains no DOM
 ## Contents
 
 * [Quick Start](quick-start.md): configuring a client, connecting, uploading (and file sources), metadata, downloading into a sink, what's running, links, and direct transfers.
-* [API Reference](api-reference.md): the client's options and its calls by feature (`client.hosted`, `client.direct`, `client.links`, `client.server`, `client.operations`), operation handles, download sinks, metadata, file sources, and the helpers.
+* [API Reference](api-reference.md): the client's options and its calls by feature (`client.hosted`, `client.direct`, `client.links`, `client.account`, `client.admin`, `client.server`, `client.operations`), operation handles, download sinks, metadata, file sources, and the helpers.
 * [Outcomes and Cancellation](outcomes.md): how an upload, a download or a direct transfer ends, on each device, and the cancellation tree that cancels it.
 * [Errors](errors.md): the one error class, and the codes it carries.
 * [Browser Usage](browser-usage.md): loading core with a `<script>` tag or as an ES module.

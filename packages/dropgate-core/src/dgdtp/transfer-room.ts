@@ -1,5 +1,5 @@
 import type { CryptoProvider } from '../crypto/index.js';
-import { DropgateError } from '../errors.js';
+import { DropgateError, isCredentialError } from '../errors.js';
 import type { IncomingAttempt, KeptClose, MessagePipe, ReceiverRendezvous, RoomNews, SecureChannel } from './channel.js';
 import { CPACE_ATTEMPT_ID_BYTES, CPACE_ROOM_NONCE_BYTES } from './cpace.js';
 import { RESUME_SECRET_BYTES, deriveAttemptKeys, deriveTransferRoomId, type AttemptKeys } from './keys.js';
@@ -24,7 +24,8 @@ import { NOT_FOUND_BACKOFF_MS, RECONNECT_BACKOFF_MS, backoffDelay, type EngineTi
 //   later, is tried again on the backoff (at once, then 1, 2, 4, 8 and 15 s,
 //   then every 15 s, jittered), under the same ID and owner key with a new
 //   nonce: the owner key takes the room back at once if the server still
-//   holds the old socket.
+//   holds the old socket. One refused for its credential, with no other to
+//   give, isn't: the transfer goes on over its connection, without its room.
 //
 //   The receiver, once its ACCEPT has gone, JOINs the room by its ID. One that
 //   finds no room (the sender hasn't opened it yet, or is opening it again) is
@@ -283,8 +284,10 @@ export class SenderTransferRoom {
     try {
       if (first) await this.#rendezvous.create({ roomId: this.#roomId, roomNonce, code: false }, news);
       else await this.#rendezvous.reopen(roomNonce);
-    } catch {
+    } catch (err) {
       if (this.#isClosed() || this.#roomNonce !== roomNonce) return;
+      // The sign-in has gone, and there's no other: asking again can't work. The transfer goes on without its room.
+      if (isCredentialError(err)) return;
       this.#retry();
       return;
     }

@@ -298,6 +298,25 @@ function onInsecurePage(make: Make): DropgateClient {
   }
 }
 
+const ACCOUNT_TOKEN = Buffer.alloc(32, 7).toString('base64url');
+const ACCOUNT_ID = Buffer.alloc(16, 7).toString('base64url');
+const ACCOUNT = { id: ACCOUNT_ID, role: 'user', name: null, disabled: false, you: false };
+const SIGNED_IN = { number: '1234567890123456', token: ACCOUNT_TOKEN, role: 'user', name: null, expiresAt: 1 };
+
+/** Each call of client.account and client.admin, and the server's answer to it. */
+const ACCOUNT_CALLS: Array<[string, (client: DropgateClient) => Promise<unknown>, number, unknown]> = [
+  ['account.signIn', (c) => c.account.signIn({ number: SIGNED_IN.number }), 201, SIGNED_IN],
+  ['account.signOut', (c) => c.account.signOut({ token: ACCOUNT_TOKEN }), 204, null],
+  ['account.session', (c) => c.account.session({ token: ACCOUNT_TOKEN }), 200, SIGNED_IN],
+  ['account.redeem', (c) => c.account.redeem({ invite: ACCOUNT_TOKEN }), 201, SIGNED_IN],
+  ['account.rotateNumber', (c) => c.account.rotateNumber({ token: ACCOUNT_TOKEN }), 201, SIGNED_IN],
+  ['admin.list', (c) => c.admin.list({ token: ACCOUNT_TOKEN }), 200, { accounts: [ACCOUNT], invites: [] }],
+  ['admin.invite', (c) => c.admin.invite({ token: ACCOUNT_TOKEN, role: 'user' }), 201, { id: ACCOUNT_ID, secret: ACCOUNT_TOKEN, expiresAt: 1 }],
+  ['admin.revokeInvite', (c) => c.admin.revokeInvite({ token: ACCOUNT_TOKEN, id: ACCOUNT_ID }), 204, null],
+  ['admin.update', (c) => c.admin.update({ token: ACCOUNT_TOKEN, id: ACCOUNT_ID, disabled: false }), 200, ACCOUNT],
+  ['admin.remove', (c) => c.admin.remove({ token: ACCOUNT_TOKEN, id: ACCOUNT_ID }), 204, null],
+];
+
 const OPERATIONS: Record<string, (make: Make) => Promise<Collected>> = {
   'server.connect': async (make) => ({
     snapshots: [],
@@ -422,6 +441,16 @@ const OPERATIONS: Record<string, (make: Make) => Promise<Collected>> = {
       ],
     };
   },
+  ...Object.fromEntries(ACCOUNT_CALLS.map(([name, run, status, body]) => [name, async (make: Make): Promise<Collected> => {
+    const answering = (code: number, value: unknown) => make({}, async () => new Response(value === null ? null : JSON.stringify(value), { status: code }));
+    const result = await run(answering(status, body));
+    return {
+      snapshots: [],
+      // One that resolves to nothing has only its errors to carry a transport.
+      results: result === undefined ? [] : [result],
+      errors: [await errorFrom(() => run(answering(401, { code: 'AUTH_EXPIRED' }))), await errorFrom(() => run(answering(200, 'nonsense')))],
+    };
+  }])),
   'operations.cancelAll': async (make) => {
     const server = fakeServer();
     const slow = async (input: RequestInfo | URL, init: RequestInit = {}) =>
@@ -452,7 +481,7 @@ describe('transport.secure on every snapshot, result and error', () => {
   it('every public method is in the table, or listed as not an operation', () => {
     const client = new DropgateClient({ server: SECURE_URL, fetchFn: fakeServer().fetchFn });
     const methods: string[] = [];
-    for (const feature of ['server', 'hosted', 'direct', 'links', 'operations'] as const) {
+    for (const feature of ['server', 'hosted', 'direct', 'links', 'account', 'admin', 'operations'] as const) {
       for (const [name, value] of Object.entries(client[feature])) {
         if (typeof value === 'function') methods.push(`${feature}.${name}`);
       }
@@ -461,7 +490,7 @@ describe('transport.secure on every snapshot, result and error', () => {
     const features = Object.entries(client).filter(([key, value]) => !key.startsWith('_') && value && typeof value === 'object'
       && Object.values(value).some((v) => typeof v === 'function')
       && key !== 'base64').map(([key]) => key);
-    expect(features.sort()).toEqual(['direct', 'hosted', 'links', 'operations', 'server']);
+    expect(features.sort()).toEqual(['account', 'admin', 'direct', 'hosted', 'links', 'operations', 'server']);
     const unlisted = methods.filter((m) => !(m in OPERATIONS) && !NOT_OPERATIONS.has(m));
     expect(unlisted, 'public methods with no row in the table').toEqual([]);
   });

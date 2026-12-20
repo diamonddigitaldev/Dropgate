@@ -101,7 +101,8 @@ export function importedNames(markdown) {
  * What core's client and helpers have, from core's build as the web UI
  * carries it (core's own tests check that copy is the build): each feature of
  * a client, such as `hosted`, with its calls, and each helper group, such as
- * `lifetime`, with its helpers. Nothing makes a request: a client is only made
+ * `lifetime`, with its helpers. `calls` has only the features' methods, for
+ * what must be in the docs. Nothing makes a request: a client is only made
  * to look at it.
  */
 export async function coreShape() {
@@ -115,7 +116,12 @@ export async function coreShape() {
     const groups = (owner) => Object.fromEntries(Object.entries(owner)
         .filter(([, value]) => value && typeof value === 'object' && Object.isFrozen(value) && !Array.isArray(value))
         .map(([name, value]) => [name, Object.keys(value)]));
-    return { features: groups(client), helpers: groups(core) };
+    const features = groups(client);
+    const calls = Object.fromEntries(Object.entries(features)
+        .filter(([feature]) => !feature.startsWith('_'))
+        .map(([feature, names]) => [feature, names.filter((name) => typeof client[feature][name] === 'function')])
+        .filter(([, methods]) => methods.length));
+    return { features, calls, helpers: groups(core) };
 }
 
 /**
@@ -144,6 +150,18 @@ export function unknownCalls(markdown, { features, helpers }) {
         }
     });
     return problems;
+}
+
+/**
+ * The calls a client has that none of `pages` names as `client.feature.method`.
+ * @param {string[]} pages - The text of each page.
+ * @param {{ calls: Record<string, string[]> }} shape - From coreShape().
+ */
+export function undocumentedCalls(pages, { calls }) {
+    const named = new Set(pages.flatMap((text) => [...text.matchAll(/\bclient\.[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*/g)].map(([call]) => call)));
+    return Object.entries(calls)
+        .flatMap(([feature, methods]) => methods.map((method) => `client.${feature}.${method}`))
+        .filter((call) => !named.has(call));
 }
 
 /** The names a TypeScript entry point exports as values, not types. */

@@ -65,6 +65,17 @@ export interface WebUICapabilities {
 }
 
 /**
+ * Server accounts capabilities. With accounts on, uploading and starting a
+ * direct transfer need a sign-in (`credentialRequired`).
+ */
+export interface AccountsCapabilities {
+  /** Whether the server uses accounts. */
+  enabled: boolean;
+  /** Whether its Web UI has the page admins manage accounts on. */
+  webAdmin?: boolean;
+}
+
+/**
  * Combined server capabilities object.
  */
 export interface ServerCapabilities {
@@ -74,6 +85,8 @@ export interface ServerCapabilities {
   p2p?: DirectCapabilities;
   /** Web UI capabilities. */
   webUI?: WebUICapabilities;
+  /** Accounts capabilities. */
+  accounts?: AccountsCapabilities;
 }
 
 /**
@@ -314,8 +327,8 @@ export interface DropgateClientOptions {
    * where `/api/info` has `capabilities.upload.credentialRequired`, or a
    * direct send, where it has `capabilities.p2p.credentialRequired`), as
    * `{ token }` or `null`. It's asked once as each such operation starts, and
-   * once more if the server says an upload's credential has expired; it's
-   * never asked for anything else, and without it nothing is sent. The token
+   * once more if the server says its credential has expired; it's never asked
+   * for anything else, and without it nothing is sent. The token
    * goes only to this client's server: for an upload only as
    * `Authorization: Bearer <token>`, for a direct send only in the message
    * that opens its transfer on the server. It never appears in a link,

@@ -26,11 +26,11 @@ try {
 | `origin` | `'local' \| 'server' \| 'network' \| 'peer'` | Where it went wrong: this device, the server, the network between, or the other device in a direct transfer |
 | `retryable` | `boolean` | Whether the same request could succeed if made again later |
 | `status` | `number` | The HTTP status, when the server answered with an error |
-| `details` | `object` | More about it, for some codes: `capability` for `CAPABILITY_UNSUPPORTED` (`upload`, `e2ee` or `p2p`); `component` (`dgup` or `dgdtp`), `update` (`server` or `client`, the side that needs it), and the `client` and `server` versions for `VERSION_UNSUPPORTED`; `index` for a file's problem; `encrypted: false` for `INTEGRITY_FAILED` when a link's secret found an upload the server says is unencrypted; `cancellation` for `OPERATION_CANCELLED` |
+| `details` | `object` | More about it, for some codes: `capability` for `CAPABILITY_UNSUPPORTED` (`upload`, `e2ee`, `p2p` or `accounts`); `component` (`dgup` or `dgdtp`), `update` (`server` or `client`, the side that needs it), and the `client` and `server` versions for `VERSION_UNSUPPORTED`; `index` for a file's problem; `retryAfterMs` for `RATE_LIMITED` from `client.account` and `client.admin`, when the server says how long to wait; `encrypted: false` for `INTEGRITY_FAILED` when a link's secret found an upload the server says is unencrypted; `cancellation` for `OPERATION_CANCELLED` |
 | `transport` | `{ secure }` | How the client reached its server: every error a client gives has it, `secure: false` for an [insecure server](api-reference.md#insecure-servers). `JSON.stringify()` keeps it |
 | `cause` | `unknown` | The error underneath, when there was one. Core didn't write it, so it may hold anything: `JSON.stringify()` leaves it out |
 
-When the server answers with an error, the message is the server's own, if it sent a short one. A credential error (the four `AUTH_` and `QUOTA_` codes) always has core's own message, so nothing the server says about a credential is repeated.
+When the server answers with an error, the message is the server's own, if it sent a short one. A credential error (the four `AUTH_` and `QUOTA_` codes) and every error from `client.account` and `client.admin` always have core's own message, so nothing the server says about a credential or an account is repeated.
 
 `DropgateError.is(err, code?)` tells whether `err` is a `DropgateError`, with that code if one is given.
 
@@ -56,17 +56,21 @@ When the server answers with an error, the message is the server's own, if it se
 | `FILE_EMPTY` | local | No | A file to upload is empty (0 bytes) |
 | `FILE_TOO_LARGE` | server | No | The upload is larger than the server's limit (`details.index` says which file, when core finds it before asking the server) |
 | `LIFETIME_NOT_ALLOWED` | server | No | The server doesn't allow that file lifetime: too long, or unlimited |
-| `CAPABILITY_UNSUPPORTED` | server | No | The server has uploads, end-to-end encryption, pausing or direct transfer turned off (`details.capability`, when core finds it before asking the server) |
+| `CAPABILITY_UNSUPPORTED` | server | No | The server has uploads, end-to-end encryption, pausing or direct transfer turned off (`details.capability`, when core finds it before asking the server), or it doesn't use accounts |
 | `VERSION_UNSUPPORTED` | server | No | The server speaks another major version of the protocol the call needs (DGUP for hosted calls, DGDTP for direct ones), or none (it's older than Dropgate 4); or a direct transfer's other device uses another protocol version (origin `peer`). The message says which side needs updating. An upload made in a format this version of Dropgate can't read is refused the same way |
 | `INSECURE_TRANSPORT_NOT_ALLOWED` | local | No | The server is on plain `http://` on another machine, and the client wasn't made with `allowInsecure: true`. Thrown by the constructor, before any request |
 | `REDIRECT_NOT_FOLLOWED` | server | No | The server answered with a redirect, which core never follows: use the address it redirects to. `status` is the redirect's, where the runtime gives it (a browser doesn't) |
 | `AUTH_REQUIRED` | server | No | The server needs a [credential](api-reference.md#credentials) for this, and the client has no `auth`, it gave none or it failed (origin `local` for the last), or the server didn't accept the one sent (HTTP 401) |
-| `AUTH_EXPIRED` | server | No | The credential has expired, and did again after `auth` was asked for a new one (HTTP 401) |
+| `AUTH_EXPIRED` | server | No | The credential has expired, and did again after `auth` was asked for a new one (HTTP 401). From `client.account` and `client.admin`, the token they were given has ended |
 | `AUTH_DENIED` | server | No | The credential doesn't allow this |
 | `QUOTA_EXCEEDED` | server | No | This would go over the quota the server allows the credential's holder |
-| `NOT_FOUND` | server | No | The upload isn't on the server: it never was, it expired, it was deleted, or it was downloaded as many times as it could be (HTTP 404 or 410). For an upload in progress, the server dropped it ("The server dropped this upload"), or couldn't be reached for longer than it waits for one. For a paused upload or download, it was still paused at the server's deadline, or the server had dropped it by the time it was resumed ("The server dropped this paused upload.") |
+| `SIGN_IN_FAILED` | server | No | No account has that number (HTTP 401) |
+| `ACCOUNT_DISABLED` | server | No | The account signing in has been disabled (HTTP 403) |
+| `INVITE_INVALID` | server | No | The invite was used or withdrawn, has ended, or never was one (HTTP 404) |
+| `LAST_ADMIN` | server | No | This would leave the server with no admin that isn't disabled (HTTP 409) |
+| `NOT_FOUND` | server | No | The upload isn't on the server: it never was, it expired, it was deleted, or it was downloaded as many times as it could be (HTTP 404 or 410). For an upload in progress, the server dropped it ("The server dropped this upload"), or couldn't be reached for longer than it waits for one. For a paused upload or download, it was still paused at the server's deadline, or the server had dropped it by the time it was resumed ("The server dropped this paused upload."). From `client.admin`, the server has no such account or invite |
 | `REQUEST_REJECTED` | server | No | The server refused the request for another reason (any other 4xx status), and says why: such as a manage token that isn't the upload's (HTTP 403) |
-| `RATE_LIMITED` | server | Yes | The server has had too many requests (HTTP 429); or, receiving by code, this network has had too many tries by code lately that didn't work out ("Too many codes tried from this network. Try again in a few minutes.") |
+| `RATE_LIMITED` | server | Yes | The server has had too many requests, or too many wrong account numbers and invites (HTTP 429); or, receiving by code, this network has had too many tries by code lately that didn't work out ("Too many codes tried from this network. Try again in a few minutes.") |
 | `SERVER_FULL` | server | Yes | The server is out of space (HTTP 507) |
 | `SERVER_ERROR` | server | Yes | The server ran into an error (HTTP 5xx) |
 | `INVALID_RESPONSE` | server | No | The server's answer wasn't understood, or isn't a Dropgate server's, or it couldn't send the range of bytes asked for, or sent another range than the rest of a download |

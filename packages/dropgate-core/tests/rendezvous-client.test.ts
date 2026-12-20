@@ -4,7 +4,7 @@ import { webCryptoProvider } from '../src/crypto/index.js';
 import { connectByCode, openRoom, type IncomingAttempt, type RoomNews } from '../src/dgdtp/channel.js';
 import {
   CODE_RETRY_MS, RENDEZVOUS_TYPE, RENEW_INTERVAL_MS, receiverRendezvous, rendezvousError, senderRendezvous, type RendezvousTimers,
-  type WebSocketClass,
+  type RoomCredential, type WebSocketClass,
 } from '../src/dgdtp/rendezvous.js';
 import { hex } from './helpers/cpace-vectors.js';
 import { MockRendezvous, PeerPair } from './helpers/fake-channel.js';
@@ -82,6 +82,28 @@ async function opened(count: number): Promise<StandIn> {
   await until(() => socket.sent.length > 0);
   return socket;
 }
+/**
+ * A credential that's the first of `tokens` until it's renewed, then the next, while there is one. `asking` runs at
+ * each renewal, before it gives one; `signals` has each renewal's.
+ */
+function credentialOf(...tokens: string[]): RoomCredential & { signals: AbortSignal[]; asking: () => Promise<void> } {
+  const credential = {
+    signals: [] as AbortSignal[],
+    asking: async () => {},
+    token: () => tokens[0],
+    renew: async (signal: AbortSignal) => {
+      credential.signals.push(signal);
+      await credential.asking();
+      if (tokens.length === 1) return false;
+      tokens.shift();
+      return true;
+    },
+  };
+  return credential;
+}
+/** The credential a CREATE carries. */
+const carried = (create: Uint8Array) => new TextDecoder().decode(create.subarray(54));
+const AUTH_EXPIRED = [0xff, 7];
 const codeOf = (err: unknown) => String((err as { code?: string })?.code ?? err);
 const types = (socket: StandIn) => socket.sent.map((m) => m[0]);
 
@@ -188,9 +210,9 @@ describe('the sender, on a stand-in WebSocket', () => {
     expect(refused(() => senderRendezvous(undefined as never))).toBe('INVALID_ARGUMENT');
     expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 4 }))).toBe('INVALID_ARGUMENT');
     expect(refused(() => receiverRendezvous({ url: URL_, codeLetters: 1 }))).toBe('INVALID_ARGUMENT');
-    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: 'not a token' }))).toBe('INVALID_ARGUMENT');
-    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: 'a'.repeat(8193) }))).toBe('INVALID_ARGUMENT');
-    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: 'abc==' }))).toBe('accepted');
+    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: credentialOf('not a token') }))).toBe('INVALID_ARGUMENT');
+    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: credentialOf('a'.repeat(8193)) }))).toBe('INVALID_ARGUMENT');
+    expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, credential: credentialOf('abc==') }))).toBe('accepted');
     expect(refused(() => senderRendezvous({ url: URL_, codeLetters: 2, version: { major: 256, minor: 0 } }))).toBe('INVALID_ARGUMENT');
     const { rendezvous } = await room();
     expect(codeOf(await rendezvous.create({ roomId: new Uint8Array(16), roomNonce: new Uint8Array(16), code: false }).catch((e) => e))).toBe('INVALID_ARGUMENT');
@@ -198,7 +220,7 @@ describe('the sender, on a stand-in WebSocket', () => {
   });
 
   it('sends its credential in CREATE, and nothing else of it anywhere', async () => {
-    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, credential: 'zq7CREDENTIAL' });
+    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, credential: credentialOf('zq7CREDENTIAL') });
     const opening = openRoom(provider, { rendezvous });
     const create = (await opened(0)).sent[0];
     expect(create.byteLength).toBe(54 + 13);
@@ -295,6 +317,99 @@ describe('the sender, on a stand-in WebSocket', () => {
     expect(creates.map((c) => c[51])).toEqual([0, 0, 0]);
     expect(codes).toEqual([]);
     rendezvous.close();
+  });
+
+  it('CREATE again with another credential when the server says AUTH_EXPIRED, the rest of it the same; every later CREATE carries the new one', async () => {
+    const ended: string[] = [];
+    const news: RoomNews = { attempt: () => undefined, code: () => undefined, ended: (err) => { ended.push(err.code); } };
+    const credential = credentialOf('zq7FIRST', 'zq7SECOND', 'zq7THIRD');
+    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 2, WebSocket: WS, credential });
+    const room = { roomId: new Uint8Array(16).fill(5), roomNonce: new Uint8Array(16).fill(6), code: true };
+    const opening = rendezvous.create(room, news);
+    const first = await opened(0);
+    first.tell(...AUTH_EXPIRED);
+    const second = await opened(1);
+    expect(first.closedWith).toBe(1000);
+    expect([first, second].map((s) => carried(s.sent[0]))).toEqual(['zq7FIRST', 'zq7SECOND']);
+    expect(hex(second.sent[0].subarray(0, 52)), 'the same room, nonce, owner key and wish for a code').toBe(hex(first.sent[0].subarray(0, 52)));
+    second.tell(0x81, 2, 0x41, 0x42);
+    expect(await opening).toEqual({ locator: 'AB' });
+    expect(ended, 'the room never ended').toEqual([]);
+
+    // Opened again later: the new one is used, and renewed the same way if it has ended too.
+    second.drop();
+    expect(ended).toEqual(['CONNECTION_LOST']);
+    const again = rendezvous.reopen(new Uint8Array(16).fill(7));
+    const third = await opened(2);
+    expect(carried(third.sent[0])).toBe('zq7SECOND');
+    third.tell(...AUTH_EXPIRED);
+    const fourth = await opened(3);
+    expect(carried(fourth.sent[0])).toBe('zq7THIRD');
+    expect(hex(fourth.sent[0].subarray(0, 52))).toBe(hex(third.sent[0].subarray(0, 52)));
+    fourth.tell(0x81, 0);
+    expect(await again).toEqual({});
+    // It's the room's socket from now on.
+    fourth.drop();
+    expect(ended).toEqual(['CONNECTION_LOST', 'CONNECTION_LOST']);
+    expect(credential.signals).toHaveLength(2);
+    rendezvous.close();
+  });
+
+  it('AUTH_EXPIRED stands with no credential, with no other to give, and for the second one; a renewal that fails gives its own error; no other ERROR renews', async () => {
+    const opening = async (credential?: RoomCredential) => {
+      const rendezvous = senderRendezvous({ url: URL_, codeLetters: 0, WebSocket: WS, credential });
+      const count = StandIn.made.length;
+      const result = rendezvous.create({ roomId: new Uint8Array(16), roomNonce: new Uint8Array(16), code: false }).then(() => 'opened', codeOf);
+      return { result, count, socket: await opened(count) };
+    };
+    const none = await opening();
+    none.socket.tell(...AUTH_EXPIRED);
+    expect(await none.result).toBe('AUTH_EXPIRED');
+
+    const only = await opening(credentialOf('zq7FIRST'));
+    only.socket.tell(...AUTH_EXPIRED);
+    expect(await only.result).toBe('AUTH_EXPIRED');
+
+    const twice = credentialOf('zq7FIRST', 'zq7SECOND', 'zq7THIRD');
+    const { result, count, socket } = await opening(twice);
+    socket.tell(...AUTH_EXPIRED);
+    (await opened(count + 1)).tell(...AUTH_EXPIRED);
+    expect(await result).toBe('AUTH_EXPIRED');
+    expect(twice.signals).toHaveLength(1);
+    expect(StandIn.made).toHaveLength(count + 2);
+
+    const failing = credentialOf('zq7FIRST', 'zq7SECOND');
+    failing.asking = async () => { throw rendezvousError(6); };
+    const failed = await opening(failing);
+    failed.socket.tell(...AUTH_EXPIRED);
+    expect(await failed.result).toBe('AUTH_REQUIRED');
+
+    for (const error of [6, 8]) {
+      const credential = credentialOf('zq7FIRST', 'zq7SECOND');
+      const other = await opening(credential);
+      other.socket.tell(0xff, error);
+      expect(await other.result).toBe(error === 6 ? 'AUTH_REQUIRED' : 'AUTH_DENIED');
+      expect(credential.signals).toEqual([]);
+    }
+  });
+
+  it('closed while it asks for another credential: told so, and never opened again, whatever it is given; not opened twice meanwhile', async () => {
+    const credential = credentialOf('zq7FIRST', 'zq7SECOND');
+    let give = (): void => {};
+    credential.asking = () => new Promise<void>((resolve) => { give = resolve; });
+    const rendezvous = senderRendezvous({ url: URL_, codeLetters: 0, WebSocket: WS, credential });
+    const opening = rendezvous.create({ roomId: new Uint8Array(16), roomNonce: new Uint8Array(16), code: false }).then(() => 'opened', codeOf);
+    (await opened(0)).tell(...AUTH_EXPIRED);
+    await until(() => credential.signals.length === 1);
+    expect(credential.signals[0].aborted).toBe(false);
+    expect(codeOf(await rendezvous.reopen(new Uint8Array(16)).catch((err) => err))).toBe('INVALID_ARGUMENT');
+    rendezvous.close();
+    expect(credential.signals[0].aborted).toBe(true);
+    give();
+    expect(await opening).toBe('OPERATION_CANCELLED');
+    expect(codeOf(await rendezvous.reopen(new Uint8Array(16)).catch((err) => err))).toBe('INVALID_ARGUMENT');
+    await tick();
+    expect(StandIn.made).toHaveLength(1);
   });
 
   it('reopen() with a code wanted asks for one again, and its locator comes back; refused before create(), while opening, once locked or closed, and with a nonce that isn\'t one', async () => {

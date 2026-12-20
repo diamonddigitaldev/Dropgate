@@ -15,6 +15,12 @@ export { sources, lifetime, sizes, filenames, codes, hosts, zip } from './helper
 // Credentials, for a server that needs one to accept an upload
 export type { CredentialProvider, Credential, CredentialRequest, CredentialOperation } from './credentials.js';
 
+// Accounts, on a server that uses them
+export type {
+  AccountApi, AdminApi, AccountRole, AccountSession, AccountSignIn, NewAccount, NewAccountNumber, ServerAccount, UpdatedAccount, ServerInvite, NewInvite, AccountsList,
+  SignInOptions, TokenOptions, RedeemOptions, InviteOptions, RevokeInviteOptions, UpdateAccountOptions, RemoveAccountOptions,
+} from './client/accounts.js';
+
 // Errors
 export { DropgateError, ERROR_CODES } from './errors.js';
 export type { DropgateErrorOptions, DropgateErrorCode, ErrorOrigin } from './errors.js';
@@ -38,6 +44,7 @@ export type {
   UploadCapabilities,
   DirectCapabilities,
   WebUICapabilities,
+  AccountsCapabilities,
   ServerCapabilities,
   ServerInfo,
   BaseProgressEvent,

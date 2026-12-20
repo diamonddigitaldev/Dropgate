@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { errorCodes, productFiles, stripScriptComments } from './helpers/code.mjs';
 import {
-    CONTENTS, CONTENTS_URL, DOCS, README, coreShape, exportedValues, importedNames, readmeProblems, unknownCalls, unlistedPages,
+    CONTENTS, CONTENTS_URL, DOCS, README, coreShape, exportedValues, importedNames, readmeProblems, undocumentedCalls, unknownCalls, unlistedPages,
 } from './helpers/core-readme.mjs';
 import { errorCodeTableEntries } from './helpers/docs.mjs';
 import { isFile, markdownFiles, read } from './helpers/repo.mjs';
@@ -54,6 +54,15 @@ test('the docs only call what core has: each client.feature.method() and group.n
         named.flatMap((file) => unknownCalls(read(file), shape).map((problem) => `${file}, ${problem}`)),
         'These name a call core doesn\'t have:',
     );
+});
+
+// The other way round: a call core gains is in its docs, by its whole name.
+test('the docs name every call a client has: client.feature.method', async () => {
+    const shape = await coreShape();
+    for (const feature of ['hosted', 'direct', 'links', 'account', 'admin', 'server', 'operations']) {
+        assert.ok(shape.calls[feature]?.length, `expected a client to have calls in client.${feature}`);
+    }
+    expectNone(undocumentedCalls(pages.map(read), shape), `No page of ${DOCS}/ names these calls:`);
 });
 
 // The error codes moved with the docs: core's are listed in docs/core/, not in
@@ -142,6 +151,12 @@ test('a call core doesn\'t have is found, on a client or a helper group', () => 
         'line 5: client.links.resolve()',
         'line 6: lifetime.toSeconds()',
     ]);
+});
+
+test('a call no page names is found, however close another comes', () => {
+    const shape = { calls: { hosted: ['upload', 'open', 'delete'], links: ['resolve'] } };
+    const found = ['`client.hosted.uploadAll()` and `client.hosted.open(opts)`', '### client.links.resolve', '`hosted.delete()`, `delete()`, myclient.hosted.delete()'];
+    assert.deepEqual(undocumentedCalls(found, shape), ['client.hosted.upload', 'client.hosted.delete']);
 });
 
 test('an import core doesn\'t export is found', () => {

@@ -30,7 +30,7 @@ Core does its own encryption: there's no option for it. It uses the Web Crypto A
 
 | Member | Description |
 | --- | --- |
-| `hosted`, `direct`, `links`, `server`, `operations` | The client's calls, by feature (below) |
+| `hosted`, `direct`, `links`, `account`, `admin`, `server`, `operations` | The client's calls, by feature (below) |
 | `appInfo` | The `appInfo` it was given, frozen, or `undefined` |
 | `chunkSize` | The upload chunk size it falls back on, in bytes |
 | `fetchFn` | The fetch it makes every request with: yours or the global one, always with `credentials: 'omit'` and `redirect: 'manual'` |
@@ -90,7 +90,7 @@ One worker is made per client, at its first chunk. Serve the script from your ow
 
 ### Credentials
 
-A server can ask for a credential before it accepts an upload, or opens a direct send's transfer, for accounts or quotas. It says so in `/api/info`, with `capabilities.upload.credentialRequired: true` or `capabilities.p2p.credentialRequired: true`. Give the client an `auth` function, and core asks it for one:
+A server can ask for a credential before it accepts an upload, or opens a direct send's transfer, for accounts or quotas. On a Dropgate server with accounts on, it's the token [`client.account`](#clientaccount) gives. The server says it needs one in `/api/info`, with `capabilities.upload.credentialRequired: true` or `capabilities.p2p.credentialRequired: true`. Give the client an `auth` function, and core asks it for one:
 
 ```javascript
 const client = new DropgateClient({
@@ -102,13 +102,15 @@ const client = new DropgateClient({
 });
 ```
 
-* It's asked once as each upload starts (`operation: 'hosted.upload'`, `reason: 'required'`), and once more if the server says the credential has expired (`reason: 'expired'`). The request is then made again with the new one. Core keeps no credential beyond the upload it was given for.
-* It's asked once as each direct send starts (`operation: 'direct.send'`, `reason: 'required'`), on a server that says a send needs one. The token goes in the one message that opens the send's transfer on the server's rendezvous, and nowhere else. Receiving never asks: whoever holds a link or a code can use it.
+* It's asked once as each upload starts (`operation: 'hosted.upload'`, `reason: 'required'`), and once more if the server says the credential has expired (`reason: 'expired'`). The request is then made again with the new one. Cancelling an upload can ask too, if its credential has expired and it hasn't been asked again before: the server only drops the upload for whoever may. Core keeps no credential beyond the upload it was given for.
+* It's asked once as each direct send starts (`operation: 'direct.send'`, `reason: 'required'`), on a server that says a send needs one, and once more if the server says it has expired (`reason: 'expired'`): as the send starts, as a receiver accepts, or as its connection to the server is opened again part-way. The token goes in the message that opens the send's transfer on the server's rendezvous, each time it's opened, and nowhere else. If none is given once a receiver has accepted, the transfer goes on, but can't be picked up again if its connection drops. Receiving never asks: whoever holds a link or a code can use it.
 * It's only asked when the server asks for a credential. A server that doesn't say so is sent none, so it never learns who is uploading or sending. Downloads, metadata, links and codes never need one: whoever holds a link can use it.
 * The token is sent only to the client's own server: for an upload, only as `Authorization: Bearer <token>`, on each of its requests (its cancel included); for a direct send, only in the rendezvous message that opens it. It must be [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)'s token68: letters, digits and `-._~+/`, optionally ending in `=`.
 * It never appears in a link, a snapshot, a result, an error or a URL, and a redirect is never followed, so it can't be taken anywhere else.
 
 An upload whose server asks for a credential fails with `AUTH_REQUIRED` if there's no `auth`, or it gives `null` or throws. What it threw isn't kept, not even as the `cause`, since it could quote the credential. A credential that isn't `{ token }` fails with `INVALID_ARGUMENT`, before anything is sent. The server can answer `AUTH_REQUIRED`, `AUTH_EXPIRED` (a second time), `AUTH_DENIED` or `QUOTA_EXCEEDED` ([Errors](errors.md#codes)); none is retried as it is. A direct send whose server asks fails the same way, `send()` rejecting before its transfer is opened.
+
+`signal` aborts when nothing needs the answer any more, as when the upload or send is cancelled: close a sign-in screen you opened for it. Pausing an upload doesn't abort it, since the pause needs the new credential too.
 
 ### client.hosted
 
@@ -120,7 +122,7 @@ Uploads to the server, and downloads from it.
 | `download(opts)` | Download an upload (`id`), or some of its files, into a [sink](#download-sinks), decrypting it with the `secret` from its link if it was encrypted. Gives the download's [handle](#operation-handles) at once |
 | `metadata(opts)` | What the server holds about an upload (`id`, with its `secret`): the files' names and sizes, decrypted if it was encrypted ([below](#metadata)). It takes no lease and counts nothing |
 | `open(opts)` | Open an upload (`id`, with its `secret`) for a page that may download it several times, all counted as one download ([below](#clienthostedopenopts)) |
-| `validate(opts)` | Check files and settings against a server's limits (`files`, `lifetimeMs`, `encrypt`, and the `serverInfo` from `client.server.connect()`), as `upload()` does before it starts, and give `true`. Left out, `encrypt` is what `upload()` would do: encrypted where the server supports it |
+| `validate(opts)` | `client.hosted.validate()` checks files and settings against a server's limits (`files`, `lifetimeMs`, `encrypt`, and the `serverInfo` from `client.server.connect()`), as `upload()` does before it starts, and gives `true`. Left out, `encrypt` is what `upload()` would do: encrypted where the server supports it |
 | `delete(opts)` | Delete an upload (`id`) from the server at once, with the `manageToken` its upload gave ([below](#clienthosteddeleteopts)) |
 
 `upload()` takes `files` (a [file source](#file-sources), a browser `File` or `Blob`, or an array of them), `lifetimeMs` (0 for unlimited, where the server allows it), and optionally `encrypt` (default: encrypted where the server supports it), `maxDownloads`, `filenameOverrides` (names to send instead, by file index), `signal`, `timeouts` (`serverInfoMs` 5000, `initMs` 15000 for the start and for a pause or resume, `chunkMs` 60000 for each chunk, `completeMs` 30000) and `retry` ([below](#retries)). Its completed value, an `UploadResult`, holds `downloadUrl`, the link; `id`, the upload's ID on the server, which is the link's path; `files`, each `name` and `size`; `manageToken`; and `transport`.
@@ -324,13 +326,68 @@ Its result has `valid`, and `transport`, valid or not. A valid one has `type` an
 
 **Changed in 4.0:** `resolve()` asks the server nothing about the input, where 3.x sent the ID or code to the server to resolve (a Dropgate 4 server has no such route); a hosted upload's `type` is `hosted`, where 3.x said `file`.
 
+### client.account
+
+Signing in, on a server that uses accounts (`capabilities.accounts.enabled`). There, uploading and starting a direct transfer need a sign-in ([Credentials](#credentials)), and downloading and receiving never do. Someone joins with an invite, and signs in with the 16-digit number it gave them ([DGUP §3.6](../technical/DGUP.md#36-accounts)).
+
+| Method | Gives | Description |
+| --- | --- | --- |
+| `client.account.signIn({ number })` | `{ token, expiresAt, role, name }` | Sign in with an account number: 16 digits, with or without spaces or hyphens |
+| `client.account.signOut({ token })` | nothing | Sign out: the token stops working |
+| `client.account.session({ token })` | `{ role, name, expiresAt }` | Who the token is signed in as |
+| `client.account.redeem({ invite })` | `{ number, token, expiresAt, role, name }` | Use an invite: make its account, signed in. `invite` is the whole link (`https://<server>/invite#<secret>`, on this client's server), the link without the server's address, or the secret alone |
+| `client.account.rotateNumber({ token })` | `{ number, token, expiresAt }` | Give the account a new number and token. Its old number, and every other token it had, stop working |
+
+`role` is `'user'` or `'admin'` (the type `AccountRole`), `name` is the account's name or `null`, and `expiresAt` is when the sign-in ends, in milliseconds since 1970. Every result here and in `client.admin` has `transport` too.
+
+```javascript
+let token = null; // keep it where only this person can read it
+
+const client = new DropgateClient({
+  server: 'https://files.example.com',
+  auth: async ({ reason, signal }) => {
+    if (reason === 'expired') token = null;
+    token ??= await askToSignIn(signal); // your screen, which calls signIn() below
+    return token ? { token } : null;
+  },
+});
+
+async function signIn(number) {
+  ({ token } = await client.account.signIn({ number }));
+}
+```
+
+> [!IMPORTANT]
+> An account number, a token and an invite are secrets: whoever holds one can use it. The server gives a number once, and can't give it again, so show it to the person and let them save it.
+
+These are true of every call here and in [`client.admin`](#clientadmin):
+
+* **It makes one request, and never makes it again.** It doesn't connect first, so on an [insecure server](#insecure-servers) `insecure-transport` doesn't fire for it: check `client.server.transport` before you ask someone for their number. Each call takes `timeoutMs` (default 15000) and `signal` too. A request whose answer never came may still have worked: an invite may be used, or a number changed.
+* **Core keeps nothing.** Each call takes the token it acts with, and never asks the client's `auth`. A number goes only in the sign-in's body, an invite's secret only in the redeem's, and a token only in `Authorization`, all to the client's own server. Each is in the call's own result, and never in an error, a snapshot or a URL.
+* **What's given is checked first.** A number, invite, token, ID, role or name that can't be one fails with `INVALID_ARGUMENT`, and nothing is sent.
+* **It throws a [`DropgateError`](errors.md)**, always in core's own words: `SIGN_IN_FAILED`, `ACCOUNT_DISABLED`, `INVITE_INVALID`, `AUTH_EXPIRED` for a token that has ended, or `RATE_LIMITED` after too many wrong numbers and invites, with how long to wait in `details.retryAfterMs`. On a server that doesn't use accounts, it's `CAPABILITY_UNSUPPORTED`. These errors have no `cause`.
+
+### client.admin
+
+Managing a server's accounts and invites, with an admin's token. Every call fails with `AUTH_DENIED` for a user's.
+
+| Method | Gives | Description |
+| --- | --- | --- |
+| `client.admin.list({ token })` | `{ accounts, invites }` | Every account (`id`, `role`, `name`, `disabled`, and `you` for the one asking), and every invite nobody has used yet (`id`, `role`, `name`, `expiresAt`) |
+| `client.admin.invite({ token, role, name? })` | `{ id, link, expiresAt }` | Make an invite for a `'user'` or an `'admin'`. Its link works once. Only this result has it: `list()` doesn't |
+| `client.admin.revokeInvite({ token, id })` | nothing | Withdraw an invite: its link stops working |
+| `client.admin.update({ token, id, name?, role?, disabled? })` | the account, as in `list()` | Change an account's name (`null` for none) or role, or disable or enable it. At least one is needed, and what's left out stays as it is. A disabled account is signed out, and can't sign in |
+| `client.admin.remove({ token, id })` | nothing | Remove an account: it's signed out, and its number stops working |
+
+A name is up to 64 characters, with no control characters. An account or invite that isn't there is `NOT_FOUND`, and a change that would leave the server no admin is `LAST_ADMIN`. The link is `https://<server>/invite#<secret>`, at the address this client was given, so give it the one people use.
+
 ### client.server
 
 | Member | Description |
 | --- | --- |
 | `baseUrl` | The server's address, such as `https://dropgate.example`. It never changes |
 | `transport` | `{ secure }`: `false` for an [insecure server](#insecure-servers) |
-| `connect(opts?)` | Ask for the server's info and check, for each protocol, that this client can work with it. The answer is kept: later calls give it without a request, and calls made together share one. Every other call connects first, so calling it yourself is only needed to check a server, such as for a "Test Connection" button |
+| `connect(opts?)` | Ask for the server's info and check, for each protocol, that this client can work with it. The answer is kept: later calls give it without a request, and calls made together share one. Every other call connects first, but for `client.account`'s and `client.admin`'s, so calling it yourself is only needed to check a server, such as for a "Test Connection" button |
 | `info(opts?)` | Ask the server for its info now, without keeping it or checking compatibility |
 | `on('insecure-transport', listener)` | Calls `listener` with `{ baseUrl, transport }` as the client connects to an [insecure server](#insecure-servers). Returns a function that stops listening |
 
@@ -347,6 +404,7 @@ The server's info (`ServerInfo`) is what it gives in `/api/info`:
 | `capabilities.upload` | `enabled`, `maxSizeMB` (0 for no limit), `maxLifetimeHours` (0 for unlimited), `maxFileDownloads` (the most an upload's `maxDownloads` may be, and what it is when left out; 0 for no limit), `e2ee`, `chunkSize` in bytes, `maxPauseMinutes` (how long a paused upload or download is held; 0 when pausing is off, [Pausing](#pausing)), and `credentialRequired` ([Credentials](#credentials)) |
 | `capabilities.p2p` | `enabled`, `iceServers` (its STUN servers, `[]` with STUN off; core uses only the `stun:` and `stuns:` addresses in it, with no username or credential), `codeLetters` (how many of a code's letters are the server's: 2 or 3, or 0 with codes off) and `credentialRequired` ([Credentials](#credentials)), for direct transfers |
 | `capabilities.webUI` | `enabled` |
+| `capabilities.accounts` | `enabled`, and `webAdmin`: whether the Web UI has the page admins manage accounts on ([client.account](#clientaccount)) |
 
 ### client.operations
 

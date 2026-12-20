@@ -1,4 +1,5 @@
 import { CancelScope } from '../cancel.js';
+import type { OperationCredentials } from '../credentials.js';
 import type { CryptoProvider } from '../crypto/index.js';
 import { DropgateError, directTransferDisabled, withTransport } from '../errors.js';
 import { startOperation } from '../operation.js';
@@ -19,7 +20,7 @@ import { normalizeCode, type LocatorLetters } from '../dgdtp/codes.js';
 import type { DirectOutcome as EngineOutcome, DirectState, PausedBy } from '../dgdtp/engine.js';
 import { LINK_SECRET_BYTES } from '../dgdtp/keys.js';
 import { receiveDirect, type DirectReceiver } from '../dgdtp/receive.js';
-import { receiverRendezvous, rendezvousUrl, senderRendezvous, type WebSocketClass } from '../dgdtp/rendezvous.js';
+import { receiverRendezvous, rendezvousUrl, senderRendezvous, type RoomCredential, type WebSocketClass } from '../dgdtp/rendezvous.js';
 import { sendDirect, type DirectSender } from '../dgdtp/send.js';
 import { webRtcPeer, type RtcIceServer, type RtcPeerConnectionClass } from '../dgdtp/webrtc.js';
 
@@ -143,8 +144,8 @@ export interface DirectHost {
   connect(opts: RequestOptions): Promise<{ serverInfo: ServerInfo; dgdtp: { compatible: boolean } }>;
   /** Throws VERSION_UNSUPPORTED if the server's DGDTP major isn't this client's. */
   requireDirect(compat: { serverInfo: ServerInfo; dgdtp: { compatible: boolean } }): void;
-  /** The token of a direct send's credential, asked of the client's `auth` provider (AUTH_REQUIRED without one). */
-  credential(signal: AbortSignal): Promise<string>;
+  /** A direct send's credential, asked of the client's `auth` provider (AUTH_REQUIRED without one). */
+  credentials(signal: AbortSignal): Promise<OperationCredentials>;
   /** What each running direct transfer does as the app closes, for `client.direct.appClosing()`: there from its start to its end. */
   readonly appClosers: Set<() => void>;
 }
@@ -350,6 +351,25 @@ function stamped<A extends unknown[], R>(transport: Transport, step: (...args: A
 // ---------------------------------------------------------------------------
 // Sending.
 
+/** A send's credential, as its rooms use it. The send's own cancel (`cancelled`) ends a renewal, as the room's closing does. */
+function sendCredential(credentials: OperationCredentials, cancelled: AbortSignal): RoomCredential {
+  return {
+    token: () => credentials.token() ?? '',
+    renew: async (closed) => {
+      const either = new AbortController();
+      const onAbort = () => either.abort((cancelled.aborted ? cancelled : closed).reason);
+      const signals = [cancelled, closed];
+      for (const signal of signals) signal.addEventListener('abort', onAbort, { once: true });
+      if (signals.some((signal) => signal.aborted)) onAbort();
+      try {
+        return await credentials.renew(either.signal);
+      } finally {
+        for (const signal of signals) signal.removeEventListener('abort', onAbort);
+      }
+    },
+  };
+}
+
 /**
  * Starts a direct send: the files and options checked, the server asked
  * whether it does direct transfers (and for a credential when it says a send
@@ -373,12 +393,13 @@ export async function startDirectSend(host: DirectHost, opts: DirectSendOptions)
   try {
     scope.throwIfCancelled();
     const server = directServer(host, await host.connect({ signal: scope.signal }));
-    // Asked only when the server says a send needs one; carried in CREATE and nowhere else.
-    const credential = server.credentialRequired ? await host.credential(scope.signal) : undefined;
+    // Asked only when the server says a send needs one; carried in CREATE and nowhere else. Both rooms share it, so
+    // one that has expired is renewed once for the whole send.
+    const credentials = server.credentialRequired ? await host.credentials(scope.signal) : undefined;
     scope.throwIfCancelled();
     const rendezvousOptions = {
       url: rendezvousUrl(host.baseUrl), WebSocket, random: (length: number) => host.provider.randomBytes(length),
-      ...(credential !== undefined ? { credential } : {}),
+      ...(credentials ? { credential: sendCredential(credentials, scope.signal) } : {}),
     };
     const opening = sendDirect(host.provider, {
       files,
