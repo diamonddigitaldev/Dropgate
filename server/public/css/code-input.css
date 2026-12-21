@@ -181,7 +181,7 @@
 }
 
 .code-status.is-error {
-  color: var(--bs-danger-text-emphasis);
+  color: var(--bs-form-invalid-color);
 }
 
 .code-entry.has-status .code-hint {

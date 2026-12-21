@@ -11,6 +11,11 @@
 //   WebSocket message did either. The one exception is
 //   a file uploaded without encryption: the server stores its name, so the
 //   upload's own requests may carry it in their bodies.
+// - on a server with accounts, an account number went only in the body of a
+//   sign-in, an invite's secret only in the body of a redeem, and a sign-in's
+//   token only in an Authorization header or a WebSocket message (a direct
+//   send opens its transfer with it); none in a URL. No number or token is in
+//   the server's output. The browser's own sign-ins are noted as they happen.
 import { expect } from '@playwright/test';
 
 /** The file names and keys a test's flows have handled, and the WebSocket messages its pages sent. */
@@ -52,13 +57,69 @@ export class Secrets {
     addCode(code) {
         this.codes.add(code);
     }
+
+    /** Account numbers, as their 16 digits. */
+    numbers = new Set();
+    /** Sign-in tokens. */
+    tokens = new Set();
+    /** Invites' secrets. */
+    invites = new Set();
+    /** Responses still being read for the numbers and tokens in them (keepSecretsFor()). */
+    reading = [];
+
+    /** Note an account number, written any way. */
+    addNumber(number) {
+        this.numbers.add(String(number).replace(/\D/g, ''));
+    }
+
+    /** Note a sign-in's token. */
+    addToken(token) {
+        this.tokens.add(token);
+    }
+
+    /** Note an invite's secret, or the secret in an invite's link. */
+    addInvite(invite) {
+        this.invites.add(String(invite).replace(/^.*#/, ''));
+    }
+
+    /** Note an account made outside the browser: { number, token }. */
+    addAccount({ number, token }) {
+        if (number) this.addNumber(number);
+        if (token) this.addToken(token);
+    }
 }
+
+/** The account routes whose answers hold a token, and maybe a number. */
+const SIGNS_IN = /^\/api\/v4\/account\/(sign-in|redeem|number)$/;
 
 const secretsByContext = new WeakMap();
 
 /** Make a browser context's pages note what they handle in `secrets`. */
 export function keepSecretsFor(context, secrets) {
     secretsByContext.set(context, secrets);
+    // The tokens a page sends, and the numbers it signs in with.
+    context.on('request', (request) => {
+        const bearer = /^Bearer (\S+)$/.exec(request.headers().authorization ?? '');
+        if (bearer) secrets.addToken(bearer[1]);
+        if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v4/account/sign-in') {
+            try {
+                const { number } = JSON.parse(request.postData() ?? '{}');
+                if (typeof number === 'string') secrets.addNumber(number);
+            } catch {
+                // Not JSON: the server refuses it, and nothing is in it to note.
+            }
+        }
+    });
+    // The tokens and numbers the server gives it.
+    context.on('response', (response) => {
+        if (response.request().method() !== 'POST' || !SIGNS_IN.test(new URL(response.url()).pathname)) return;
+        secrets.reading.push(response.json().then((body) => secrets.addAccount(body ?? {}), () => {}));
+    });
+}
+
+/** Wait until every answer keepSecretsFor() is reading has been read. */
+export async function secretsRead(secrets) {
+    await Promise.allSettled(secrets.reading);
 }
 
 /**
@@ -87,12 +148,32 @@ function spellings(text) {
     ];
 }
 
-/** Everything to look for, as { what, forms }, each form a Buffer. */
-function lookFor(secrets, { storedNames }) {
+/**
+ * Everything to look for, as { what, kind, forms }, each form a Buffer. `kind`
+ * is 'storedName' for a name the server keeps, 'number', 'token' or 'invite'
+ * for an account's, and 'file' for the rest.
+ */
+function lookFor(secrets) {
     const wanted = [];
-    const names = storedNames ? [...secrets.names, ...secrets.storedNames] : secrets.names;
-    for (const name of names) {
-        wanted.push({ what: `the file name "${name}"`, forms: spellings(name).map((s) => Buffer.from(s)) });
+    for (const name of secrets.names) {
+        wanted.push({ what: `the file name "${name}"`, kind: 'file', forms: spellings(name).map((s) => Buffer.from(s)) });
+    }
+    for (const name of secrets.storedNames) {
+        wanted.push({ what: `the file name "${name}"`, kind: 'storedName', forms: spellings(name).map((s) => Buffer.from(s)) });
+    }
+    for (const number of secrets.numbers) {
+        const groups = number.match(/\d{4}/g);
+        wanted.push({
+            what: `the account number ${groups.join(' ')}`,
+            kind: 'number',
+            forms: [number, groups.join(' '), groups.join('-')].flatMap(spellings).map((s) => Buffer.from(s)),
+        });
+    }
+    for (const token of secrets.tokens) {
+        wanted.push({ what: `the sign-in token ${token.slice(0, 6)}…`, kind: 'token', forms: spellings(token).map((s) => Buffer.from(s)) });
+    }
+    for (const invite of secrets.invites) {
+        wanted.push({ what: `the invite ${invite.slice(0, 6)}…`, kind: 'invite', forms: spellings(invite).map((s) => Buffer.from(s)) });
     }
     for (const code of secrets.codes) {
         const compact = code.replace('-', '');
@@ -101,6 +182,7 @@ function lookFor(secrets, { storedNames }) {
         const forms = [code, compact, `${code.slice(0, 4)} ${code.slice(5)}`, password, `${password.slice(0, 2)}-${password.slice(2)}`];
         wanted.push({
             what: `the code ${code} or its password`,
+            kind: 'file',
             forms: [...new Set(forms.flatMap((f) => [f, f.toLowerCase()]))].flatMap(spellings).map((s) => Buffer.from(s)),
         });
     }
@@ -108,6 +190,7 @@ function lookFor(secrets, { storedNames }) {
         const raw = Buffer.from(key, 'base64');
         wanted.push({
             what: `the key from the link to ${path}`,
+            kind: 'file',
             forms: [...spellings(key), raw.toString('base64url'), raw.toString('hex')].map((s) => Buffer.from(s)).concat([raw]),
         });
     }
@@ -129,31 +212,42 @@ function withDecoded(text) {
 
 const found = (haystacks, { forms }) => haystacks.some((h) => forms.some((f) => h.includes(f)));
 
+/** Whether a request's body is where the server is meant to get this secret. */
+function bodyMayHold(kind, method, pathname) {
+    if (method !== 'POST') return false;
+    if (kind === 'storedName') return pathname.startsWith('/upload/') || pathname === '/api/v4/uploads';
+    if (kind === 'number') return pathname === '/api/v4/account/sign-in';
+    if (kind === 'invite') return pathname === '/api/v4/account/redeem';
+    return false;
+}
+
 /**
- * Every file name and key that reached the server in a request, or went out in
- * a WebSocket message a page sent, each described with where it was found. The
- * name of a file uploaded without encryption only counts outside the body of an
- * upload request, which is where the server is meant to get it.
+ * Every file name, key and account secret that reached the server in a
+ * request, or went out in a WebSocket message a page sent, each described with
+ * where it was found. The name of a file uploaded without encryption only
+ * counts outside the body of an upload request, which is where the server is
+ * meant to get it; an account number outside a sign-in's body, an invite
+ * outside a redeem's, and a token outside an Authorization header and the
+ * WebSocket messages that open a direct send's transfer.
  * @param {{ requests: () => { method: string, url: string, headers: object, body: Buffer }[] }} server
  * @param {Secrets} secrets
  * @returns {string[]}
  */
 export function secretsSent(server, secrets) {
-    const all = lookFor(secrets, { storedNames: true });
-    const allButStoredNames = lookFor(secrets, { storedNames: false });
+    const all = lookFor(secrets);
     const leaks = [];
 
     for (const { method, url, headers, body } of server.requests()) {
-        const request = `${method} ${new URL(url, 'http://server').pathname}`;
+        const { pathname } = new URL(url, 'http://server');
+        const request = `${method} ${pathname}`;
         const inUrl = withDecoded(url);
-        const inHeaders = Object.values(headers).flat().flatMap((v) => withDecoded(String(v)));
-        const isUpload = method === 'POST' && (url.startsWith('/upload/') || url === '/api/v4/uploads');
+        const headersBut = (skip) => Object.entries(headers).filter(([name]) => name.toLowerCase() !== skip).flatMap(([, v]) => [v].flat()).flatMap((v) => withDecoded(String(v)));
+        const inHeaders = headersBut(null);
+        const inHeadersButAuthorization = headersBut('authorization');
         for (const secret of all) {
             if (found(inUrl, secret)) leaks.push(`${secret.what}, in the URL of ${request}`);
-            if (found(inHeaders, secret)) leaks.push(`${secret.what}, in a header of ${request}`);
-        }
-        for (const secret of isUpload ? allButStoredNames : all) {
-            if (found([body], secret)) leaks.push(`${secret.what}, in the body of ${request}`);
+            if (found(secret.kind === 'token' ? inHeadersButAuthorization : inHeaders, secret)) leaks.push(`${secret.what}, in a header of ${request}`);
+            if (!bodyMayHold(secret.kind, method, pathname) && found([body], secret)) leaks.push(`${secret.what}, in the body of ${request}`);
         }
     }
 
@@ -161,7 +255,17 @@ export function secretsSent(server, secrets) {
         // Playwright gives a text message as a string, but Firefox's has one character per UTF-8 byte.
         const message = typeof payload === 'string' ? [Buffer.from(payload), Buffer.from(payload, 'latin1')] : [payload];
         for (const secret of all) {
+            if (secret.kind === 'token') continue;
             if (found(message, secret)) leaks.push(`${secret.what}, in a WebSocket message to ${new URL(url).pathname}`);
+        }
+    }
+
+    // The server's output: no number or token, written any way. (An invite can
+    // be: the server logs its first admin's.)
+    if (server.output) {
+        const output = [Buffer.from(server.output.stdout ?? ''), Buffer.from(server.output.stderr ?? '')];
+        for (const secret of all) {
+            if ((secret.kind === 'number' || secret.kind === 'token') && found(output, secret)) leaks.push(`${secret.what}, in the server's output`);
         }
     }
 
@@ -174,7 +278,7 @@ export function secretsSent(server, secrets) {
  * @param {Secrets} secrets
  */
 export function expectNoSecretsSent(server, secrets) {
-    expect(secretsSent(server, secrets), 'file names and keys the server was sent').toEqual([]);
+    expect(secretsSent(server, secrets), 'file names, keys and account secrets the server was sent').toEqual([]);
 }
 
 /**

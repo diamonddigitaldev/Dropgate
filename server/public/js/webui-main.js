@@ -1,7 +1,8 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
-import { copyToClipboard, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
+import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
+import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -138,7 +139,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-const coreClient = pageClient();
+// On a server with accounts, an upload or a direct send asks the page's sign-in (account.js).
+const coreClient = pageClient({ auth: accountAuth });
 /** Counts a direct send's time left down while it's reconnecting. */
 const reconnectTimer = everySecond();
 
@@ -257,14 +259,30 @@ function setSelected(btnA, btnB, aSelected) {
   btnB?.setAttribute("aria-selected", !aSelected ? "true" : "false");
 }
 
+/** The card the page shows: 'main' | 'progress' | 'p2pwait' | 'share'. */
+let panelShown = 'main';
+/** Whether the invite view (account.js) has the cards hidden. */
+let away = false;
+
 function showPanels(which) {
-  // which: 'main' | 'progress' | 'p2pwait' | 'share'
+  panelShown = which;
+  paintPanels();
+}
+
+function paintPanels() {
+  const which = away ? null : panelShown;
   setHidden(els.panels, which !== 'main');
   setHidden(els.progressCard, which !== 'progress');
   setHidden(els.p2pWaitCard, which !== 'p2pwait');
   setHidden(els.shareCard, which !== 'share');
   // Hide code card when not in main view
   setHidden(els.codeCard, which !== 'main');
+}
+
+/** The invite view hides the page's cards, and leaving it shows them as they were. */
+function setAway(on) {
+  away = on;
+  paintPanels();
 }
 
 function updateFileUI() {
@@ -480,7 +498,19 @@ function showInsecureUploadModal() {
  * @returns {Promise<boolean>} Whether the transfer may go ahead.
  */
 function acceptPlainHttpFor(transfer) {
-  return askBeforePlainHttp(transfer, els.startBtn);
+  // With accounts on, the page could be changed to read the number too.
+  return askBeforePlainHttp(transfer, els.startBtn, accountsOn() ? 'filesAndNumber' : 'files');
+}
+
+/**
+ * Why a transfer failed, in core's words, but for one that needed a sign-in
+ * it didn't get, which says so as the desktop app's card does.
+ */
+function failureReason(err, fallback) {
+  if (DropgateError.is(err, 'AUTH_REQUIRED') || DropgateError.is(err, 'AUTH_EXPIRED')) {
+    return `${state.info?.name || location.host} needs a sign-in.`;
+  }
+  return sentence(err?.message || fallback);
 }
 
 function updateCapabilitiesUI() {
@@ -587,6 +617,8 @@ async function loadServerInfo() {
   const p2p = info?.capabilities?.p2p;
   state.p2pEnabled = Boolean(p2p?.enabled);
 
+  setAccountsEnabled(info?.capabilities?.accounts?.enabled);
+
   updateCapabilitiesUI();
   applyLifetimeDefaults();
   updateStartEnabled();
@@ -618,6 +650,16 @@ function lifetimeMsFromUI() {
 const lifetimeTooLong = (maxH) => `Too long: This server keeps files up to ${hours(maxH)}.`;
 
 /**
+ * A field's help line, in red when it says what's wrong with the field, which
+ * is marked invalid too, so colour never carries it alone.
+ */
+function markField(input, help, wrong) {
+  help.className = wrong ? 'form-text is-error' : 'form-text text-body-secondary';
+  if (wrong) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+}
+
+/**
  * Lifetime's help line says what the server allows, or in red why the value
  * isn't one it takes, as the desktop app's does. What's typed is never changed.
  */
@@ -634,7 +676,7 @@ function validateLifetimeInput() {
   if (why) els.lifetimeHelp.textContent = why;
   else if (maxH === 0) els.lifetimeHelp.textContent = 'No time limit on this server.';
   else if (limited) els.lifetimeHelp.textContent = `Up to ${hours(maxH)}.`;
-  els.lifetimeHelp.className = why ? 'form-text text-danger-emphasis' : 'form-text text-body-secondary';
+  markField(els.lifetimeValue, els.lifetimeHelp, Boolean(why));
   return !why;
 }
 
@@ -646,39 +688,39 @@ function validateMaxDownloadsInput() {
   const value = readMaxDownloads();
   if (value === null) {
     els.maxDownloadsHelp.textContent = max === 0 ? 'Enter a whole number: 0 or more.' : `Enter a whole number from 1 to ${max}.`;
-    els.maxDownloadsHelp.className = 'form-text text-danger-emphasis';
+    markField(els.maxDownloadsValue, els.maxDownloadsHelp, true);
     return false;
   }
 
   // Server allows unlimited (0) - any value is valid
   if (max === 0) {
     els.maxDownloadsHelp.textContent = '0 means unlimited downloads.';
-    els.maxDownloadsHelp.className = 'form-text text-body-secondary';
+    markField(els.maxDownloadsValue, els.maxDownloadsHelp, false);
     return true;
   }
 
   // Server has limit of 1 - input should be disabled anyway
   if (max === 1) {
     els.maxDownloadsHelp.textContent = 'This server allows 1 download.';
-    els.maxDownloadsHelp.className = 'form-text text-body-secondary';
+    markField(els.maxDownloadsValue, els.maxDownloadsHelp, false);
     return true;
   }
 
   // Server has limit > 1
   if (value === 0) {
     els.maxDownloadsHelp.textContent = `This server doesn't allow unlimited downloads. It allows up to ${countOf(max, 'download')}.`;
-    els.maxDownloadsHelp.className = 'form-text text-danger-emphasis';
+    markField(els.maxDownloadsValue, els.maxDownloadsHelp, true);
     return false;
   }
 
   if (value > max) {
     els.maxDownloadsHelp.textContent = `Too many: This server allows up to ${countOf(max, 'download')}.`;
-    els.maxDownloadsHelp.className = 'form-text text-danger-emphasis';
+    markField(els.maxDownloadsValue, els.maxDownloadsHelp, true);
     return false;
   }
 
   els.maxDownloadsHelp.textContent = `Up to ${countOf(max, 'download')}.`;
-  els.maxDownloadsHelp.className = 'form-text text-body-secondary';
+  markField(els.maxDownloadsValue, els.maxDownloadsHelp, false);
   return true;
 }
 
@@ -861,6 +903,8 @@ async function startStandardUpload() {
   // server could read the files.
   if (!(await acceptPlainHttpFor('upload'))) return;
   if (!encrypt && !(await showInsecureUploadModal())) return;
+  // Signed out on a server that needs a sign-in: Sign In first. Cancel leaves the page as it is.
+  if (state.info?.capabilities?.upload?.credentialRequired && !(await signInFirst('hosted.upload', els.startBtn))) return;
 
   const lifetimeMs = lifetimeMsFromUI();
   els.tagline.textContent = 'Standard Upload';
@@ -997,7 +1041,7 @@ async function pauseOrResume(upload, action) {
 
 function showUploadFailed(err, totalSize) {
   console.error(err);
-  const reason = sentence(err?.message || 'The upload stopped.');
+  const reason = failureReason(err, 'The upload stopped.');
   showProgress({ title: 'Upload Failed', sub: reason, percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'error', iconColor: 'text-danger' });
   showToast(`Upload failed: ${reason}`, 'danger');
 }
@@ -1147,6 +1191,7 @@ async function startP2PSendFlow() {
     return;
   }
   if (!(await acceptPlainHttpFor('send'))) return;
+  if (state.info?.capabilities?.p2p?.credentialRequired && !(await signInFirst('direct.send', els.startBtn))) return;
 
   const files = [...state.files];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
@@ -1159,13 +1204,13 @@ async function startP2PSendFlow() {
     send = await coreClient.direct.send({ files });
   } catch (err) {
     console.error(err);
-    showDirectEnd({ icon: 'error', color: 'text-danger', title: 'Transfer Failed', sub: sentence(err?.message || "The transfer couldn't start.") });
+    showDirectEnd({ icon: 'error', color: 'text-danger', title: 'Transfer Failed', sub: failureReason(err, "The transfer couldn't start.") });
     return;
   }
   state.direct = send;
 
   // Copy and the QR code read the link as it's shown.
-  els.copyP2PLink.onclick = () => copyToClipboard(els.p2pLink.value).then(() => showToast('Link copied.', 'success'));
+  els.copyP2PLink.onclick = () => copyWithTick(els.copyP2PLink, els.p2pLink.value).then(() => showToast('Link copied.', 'success'));
   els.qrP2PLink.onclick = () => showQRModal(els.p2pLink.value, els.qrP2PLink);
   els.cancelP2P.onclick = () => send.cancel();
   els.cancelP2PSend.onclick = () => send.cancel();
@@ -1203,7 +1248,7 @@ async function startP2PSendFlow() {
     showDirectEnd({ icon: 'cancel', color: 'text-secondary', title: declined ? 'Transfer Declined' : 'Transfer Cancelled', sub: text });
   } else {
     console.error(outcome.error);
-    showDirectEnd({ icon: 'error', color: 'text-danger', title: 'Transfer Failed', sub: sentence(outcome.error?.message || 'The transfer stopped.') });
+    showDirectEnd({ icon: 'error', color: 'text-danger', title: 'Transfer Failed', sub: failureReason(outcome.error, 'The transfer stopped.') });
   }
 }
 
@@ -1301,7 +1346,7 @@ function wireUI() {
   });
 
   // Share actions
-  els.copyShare?.addEventListener('click', () => copyToClipboard(els.shareLink.value).then(() => showToast('Link copied.', 'success')));
+  els.copyShare?.addEventListener('click', () => copyWithTick(els.copyShare, els.shareLink.value).then(() => showToast('Link copied.', 'success')));
   els.qrShare?.addEventListener('click', () => showQRModal(els.shareLink.value, els.qrShare));
   els.newUpload?.addEventListener('click', resetToMain);
   els.deleteUpload?.addEventListener('click', deleteUploaded);
@@ -1335,7 +1380,9 @@ function wireUI() {
   // Escape closes the modal that's open, as Cancel. With no modal, it resets
   // the page, but never under an upload or a direct send, whose card (and,
   // paused, its Resume) would go while it carries on: Cancel ends a direct send.
+  // The account menu takes it first, and the invite view ignores it.
   escapeClosesModals(() => {
+    if (accountEscape()) return;
     if (!state.upload && !state.direct) resetToMain();
   });
 
@@ -1345,6 +1392,7 @@ function wireUI() {
 
 async function init() {
   wireUI();
+  mountAccounts({ client: coreClient, showToast, setAway });
 
   try {
     await loadServerInfo();

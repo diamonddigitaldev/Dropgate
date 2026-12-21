@@ -44,6 +44,23 @@ main {
   border: 1px solid var(--bs-warning-border-subtle);
 }
 
+/* A borderless dialog's title sits 16px from what's under it. Bootstrap pads
+   both the header and the body by 1rem, which made it 32px. */
+.modal-header.border-0 {
+  padding-bottom: 0.5rem;
+}
+
+.modal-header.border-0 + .modal-body {
+  padding-top: 0.5rem;
+}
+
+/* What's wrong with a field, in its help line's place: Bootstrap's own red for
+   a field in error (4.53:1 on white; its dark theme's is lighter), where
+   text-danger-emphasis is nearly black in the light theme. */
+.form-text.is-error {
+  color: var(--bs-form-invalid-color);
+}
+
 #icon-container .material-icons-round {
   font-size: 3rem;
 }

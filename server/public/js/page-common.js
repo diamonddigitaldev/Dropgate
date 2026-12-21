@@ -13,9 +13,13 @@ const CRYPTO_WORKER = '/js/dropgate-core-worker.js';
  * Without a secure context core encrypts on its own JavaScript crypto, which
  * would hold the page's thread for every chunk: the crypto worker, served
  * beside core, does it there instead. With Web Crypto it's never made.
+ *
+ * `auth` is core's credential provider, for a page that signs in (the home
+ * page, account.js). No other page asks for one: downloading and receiving
+ * never need a sign-in.
  */
-export function pageClient() {
-  return new DropgateClient({ server: location.origin, cryptoWorker: CRYPTO_WORKER, allowInsecure: location.protocol === 'http:' });
+export function pageClient({ auth } = {}) {
+  return new DropgateClient({ server: location.origin, cryptoWorker: CRYPTO_WORKER, allowInsecure: location.protocol === 'http:', ...(auth ? { auth } : {}) });
 }
 
 /**
@@ -38,21 +42,32 @@ if (plainHttp) document.getElementById('insecure-banner')?.removeAttribute('hidd
  */
 export const canStream = () => window.isSecureContext && Boolean(window.streamSaver?.createWriteStream);
 
-/** The warning's button, for each transfer it comes before. */
+/** The warning's button, for each transfer it comes before, and for signing in. */
 export const PLAIN_HTTP_BUTTONS = Object.freeze({
   upload: 'Upload Anyway',
   send: 'Send Anyway',
   download: 'Download Anyway',
   connect: 'Connect Anyway',
+  signIn: 'Sign In Anyway',
+});
+
+/**
+ * What the warning says could be read. On a server with accounts, an upload
+ * or a send can ask for the account number too (account.js).
+ */
+export const PLAIN_HTTP_TEXTS = Object.freeze({
+  files: 'Someone on this network could change this page to read your files.',
+  filesAndNumber: 'Someone on this network could change this page to read your files and account number.',
+  number: 'Someone on this network could change this page to read your account number.',
 });
 
 let plainHttpAccepted = false;
 
 /**
- * Before a transfer on a plain-HTTP page, the "Connection Not Secure"
- * warning, once per page load: `ask(button)` shows it with the button for
- * `transfer` and says whether that button was pressed. Cancel asks again next
- * time. Nothing is kept, so a reload asks again. Elsewhere it never asks.
+ * Before a transfer or a sign-in on a plain-HTTP page, the "Connection Not
+ * Secure" warning, once per page load: `ask(button)` shows it with the button
+ * for `transfer` and says whether that button was pressed. Cancel asks again
+ * next time. Nothing is kept, so a reload asks again. Elsewhere it never asks.
  * @param {keyof typeof PLAIN_HTTP_BUTTONS} transfer
  * @param {(button: string) => Promise<boolean>} ask
  * @returns {Promise<boolean>} Whether the transfer may go ahead.
@@ -73,6 +88,28 @@ export function copyToClipboard(value) {
   if (navigator.clipboard) return navigator.clipboard.writeText(value).catch(() => copyFromTextBox(value));
   copyFromTextBox(value);
   return Promise.resolve();
+}
+
+/** How long a Copy button shows its tick. */
+export const COPIED_MS = 1500;
+
+/**
+ * Copies `value` from a Copy button on its box: the button's icon turns into a
+ * tick for 1.5 s, as the desktop app's does. Its name stays the same.
+ * @param {HTMLButtonElement} button - Holds one icon (.material-icons-round).
+ * @param {string} value
+ * @returns {Promise<void>} Once it's copied.
+ */
+export async function copyWithTick(button, value) {
+  await copyToClipboard(value);
+  const icon = button.querySelector('.material-icons-round');
+  if (!icon) return;
+  clearTimeout(Number(button.dataset.tickTimer));
+  icon.textContent = 'check';
+  button.dataset.tickTimer = String(setTimeout(() => {
+    icon.textContent = 'content_copy';
+    delete button.dataset.tickTimer;
+  }, COPIED_MS));
 }
 
 function copyFromTextBox(value) {

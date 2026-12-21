@@ -18,6 +18,29 @@
 <body>
   <main>
     <div class="container-main">
+      <%# The corner: Sign In, or who's signed in with their menu (account.js). Only on a server with accounts on. %>
+      <div class="acct-bar" id="accountBar" hidden>
+        <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="signInBtn">
+          <span class="material-icons-round" aria-hidden="true">login</span>Sign In
+        </button>
+        <div class="acct-menu" id="accountMenu" hidden>
+          <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenuList">
+            <span class="material-icons-round" aria-hidden="true">account_circle</span><span class="acct-name" id="accountName">Account</span><span class="material-icons-round" aria-hidden="true">expand_more</span>
+          </button>
+          <div class="dropdown-menu acct-dropdown" id="accountMenuList">
+            <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
+            <div role="menu" aria-labelledby="accountSignedInAs">
+              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="rotateNumberBtn">
+                <span class="material-icons-round" aria-hidden="true">autorenew</span>Rotate Account Number
+              </button>
+              <hr class="dropdown-divider" />
+              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="signOutBtn">
+                <span class="material-icons-round" aria-hidden="true">logout</span>Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
       <%- include('../partials/header') %>
         <p id="tagline" class="lead text-center mb-4">Send files securely, or enter a sharing code to receive.</p>
         <%- include('../partials/insecure-banner') %>
@@ -86,7 +109,7 @@
                 <div id="optLifetime" class="mb-3">
                   <div class="form-label fw-semibold mb-1">File lifetime</div>
                   <div class="input-group">
-                    <input id="lifetimeValue" class="form-control" type="number" min="0" step="0.5" value="24" />
+                    <input id="lifetimeValue" class="form-control" type="number" min="0" step="0.5" value="24" aria-describedby="lifetimeHelp" />
                     <select id="lifetimeUnit" class="form-select" aria-label="Lifetime unit" style="max-width: 9rem;">
                       <option value="minutes">Minutes</option>
                       <option value="hours" selected>Hours</option>
@@ -100,7 +123,7 @@
                 <div id="optMaxDownloads" class="mb-3">
                   <div class="form-label fw-semibold mb-1">Max downloads</div>
                   <div class="input-group">
-                    <input id="maxDownloadsValue" class="form-control" type="number" min="0" step="1" value="1" />
+                    <input id="maxDownloadsValue" class="form-control" type="number" min="0" step="1" value="1" aria-describedby="maxDownloadsHelp" />
                     <span class="input-group-text">downloads</span>
                   </div>
                   <div class="form-text" id="maxDownloadsHelp">Loading…</div>
@@ -190,6 +213,46 @@
           </div>
         </div>
 
+        <%# The invite view (account.js): an invite's link, /invite#<secret>, opens the home page with this in place of its cards. %>
+        <div id="inviteCard" class="card shadow-sm mt-4 border border-primary invite-card" hidden>
+          <div class="card-body p-4 text-center">
+            <div class="text-primary mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">person_add</span></div>
+            <h2 class="h5 mb-2">You&#39;re Invited</h2>
+            <div class="text-body-secondary">Accept to get an account on <%= serverName %>.</div>
+            <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+              <button class="btn btn-secondary" id="inviteNotNow" type="button">Not Now</button>
+              <button class="btn btn-primary" id="inviteAccept" type="button">Accept</button>
+            </div>
+          </div>
+        </div>
+
+        <%# The new account's number, once, after Accept or Redeem Invite: a form, so a password manager can keep it as this server's. %>
+        <div id="numberCard" class="card shadow-sm mt-4 border border-success invite-card" hidden>
+          <form class="card-body p-4 text-center" id="numberForm" novalidate>
+            <div class="text-success mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">check_circle</span></div>
+            <h2 class="h5 mb-2">Your Account Number</h2>
+            <div class="text-body-secondary" id="numberAdmin" hidden>You&#39;re an admin of <%= serverName %>.</div>
+            <input type="text" class="visually-hidden" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly data-server-address />
+            <div class="input-group number-group mt-3">
+              <input class="form-control number-box" id="newNumber" name="password" readonly autocomplete="new-password" aria-label="Account number" />
+              <button type="button" class="btn btn-outline-secondary" id="newNumberCopy" aria-label="Copy Number" title="Copy Number">
+                <span class="material-icons-round" aria-hidden="true">content_copy</span>
+              </button>
+            </div>
+            <div class="small text-body-secondary mt-2">Save it somewhere safe. It won&#39;t be shown again.</div>
+            <button class="btn btn-primary mt-3" id="numberContinue" type="submit">Continue</button>
+          </form>
+        </div>
+
+        <div id="inviteInvalidCard" class="card shadow-sm mt-4 border border-danger invite-card" hidden>
+          <div class="card-body p-4 text-center">
+            <div class="text-danger mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">link_off</span></div>
+            <h2 class="h5 mb-2">Invite Invalid</h2>
+            <div class="text-body-secondary">Ask for a new one.</div>
+            <button class="btn btn-secondary mt-3" id="inviteInvalidContinue" type="button">Continue</button>
+          </div>
+        </div>
+
         <!-- Code entry -->
         <div class="card shadow-sm mt-4" id="codeCard">
           <div class="card-body p-4">
@@ -244,6 +307,8 @@
   </div>
 
   <%- include('../partials/plain-http-warning') %>
+
+  <%- include('../partials/account-dialogs') %>
 
   <!-- Delete Upload Modal -->
   <div class="modal fade" id="deleteUploadModal" tabindex="-1" aria-labelledby="deleteUploadModalLabel" aria-hidden="true">

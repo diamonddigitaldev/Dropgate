@@ -1,0 +1,94 @@
+<%# The home page's account dialogs (account.js): Sign In, Redeem Invite and Rotate Account Number. Shown only on a server with accounts on. %>
+<div class="modal fade" id="signInModal" tabindex="-1" aria-labelledby="signInTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header border-0">
+        <h2 class="modal-title h5 d-flex align-items-center gap-2">
+          <span class="material-icons-round accent" aria-hidden="true">login</span>
+          <span id="signInTitle">Sign In</span>
+        </h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <%# A form with a username and a password, so a password manager can keep the number, filed under this server's address. %>
+      <form class="modal-body" id="signInForm" novalidate>
+        <p class="mb-3" id="signInReason" hidden></p>
+        <input type="text" class="visually-hidden" id="signInServer" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly />
+        <label class="form-label fw-semibold" for="signInNumber">Account number</label>
+        <div class="input-group">
+          <input id="signInNumber" name="password" class="form-control number-input" type="password" inputmode="numeric"
+            autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="signInHelp" />
+          <button type="button" class="btn btn-outline-secondary" id="signInShow" aria-label="Show Number" title="Show Number">
+            <span class="material-icons-round" aria-hidden="true">visibility</span>
+          </button>
+        </div>
+        <%# The help line, and in its place, in red, what went wrong; the alert says it aloud. %>
+        <div class="form-text" id="signInHelp">An account number is 16 digits.</div>
+        <div class="visually-hidden" role="alert" id="signInAlert"></div>
+      </form>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-link me-auto px-0" id="redeemInviteBtn">Redeem Invite</button>
+        <button type="button" class="btn btn-secondary" id="signInCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="signInGo" form="signInForm">Sign In</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="redeemModal" tabindex="-1" aria-labelledby="redeemTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header border-0">
+        <h2 class="modal-title h5 d-flex align-items-center gap-2">
+          <span class="material-icons-round accent" aria-hidden="true">mail</span>
+          <span id="redeemTitle">Redeem Invite</span>
+        </h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form class="modal-body" id="redeemForm" novalidate>
+        <label class="form-label fw-semibold" for="redeemLink">Invite link</label>
+        <input id="redeemLink" class="form-control" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="redeemHelp" />
+        <div class="form-text" id="redeemHelp">Paste the link you were sent.</div>
+        <div class="visually-hidden" role="alert" id="redeemAlert"></div>
+      </form>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-secondary" id="redeemCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="redeemGo" form="redeemForm">Redeem</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="rotateModal" tabindex="-1" aria-labelledby="rotateTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header border-0">
+        <h2 class="modal-title h5 d-flex align-items-center gap-2">
+          <span class="material-icons-round accent" aria-hidden="true" id="rotateIcon">autorenew</span>
+          <span id="rotateTitle">Rotate Account Number?</span>
+        </h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="rotateAsk">
+        <p class="mb-0">Your old number stops working. Your other devices are signed out.</p>
+      </div>
+      <%# The new number, once: a form, so a password manager can keep it as this server's. %>
+      <form class="modal-body" id="rotateShow" hidden>
+        <input type="text" class="visually-hidden" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly data-server-address />
+        <div class="input-group number-group">
+          <input class="form-control number-box" id="rotateNumber" name="password" readonly autocomplete="new-password" aria-label="Account number" />
+          <button type="button" class="btn btn-outline-secondary" id="rotateCopy" aria-label="Copy Number" title="Copy Number">
+            <span class="material-icons-round" aria-hidden="true">content_copy</span>
+          </button>
+        </div>
+        <p class="small text-body-secondary text-center mt-2 mb-0">Save it somewhere safe. It won't be shown again.</p>
+      </form>
+      <div class="modal-footer border-0" id="rotateAskButtons">
+        <button type="button" class="btn btn-secondary" id="rotateCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="rotateGo">Rotate</button>
+      </div>
+      <div class="modal-footer border-0" id="rotateShowButtons" hidden>
+        <button type="submit" class="btn btn-primary" id="rotateDone" form="rotateShow">Done</button>
+      </div>
+    </div>
+  </div>
+</div>

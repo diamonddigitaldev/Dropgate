@@ -11,7 +11,7 @@
 // failure here can't stand in for the one it expects.
 import { test as base, expect } from '@playwright/test';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
-import { expectNoSecretsSent, expectNothingStored, keepSecretsFor, Secrets } from './privacy.mjs';
+import { expectNoSecretsSent, expectNothingStored, keepSecretsFor, Secrets, secretsRead } from './privacy.mjs';
 import { lanAddress, NO_LAN_ADDRESS } from './lan.mjs';
 import { startStunServer } from './stun.mjs';
 
@@ -212,6 +212,8 @@ export const test = base.extend({
         keepSecretsFor(context, secrets);
         const check = watchContext(context, server, secrets);
         await use(context);
+        // The sign-ins its pages were given, read while the browser is still open.
+        await secretsRead(secrets);
         if (passed(testInfo)) await expectNothingStored(context, server.baseUrl, 'the browser');
         check();
     },
@@ -225,6 +227,7 @@ export const test = base.extend({
         const check = watchContext(context, server, secrets);
         try {
             await use(context);
+            await secretsRead(secrets);
             if (passed(testInfo)) await expectNothingStored(context, server.baseUrl, 'the other browser');
         } finally {
             await context.close();

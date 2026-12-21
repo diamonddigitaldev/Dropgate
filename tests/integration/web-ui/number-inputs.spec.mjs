@@ -45,17 +45,31 @@ async function typeInto(box, typed, touch) {
     if (typed) await box.pressSequentially(typed);
 }
 
-/** The help line under a box says `text` in red, and Upload is off. */
+/**
+ * Whether a help line is red, in the colour Bootstrap gives a field in error
+ * (--bs-form-invalid-color), and its box is marked invalid.
+ */
+const inError = (help) => help.evaluate((line) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--bs-form-invalid-color)';
+    line.parentElement.append(probe);
+    const invalidColour = getComputedStyle(probe).color;
+    probe.remove();
+    const box = line.parentElement.querySelector('input');
+    return { red: getComputedStyle(line).color === invalidColour, invalid: box.getAttribute('aria-invalid') === 'true' };
+});
+
+/** The help line under a box says `text` in red, its box is marked invalid, and Upload is off. */
 async function red(page, help, text) {
     await expect(help).toHaveText(text);
-    await expect(help).toHaveClass(/\btext-danger-emphasis\b/);
+    await expect.poll(() => inError(help), { message: `"${text}" in red` }).toEqual({ red: true, invalid: true });
     await expect(page.locator('#startBtn')).toBeDisabled();
 }
 
 /** The help line says `text`, not in red, and Upload is on. */
 async function fine(page, help, text) {
     await expect(help).toHaveText(text);
-    await expect(help).not.toHaveClass(/\btext-danger-emphasis\b/);
+    await expect.poll(() => inError(help), { message: `"${text}" not in red` }).toEqual({ red: false, invalid: false });
     await expect(page.locator('#startBtn')).toBeEnabled();
 }
 

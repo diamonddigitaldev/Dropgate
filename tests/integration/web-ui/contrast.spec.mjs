@@ -17,6 +17,7 @@ import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { download, lowerReceiveLimit, openDirectLink, openLink, recordPeerConnections, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { account, ACCOUNTS_ON, enterNumber, newAccount, newInvite, NO_SUCH_NUMBER, openMenu, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
 
 /** Open the home page, once it has the server's settings. */
 async function openHome(page) {
@@ -247,26 +248,26 @@ test("the not-found page, a Dropgate 3 link, the older-version page, and the rec
     }
 });
 
-test.describe('over plain HTTP from another machine', () => {
-    /**
-     * axe's every rule on `selector`, in both themes. Headless Firefox on Linux crashes the page in most runs of
-     * aria-dialog-name or hidden-content on an open modal in the dark theme, so Firefox leaves those two out: they
-     * read only the markup, which is the same in every engine, and Chromium and WebKit run them.
-     */
-    async function expectAxeClean(page, selector, what) {
-        const firefox = page.context().browser().browserType().name() === 'firefox';
-        const found = [];
-        for (const theme of THEMES) {
-            await useTheme(page, theme);
-            const axe = new AxeBuilder({ page }).include(selector);
-            if (firefox) axe.disableRules(['aria-dialog-name', 'hidden-content']);
-            const { violations } = await axe.analyze();
-            for (const v of violations) found.push(`${theme}: ${v.id} on ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
-        }
-        await useTheme(page, 'light');
-        expect(found, `axe on ${what}`).toEqual([]);
+/**
+ * axe's every rule on `selector`, in both themes. Headless Firefox on Linux crashes the page in most runs of
+ * aria-dialog-name or hidden-content on an open modal in the dark theme, so Firefox leaves those two out: they
+ * read only the markup, which is the same in every engine, and Chromium and WebKit run them.
+ */
+async function expectAxeClean(page, selector, what) {
+    const firefox = page.context().browser().browserType().name() === 'firefox';
+    const found = [];
+    for (const theme of THEMES) {
+        await useTheme(page, theme);
+        const axe = new AxeBuilder({ page }).include(selector);
+        if (firefox) axe.disableRules(['aria-dialog-name', 'hidden-content']);
+        const { violations } = await axe.analyze();
+        for (const v of violations) found.push(`${theme}: ${v.id} on ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
     }
+    await useTheme(page, 'light');
+    expect(found, `axe on ${what}`).toEqual([]);
+}
 
+test.describe('over plain HTTP from another machine', () => {
     test("the banner and the amber security card on the home page, Connection Not Secure, and the not-found page's banner", async ({ page, lanOrigin }) => {
         await page.goto(`${lanOrigin}/`);
         await expect(page.locator('#securityText')).toHaveText(/plain HTTP/);
@@ -359,5 +360,75 @@ test.describe('over plain HTTP from another machine', () => {
             await expectContrast(refused, 'Transfer Too Large');
             await expectAxeClean(refused, '#status-card', 'Transfer Too Large');
         });
+    });
+});
+
+// Headless Firefox crashes on a click in a modal axe has just been over, so each
+// modal's axe check is the last step before the page is opened again.
+test.describe('accounts', () => {
+    test.use({ serverEnv: ACCOUNTS_ON });
+
+    test('the corner, and Sign In and Redeem Invite with their errors', async ({ page }) => {
+        await openHome(page);
+        await expectContrast(page, 'the home page, signed out');
+        await expectAxeClean(page, '#accountBar', 'the corner, signed out');
+
+        await page.locator('#signInBtn').click();
+        await enterNumber(page, NO_SUCH_NUMBER);
+        await expect(page.locator('#signInHelp')).toHaveText('No account has that number.');
+        await expectContrast(page, 'Sign In, with an error');
+        await expectFocusRings(page, 'Sign In');
+        await expectAxeClean(page, '#signInModal', 'Sign In, with an error');
+
+        await openHome(page);
+        await page.locator('#signInBtn').click();
+        await signInDialog(page).getByRole('button', { name: 'Redeem Invite' }).click();
+        const redeem = page.getByRole('dialog', { name: 'Redeem Invite' });
+        await redeem.getByLabel('Invite link').fill('https://elsewhere.example/invite#nothing');
+        await redeem.getByRole('button', { name: 'Redeem' }).click();
+        await expect(page.locator('#redeemHelp')).toHaveText("That isn't an invite link for this server.");
+        await expectContrast(page, 'Redeem Invite, with an error');
+        await expectAxeClean(page, '#redeemModal', 'Redeem Invite, with an error');
+    });
+
+    test('signed in: the corner and its menu, and Rotate Account Number', async ({ page, server, secrets }) => {
+        const { number } = await newAccount(server, secrets, { name: 'Alexandra at the Northern Design Studio' });
+        await openHome(page);
+        await signInFromCorner(page, number);
+        await openMenu(page);
+        await expectContrast(page, 'the account menu');
+        await expectAxeClean(page, '#accountBar', 'the corner and its menu');
+        await page.keyboard.press('Escape');
+
+        await openMenu(page);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await expect(page.locator('#rotateModal')).toBeVisible();
+        await expectContrast(page, 'Rotate Account Number?');
+        await page.locator('#rotateGo').click();
+        await expect(page.locator('#rotateNumber')).not.toHaveValue('');
+        await expectContrast(page, 'the new number');
+        await expectAxeClean(page, '#rotateModal', 'the new number');
+    });
+
+    test("the invite view: You're Invited, the number, and Invite Invalid", async ({ page, server, secrets }) => {
+        const secret = await newInvite(server, secrets);
+        await page.goto(`/invite#${secret}`);
+        await expect(page.locator('#inviteCard')).toBeVisible();
+        await expectContrast(page, "You're Invited");
+        await expectFocusRings(page, "You're Invited");
+        await expectAxeClean(page, '#inviteCard', "You're Invited");
+
+        await page.locator('#inviteAccept').click();
+        await expect(page.locator('#numberCard')).toBeVisible();
+        await expectContrast(page, 'the new account\'s number');
+        await expectAxeClean(page, '#numberCard', "the new account's number");
+
+        const used = await newInvite(server, secrets);
+        secrets.addAccount(await (await account.redeem(server, used)).json());
+        await page.goto(`/invite#${used}`);
+        await page.locator('#inviteAccept').click();
+        await expect(page.locator('#inviteInvalidCard')).toBeVisible();
+        await expectContrast(page, 'Invite Invalid');
+        await expectAxeClean(page, '#inviteInvalidCard', 'Invite Invalid');
     });
 });
