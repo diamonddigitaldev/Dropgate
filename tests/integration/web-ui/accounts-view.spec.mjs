@@ -20,7 +20,7 @@
 // After each test, besides what every test checks, an invite's secret reached
 // the server only in a redeem's body, and nothing was stored (helpers/privacy.mjs).
 import { runSql } from '../../../server/test/helpers/accounts.mjs';
-import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, newAccount, newInvite, openHome, openMenu, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, menuItems, newAccount, newInvite, openHome, openMenu, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
@@ -29,10 +29,6 @@ test.use({ serverEnv: ACCOUNTS_ON });
 
 const LAST_ADMIN = 'A server needs at least one admin.';
 const DAY_MS = 24 * 60 * 60_000;
-
-/** The menu's items, in order, as a person reads them. */
-const menuItems = (page) => page.getByRole('menu').evaluate((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]'))
-    .filter((item) => item.checkVisibility()).map((item) => item.lastChild.textContent.trim()));
 
 /** Open the Accounts view from the menu, and wait for its lists. */
 async function openAccounts(page) {

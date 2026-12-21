@@ -22,7 +22,7 @@
 // sign-in's body, an invite only in a redeem's, and a token only in
 // Authorization headers (helpers/privacy.mjs).
 import { madeUpFile } from '../helpers/files.mjs';
-import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, MAX_FAILED_TRIES, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, MAX_FAILED_TRIES, menuItems, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { DIRECT_LINK } from '../helpers/webui.mjs';
@@ -169,8 +169,7 @@ test('the corner shows the name, cut short past 10rem and whole in its menu, or 
     expect(cut, 'the name in the corner').toMatchObject({ cut: true, ellipsis: 'ellipsis' });
     await openMenu(page);
     await expect(page.locator('#accountSignedInAs')).toHaveText('Signed in as Alexandra at the Northern Design Studio');
-    expect(await page.getByRole('menu').evaluate((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]'), (item) => item.lastChild.textContent.trim())))
-        .toEqual(['Rotate Account Number', 'Sign Out']);
+    expect(await menuItems(page)).toEqual(['Rotate Account Number', 'Sign Out']);
     // Its items are reached with the arrow keys, and Escape closes it, back on its button.
     await expect(page.getByRole('menuitem', { name: 'Rotate Account Number' })).toBeFocused();
     await page.keyboard.press('ArrowDown');

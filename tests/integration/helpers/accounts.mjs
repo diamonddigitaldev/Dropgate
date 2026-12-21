@@ -87,6 +87,10 @@ export async function openMenu(page) {
     await expect(page.getByRole('menu')).toBeVisible();
 }
 
+/** The menu's items, in order, as a person reads them. */
+export const menuItems = (page) => page.getByRole('menu').evaluate((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]'))
+    .filter((item) => item.checkVisibility()).map((item) => item.lastChild.textContent.trim()));
+
 /** The sign-in requests the server has had. */
 export const signInRequests = (server) => server.requests().filter((r) => r.method === 'POST' && r.url === '/api/v4/account/sign-in');
 
