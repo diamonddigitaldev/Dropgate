@@ -3,7 +3,7 @@ import { acceptPlainHttp, PLAIN_HTTP_TEXTS } from './page-common.js';
 // The pages' Bootstrap modals: the home page's, and the download page's
 // "Connection Not Secure". A page that uses this loads Bootstrap's script.
 
-/** The modal open now, which Escape closes: `{ modal, shown, closing }`. */
+/** The modal open now, which Escape closes: `{ el, modal, shown, closing }`. */
 let openModal = null;
 
 /**
@@ -17,6 +17,20 @@ function closeOpenModal() {
 }
 
 /**
+ * Closes `modalEl`, as Cancel, if it's the modal that's open, and waits until
+ * it has gone.
+ * @param {HTMLElement} modalEl
+ * @returns {Promise<void>}
+ */
+export function closeModal(modalEl) {
+  if (openModal?.el !== modalEl) return Promise.resolve();
+  return new Promise((resolve) => {
+    modalEl.addEventListener('hidden.bs.modal', () => resolve(), { once: true });
+    closeOpenModal();
+  });
+}
+
+/**
  * Show a modal. Its close button, its backdrop and Escape close it, each as
  * Cancel, and the focus then goes back to what opened it, as electron-kit's
  * prompts do. The opener is the button that was pressed: WebKit doesn't focus
@@ -25,7 +39,7 @@ function closeOpenModal() {
  */
 export function showModal(modalEl, opener = document.activeElement) {
   const modal = window.bootstrap.Modal.getOrCreateInstance(modalEl);
-  const open = { modal, shown: false, closing: false };
+  const open = { el: modalEl, modal, shown: false, closing: false };
   openModal = open;
   modalEl.addEventListener('shown.bs.modal', () => {
     open.shown = true;

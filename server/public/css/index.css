@@ -504,3 +504,116 @@ select:disabled {
   font-family: var(--bs-font-monospace);
   letter-spacing: 0.06em;
 }
+
+/* The Accounts view (accounts-view.js): the accounts, then the invites, each a
+   row with its buttons, which wrap under it where it's narrow. */
+.acc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.icon-only {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.4rem;
+}
+
+.icon-only .material-icons-round {
+  vertical-align: 0;
+}
+
+.acc-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.75rem;
+}
+
+.acc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 0.85rem;
+}
+
+.acc-row + .acc-row {
+  border-top: 1px solid var(--bs-border-color);
+}
+
+.acc-line {
+  flex: 1 1 14rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.acc-icon {
+  font-size: 20px;
+  color: var(--bs-secondary-color);
+}
+
+.acc-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.acc-no-name {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--bs-secondary-color);
+}
+
+.acc-row.is-off .acc-name {
+  color: var(--bs-secondary-color);
+}
+
+.acc-meta {
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+
+.acc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.acc-empty {
+  padding: 0.65rem 0.85rem;
+  font-size: 0.875rem;
+  color: var(--bs-secondary-color);
+}
+
+.acc-pill {
+  border: 1px solid;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.acc-pill-admin {
+  color: var(--bs-primary-text-emphasis);
+  background: var(--bs-primary-bg-subtle);
+  border-color: var(--bs-primary-border-subtle);
+}
+
+.acc-pill-plain {
+  color: var(--bs-secondary-text-emphasis);
+  background: var(--bs-secondary-bg-subtle);
+  border-color: var(--bs-secondary-border-subtle);
+}
+
+.acc-pill-off {
+  color: var(--bs-warning-text-emphasis);
+  background: var(--bs-warning-bg-subtle);
+  border-color: var(--bs-warning-border-subtle);
+}

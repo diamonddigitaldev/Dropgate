@@ -5,11 +5,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { startServer, waitFor } from './helpers/harness.mjs';
-import { account, withAccounts } from './helpers/accounts.mjs';
+import { account, admin, join, withAccounts } from './helpers/accounts.mjs';
 
 const { createAccounts } = createRequire(import.meta.url)('../accounts.js');
 
@@ -299,6 +300,49 @@ test('/invite is the home page with accounts and the Web UI on, and the not-foun
             assert.equal(res.status, status, JSON.stringify(env));
             assert.equal(res.headers.get('content-type')?.startsWith('text/html'), true, JSON.stringify(env));
             assert.equal(html.includes('id="inviteCard"'), status === 200, JSON.stringify(env));
+        });
+    }
+});
+
+/** GET a path exactly as it's written: fetch would tidy it first. */
+const getAsWritten = (server, asWritten) => new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(server.baseUrl);
+    http.get({ hostname, port, path: asWritten }, (res) => {
+        let body = '';
+        res.setEncoding('utf8').on('data', (chunk) => { body += chunk; }).on('end', () => resolve({ status: res.statusCode, body }));
+    }).on('error', reject);
+});
+
+test('the Accounts view and its script are served only with ACCOUNTS_ENABLE_WEB_ADMIN on, while its routes answer either way', async () => {
+    const OFF = { ...ACCOUNTS, ACCOUNTS_ENABLE_WEB_ADMIN: 'false' };
+    // The script, however its path is written. Windows and macOS find the file in any case.
+    const written = ['/js/accounts-view.js', '/js/accounts-view.js?v=1', '//js/accounts-view.js', '/js//accounts-view.js', '/js/./accounts-view.js', '/css/../js/accounts-view.js',
+        '/js/%61ccounts-view.js', '/%6As/accounts-view%2Ejs', '/js%2Faccounts-view.js', '/js/accounts-view.js/', '/JS/Accounts-View.js', '/js%5Caccounts-view.js'];
+    for (const [env, on] of [[ACCOUNTS, true], [OFF, false], [{ ...ACCOUNTS, ENABLE_WEB_UI: 'false' }, false], [{}, false]]) {
+        await withServer({ LOG_LEVEL: 'NONE', RATE_LIMIT_MAX_REQUESTS: '0', ...env }, async (server) => {
+            const what = JSON.stringify(env);
+            const script = await fetch(`${server.baseUrl}/js/accounts-view.js`);
+            assert.equal(script.status, on ? 200 : 404, what);
+            assert.equal(script.headers.get('content-type')?.split(';')[0], on ? 'text/javascript' : 'text/html', what);
+            await script.arrayBuffer();
+            if (!on) for (const asWritten of written) {
+                const { status, body } = await getAsWritten(server, asWritten);
+                assert.equal(status >= 300 && status < 500, true, `${asWritten} gave ${status}, with ${what}`);
+                assert.doesNotMatch(body, /mountAccountsView/, `${asWritten}, with ${what}`);
+            }
+            // The rest of the page's scripts are served as they were.
+            const other = await fetch(`${server.baseUrl}/js/account.js`);
+            assert.equal(other.status, 200, what);
+            assert.match(await other.text(), /mountAccountsView/, what);
+            for (const page of ['/', '/invite']) {
+                const html = await (await fetch(server.baseUrl + page)).text();
+                for (const part of ['accounts-view.js', 'id="accountsCard"', 'id="accountsBtn"', 'id="inviteNewModal"']) assert.equal(html.includes(part), on, `${part} in ${page}, with ${what}`);
+            }
+            if (!env.ENABLE_ACCOUNTS) return;
+            const { token } = await join(server, { role: 'admin' });
+            const listed = await admin.list(server, { Authorization: `Bearer ${token}` });
+            assert.equal(listed.status, 200, what);
+            assert.equal((await listed.json()).accounts.length, 1, what);
         });
     }
 });

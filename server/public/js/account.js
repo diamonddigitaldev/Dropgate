@@ -19,6 +19,9 @@ let session = null;
 let client = null;
 let toast = () => {};
 let away = () => {};
+let showQR = async () => {};
+/** The Accounts view (accounts-view.js), on a page the server serves it with; null on any other. */
+let accountsView = null;
 /** Whether the server has accounts on, from its info. */
 let enabled = false;
 
@@ -37,7 +40,7 @@ const REDEEM_HELP = 'Paste the link you were sent.';
 const grouped = (number) => String(number).replace(/(\d{4})(?=\d)/g, '$1 ');
 
 /** What went wrong, in core's words, but for too many attempts, which says how long is left. */
-function messageOf(err, fallback) {
+export function messageOf(err, fallback) {
   if (DropgateError.is(err, 'RATE_LIMITED')) {
     const ms = Number(err.details?.retryAfterMs);
     const minutes = Number.isFinite(ms) && ms > 0 ? Math.ceil(ms / 60000) : 1;
@@ -47,7 +50,7 @@ function messageOf(err, fallback) {
 }
 
 /** Whether `err` says the sign-in has ended, so asking again is the way on. */
-const signInEnded = (err) => DropgateError.is(err, 'AUTH_EXPIRED') || DropgateError.is(err, 'AUTH_REQUIRED') || DropgateError.is(err, 'ACCOUNT_DISABLED');
+export const signInEnded = (err) => DropgateError.is(err, 'AUTH_EXPIRED') || DropgateError.is(err, 'AUTH_REQUIRED') || DropgateError.is(err, 'ACCOUNT_DISABLED');
 
 // -- Busy buttons and field errors ---------------------------------------------
 
@@ -55,7 +58,7 @@ const signInEnded = (err) => DropgateError.is(err, 'AUTH_EXPIRED') || DropgateEr
  * A button that's busy shows Bootstrap's spinner and `label` ("Signing In…"),
  * and can't be pressed. Not busy, it's as it was.
  */
-function setBusy(button, busy, label) {
+export function setBusy(button, busy, label) {
   if (busy) {
     if (button.dataset.idle === undefined) button.dataset.idle = button.textContent;
     const spinner = document.createElement('span');
@@ -104,18 +107,23 @@ function paintCorner() {
   bar.hidden = !enabled;
   $('signInBtn').hidden = Boolean(session);
   $('accountMenu').hidden = !session;
+  const admin = session?.role === 'admin';
+  // Not in the invite view, whose number would be lost under it.
+  if (accountsView) $('accountsBtn').hidden = !admin || inviteView;
+  // Only an admin sees the accounts, so it closes with the sign-in it was opened by.
+  if (!admin) accountsView?.close();
   if (!session) {
     closeMenu(false);
     return;
   }
-  const { name, role } = session;
+  const { name } = session;
   $('accountName').textContent = name || 'Account';
   // The button cuts a long name short; the menu says it whole.
   $('accountBtn').title = name || '';
-  $('accountSignedInAs').textContent = name ? `Signed in as ${name}` : role === 'admin' ? 'Signed in as an admin' : 'Signed in';
+  $('accountSignedInAs').textContent = name ? `Signed in as ${name}` : admin ? 'Signed in as an admin' : 'Signed in';
 }
 
-const menuItems = () => Array.from($('accountMenuList').querySelectorAll('[role="menuitem"]'));
+const menuItems = () => Array.from($('accountMenuList').querySelectorAll('[role="menuitem"]:not([hidden])'));
 const menuOpen = () => $('accountMenuList').classList.contains('show');
 
 function openMenu() {
@@ -398,6 +406,7 @@ function showInviteCard(which) {
   $('inviteInvalidCard').hidden = which !== 'invalid';
   inviteView = which !== null;
   away(inviteView);
+  paintCorner();
 }
 
 async function acceptInvite() {
@@ -589,14 +598,14 @@ export const accountsOn = () => enabled;
 
 /**
  * Escape, with no modal open: it closes the account menu, and does nothing in
- * the invite view. Gives whether it was used.
+ * the invite view or the Accounts view. Gives whether it was used.
  */
 export function accountEscape() {
   if (menuOpen()) {
     closeMenu();
     return true;
   }
-  return inviteView;
+  return inviteView || Boolean(accountsView?.isOpen());
 }
 
 /**
@@ -604,12 +613,14 @@ export function accountEscape() {
  * @param {object} opts
  * @param {import('./dropgate-core.js').DropgateClient} opts.client - The page's client, made with accountAuth.
  * @param {(text: string, type?: string) => void} opts.showToast
- * @param {(away: boolean) => void} opts.setAway - Hides the home page's cards for the invite view, and shows them again.
+ * @param {(away: boolean) => void} opts.setAway - Hides the home page's cards for the invite and Accounts views, and shows them again.
+ * @param {(url: string, opener: HTMLElement) => Promise<void>} opts.showQRModal - Shows a link as a QR code, until it's closed.
  */
 export function mountAccounts(opts) {
   client = opts.client;
   toast = opts.showToast;
   away = opts.setAway;
+  showQR = opts.showQRModal;
   // The username a password manager files the number under: this server.
   for (const el of document.querySelectorAll('[data-server-address], #signInServer')) el.value = location.host;
 
@@ -624,6 +635,52 @@ export function mountAccounts(opts) {
   wireRotate();
   wireInviteView();
   if (inviteView) showInviteCard('invite');
+}
+
+/**
+ * Puts the Accounts view in the account menu, for an admin, and gives it what
+ * it needs of the page. Called by accounts-view.js, once this page is set up.
+ * @param {{ open: () => Promise<void>, close: () => void, isOpen: () => boolean }} view
+ */
+export function mountAccountsView(view) {
+  accountsView = view;
+  $('accountsBtn').addEventListener('click', () => {
+    closeMenu(false);
+    void view.open();
+  });
+  paintCorner();
+  return {
+    client,
+    toast,
+    showQR,
+    setAway: away,
+    /** The sign-in now. What it gives says which one later calls are about. */
+    session: () => session,
+    /** This page's own account was changed: its new role, or name. A user has no Accounts view. */
+    changeSession(held, changed) {
+      if (session !== held) return;
+      session = { ...held, ...changed };
+      paintCorner();
+      if (session.role !== 'admin') $('accountBtn').focus();
+    },
+    /** This page's own account was disabled or removed, so the server has ended its sign-ins. */
+    signedOut(held) {
+      if (session !== held) return;
+      session = null;
+      paintCorner();
+      $('signInBtn').focus();
+      toast('Signed out.', 'info');
+    },
+    /** The server says `held` has ended: asks for another, and opens the view again for an admin. */
+    async signInAgain(held) {
+      if (session === held) {
+        session = null;
+        paintCorner();
+      }
+      const signedIn = session ?? await askToSignIn({ reason: 'expired', opener: $('signInBtn') });
+      if (signedIn && session?.role === 'admin') await view.open();
+    },
+  };
 }
 
 /** Shows the corner once the server's info says accounts are on. */

@@ -13,6 +13,8 @@
     <script src="/vendor/qr-code-styling/qr-code-styling.js" defer></script>
     <script type="module" src="/js/server-version.js"></script>
     <script type="module" src="/js/webui-main.js"></script>
+    <%# After webui-main.js, which sets up what it needs. %>
+    <% if (accountsView) { %><script type="module" src="/js/accounts-view.js"></script><% } %>
 </head>
 
 <body>
@@ -30,6 +32,11 @@
           <div class="dropdown-menu acct-dropdown" id="accountMenuList">
             <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
             <div role="menu" aria-labelledby="accountSignedInAs">
+              <% if (accountsView) { %>
+              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="accountsBtn" hidden>
+                <span class="material-icons-round" aria-hidden="true">group</span>Accounts
+              </button>
+              <% } %>
               <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="rotateNumberBtn">
                 <span class="material-icons-round" aria-hidden="true">autorenew</span>Rotate Account Number
               </button>
@@ -253,6 +260,8 @@
           </div>
         </div>
 
+        <% if (accountsView) { %><%- include('../partials/accounts-view') %><% } %>
+
         <!-- Code entry -->
         <div class="card shadow-sm mt-4" id="codeCard">
           <div class="card-body p-4">
@@ -309,6 +318,7 @@
   <%- include('../partials/plain-http-warning') %>
 
   <%- include('../partials/account-dialogs') %>
+  <% if (accountsView) { %><%- include('../partials/accounts-view-dialogs') %><% } %>
 
   <!-- Delete Upload Modal -->
   <div class="modal fade" id="deleteUploadModal" tabindex="-1" aria-labelledby="deleteUploadModalLabel" aria-hidden="true">

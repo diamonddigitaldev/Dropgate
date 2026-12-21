@@ -261,7 +261,7 @@ function setSelected(btnA, btnB, aSelected) {
 
 /** The card the page shows: 'main' | 'progress' | 'p2pwait' | 'share'. */
 let panelShown = 'main';
-/** Whether the invite view (account.js) has the cards hidden. */
+/** Whether the invite view (account.js) or the Accounts view (accounts-view.js) has the cards hidden. */
 let away = false;
 
 function showPanels(which) {
@@ -275,11 +275,12 @@ function paintPanels() {
   setHidden(els.progressCard, which !== 'progress');
   setHidden(els.p2pWaitCard, which !== 'p2pwait');
   setHidden(els.shareCard, which !== 'share');
+  setHidden(els.tagline, away);
   // Hide code card when not in main view
   setHidden(els.codeCard, which !== 'main');
 }
 
-/** The invite view hides the page's cards, and leaving it shows them as they were. */
+/** The invite and Accounts views hide the page's cards, and leaving one shows them as they were. */
 function setAway(on) {
   away = on;
   paintPanels();
@@ -833,7 +834,11 @@ function stopP2P() {
   resetTitleProgress();
 }
 
-function showQRModal(url, opener) {
+/**
+ * Shows a link as a QR code.
+ * @returns {Promise<void>} Once it's closed, and the code has gone from the page.
+ */
+async function showQRModal(url, opener) {
   if (!els.qrModal || !els.qrCanvas) return;
 
   const QRCodeStylingCtor = globalThis.QRCodeStyling;
@@ -857,6 +862,8 @@ function showQRModal(url, opener) {
   qrCode.append(els.qrCanvas);
 
   showModal(els.qrModal, opener);
+  await new Promise((resolve) => { els.qrModal.addEventListener('hidden.bs.modal', resolve, { once: true }); });
+  els.qrCanvas.replaceChildren();
 }
 
 async function startStandardUpload() {
@@ -1380,7 +1387,7 @@ function wireUI() {
   // Escape closes the modal that's open, as Cancel. With no modal, it resets
   // the page, but never under an upload or a direct send, whose card (and,
   // paused, its Resume) would go while it carries on: Cancel ends a direct send.
-  // The account menu takes it first, and the invite view ignores it.
+  // The account menu takes it first, and the invite and Accounts views ignore it.
   escapeClosesModals(() => {
     if (accountEscape()) return;
     if (!state.upload && !state.direct) resetToMain();
@@ -1392,7 +1399,7 @@ function wireUI() {
 
 async function init() {
   wireUI();
-  mountAccounts({ client: coreClient, showToast, setAway });
+  mountAccounts({ client: coreClient, showToast, setAway, showQRModal });
 
   try {
     await loadServerInfo();

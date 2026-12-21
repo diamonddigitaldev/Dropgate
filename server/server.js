@@ -193,6 +193,9 @@ if (enableAccounts) {
     log('info', `ACCOUNTS_SESSION_DAYS: ${accountsSessionDays}`);
 }
 
+// Whether the Web UI has the Accounts view, where admins manage accounts.
+const accountsView = enableAccounts && enableWebUI && accountsWebAdmin;
+
 // Where Dropgate 3 mounted PeerJS, its direct transfers' signalling. Dropgate 4
 // answers anything there with "update" (fromDropgate3, below).
 const PEERJS_PATH = '/peerjs';
@@ -711,6 +714,22 @@ const uploadStartBody = express.json({ limit: '2mb' });
 app.use((req, res, next) => (req.path === '/api/v4/uploads' ? uploadStartBody : jsonBody)(req, res, next));
 
 // Static assets (after Helmet so headers apply)
+if (!accountsView) {
+    // Without the Accounts view, its script is as missing as the view is from
+    // the home page. The path is read as express.static reads it, so no other
+    // way of writing it gets the file.
+    const publicDir = path.join(__dirname, 'public');
+    const script = path.join(publicDir, 'js', 'accounts-view.js').toLowerCase();
+    app.use((req, res, next) => {
+        let asked;
+        try {
+            asked = path.join(publicDir, decodeURIComponent(req.path));
+        } catch {
+            return next();
+        }
+        return asked.toLowerCase() === script ? res.status(404).render('pages/404', { serverName }) : next();
+    });
+}
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Helper to serve vendor files
@@ -1895,7 +1914,7 @@ apiRouter.get('/info', limiter, (req, res) => {
             // webAdmin is whether the Web UI has the page admins manage accounts on. Never how many there are.
             accounts: enableAccounts ? {
                 enabled: true,
-                webAdmin: enableWebUI && accountsWebAdmin
+                webAdmin: accountsView
             } : { enabled: false }
         }
     });
@@ -1996,7 +2015,7 @@ app.get('/p2p/:code', limiter, (_req, res) => res.status(410).render('pages/olde
 // Web UI landing page
 app.get('/', limiter, (req, res) => {
     if (!enableWebUI) return res.status(200).send('Dropgate Server is running. Web UI is disabled.');
-    return res.status(200).render('pages/index', { serverName });
+    return res.status(200).render('pages/index', { serverName, accountsView });
 });
 
 // An invite's link: the home page, which opens its invite view. The secret is
@@ -2005,7 +2024,7 @@ app.get('/', limiter, (req, res) => {
 // Registered before an upload's page, which would take /invite as an ID.
 app.get('/invite', limiter, (_req, res) => {
     if (!enableAccounts || !enableWebUI) return res.status(404).render('pages/404', { serverName });
-    return res.status(200).render('pages/index', { serverName });
+    return res.status(200).render('pages/index', { serverName, accountsView });
 });
 
 // Download pages

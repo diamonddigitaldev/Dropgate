@@ -17,7 +17,7 @@ import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { download, lowerReceiveLimit, openDirectLink, openLink, recordPeerConnections, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
-import { account, ACCOUNTS_ON, enterNumber, newAccount, newInvite, NO_SUCH_NUMBER, openMenu, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, newAccount, newInvite, NO_SUCH_NUMBER, openMenu, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 
 /** Open the home page, once it has the server's settings. */
 async function openHome(page) {
@@ -430,5 +430,51 @@ test.describe('accounts', () => {
         await expect(page.locator('#inviteInvalidCard')).toBeVisible();
         await expectContrast(page, 'Invite Invalid');
         await expectAxeClean(page, '#inviteInvalidCard', 'Invite Invalid');
+    });
+
+    test('the Accounts view and its dialogs', async ({ page, server, secrets }) => {
+        const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+        await newAccount(server, secrets, { name: 'Office scanner' });
+        await newAccount(server, secrets);
+        await newInvite(server, secrets, { name: 'Jordan' });
+        await withAccounts(server, (accounts) => accounts.changeAccount(accounts.listAccounts().find((a) => a.name === 'Office scanner').id, { disabled: true }));
+        const row = (name) => page.locator('#accountsList .acc-row').filter({ hasText: name });
+        const open = async () => {
+            await openHome(page);
+            await signInFromCorner(page, number);
+            await openMenu(page);
+            await page.getByRole('menuitem', { name: 'Accounts' }).click();
+            await expect(page.locator('#accountsLists')).toBeVisible();
+        };
+        await open();
+        await expectContrast(page, 'the Accounts view');
+        await expectFocusRings(page, 'the Accounts view');
+        await expectAxeClean(page, '#accountsCard', 'the Accounts view');
+
+        await row('Office scanner').getByRole('button', { name: 'Rename' }).click();
+        await expect(page.locator('#renameName')).toBeFocused();
+        await expectContrast(page, 'Rename Account');
+        await expectAxeClean(page, '#renameModal', 'Rename Account');
+
+        await open();
+        await row('Office scanner').getByRole('button', { name: 'Remove' }).click();
+        await expect(page.locator('#removeModal')).toBeVisible();
+        await expectContrast(page, 'Remove This Account?');
+        await expectAxeClean(page, '#removeModal', 'Remove This Account?');
+
+        await open();
+        await page.locator('#inviteNewBtn').click();
+        await expect(page.locator('#inviteNewName')).toBeFocused();
+        await expectContrast(page, 'New Invite');
+        await expectFocusRings(page, 'New Invite');
+        await expectAxeClean(page, '#inviteNewModal', 'New Invite');
+
+        await open();
+        await page.locator('#inviteNewBtn').click();
+        await expect(page.locator('#inviteNewName')).toBeFocused();
+        await page.locator('#inviteNewGo').click();
+        await expect(page.locator('#inviteReady')).toBeVisible();
+        await expectContrast(page, 'Invite Ready');
+        await expectAxeClean(page, '#inviteNewModal', 'Invite Ready');
     });
 });

@@ -15,7 +15,8 @@
 //   sign-in, an invite's secret only in the body of a redeem, and a sign-in's
 //   token only in an Authorization header or a WebSocket message (a direct
 //   send opens its transfer with it); none in a URL. No number or token is in
-//   the server's output. The browser's own sign-ins are noted as they happen.
+//   the server's output. The browser's own sign-ins, and the invites it makes,
+//   are noted as they happen.
 import { expect } from '@playwright/test';
 
 /** The file names and keys a test's flows have handled, and the WebSocket messages its pages sent. */
@@ -110,9 +111,15 @@ export function keepSecretsFor(context, secrets) {
             }
         }
     });
-    // The tokens and numbers the server gives it.
+    // The tokens and numbers the server gives it, and the invites an admin makes.
     context.on('response', (response) => {
-        if (response.request().method() !== 'POST' || !SIGNS_IN.test(new URL(response.url()).pathname)) return;
+        if (response.request().method() !== 'POST') return;
+        const { pathname } = new URL(response.url());
+        if (pathname === '/api/v4/admin/invites') {
+            secrets.reading.push(response.json().then(({ secret }) => { if (secret) secrets.addInvite(secret); }, () => {}));
+            return;
+        }
+        if (!SIGNS_IN.test(pathname)) return;
         secrets.reading.push(response.json().then((body) => secrets.addAccount(body ?? {}), () => {}));
     });
 }

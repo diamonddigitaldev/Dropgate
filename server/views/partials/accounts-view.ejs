@@ -1,0 +1,23 @@
+<%# The Accounts view (accounts-view.js), in place of the home page's cards: a server's accounts and waiting invites, for an admin. Rendered only with ACCOUNTS_ENABLE_WEB_ADMIN on. %>
+<div id="accountsCard" class="card shadow-sm mt-4" hidden>
+  <div class="card-body p-4">
+    <div class="acc-head">
+      <button type="button" class="btn btn-outline-secondary btn-sm icon-only" id="accountsBack" aria-label="Back" title="Back">
+        <span class="material-icons-round" aria-hidden="true">arrow_back</span>
+      </button>
+      <h2 class="h4 fw-semibold mb-0" id="accountsTitle" tabindex="-1">Accounts</h2>
+      <button type="button" class="btn btn-primary btn-sm acct-btn ms-auto" id="inviteNewBtn">
+        <span class="material-icons-round" aria-hidden="true">person_add</span>New Invite
+      </button>
+    </div>
+    <div class="text-center py-3" id="accountsLoading">
+      <span class="spinner-border text-secondary" role="status"><span class="visually-hidden">Loading…</span></span>
+    </div>
+    <div id="accountsLists" hidden>
+      <ul class="acc-list" id="accountsList" role="list" aria-labelledby="accountsTitle"></ul>
+      <h3 class="h6 fw-semibold mt-4 mb-2" id="invitesTitle" tabindex="-1">Invites</h3>
+      <ul class="acc-list" id="invitesList" role="list" aria-labelledby="invitesTitle"></ul>
+      <p class="acc-list acc-empty" id="invitesNone" hidden>No invites waiting.</p>
+    </div>
+  </div>
+</div>
