@@ -602,6 +602,20 @@ test("a change to this page's own account closes a dialog the view has open sinc
     await expect(page.locator('#accountBtn')).toBeFocused();
 });
 
+test("a change to this page's own account, answered after Back, leaves the focus in the code box", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { role: 'admin', name: 'Priya' });
+    await signedInToAccounts(page, number);
+    const release = await hold(page, '/account');
+    await press(accountRow(page, 'Will'), 'Make User');
+    await page.locator('#accountsBack').click();
+    await page.locator('#codeInput').click();
+    release();
+    // Answered: the menu has no Accounts.
+    await expect(page.locator('#accountsBtn')).toHaveAttribute('hidden', '');
+    await expect(page.locator('#codeInput')).toBeFocused();
+});
+
 test("a change to this page's own account leaves the focus in a menu opened meanwhile", async ({ page, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
     await newAccount(server, secrets, { role: 'admin', name: 'Priya' });

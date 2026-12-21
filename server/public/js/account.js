@@ -657,11 +657,10 @@ export function mountAccountsView(view) {
     void view.open();
   });
   paintCorner();
-  // A change answered late leaves the focus where it has gone since: in
-  // Rotate's dialog, which may be showing the new number, or in the menu. The
-  // view's own dialogs close with it.
-  const inRotate = (el) => $('rotateModal').contains(el);
-  const inMenu = (el) => $('accountMenu').contains(el);
+  // Whether `el`, which had the focus, has gone or is going: hidden, taken
+  // out, or in a dialog that's closing. A change answered late leaves the
+  // focus alone anywhere else, such as in Rotate's dialog, showing the new number.
+  const lost = (el) => el === document.body || !el.getClientRects().length || Boolean(el.closest('.modal:not(.show)'));
   return {
     client,
     toast,
@@ -678,7 +677,7 @@ export function mountAccountsView(view) {
       if (session.role === 'admin') return;
       // The menu has lost its Accounts.
       if (at === $('accountsBtn')) menuItems()[0].focus();
-      else if (!inRotate(at) && !inMenu(at)) $('accountBtn').focus();
+      else if (lost(at)) $('accountBtn').focus();
     },
     /** This page's own account was disabled or removed, so the server has ended its sign-ins. */
     signedOut(held) {
@@ -686,7 +685,7 @@ export function mountAccountsView(view) {
       const at = document.activeElement;
       session = null;
       paintCorner();
-      if (!inRotate(at)) $('signInBtn').focus();
+      if (lost(at)) $('signInBtn').focus();
       toast('Signed out.', 'info');
     },
     /**
