@@ -91,6 +91,16 @@ export async function openMenu(page) {
 export const menuItems = (page) => page.getByRole('menu').evaluate((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]'))
     .filter((item) => item.checkVisibility()).map((item) => item.lastChild.textContent.trim()));
 
+/** Holds the moment after a step in which its closers are off (modals.js's keepShown) until the page's `stepOver()` is called. */
+export const holdStep = (page) => page.addInitScript(() => {
+    const later = window.setTimeout;
+    window.setTimeout = (call, ms, ...given) => {
+        if (ms !== 500) return later(call, ms, ...given);
+        window.stepOver = call;
+        return 0;
+    };
+});
+
 /** From now on, keeps in the page's `selections` what's selected each time it copies without the clipboard API. */
 export const recordSelections = (page) => page.addInitScript(() => {
     window.selections = [];

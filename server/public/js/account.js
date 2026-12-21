@@ -505,6 +505,8 @@ function openRotate() {
   modalEl.addEventListener('hidden.bs.modal', () => {
     $('rotateNumber').value = '';
     rotateStep(false);
+    // Signed out meanwhile, by a change to this account: the button that opened it has gone.
+    if (!session) $('signInBtn').focus();
   }, { once: true });
 }
 
@@ -655,6 +657,9 @@ export function mountAccountsView(view) {
     void view.open();
   });
   paintCorner();
+  // Where the view's own changes may take the focus from: not from a dialog
+  // or the menu opened since, such as Rotate's, showing the new number.
+  const inView = (el) => el === document.body || $('accountsCard').contains(el);
   return {
     client,
     toast,
@@ -665,16 +670,23 @@ export function mountAccountsView(view) {
     /** This page's own account was changed: its new role, or name. A user has no Accounts view. */
     changeSession(held, changed) {
       if (session !== held) return;
+      const at = document.activeElement;
+      const fromView = inView(at);
       Object.assign(session, changed);
       paintCorner();
-      if (session.role !== 'admin') $('accountBtn').focus();
+      if (session.role === 'admin') return;
+      if (fromView) $('accountBtn').focus();
+      // The menu it's in has lost its Accounts.
+      else if (at === $('accountsBtn')) menuItems()[0].focus();
     },
     /** This page's own account was disabled or removed, so the server has ended its sign-ins. */
     signedOut(held) {
       if (session !== held) return;
+      const at = document.activeElement;
+      const fromHere = inView(at) || $('accountMenu').contains(at);
       session = null;
       paintCorner();
-      $('signInBtn').focus();
+      if (fromHere) $('signInBtn').focus();
       toast('Signed out.', 'info');
     },
     /**

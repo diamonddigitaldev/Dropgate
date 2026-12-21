@@ -22,7 +22,7 @@
 // sign-in's body, an invite only in a redeem's, and a token only in
 // Authorization headers (helpers/privacy.mjs).
 import { madeUpFile } from '../helpers/files.mjs';
-import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, MAX_FAILED_TRIES, menuItems, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, recordSelections, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, holdStep, MAX_FAILED_TRIES, menuItems, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, recordSelections, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { DIRECT_LINK } from '../helpers/webui.mjs';
@@ -385,6 +385,7 @@ test("every error says what's wrong in the help line's place, marked invalid and
 });
 
 test('a double-click on Rotate leaves the new number showing', async ({ page, server, secrets }) => {
+    await holdStep(page);
     const { number } = await newAccount(server, secrets, { name: 'Sam' });
     await openHome(page);
     await signInFromCorner(page, number);
@@ -402,6 +403,8 @@ test('a double-click on Rotate leaves the new number showing', async ({ page, se
     expect(await page.evaluate(([px, py]) => document.elementsFromPoint(px, py).some((el) => el.id === 'rotateShowButtons'), [x + width / 2, y + height / 2])).toBe(true);
     await page.mouse.click(x + width / 2, y + height / 2);
     expect(await page.evaluate(() => window.closes), 'times the dialog was closed').toBe(0);
+    await expect(page.locator('#rotateDone')).toBeDisabled();
+    await page.evaluate(() => window.stepOver());
     await expect(page.locator('#rotateDone')).toBeEnabled();
     await expect(page.locator('#rotateNumber')).toBeVisible();
     await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);

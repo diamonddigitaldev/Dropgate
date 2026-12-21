@@ -21,7 +21,7 @@
 // After each test, besides what every test checks, an invite's secret reached
 // the server only in a redeem's body, and nothing was stored (helpers/privacy.mjs).
 import { runSql } from '../../../server/test/helpers/accounts.mjs';
-import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, menuItems, newAccount, newInvite, openHome, openMenu, recordSelections, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, holdStep, menuItems, newAccount, newInvite, openHome, openMenu, recordSelections, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
@@ -68,11 +68,11 @@ const lastToast = (page) => page.locator('#toast-host .toast-body').last();
 const lastDanger = (page) => page.locator('#toast-host .toast-danger .toast-body').last();
 const adminRequests = (server, method, route) => server.requests().filter((r) => r.method === method && r.url === `/api/v4/admin${route}`);
 
-/** Hold the page's requests to an admin route until the returned function is called. */
-async function hold(page, route) {
+/** Hold the page's requests to an admin route until the returned function is called, then let them go on, or answer them. */
+async function hold(page, route, answer = (r) => r.continue()) {
     let release;
     const held = new Promise((resolve) => { release = resolve; });
-    await page.route(`**/api/v4/admin${route}`, async (r) => { await held; await r.continue(); });
+    await page.route(`**/api/v4/admin${route}`, async (r) => { await held; await answer(r); });
     return release;
 }
 
@@ -251,6 +251,7 @@ test('New Invite gives a link that works once, with Copy and a QR code, and With
 });
 
 test("a double-click on Make Invite leaves its link showing, and the backdrop closes it after", async ({ page, server, secrets }) => {
+    await holdStep(page);
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
     await signedInToAccounts(page, number);
     await page.locator('#inviteNewBtn').click();
@@ -266,7 +267,9 @@ test("a double-click on Make Invite leaves its link showing, and the backdrop cl
     expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.id, [x + width / 2, y + height / 2])).toBe('inviteNewModal');
     await page.mouse.click(x + width / 2, y + height / 2);
     expect(await page.evaluate(() => window.closes), 'times the dialog was closed').toBe(0);
+    await expect(page.locator('#inviteReadyDone')).toBeDisabled();
     // On again a moment later, with the link still there.
+    await page.evaluate(() => window.stepOver());
     await expect(page.locator('#inviteReadyDone')).toBeEnabled();
     await expect(page.locator('#inviteReadyLink')).toBeVisible();
     await expect(page.locator('#inviteReadyLink')).toHaveValue(/#[A-Za-z0-9_-]{43}$/);
@@ -548,6 +551,8 @@ for (const first of ['the change', 'Rotate Account Number']) {
         for (const answer of Object.values(answers)) answer();
         await changed();
         await rotated();
+        // The late answer leaves the focus on Copy, not on something that closes the number.
+        await expect(page.locator('#rotateCopy')).toBeFocused();
         await page.locator('#rotateDone').click();
         await expect(page.locator('#rotateModal')).toBeHidden();
         // Signed in still, as a user, with the new token: Rotate works again.
@@ -558,6 +563,40 @@ for (const first of ['the change', 'Rotate Account Number']) {
         await rotated();
     });
 }
+
+test('an admin who disables themself, answered under the new number, is signed out with the number still showing', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { role: 'admin', name: 'Priya' });
+    await signedInToAccounts(page, number);
+    // The change reaches the server only once the number has been rotated, with the old token,
+    // so its answer is the test's.
+    const release = await hold(page, '/account', (route) => route.fulfill({ json: { id: route.request().headers()['dropgate-account'], role: 'admin', name: 'Will', disabled: true, you: true } }));
+    await press(accountRow(page, 'Will'), 'Disable');
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+    await page.locator('#rotateGo').click();
+    await expect(page.locator('#rotateCopy')).toBeFocused();
+    release();
+    await expect(page.locator('#signInBtn')).toBeVisible();
+    await expect(page.locator('#rotateCopy')).toBeFocused();
+    await expect(page.locator('#rotateNumber')).toHaveValue(/\d{4}$/);
+    await page.locator('#rotateDone').click();
+    await expect(page.locator('#rotateModal')).toBeHidden();
+    await expect(page.locator('#signInBtn')).toBeFocused();
+});
+
+test("a change to this page's own account leaves the focus in a menu opened meanwhile", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { role: 'admin', name: 'Priya' });
+    await signedInToAccounts(page, number);
+    const release = await hold(page, '/account');
+    await press(accountRow(page, 'Will'), 'Make User');
+    await openMenu(page);
+    release();
+    await expect(page.locator('#accountsCard')).toBeHidden();
+    expect(await menuItems(page)).toEqual(['Rotate Account Number', 'Sign Out']);
+    await expect(page.getByRole('menuitem', { name: 'Rotate Account Number' })).toBeFocused();
+});
 
 test("a change's answer leaves the focus in a menu opened meanwhile", async ({ page, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });

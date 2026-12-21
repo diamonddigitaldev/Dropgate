@@ -16,7 +16,7 @@
 // After each test, besides what every test checks, the secret reached the
 // server only in a redeem's body, and the number nowhere (helpers/privacy.mjs).
 import { madeUpFile } from '../helpers/files.mjs';
-import { account, ACCOUNTS_ON, firstAdminPath, newAccount, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, firstAdminPath, holdStep, newAccount, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
@@ -110,6 +110,7 @@ test('an invite opens the invite view, which leaves the address bar at once, and
 });
 
 test('a double-click on Accept leaves the number showing', async ({ page, server, secrets, baseURL }) => {
+    await holdStep(page);
     await openInvite(page, baseURL, `/invite#${await newInvite(server, secrets)}`);
     const { x, y, height } = await page.locator('#inviteAccept').boundingBox();
     // Near its corner, where Continue comes up.
@@ -118,6 +119,8 @@ test('a double-click on Accept leaves the number showing', async ({ page, server
     const over = await page.locator('#numberContinue').boundingBox();
     expect([x + 6 > over.x && x + 6 < over.x + over.width, y + height - 6 > over.y && y + height - 6 < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
     await page.mouse.click(x + 6, y + height - 6);
+    await expect(page.locator('#numberContinue')).toBeDisabled();
+    await page.evaluate(() => window.stepOver());
     await expect(page.locator('#numberContinue')).toBeEnabled();
     await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
     await page.locator('#numberContinue').click();
