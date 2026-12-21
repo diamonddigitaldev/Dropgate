@@ -185,7 +185,7 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 ### Accounts
 
 > [!WARNING]
-> Accounts aren't finished. Uploading and sending directly need a sign-in with them on, and the Web UI and the desktop app can't sign in yet. Leave them off for now.
+> Accounts aren't finished. With them on, uploading and sending directly need a sign-in, and the desktop app can't sign in yet. Admins have no page to manage accounts on yet, only the API. Leave them off unless you're trying them out.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -194,6 +194,12 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 | `ACCOUNTS_SESSION_DAYS` | `30` | How long a sign-in lasts, in whole days from `1` to `365`. Anything else stops the server at startup. A restart ends every sign-in sooner. |
 
 **Signing in** is by account number, which is made when an invite is redeemed. The routes are in [DGUP §3.6](../docs/technical/DGUP.md#36-accounts). After 10 failed sign-ins or invites from one address in 15 minutes, the server refuses more from it until the oldest is 15 minutes old. If over 50 fail in that time across every address, it logs one `WARN`.
+
+**In the Web UI**, Sign In is in the home page's top corner. Start Upload or a direct transfer asks for the number first when the page isn't signed in. The number field is marked for password managers, filed under the server's address. The sign-in is kept in the page's memory only, never in cookies or browser storage, so it lasts until the page is reloaded or closed. Once signed in, the corner shows the account's name, or "Account", with a menu holding Rotate Account Number and Sign Out. Rotate Account Number gives a new number, shown once, and signs out every other device. Over plain HTTP from another machine, Sign In asks first, as a transfer does, and the warning names the account number.
+
+**Invites.** An invite's link is `https://<server>/invite#<secret>`. Opened in a browser, it shows the home page's invite view, which takes the secret out of the address bar at once. Accept makes the account and shows its number once, with Copy. Continue goes on, signed in. A used or bad invite says so only after Accept. Someone already on the home page can paste the link, or the `/invite#<secret>` path from the log, into Sign In's Redeem Invite. With `ENABLE_WEB_UI=false`, `/invite` is the not-found page.
+
+**A lost number** can't be found again: the server keeps only its hash. An admin sends a new invite and removes the old account. If the only admin's number is lost, `admin-invite` (below) gives a new admin invite.
 
 **The accounts file** is `data/accounts.sqlite` (`/app/data/accounts.sqlite` in Docker). It's made at the first start with accounts on, and nothing clears it, whatever `UPLOAD_PRESERVE_UPLOADS` says. On Linux only the server's own user can read it. Back it up with the rest of `data/`. Turning accounts off leaves it, and turning them on again uses it. If the server can't write to `data/`, or can't read the file, it stops at startup and says so.
 
@@ -205,7 +211,7 @@ It holds an ID, a role, a name if an admin gave one, whether the account is disa
 No admin yet. Open /invite#<secret> at this server's address to become its admin. It works once, within 24 hours.
 ```
 
-It ends at the next start, or as soon as there's an admin. It's never written to the accounts file. It's the only secret the server logs, so treat the log as private until it's used. With `LOG_LEVEL` at `WARN`, `ERROR` or `NONE` it isn't logged, and the command below gives one instead.
+With `ENABLE_WEB_UI=false` it says to paste `/invite#<secret>` into the desktop app's Redeem Invite instead, and so does the command below. It ends at the next start, or as soon as there's an admin. It's never written to the accounts file. It's the only secret the server logs, so treat the log as private until it's used. With `LOG_LEVEL` at `WARN`, `ERROR` or `NONE` it isn't logged, and the command below gives one instead.
 
 **`admin-invite`** prints a new admin invite at any time, whether or not there's an admin, while the server runs:
 

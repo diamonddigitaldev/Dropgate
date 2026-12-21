@@ -277,7 +277,29 @@ If clients see “Too many requests”:
   reg delete "HKLM\Software\Classes\.*" /f
   ```
 
-## 8) Still stuck?
+## 8) Accounts
+
+**The Web UI asks to sign in again**
+- A sign-in is kept in the page's memory only, so reloading or closing the page signs it out. Sign in again with the number. A password manager can keep it for you.
+- Rotate Account Number, from another device, signs out every other device. Sign in with the new number.
+
+**"No account has that number."**
+- Check the number: 16 digits, with or without spaces. If it's lost, see below.
+
+**"Too many attempts. Try again in 15 minutes."**
+- The server refuses sign-ins and invites from an address after 10 fail in 15 minutes. Wait the minutes it says. Behind a reverse proxy, check `TRUST_PROXY`, or every client counts as the proxy's one address ([Rate limiting](#6-rate-limiting)).
+
+**"This invite is invalid. Ask for a new one."**
+- The invite was used, withdrawn or mistyped, or its 7 days are up (24 hours for one from the server's log or `admin-invite`). Ask an admin for a new one.
+
+**A lost account number**
+- The server keeps only a hash of it, so it can't be shown again. An admin sends a new invite, and removes the old account.
+- If the only admin's number is lost, run `admin-invite` on the server for a new admin invite ([Accounts](../server/README.md#accounts)).
+
+**No first admin's invite in the log**
+- It's logged at `INFO`, once per start, only while there's no admin. At `WARN`, `ERROR` or `NONE` it isn't, so run `admin-invite` instead.
+
+## 9) Still stuck?
 
 When asking for help, include:
 - Your `GET /api/info` output
