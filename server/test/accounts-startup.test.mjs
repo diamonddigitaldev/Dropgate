@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { startServer, waitFor } from './helpers/harness.mjs';
-import { withAccounts } from './helpers/accounts.mjs';
+import { account, withAccounts } from './helpers/accounts.mjs';
 
 const { createAccounts } = createRequire(import.meta.url)('../accounts.js');
 
@@ -47,6 +47,9 @@ const capabilities = async (server) => (await (await fetch(`${server.baseUrl}/ap
 const fileOf = (server) => path.join(server.dataDir, 'accounts.sqlite');
 const FIRST_ADMIN = /^\[INFO\] No admin yet\. Open \/invite#([A-Za-z0-9_-]{43}) at this server's address to become its admin\. It works once, within 24 hours\.$/;
 const COMMAND_INVITE = /^Open \/invite#([A-Za-z0-9_-]{43}) at this server's address to become an admin\. It works once, within 24 hours\.\r?\n$/;
+// With the Web UI off there's no page to open it on, so it's for the desktop app.
+const FIRST_ADMIN_NO_WEB_UI = /^\[INFO\] No admin yet\. Paste \/invite#([A-Za-z0-9_-]{43}) into the desktop app's Redeem Invite to become this server's admin\. It works once, within 24 hours\.$/;
+const COMMAND_INVITE_NO_WEB_UI = /^Paste \/invite#([A-Za-z0-9_-]{43}) into the desktop app's Redeem Invite to become an admin\. It works once, within 24 hours\.\r?\n$/;
 
 /** The secrets of the first admin's invites in this output, in order. */
 const firstAdminInvites = (text) => linesNaming(text, '/invite').map((line) => line.match(FIRST_ADMIN)?.[1] ?? `unexpected: ${line}`);
@@ -265,6 +268,39 @@ test('admin-invite prints a working admin invite for 24 hours beside the running
         assert.deepEqual(await late.redeem(secret), { refused: 'INVITE_INVALID' });
         late.close();
     });
+});
+
+test('with the Web UI off, the first admin\'s invite and the command\'s say to paste it into the desktop app, and both still work', async () => {
+    await withServer({ ...ACCOUNTS, ENABLE_WEB_UI: 'false' }, async (server) => {
+        const lines = linesNaming(output(server), '/invite');
+        assert.equal(lines.length, 1, lines.join('\n'));
+        const [, logged] = lines[0].match(FIRST_ADMIN_NO_WEB_UI) ?? assert.fail(lines[0]);
+        const { exitCode, stdout, stderr } = await server.command(['admin-invite']);
+        assert.deepEqual({ exitCode, stderr }, { exitCode: 0, stderr: '' });
+        const [, printed] = stdout.match(COMMAND_INVITE_NO_WEB_UI) ?? assert.fail(stdout);
+        // The logged one is held by the running server, so it's redeemed over HTTP, as a person would.
+        const res = await account.redeem(server, logged);
+        assert.equal(res.status, 201);
+        assert.equal((await res.json()).role, 'admin');
+        await withAccounts(server, async (accounts) => {
+            assert.equal((await accounts.redeem(printed)).role, 'admin');
+        });
+        // ENABLE_WEB_UI set wrong stops the command too.
+        const wrong = await server.command(['admin-invite'], { ENABLE_WEB_UI: 'yes' });
+        assert.deepEqual({ exitCode: wrong.exitCode, stdout: wrong.stdout, stderr: wrong.stderr.trim() }, { exitCode: 1, stdout: '', stderr: 'Invalid ENABLE_WEB_UI environment variable. It must be true or false.' });
+    });
+});
+
+test('/invite is the home page with accounts and the Web UI on, and the not-found page otherwise', async () => {
+    for (const [env, status] of [[{}, 404], [{ ...ACCOUNTS, ENABLE_WEB_UI: 'false' }, 404], [ACCOUNTS, 200]]) {
+        await withServer({ LOG_LEVEL: 'NONE', ...env }, async (server) => {
+            const res = await fetch(`${server.baseUrl}/invite`);
+            const html = await res.text();
+            assert.equal(res.status, status, JSON.stringify(env));
+            assert.equal(res.headers.get('content-type')?.startsWith('text/html'), true, JSON.stringify(env));
+            assert.equal(html.includes('id="inviteCard"'), status === 200, JSON.stringify(env));
+        });
+    }
 });
 
 test('with accounts off, set wrong, or another word in its place, the command says so and exits 1', async () => {

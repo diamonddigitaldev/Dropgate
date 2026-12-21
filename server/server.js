@@ -55,6 +55,15 @@ const fs = require('fs');
 const dataDir = path.join(__dirname, 'data');
 
 /**
+ * How to use an admin invite's secret: at the server's address, where the Web
+ * UI opens it, or with the Web UI off, in the desktop app's Redeem Invite.
+ * The server doesn't know the address people use, so it gives the path.
+ */
+const openInvite = (secret, webUI) => (webUI
+    ? `Open /invite#${secret} at this server's address`
+    : `Paste /invite#${secret} into the desktop app's Redeem Invite`);
+
+/**
  * `node server.js admin-invite`: prints an invite for a new admin, and exits.
  * The server can be running: they share the accounts file. What it prints is
  * the command's answer and not the server's log, so LOG_LEVEL doesn't apply.
@@ -68,6 +77,8 @@ const runCommand = (command) => {
     const enabled = readOnOff(process.env.ENABLE_ACCOUNTS, false);
     if (enabled === null) return fail(onOffError('ENABLE_ACCOUNTS'));
     if (!enabled) return fail('Accounts are off. Set ENABLE_ACCOUNTS=true first.');
+    const webUI = readOnOff(process.env.ENABLE_WEB_UI, true);
+    if (webUI === null) return fail(onOffError('ENABLE_WEB_UI'));
     try {
         // `docker exec` runs this as root, and the server runs as the data
         // folder's owner. A file root made would be one the server can't write,
@@ -82,7 +93,7 @@ const runCommand = (command) => {
         const accounts = createAccounts({ dataDir });
         const { secret } = accounts.makeInvite({ role: 'admin', lifetimeMs: ADMIN_INVITE_LIFETIME_MS });
         accounts.close();
-        console.log(`Open /invite#${secret} at this server's address to become an admin. It works once, within 24 hours.`);
+        console.log(`${openInvite(secret, webUI)} to become an admin. It works once, within 24 hours.`);
         process.exit(0);
     } catch (err) {
         fail(err?.name === 'AccountsError' ? err.message : `Couldn't make the invite${describeError(err)}.`);
@@ -1988,6 +1999,15 @@ app.get('/', limiter, (req, res) => {
     return res.status(200).render('pages/index', { serverName });
 });
 
+// An invite's link: the home page, which opens its invite view. The secret is
+// after the #, which a browser never sends, so nothing about the invite reaches
+// the server here. Without accounts or the Web UI there's no such page.
+// Registered before an upload's page, which would take /invite as an ID.
+app.get('/invite', limiter, (_req, res) => {
+    if (!enableAccounts || !enableWebUI) return res.status(404).render('pages/404', { serverName });
+    return res.status(200).render('pages/index', { serverName });
+});
+
 // Download pages
 if (enableUpload) {
     // An upload's download page, for one file and several alike. It's the same
@@ -2064,7 +2084,7 @@ server.listen(port, () => {
     // The only secret the server ever logs, and only until it has an admin.
     const firstAdminInvite = accounts?.makeFirstAdminInvite();
     if (firstAdminInvite) {
-        log('info', `No admin yet. Open /invite#${firstAdminInvite} at this server's address to become its admin. It works once, within 24 hours.`);
+        log('info', `No admin yet. ${openInvite(firstAdminInvite, enableWebUI)} to become ${enableWebUI ? 'its' : "this server's"} admin. It works once, within 24 hours.`);
     }
     log('info', `Dropgate Server v${version} is running. | SERVER_PORT: ${port}`);
 });
