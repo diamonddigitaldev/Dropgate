@@ -61,21 +61,34 @@ export const PLAIN_HTTP_TEXTS = Object.freeze({
   number: 'Someone on this network could change this page to read your account number.',
 });
 
-let plainHttpAccepted = false;
+/** What each of PLAIN_HTTP_TEXTS says could be read. */
+const PLAIN_HTTP_COVERS = Object.freeze({
+  files: ['files'],
+  filesAndNumber: ['files', 'number'],
+  number: ['number'],
+});
+
+/** What a warning pressed through on this page load has named. */
+const plainHttpAccepted = new Set();
 
 /**
  * Before a transfer or a sign-in on a plain-HTTP page, the "Connection Not
- * Secure" warning, once per page load: `ask(button)` shows it with the button
- * for `transfer` and says whether that button was pressed. Cancel asks again
- * next time. Nothing is kept, so a reload asks again. Elsewhere it never asks.
+ * Secure" warning, once per page load for what it names: `ask(button)` shows
+ * it with the button for `transfer` and says whether that button was pressed.
+ * A warning that named only the account number doesn't cover files, so an
+ * upload after a sign-in still asks. Cancel asks again next time. Nothing is
+ * kept, so a reload asks again. Elsewhere it never asks.
  * @param {keyof typeof PLAIN_HTTP_BUTTONS} transfer
  * @param {(button: string) => Promise<boolean>} ask
+ * @param {keyof typeof PLAIN_HTTP_TEXTS} [what] - What the warning names.
  * @returns {Promise<boolean>} Whether the transfer may go ahead.
  */
-export async function acceptPlainHttp(transfer, ask) {
-  if (!plainHttp || plainHttpAccepted) return true;
-  plainHttpAccepted = await ask(PLAIN_HTTP_BUTTONS[transfer]);
-  return plainHttpAccepted;
+export async function acceptPlainHttp(transfer, ask, what = 'files') {
+  const names = PLAIN_HTTP_COVERS[what];
+  if (!plainHttp || names.every((name) => plainHttpAccepted.has(name))) return true;
+  const accepted = await ask(PLAIN_HTTP_BUTTONS[transfer]);
+  if (accepted) for (const name of names) plainHttpAccepted.add(name);
+  return accepted;
 }
 
 /**

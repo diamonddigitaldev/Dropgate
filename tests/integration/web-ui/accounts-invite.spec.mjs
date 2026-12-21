@@ -9,11 +9,14 @@
 // - A used or mistyped invite says so only after Accept, and Not Now goes home
 //   with nothing sent.
 // - Escape does nothing in the view.
+// - A link with a slash after /invite is read the same.
+// - Accept while signed in replaces that sign-in, and signs it out on the server.
+// - Over plain HTTP, Accept asks first.
 //
 // After each test, besides what every test checks, the secret reached the
 // server only in a redeem's body, and the number nowhere (helpers/privacy.mjs).
 import { madeUpFile } from '../helpers/files.mjs';
-import { account, ACCOUNTS_ON, firstAdminPath, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, firstAdminPath, newAccount, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
@@ -154,6 +157,52 @@ test('Not Now goes home, signed out, with nothing sent', async ({ page, server, 
     await openInvite(page, baseURL, `/invite#${secret}`);
     await page.locator('#inviteAccept').click();
     await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+});
+
+test('a link with a slash after /invite opens the invite view, and leaves the address bar at once', async ({ page, server, secrets, baseURL }) => {
+    const secret = await newInvite(server, secrets);
+    await openInvite(page, baseURL, `/invite/#${secret}`);
+    await expectInvited(page);
+    await page.locator('#inviteAccept').click();
+    await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+    expect(redeemRequests(server), 'redeems').toHaveLength(1);
+});
+
+test('Accept while signed in replaces that sign-in, and signs it out on the server', async ({ page, server, secrets, baseURL }) => {
+    const sam = await newAccount(server, secrets, { name: 'Sam' });
+    const secret = await newInvite(server, secrets, { name: 'Jordan' });
+    await openInvite(page, baseURL, `/invite#${secret}`);
+    const answered = page.waitForResponse((r) => r.url().endsWith('/api/v4/account/sign-in'));
+    await signInFromCorner(page, sam.number);
+    const { token } = await (await answered).json();
+    await expect(page.locator('#accountName')).toHaveText('Sam');
+
+    await page.locator('#inviteAccept').click();
+    await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+    await expect(page.locator('#accountName')).toHaveText('Jordan');
+    await expect.poll(async () => (await account.who(server, { Authorization: `Bearer ${token}` })).status, "Sam's token, once replaced").toBe(401);
+});
+
+test.describe('over plain HTTP from another machine', () => {
+    test('Accept asks first, and Cancel sends nothing', async ({ page, server, secrets, lanOrigin }) => {
+        const secret = await newInvite(server, secrets);
+        await openInvite(page, lanOrigin, `${lanOrigin}/invite#${secret}`);
+        const warning = page.getByRole('dialog', { name: 'Connection Not Secure' });
+
+        await page.locator('#inviteAccept').click();
+        await expect(warning).toBeVisible();
+        await expect(warning.locator('#plainHttpText')).toHaveText('Someone on this network could change this page to read your account number.');
+        await expect(warning.locator('.modal-footer button')).toHaveText(['Cancel', 'Sign In Anyway'], { useInnerText: true });
+        await warning.getByRole('button', { name: 'Cancel' }).click();
+        await expect(warning).toBeHidden();
+        await expect(page.locator('#inviteCard')).toBeVisible();
+        expect(redeemRequests(server), 'redeems after Cancel').toEqual([]);
+
+        await page.locator('#inviteAccept').click();
+        await warning.getByRole('button', { name: 'Sign In Anyway' }).click();
+        await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+        expect(redeemRequests(server), 'redeems').toHaveLength(1);
+    });
 });
 
 test.describe('with accounts off', () => {

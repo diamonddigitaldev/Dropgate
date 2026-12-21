@@ -15,7 +15,8 @@
 // - Every error shows in red in the help line's place, the field marked
 //   invalid and the error said aloud.
 // - Over plain HTTP, the corner's Sign In asks first, and an upload's warning
-//   names the account number.
+//   names the account number. A warning that named only the number doesn't
+//   cover an upload.
 //
 // After each test, besides what every test checks, the number went only in a
 // sign-in's body, an invite only in a redeem's, and a token only in
@@ -404,6 +405,14 @@ test.describe('over plain HTTP from another machine', () => {
         await warning.getByRole('button', { name: 'Sign In Anyway' }).click();
         await enterNumber(page, number);
         await expect(page.locator('#accountName')).toHaveText('Sam');
+
+        // That warning named only the number, so an upload still asks, about both.
+        await startUpload(page, 'Signed in é.bin', 8);
+        await expect(warning).toBeVisible();
+        await expect(warning.locator('#plainHttpText')).toHaveText('Someone on this network could change this page to read your files and account number.');
+        await warning.getByRole('button', { name: 'Upload Anyway' }).click();
+        await expectUploaded(page);
+        await expect(signInDialog(page)).toBeHidden();
 
         // A new visit: Start Upload's warning names both, then Sign In, asked once.
         await openHome(page, lanOrigin);

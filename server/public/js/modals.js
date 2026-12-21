@@ -90,7 +90,7 @@ export function escapeClosesModals(otherwise = () => {}) {
 /**
  * Before a transfer or a sign-in on a plain-HTTP page: "Connection Not
  * Secure" (partials/plain-http-warning.ejs), with its own button, once per
- * page load (acceptPlainHttp()).
+ * page load for what it names (acceptPlainHttp()).
  * @param {'upload' | 'send' | 'download' | 'connect' | 'signIn'} transfer
  * @param {HTMLElement} opener - The button that was pressed, which gets the focus back.
  * @param {keyof typeof PLAIN_HTTP_TEXTS} [what] - What it says could be read: the files, unless it's said.
@@ -102,5 +102,5 @@ export function askBeforePlainHttp(transfer, opener, what = 'files') {
     confirm.textContent = button;
     document.getElementById('plainHttpText').textContent = PLAIN_HTTP_TEXTS[what];
     return confirmWithModal(document.getElementById('plainHttpModal'), confirm, false, opener);
-  });
+  }, what);
 }

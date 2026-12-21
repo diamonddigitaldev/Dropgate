@@ -383,7 +383,8 @@ function wireRedeem() {
  */
 let inviteSecret = null;
 let inviteView = false;
-if (location.pathname === '/invite') {
+// The server answers /invite/ too, so a link a chat app gave a slash is read.
+if (location.pathname.replace(/\/+$/, '') === '/invite') {
   inviteSecret = location.hash.slice(1);
   history.replaceState(null, '', '/');
   inviteView = true;
@@ -401,12 +402,19 @@ function showInviteCard(which) {
 async function acceptInvite() {
   const accept = $('inviteAccept');
   if (accept.disabled) return;
+  // Accepting signs in, so over plain HTTP it asks first, as Sign In does.
+  if (!(await askBeforePlainHttp('signIn', accept, 'number'))) return;
+  if (accept.disabled) return;
   setBusy(accept, true, 'Accepting…');
   $('inviteNotNow').disabled = true;
   try {
     const result = await client.account.redeem({ invite: inviteSecret ?? '' });
     inviteSecret = null;
+    // A sign-in this page held is replaced, and signed out on the server too,
+    // as Sign Out would.
+    const held = session;
     session = { token: result.token, role: result.role, name: result.name || null };
+    if (held) client.account.signOut({ token: held.token }).catch(() => {});
     paintCorner();
     showNumber(result);
   } catch (err) {
