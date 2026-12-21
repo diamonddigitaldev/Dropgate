@@ -1,5 +1,5 @@
 import { DropgateError } from './dropgate-core.js';
-import { askBeforePlainHttp, showModal } from './modals.js';
+import { askBeforePlainHttp, keepShown, showModal } from './modals.js';
 import { copyWithTick, countOf } from './page-common.js';
 
 // The home page's account, on a server with accounts on: the corner's Sign In
@@ -447,6 +447,7 @@ function showNumber({ number, role }) {
   $('newNumber').value = grouped(number);
   $('numberAdmin').hidden = role !== 'admin';
   showInviteCard('number');
+  keepShown([$('numberContinue')]);
   $('newNumberCopy').focus();
 }
 
@@ -517,9 +518,12 @@ async function rotate() {
   try {
     const { number, token } = await client.account.rotateNumber({ token: held.token });
     // This page stays signed in, with the new token; every other sign-in has ended.
-    if (session === held) session = { ...held, token };
+    // It's the same sign-in still, so a change to this account on its way at
+    // the same time (the Accounts view's) finds it.
+    if (session === held) session.token = token;
     $('rotateNumber').value = grouped(number);
     rotateStep(true);
+    keepShown([$('rotateDone')], $('rotateModal'));
     $('rotateCopy').focus();
   } catch (err) {
     if (signInEnded(err)) {
@@ -564,14 +568,16 @@ function wireRotate() {
  */
 export async function accountAuth({ operation, reason, signal }) {
   const held = session;
-  if (held && reason !== 'expired') return { token: held.token };
+  const token = held?.token;
+  if (held && reason !== 'expired') return { token };
   if (held) {
     try {
-      await client.account.session({ token: held.token, signal });
-      return { token: held.token };
+      await client.account.session({ token, signal });
+      return { token };
     } catch (err) {
-      if (!signInEnded(err)) return { token: held.token };
-      if (session === held) {
+      if (!signInEnded(err)) return { token };
+      // Unless Rotate has given it a new token meanwhile.
+      if (session === held && held.token === token) {
         session = null;
         paintCorner();
       }
@@ -659,7 +665,7 @@ export function mountAccountsView(view) {
     /** This page's own account was changed: its new role, or name. A user has no Accounts view. */
     changeSession(held, changed) {
       if (session !== held) return;
-      session = { ...held, ...changed };
+      Object.assign(session, changed);
       paintCorner();
       if (session.role !== 'admin') $('accountBtn').focus();
     },
@@ -671,9 +677,13 @@ export function mountAccountsView(view) {
       $('signInBtn').focus();
       toast('Signed out.', 'info');
     },
-    /** The server says `held` has ended: asks for another, and opens the view again for an admin. */
-    async signInAgain(held) {
-      if (session === held) {
+    /**
+     * The server says `token`, `held`'s when it was asked, has ended: asks for
+     * another sign-in, unless Rotate has given it a new token meanwhile, and
+     * opens the view again for an admin.
+     */
+    async signInAgain(held, token) {
+      if (session === held && held.token === token) {
         session = null;
         paintCorner();
       }

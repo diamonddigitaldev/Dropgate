@@ -190,7 +190,7 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ENABLE_ACCOUNTS` | `false` | Turns accounts on, so uploading and sending directly need a sign-in. Receiving never does. With them off, the settings below aren't read and no accounts file is made. |
-| `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. With `false`, neither the page's Accounts view nor its script is served, and admins still have the API. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
+| `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. With `false`, neither the page's Accounts view nor its script (`/js/accounts-view.js`) is served, and admins still have the API. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
 | `ACCOUNTS_SESSION_DAYS` | `30` | How long a sign-in lasts, in whole days from `1` to `365`. Anything else stops the server at startup. A restart ends every sign-in sooner. |
 
 **Signing in** is by account number, which is made when an invite is redeemed. The routes are in [DGUP §3.6](../docs/technical/DGUP.md#36-accounts). After 10 failed sign-ins or invites from one address in 15 minutes, the server refuses more from it until the oldest is 15 minutes old. If over 50 fail in that time across every address, it logs one `WARN`.

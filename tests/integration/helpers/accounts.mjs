@@ -91,6 +91,16 @@ export async function openMenu(page) {
 export const menuItems = (page) => page.getByRole('menu').evaluate((menu) => Array.from(menu.querySelectorAll('[role="menuitem"]'))
     .filter((item) => item.checkVisibility()).map((item) => item.lastChild.textContent.trim()));
 
+/** From now on, keeps in the page's `selections` what's selected each time it copies without the clipboard API. */
+export const recordSelections = (page) => page.addInitScript(() => {
+    window.selections = [];
+    document.execCommand = () => {
+        const { value = '', selectionStart, selectionEnd } = document.activeElement;
+        window.selections.push(value.slice(selectionStart, selectionEnd));
+        return true;
+    };
+});
+
 /** The sign-in requests the server has had. */
 export const signInRequests = (server) => server.requests().filter((r) => r.method === 'POST' && r.url === '/api/v4/account/sign-in');
 

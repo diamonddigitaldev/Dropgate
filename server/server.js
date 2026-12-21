@@ -714,23 +714,13 @@ const uploadStartBody = express.json({ limit: '2mb' });
 app.use((req, res, next) => (req.path === '/api/v4/uploads' ? uploadStartBody : jsonBody)(req, res, next));
 
 // Static assets (after Helmet so headers apply)
-if (!accountsView) {
-    // Without the Accounts view, its script is as missing as the view is from
-    // the home page. The path is read as express.static reads it, so no other
-    // way of writing it gets the file.
-    const publicDir = path.join(__dirname, 'public');
-    const script = path.join(publicDir, 'js', 'accounts-view.js').toLowerCase();
-    app.use((req, res, next) => {
-        let asked;
-        try {
-            asked = path.join(publicDir, decodeURIComponent(req.path));
-        } catch {
-            return next();
-        }
-        return asked.toLowerCase() === script ? res.status(404).render('pages/404', { serverName }) : next();
-    });
-}
 app.use(express.static(path.join(__dirname, 'public')));
+
+// The Accounts view's script isn't in public/, so that with the view off it's
+// as missing as the view is from the home page.
+if (accountsView) {
+    app.get('/js/accounts-view.js', (_req, res) => res.sendFile('accounts-view.js', { root: path.join(__dirname, 'views', 'scripts') }));
+}
 
 // Helper to serve vendor files
 const serveVendorFile = (filePath, contentType) => (req, res) => {

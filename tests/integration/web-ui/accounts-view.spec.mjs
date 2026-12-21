@@ -13,6 +13,7 @@
 // - The last admin can't be made a user, disabled or removed.
 // - An admin who disables or removes themself is signed out here; one who makes
 //   themself a user has no Accounts any more.
+// - An upload carries on behind the view.
 // - A sign-in that has ended is asked for again, and the view opens after it.
 // - With ACCOUNTS_ENABLE_WEB_ADMIN=false, neither the view nor its script is
 //   served, while the admin routes still answer.
@@ -20,7 +21,7 @@
 // After each test, besides what every test checks, an invite's secret reached
 // the server only in a redeem's body, and nothing was stored (helpers/privacy.mjs).
 import { runSql } from '../../../server/test/helpers/accounts.mjs';
-import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, menuItems, newAccount, newInvite, openHome, openMenu, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, menuItems, newAccount, newInvite, openHome, openMenu, recordSelections, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
@@ -247,6 +248,31 @@ test('New Invite gives a link that works once, with Copy and a QR code, and With
     await expect(page.locator('#invitesTitle')).toBeFocused();
     expect((await kept(server)).invites).toEqual({});
     expect((await account.redeem(server, other)).status, 'redeeming the withdrawn invite').toBe(404);
+});
+
+test("a double-click on Make Invite leaves its link showing, and the backdrop closes it after", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await signedInToAccounts(page, number);
+    await page.locator('#inviteNewBtn').click();
+    await expect(page.locator('#inviteNewName')).toBeFocused();
+    await page.evaluate(() => {
+        window.closes = 0;
+        document.addEventListener('hide.bs.modal', () => { window.closes += 1; });
+    });
+    const { x, y, width, height } = await page.locator('#inviteNewGo').boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(page.locator('#inviteReady')).toBeVisible();
+    // The second click, at once, where the shorter dialog has left its backdrop.
+    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.id, [x + width / 2, y + height / 2])).toBe('inviteNewModal');
+    await page.mouse.click(x + width / 2, y + height / 2);
+    expect(await page.evaluate(() => window.closes), 'times the dialog was closed').toBe(0);
+    // On again a moment later, with the link still there.
+    await expect(page.locator('#inviteReadyDone')).toBeEnabled();
+    await expect(page.locator('#inviteReadyLink')).toBeVisible();
+    await expect(page.locator('#inviteReadyLink')).toHaveValue(/#[A-Za-z0-9_-]{43}$/);
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(page.locator('#inviteNewModal')).toBeHidden();
+    await expect(inviteRow(page, 'No name')).toHaveCount(1);
 });
 
 test('an account is renamed, made an admin and a user, disabled, enabled and removed', async ({ page, server, secrets }) => {
@@ -490,6 +516,89 @@ test("a change answered after Back still counts for this page's own sign-in, and
     expect((await kept(server)).accounts).toEqual({ Will: { role: 'admin', disabled: true }, Priya: { role: 'admin', disabled: false } });
 });
 
+for (const first of ['the change', 'Rotate Account Number']) {
+    test(`a change to this page's own account and Rotate Account Number, both on their way: ${first} answered first`, async ({ page, server, secrets }) => {
+        const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+        await newAccount(server, secrets, { role: 'admin', name: 'Priya' });
+        await signedInToAccounts(page, number);
+        const answers = {};
+        const answered = {};
+        /** Let the server answer, but hold what it says until it's let go. */
+        const holdAnswer = async (what, url) => {
+            const held = new Promise((resolve) => { answers[what] = resolve; });
+            await page.route(url, async (route) => {
+                const response = await route.fetch();
+                answered[what] = response.status();
+                await held;
+                await route.fulfill({ response });
+            });
+        };
+        await holdAnswer('the change', '**/api/v4/admin/account');
+        await holdAnswer('Rotate Account Number', '**/api/v4/account/number');
+        await press(accountRow(page, 'Will'), 'Make User');
+        await openMenu(page);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await expect.poll(() => answered['the change']).toBe(200);
+        await page.locator('#rotateGo').click();
+        await expect.poll(() => answered['Rotate Account Number']).toBe(201);
+        const changed = () => expect(page.locator('#accountsCard')).toBeHidden();
+        const rotated = () => expect(page.locator('#rotateNumber')).toHaveValue(/^\d{4}( \d{4}){3}$/);
+        answers[first]();
+        await (first === 'the change' ? changed : rotated)();
+        for (const answer of Object.values(answers)) answer();
+        await changed();
+        await rotated();
+        await page.locator('#rotateDone').click();
+        await expect(page.locator('#rotateModal')).toBeHidden();
+        // Signed in still, as a user, with the new token: Rotate works again.
+        await openMenu(page);
+        expect(await menuItems(page)).toEqual(['Rotate Account Number', 'Sign Out']);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await page.locator('#rotateGo').click();
+        await rotated();
+    });
+}
+
+test("a change's answer leaves the focus in a menu opened meanwhile", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { name: 'Sam' });
+    await signedInToAccounts(page, number);
+    const release = await hold(page, '/account');
+    await press(accountRow(page, 'Sam'), 'Make Admin');
+    await openMenu(page);
+    await expect(page.getByRole('menuitem', { name: 'Accounts' })).toBeFocused();
+    release();
+    await expect(accountRow(page, 'Sam').getByRole('button', { name: 'Make User' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Accounts' })).toBeFocused();
+});
+
+test('an upload under way carries on behind the view, and its link is there after Back', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await openHome(page);
+    await signInFromCorner(page, number);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route('**/api/v4/upload/chunks/*', async (route) => { await held; await route.continue(); });
+    const file = madeUpFile('Behind é.bin', 200_000, 22);
+    secretsOf(page).addFiles([file]);
+    await page.locator('#fileInput').setInputFiles([file]);
+    await page.locator('#startBtn').click();
+    await expect(page.locator('#progressCard')).toBeVisible();
+    await openAccounts(page);
+    await expect(page.locator('#progressCard')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await page.locator('#accountsBack').click();
+    await expect(page.locator('#progressCard')).toBeVisible();
+    await openAccounts(page);
+    release();
+    await expect(page.locator('#shareLink')).toHaveValue(/#/);
+    await expect(page.locator('#shareCard')).toBeHidden();
+    secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
+    await page.locator('#accountsBack').click();
+    await expect(page.locator('#shareCard')).toBeVisible();
+    await expect(page.locator('#panels')).toBeHidden();
+});
+
 test("Accounts isn't in the menu while a new account's number shows, and is after Continue", async ({ page, server, secrets }) => {
     await page.goto(await firstAdminPath(server, secrets));
     await page.locator('#inviteAccept').click();
@@ -505,6 +614,7 @@ test("Accounts isn't in the menu while a new account's number shows, and is afte
 
 test("over plain HTTP from another machine, an invite's link has the address the page was opened at", async ({ page, lanOrigin, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await recordSelections(page);
     await openHome(page, lanOrigin);
     await page.locator('#signInBtn').click();
     await page.locator('#confirmPlainHttp').click();
@@ -515,7 +625,12 @@ test("over plain HTTP from another machine, an invite's link has the address the
     await expect(page.locator('#inviteNewName')).toBeFocused();
     await page.locator('#inviteNewGo').click();
     await expect(page.locator('#inviteReadyLink')).toHaveValue(/#[A-Za-z0-9_-]{43}$/);
-    expect((await page.locator('#inviteReadyLink').inputValue()).replace(/#.*$/, '')).toBe(`${lanOrigin}/invite`);
+    const link = await page.locator('#inviteReadyLink').inputValue();
+    expect(link.replace(/#.*$/, '')).toBe(`${lanOrigin}/invite`);
+    // With no clipboard API there, Copy selects the link itself, inside the dialog.
+    await page.locator('#inviteReadyCopy').click();
+    await expect(lastToast(page)).toHaveText('Link copied.');
+    expect(await page.evaluate(() => window.selections)).toEqual([link]);
     await page.locator('#inviteReadyDone').click();
     await expect(inviteRow(page, 'No name')).toHaveCount(1);
 });

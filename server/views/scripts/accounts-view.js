@@ -1,6 +1,6 @@
 import { messageOf, mountAccountsView, setBusy, signInEnded } from './account.js';
 import { DropgateError } from './dropgate-core.js';
-import { closeModal, showModal } from './modals.js';
+import { closeModal, keepShown, showModal } from './modals.js';
 import { copyWithTick, countOf } from './page-common.js';
 
 // The home page's Accounts view: an admin's list of the server's accounts and
@@ -91,13 +91,17 @@ const buttonFor = (act, id) => $('accountsCard').querySelector(`button[data-act=
 
 /**
  * Draws the lists. The focus stays on the button it was on, drawn again; one
- * whose row has gone gives it to `orElse`.
+ * whose row has gone gives it to `orElse`. A focus moved elsewhere on the page,
+ * such as into the account menu, is left there.
  * @param {{ act: string, id: string } | null} [key] - The button that was pressed, when the focus has left it.
  * @param {HTMLElement} [orElse]
  */
 function paint(key = null, orElse = $('accountsTitle')) {
   const focused = document.activeElement;
-  const at = key ?? ($('accountsLists').contains(focused) && focused.dataset.act ? { act: focused.dataset.act, id: focused.dataset.id } : null);
+  const inLists = $('accountsLists').contains(focused);
+  let at = null;
+  if (key && (inLists || focused === document.body || focused === $('accountsTitle'))) at = key;
+  else if (inLists && focused.dataset.act) at = { act: focused.dataset.act, id: focused.dataset.id };
   $('accountsLoading').hidden = true;
   $('accountsLists').hidden = false;
   $('accountsList').replaceChildren(...accounts.map(accountRow));
@@ -122,18 +126,19 @@ async function load() {
   if (busy) return true;
   const at = visit;
   const held = page.session();
+  const { token } = held;
   busy = true;
   let lists;
   let error = null;
   try {
-    lists = await page.client.admin.list({ token: held.token });
+    lists = await page.client.admin.list({ token });
   } catch (err) {
     error = err;
   }
   if (visit !== at) return false;
   busy = false;
   if (error) {
-    await failed(error, held);
+    await failed(error, held, token);
     return false;
   }
   ({ accounts, invites } = lists);
@@ -147,10 +152,10 @@ async function load() {
  * admin leaves it; and an account or invite that has gone, or the last admin,
  * says so. Anything else says why, and leaves a dialog open to try again.
  */
-async function failed(err, held) {
+async function failed(err, held, token) {
   if (signInEnded(err)) {
     await closeDialog();
-    await page.signInAgain(held);
+    await page.signInAgain(held, token);
   } else if (DropgateError.is(err, 'AUTH_DENIED')) {
     await closeDialog();
     page.changeSession(held, { role: 'user' });
@@ -179,13 +184,14 @@ async function change(button, label, call, others = []) {
   if (busy || !visit) return null;
   const at = visit;
   const held = page.session();
+  const { token } = held;
   busy = true;
   setBusy(button, true, label);
   for (const el of others) el.disabled = true;
   let result;
   let error = null;
   try {
-    result = await call(held.token);
+    result = await call(token);
   } catch (err) {
     error = err;
   }
@@ -197,7 +203,7 @@ async function change(button, label, call, others = []) {
   busy = false;
   if (error) {
     if (document.activeElement === document.body) button.focus();
-    await failed(error, held);
+    await failed(error, held, token);
     return null;
   }
   return { result, held, at };
@@ -367,6 +373,7 @@ async function makeInvite() {
   paint();
   $('inviteReadyLink').value = link;
   inviteStep(true);
+  keepShown([$('inviteReadyDone')], $('inviteNewModal'));
   $('inviteReadyCopy').focus();
 }
 
@@ -375,13 +382,18 @@ async function showInviteQr() {
   if (showingQr) return;
   const at = visit;
   showingQr = true;
-  await closeDialog();
-  if (visit === at) {
-    dialog = $('qrModal');
-    await page.showQR($('inviteReadyLink').value, document.body);
+  try {
+    await closeDialog();
+    if (visit === at) {
+      dialog = $('qrModal');
+      await page.showQR($('inviteReadyLink').value, document.body);
+    }
+  } catch {
+    page.toast("The QR code couldn't be shown.", 'warning');
+  } finally {
     dialog = null;
+    showingQr = false;
   }
-  showingQr = false;
   if (visit === at) {
     showInviteDialog($('inviteReadyQr'));
   } else {

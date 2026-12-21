@@ -22,7 +22,7 @@
 // sign-in's body, an invite only in a redeem's, and a token only in
 // Authorization headers (helpers/privacy.mjs).
 import { madeUpFile } from '../helpers/files.mjs';
-import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, MAX_FAILED_TRIES, menuItems, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
+import { account, ACCOUNTS_ON, enterNumber, fieldLine, firstAdminPath, MAX_FAILED_TRIES, menuItems, newAccount, newInvite, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, recordSelections, redeemRequests, secretsInPage, signInDialog, signInFromCorner, signInRequests, withAccounts } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { DIRECT_LINK } from '../helpers/webui.mjs';
@@ -384,8 +384,49 @@ test("every error says what's wrong in the help line's place, marked invalid and
     await expect.poll(() => secretsInPage(page, secrets), { message: 'the page, once the dialog has gone' }).toEqual([]);
 });
 
+test('a double-click on Rotate leaves the new number showing', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Sam' });
+    await openHome(page);
+    await signInFromCorner(page, number);
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+    await expect(page.locator('#rotateGo')).toBeFocused();
+    await page.evaluate(() => {
+        window.closes = 0;
+        document.addEventListener('hide.bs.modal', () => { window.closes += 1; });
+    });
+    const { x, y, width, height } = await page.locator('#rotateGo').boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
+    // The second click, at once, where Done has come up.
+    expect(await page.evaluate(([px, py]) => document.elementsFromPoint(px, py).some((el) => el.id === 'rotateShowButtons'), [x + width / 2, y + height / 2])).toBe(true);
+    await page.mouse.click(x + width / 2, y + height / 2);
+    expect(await page.evaluate(() => window.closes), 'times the dialog was closed').toBe(0);
+    await expect(page.locator('#rotateDone')).toBeEnabled();
+    await expect(page.locator('#rotateNumber')).toBeVisible();
+    await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
+    await page.locator('#rotateDone').click();
+    await expect(page.locator('#rotateModal')).toBeHidden();
+});
+
 test.describe('over plain HTTP from another machine', () => {
     const WARNING = 'Connection Not Secure';
+
+    test("Rotate Account Number's Copy copies the new number, with no clipboard API", async ({ page, server, secrets, lanOrigin }) => {
+        const { number } = await newAccount(server, secrets, { name: 'Sam' });
+        await recordSelections(page);
+        await openHome(page, lanOrigin);
+        await page.locator('#signInBtn').click();
+        await page.locator('#confirmPlainHttp').click();
+        await enterNumber(page, number);
+        await openMenu(page);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await page.locator('#rotateGo').click();
+        await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
+        await page.locator('#rotateCopy').click();
+        await expect(page.locator('#toast-host .toast-body').last()).toHaveText('Number copied.');
+        expect(await page.evaluate(() => window.selections)).toEqual([await page.locator('#rotateNumber').inputValue()]);
+    });
 
     test("the corner's Sign In asks first, and an upload's warning names the account number", async ({ page, server, secrets, lanOrigin }) => {
         const { number } = await newAccount(server, secrets, { name: 'Sam' });

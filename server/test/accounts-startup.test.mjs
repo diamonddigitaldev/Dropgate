@@ -315,19 +315,19 @@ const getAsWritten = (server, asWritten) => new Promise((resolve, reject) => {
 
 test('the Accounts view and its script are served only with ACCOUNTS_ENABLE_WEB_ADMIN on, while its routes answer either way', async () => {
     const OFF = { ...ACCOUNTS, ACCOUNTS_ENABLE_WEB_ADMIN: 'false' };
-    // The script, however its path is written. Windows and macOS find the file in any case.
-    const written = ['/js/accounts-view.js', '/js/accounts-view.js?v=1', '//js/accounts-view.js', '/js//accounts-view.js', '/js/./accounts-view.js', '/css/../js/accounts-view.js',
-        '/js/%61ccounts-view.js', '/%6As/accounts-view%2Ejs', '/js%2Faccounts-view.js', '/js/accounts-view.js/', '/JS/Accounts-View.js', '/js%5Caccounts-view.js'];
+    // The script, however its path is written: the last two are other names Windows has for a file.
+    const written = ['/js/accounts-view.js?v=1', '/js//accounts-view.js', '/css/../js/accounts-view.js', '/js/%61ccounts-view.js', '/JS/Accounts-View.js',
+        '/views/scripts/accounts-view.js', '/../views/scripts/accounts-view.js', '/js/..%2f..%2fviews/scripts/accounts-view.js', '/js/accounts-view.js::$DATA', '/js/ACCOUN~1.JS'];
     for (const [env, on] of [[ACCOUNTS, true], [OFF, false], [{ ...ACCOUNTS, ENABLE_WEB_UI: 'false' }, false], [{}, false]]) {
         await withServer({ LOG_LEVEL: 'NONE', RATE_LIMIT_MAX_REQUESTS: '0', ...env }, async (server) => {
             const what = JSON.stringify(env);
             const script = await fetch(`${server.baseUrl}/js/accounts-view.js`);
             assert.equal(script.status, on ? 200 : 404, what);
             assert.equal(script.headers.get('content-type')?.split(';')[0], on ? 'text/javascript' : 'text/html', what);
-            await script.arrayBuffer();
+            assert.equal((await script.text()).includes('mountAccountsView'), on, what);
             if (!on) for (const asWritten of written) {
                 const { status, body } = await getAsWritten(server, asWritten);
-                assert.equal(status >= 300 && status < 500, true, `${asWritten} gave ${status}, with ${what}`);
+                assert.equal(status, 404, `${asWritten}, with ${what}`);
                 assert.doesNotMatch(body, /mountAccountsView/, `${asWritten}, with ${what}`);
             }
             // The rest of the page's scripts are served as they were.

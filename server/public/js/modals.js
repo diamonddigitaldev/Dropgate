@@ -30,6 +30,29 @@ export function closeModal(modalEl) {
   });
 }
 
+/** Longer than the gap between a double-click's two clicks. */
+const STEP_MS = 500;
+
+/**
+ * After a click brings up something shown only once, such as a new account
+ * number, keeps a double-click's second click from closing it unread: for a
+ * moment `closers` are off and, in a modal, so are its close button and its
+ * backdrop. Escape still closes it.
+ * @param {HTMLButtonElement[]} closers
+ * @param {HTMLElement} [modalEl]
+ */
+export function keepShown(closers, modalEl) {
+  const off = [...closers, ...(modalEl?.querySelectorAll('.btn-close') ?? [])];
+  // Bootstrap takes a press on the backdrop from the modal's own element.
+  const ignore = (e) => { if (e.target === modalEl) e.stopImmediatePropagation(); };
+  for (const el of off) el.disabled = true;
+  modalEl?.addEventListener('mousedown', ignore, true);
+  setTimeout(() => {
+    for (const el of off) el.disabled = false;
+    modalEl?.removeEventListener('mousedown', ignore, true);
+  }, STEP_MS);
+}
+
 /**
  * Show a modal. Its close button, its backdrop and Escape close it, each as
  * Cancel, and the focus then goes back to what opened it, as electron-kit's

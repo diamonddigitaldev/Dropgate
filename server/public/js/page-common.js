@@ -126,14 +126,18 @@ export async function copyWithTick(button, value) {
 }
 
 function copyFromTextBox(value) {
+  // In the open modal, if there is one, which takes the focus back from
+  // anything outside it, and nothing would be selected.
+  const focused = document.activeElement;
   const ta = document.createElement('textarea');
   ta.value = value;
   ta.style.position = 'fixed';
   ta.style.left = '-9999px';
-  document.body.appendChild(ta);
+  (document.querySelector('.modal.show') ?? document.body).append(ta);
   ta.select();
   document.execCommand('copy');
   ta.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 }
 
 /**

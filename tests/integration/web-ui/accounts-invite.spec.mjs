@@ -109,6 +109,21 @@ test('an invite opens the invite view, which leaves the address bar at once, and
     secrets.addAccount(await res.json());
 });
 
+test('a double-click on Accept leaves the number showing', async ({ page, server, secrets, baseURL }) => {
+    await openInvite(page, baseURL, `/invite#${await newInvite(server, secrets)}`);
+    const { x, y, height } = await page.locator('#inviteAccept').boundingBox();
+    // Near its corner, where Continue comes up.
+    await page.mouse.click(x + 6, y + height - 6);
+    await expect(page.locator('#numberCard')).toBeVisible();
+    const over = await page.locator('#numberContinue').boundingBox();
+    expect([x + 6 > over.x && x + 6 < over.x + over.width, y + height - 6 > over.y && y + height - 6 < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
+    await page.mouse.click(x + 6, y + height - 6);
+    await expect(page.locator('#numberContinue')).toBeEnabled();
+    await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+    await page.locator('#numberContinue').click();
+    await expect(page.locator('#panels')).toBeVisible();
+});
+
 test("an admin's invite says so", async ({ page, server, secrets, baseURL }) => {
     const path = await firstAdminPath(server, secrets);
     await openInvite(page, baseURL, path);

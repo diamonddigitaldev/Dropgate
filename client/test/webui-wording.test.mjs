@@ -51,7 +51,8 @@ const CORE_BUILDS = new Set(['dropgate-core.js', 'dropgate-core-worker.js']);
 
 /** The Web UI's own scripts and pages, by their path in server/: not core's builds, nor StreamSaver's page, which shows nothing. */
 function webSources() {
-    const scripts = readdirSync(new URL('public/js/', SERVER)).filter((name) => name.endsWith('.js') && !CORE_BUILDS.has(name)).map((name) => `public/js/${name}`);
+    const scripts = ['public/js', 'views/scripts'].flatMap((dir) => readdirSync(new URL(`${dir}/`, SERVER))
+        .filter((name) => name.endsWith('.js') && !CORE_BUILDS.has(name)).map((name) => `${dir}/${name}`));
     const pages = ['pages', 'partials'].flatMap((dir) => readdirSync(new URL(`views/${dir}/`, SERVER))
         .filter((name) => name.endsWith('.ejs') && name !== 'mitm.ejs').map((name) => `views/${dir}/${name}`));
     return [...scripts, ...pages];
@@ -158,10 +159,10 @@ function mismatches(pairs, words) {
 }
 
 test('the checks read every script and page of the Web UI\'s own, with their words: its EJS read as a browser shows it', () => {
-    assert.deepEqual(webSources().sort(), ['public/js/account.js', 'public/js/accounts-view.js', 'public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
+    assert.deepEqual(webSources().sort(), ['public/js/account.js', 'public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
         'public/js/status-card.js', 'public/js/theme.js', 'public/js/tooltips.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
         'views/pages/index.ejs', 'views/pages/older-version.ejs', 'views/partials/account-dialogs.ejs', 'views/partials/accounts-view-dialogs.ejs', 'views/partials/accounts-view.ejs', 'views/partials/code-entry.ejs', 'views/partials/footer.ejs', 'views/partials/head-meta.ejs', 'views/partials/header.ejs', 'views/partials/insecure-banner.ejs', 'views/partials/older-version.ejs',
-        'views/partials/plain-http-warning.ejs']);
+        'views/partials/plain-http-warning.ejs', 'views/scripts/accounts-view.js']);
     assert.deepEqual(pageText('<p class="a">Drag &amp; Drop <%# a comment %>Files Here</p><%- include(\'x\') %><b title="It&#39;s">x</b>').map(({ text }) => text),
         ['Drag & Drop Files Here', 'x', "It's"]);
     assert.ok(realWords('desktop', 'kit').has('Select Files'), "the kit's page script is read");
