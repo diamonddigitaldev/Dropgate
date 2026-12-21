@@ -552,10 +552,12 @@ function spied(options) {
 
     const sending = await page.evaluate(() => window.__directSpy);
     const receiving = await receiver.evaluate(() => window.__directSpy);
+    // The crypto worker is for hosted chunks, and the home page's sign-in
+    // (auth) is asked only by a server with accounts: no direct setting.
     for (const seen of [sending, receiving]) {
-        // The crypto worker is for hosted chunks: no direct setting.
-        for (const options of seen.clients) expect(options.sort()).toEqual(['allowInsecure', 'cryptoWorker', 'server']);
+        for (const options of seen.clients) expect(options.filter((key) => key !== 'auth').sort()).toEqual(['allowInsecure', 'cryptoWorker', 'server']);
     }
+    expect(receiving.clients.flat(), 'the receive page has no sign-in').not.toContain('auth');
     expect(sending.calls).toEqual([['send', ['files']]]);
     expect(receiving.calls).toEqual([['receive', ['link']]]);
 });
