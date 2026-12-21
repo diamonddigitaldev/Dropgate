@@ -789,8 +789,8 @@ export async function lowerReceiveLimit(context, limit) {
     await context.route('**/js/page-common.js', async (route) => {
         const res = await route.fetch();
         const source = await res.text();
-        const made = "allowInsecure: location.protocol === 'http:' }";
+        const made = "allowInsecure: location.protocol === 'http:'";
         if (!source.includes(made)) throw new Error("page-common.js doesn't make its client as this test expects.");
-        await route.fulfill({ response: res, body: source.replace(made, `allowInsecure: location.protocol === 'http:', insecureReceiveLimit: ${limit} }`) });
+        await route.fulfill({ response: res, body: source.replace(made, `${made}, insecureReceiveLimit: ${limit}`) });
     });
 }

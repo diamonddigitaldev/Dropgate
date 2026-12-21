@@ -9,7 +9,7 @@
 // - A used or mistyped invite says so only after Accept, and Not Now goes home
 //   with nothing sent.
 // - Escape does nothing in the view.
-// - A link with a slash after /invite is read the same.
+// - A link with a slash after /invite, or in other letter cases, is read the same.
 // - Accept while signed in replaces that sign-in, and signs it out on the server.
 // - Over plain HTTP, Accept asks first.
 //
@@ -159,14 +159,16 @@ test('Not Now goes home, signed out, with nothing sent', async ({ page, server, 
     await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
 });
 
-test('a link with a slash after /invite opens the invite view, and leaves the address bar at once', async ({ page, server, secrets, baseURL }) => {
-    const secret = await newInvite(server, secrets);
-    await openInvite(page, baseURL, `/invite/#${secret}`);
-    await expectInvited(page);
-    await page.locator('#inviteAccept').click();
-    await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
-    expect(redeemRequests(server), 'redeems').toHaveLength(1);
-});
+for (const path of ['/invite/', '/Invite', '/INVITE/']) {
+    test(`a link to ${path} opens the invite view, and leaves the address bar at once`, async ({ page, server, secrets, baseURL }) => {
+        const secret = await newInvite(server, secrets);
+        await openInvite(page, baseURL, `${path}#${secret}`);
+        await expectInvited(page);
+        await page.locator('#inviteAccept').click();
+        await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+        expect(redeemRequests(server), 'redeems').toHaveLength(1);
+    });
+}
 
 test('Accept while signed in replaces that sign-in, and signs it out on the server', async ({ page, server, secrets, baseURL }) => {
     const sam = await newAccount(server, secrets, { name: 'Sam' });

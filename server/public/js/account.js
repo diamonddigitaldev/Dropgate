@@ -383,8 +383,9 @@ function wireRedeem() {
  */
 let inviteSecret = null;
 let inviteView = false;
-// The server answers /invite/ too, so a link a chat app gave a slash is read.
-if (location.pathname.replace(/\/+$/, '') === '/invite') {
+// The server answers /invite/ and /Invite too, as Express matches paths, so
+// the page reads those as well.
+if (location.pathname.replace(/\/+$/, '').toLowerCase() === '/invite') {
   inviteSecret = location.hash.slice(1);
   history.replaceState(null, '', '/');
   inviteView = true;
