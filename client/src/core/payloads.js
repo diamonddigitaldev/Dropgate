@@ -216,18 +216,18 @@ function uploadsToStart(request, startable) {
 /**
  * Whether an address's host, as the request would have it, ends in an account
  * number or an invite's secret: whole, with something round it, or cut short
- * by a few characters (13 digits and 32 characters are enough). Asked for as
- * a server, it would be in a request's URL and a DNS lookup. No domain ends
+ * (13 digits, three groups of four, and 32 characters are enough). Asked for
+ * as a server, it would be in a request's URL and a DNS lookup. No domain ends
  * like that, and next to no name on a home network does.
  */
 function isCredential(address) {
-    let host = address;
+    let host = address.replace(/[\p{P}\p{S}]+$/u, '');
     try {
-        host = new URL(/^https?:/i.test(address) ? address : `https://${address}`).hostname;
+        host = new URL(/^https?:/i.test(host) ? host : `https://${host}`).hostname;
     } catch { /* No host: as typed. */ }
     if (host.startsWith('[')) return false; // IPv6
-    const end = host.replace(/[.]$/, '').split('.').at(-1);
-    return /[a-z0-9_-]{32}/i.test(end) || /[0-9](?:-*[0-9]){12}/.test(end);
+    const end = host.split('.').at(-1);
+    return /[a-z0-9_-]{32}/i.test(end) || /[0-9](?:[^a-z0-9]*[0-9]){12}/i.test(end) || /[0-9]{4}(?:[^a-z0-9]+[0-9]{4}){2}/i.test(end);
 }
 
 /**
@@ -238,11 +238,10 @@ function isCredential(address) {
  */
 function serverAddress(url) {
     const address = typeof url === 'string' ? url.trim() : '';
-    if (isCredential(address)) throw new Error('Expected a server address.');
     // A colon not followed by a digit ends a scheme ("file:", "C:"); "localhost:3000" has a port.
     const scheme = address.match(/^([a-z][a-z0-9+.-]*):(?!\d)/i)?.[1];
     const web = /^https?:\/\/[^/]/i.test(address);
-    if (address === '' || address.length > MAX_ADDRESS || /[\s\\\0]/.test(address) || path.isAbsolute(address) || (scheme && !web)) {
+    if (address === '' || address.length > MAX_ADDRESS || /[\s\\\0]/.test(address) || path.isAbsolute(address) || (scheme && !web) || isCredential(address)) {
         throw new Error('Expected a server address.');
     }
     return address;
