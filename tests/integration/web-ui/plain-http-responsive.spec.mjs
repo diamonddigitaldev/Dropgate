@@ -29,7 +29,9 @@
 //   127.0.0.1, are never held more than 250 ms at a time (not WebKit on
 //   Windows, which has no WebRTC).
 // - Without the turns, each holds it for longer in Chromium: the same flow,
-//   on a page whose core never takes one. Firefox and WebKit can't be slowed,
+//   on a page whose core never takes one, slowed twice as much again, as a
+//   burst's length is the network's to choose, and a short one at the first
+//   speed can end just under 250 ms. Firefox and WebKit can't be slowed,
 //   and at full speed neither is held long either way: there the same flow
 //   runs without the turns, byte for byte, its hold noted on the test.
 import fs from 'node:fs';
@@ -278,6 +280,8 @@ test.describe('a direct transfer', () => {
 
     /** How much slower Chromium's CPU is made for each. */
     const SLOWER = { receive: 4, send: 10 };
+    /** How much slower again without the turns, so that every burst is well over the limit. */
+    const WITHOUT_TURNS = 2;
     /** The file each test sends: 48 MiB, a few hundred bursts of records. */
     const SIZE = 48 * MIB + 3;
 
@@ -338,7 +342,7 @@ test.describe('a direct transfer', () => {
             await openDirectLink(page, at(lanOrigin, link));
             await (await confirm(page)).click();
             await offered(page, sender);
-            await slowed(page, browserName, SLOWER.receive);
+            await slowed(page, browserName, SLOWER.receive * (turns ? 1 : WITHOUT_TURNS));
             const m = await heldWhile(page, async () => {
                 const got = await download(page, page.locator('#download-button'));
                 await expect(page.locator('#title')).toHaveText('Transfer Handed Over', { timeout: 120_000 });
@@ -376,7 +380,7 @@ test.describe('a direct transfer', () => {
             const receiver = await otherContext.newPage();
             await openDirectLink(receiver, at(baseURL, link));
             await offered(receiver, page);
-            await slowed(page, browserName, SLOWER.send);
+            await slowed(page, browserName, SLOWER.send * (turns ? 1 : WITHOUT_TURNS));
             const m = await heldWhile(page, async () => {
                 // On 127.0.0.1 the receive page streams to the browser's download as it comes: its path is there once it's all in.
                 const got = await download(receiver, receiver.locator('#download-button'));
