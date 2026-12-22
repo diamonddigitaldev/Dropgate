@@ -165,7 +165,7 @@ const ACCOUNTS_FACTS = {
         facts: {
             'the accounts file, with its accounts and invites': ['`data/accounts.sqlite`', 'each account', 'each invite', 'hash'],
             'which account made an upload': ['**Which account made an upload', "isn't kept"],
-            'when someone signed in': ['**When someone signed in', "isn't in the file or the log"],
+            'when someone signed in': ['**When someone signed in', "isn't in the file"],
             'the sign-ins in memory': ["**Sign-ins are held in the server's memory only", '1,000'],
             'the failed sign-ins by address': ['**Failed sign-ins', 'keyed hash', '15 minutes'],
             "the first admin's invite in the log": ["**The first admin's invite is in the log", '`INFO`'],
