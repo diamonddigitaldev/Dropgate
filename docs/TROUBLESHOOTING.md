@@ -175,7 +175,9 @@ If clients see “Too many requests”:
 - Something answered at that address, but not Dropgate's `/api/info`. Check the port, and, behind a reverse proxy, that the address reaches the Dropgate Server itself.
 
 **An invite link isn't taken**
-- Invite links aren't supported yet. Add the server by its address.
+- Copy the whole link, `https://<server>/invite#<secret>`. **Add Server** needs the server's address in it. The `/invite#<secret>` path from a server's log goes in **Redeem Invite**, once the server is saved ([an invite link in Add Server…](../tests/integration/desktop/invites.spec.mjs)).
+- "That isn't an invite link for this server.": it's another server's, or cut short. Check that the server is saved at the address in the link.
+- "This server doesn't use accounts.": its operator has accounts turned off.
 
 **A server's row says "Can't Connect"**
 - Its last check couldn't reach it; hold the pointer over the status for why. Once the server is back, choose **Test**. New uploads start on the default server, so while a default can't be reached, move uploads to another with their **To** (or **Upload all to**), or choose **Set as Default** on another; or turn on its **Allow Fallback**, and its uploads go on to the next server below it.

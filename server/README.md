@@ -185,19 +185,19 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 ### Accounts
 
 > [!WARNING]
-> Accounts aren't finished. With them on, uploading and sending directly need a sign-in, and the desktop app can't redeem invites or manage accounts yet. Leave them off unless you're trying them out.
+> Accounts aren't finished. With them on, uploading and sending directly need a sign-in. Leave them off unless you're trying them out.
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ENABLE_ACCOUNTS` | `false` | Turns accounts on, so uploading and sending directly need a sign-in. Receiving never does. With them off, the settings below aren't read and no accounts file is made. |
-| `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. With `false`, neither the page's Accounts view nor its script (`/js/accounts-view.js`) is served, and admins still have the API. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
+| `ACCOUNTS_ENABLE_WEB_ADMIN` | `true` | Whether admins can manage accounts in the Web UI. With `false`, neither the page's Accounts view nor its script (`/js/accounts-view.js`) is served, and admins still have the desktop app and the API. `GET /api/info` gives it as `accounts.webAdmin`, which is also `false` with `ENABLE_WEB_UI=false`. |
 | `ACCOUNTS_SESSION_DAYS` | `30` | How long a sign-in lasts, in whole days from `1` to `365`. Anything else stops the server at startup. A restart ends every sign-in sooner. |
 
 **Signing in** is by account number, which is made when an invite is redeemed. The routes are in [DGUP §3.6](../docs/technical/DGUP.md#36-accounts). After 10 failed sign-ins or invites from one address in 15 minutes, the server refuses more from it until the oldest is 15 minutes old. If over 50 fail in that time across every address, it logs one `WARN`.
 
 **In the Web UI**, Sign In is in the home page's top corner. Start Upload or a direct transfer asks for the number first when the page isn't signed in. The number field is marked for password managers, filed under the server's address. The sign-in is kept in the page's memory only, never in cookies or browser storage, so it lasts until the page is reloaded or closed. Once signed in, the corner shows the account's name, or "Account", with a menu holding Rotate Account Number and Sign Out, and Accounts for an admin. Rotate Account Number gives a new number, shown once, and signs out every other device. Over plain HTTP from another machine, Sign In asks first, as a transfer does, and the warning names the account number.
 
-**In the desktop app**, each saved server has its own Sign In, Rotate Account Number and Sign Out ([Signing In](../client/README.md#signing-in)). Its sign-ins outlast the app, encrypted by the system.
+**In the desktop app**, each saved server has its own Sign In, Redeem Invite, Rotate Account Number and Sign Out, and Manage Accounts for an admin ([Signing In](../client/README.md#signing-in)). Its sign-ins outlast the app, encrypted by the system.
 
 **Invites.** An invite's link is `https://<server>/invite#<secret>`. Opened in a browser, it shows the home page's invite view, which takes the secret out of the address bar at once. Accept makes the account and shows its number once, with Copy. Continue goes on, signed in. A used or bad invite says so only after Accept. Someone already on the home page can paste the link, or the `/invite#<secret>` path from the log, into Sign In's Redeem Invite. With `ENABLE_WEB_UI=false`, `/invite` is the not-found page.
 
