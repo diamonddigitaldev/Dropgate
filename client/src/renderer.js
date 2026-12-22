@@ -47,8 +47,8 @@
 // saved server, in order, as main keeps them: its name, its address, its
 // status (what its last check this run found, which main holds in memory, or
 // "Not Checked Yet"), its limits once checked, its settings for new uploads
-// (bounded by its limits), its Account box (Sign In, Rotate Account Number,
-// Sign Out, below, "--- Accounts ---"), Test, Set as Default, Move Up, Move
+// (bounded by its limits), its Account box (Sign In, Redeem Invite, Manage
+// Accounts, Rotate Account Number, Sign Out, below, "--- Accounts ---"), Test, Set as Default, Move Up, Move
 // Down and Remove; Add Server checks an address before it's added. The page changes
 // none of it itself: main does, as it asks.
 //
@@ -81,6 +81,14 @@ const INTERFACE_UNAVAILABLE = 'INTERFACE_UNAVAILABLE';
 
 /** The code of an upload whose server needs a sign-in it wasn't given (core's). Its reason starts with the server's name, which is never recased either. */
 const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
+
+/** An invite: its link, its path as a server's log gives it, or its secret alone. Which server it's for is core's to check. */
+const INVITE = /^(?:(?:https?:\/\/[^/\s]+)?\/invite#)?[A-Za-z0-9_-]{43}$/i;
+/** An invite's link in Add Server: the server's address, then its secret. */
+const INVITE_LINK = /^((?:https?:\/\/)?[^/\s#?]+)\/invite#([A-Za-z0-9_-]{43})$/i;
+const INVITE_INVALID = 'This invite is invalid. Ask for a new one.';
+/** A server with accounts off. */
+const NO_ACCOUNTS = "This server doesn't use accounts.";
 
 /** What a server that can't be reached says, before what to try with its address. */
 const CANT_CONNECT = "Couldn't connect to the server. Check the address, and that it's running.";
@@ -1468,10 +1476,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // --- Accounts ---
         // A saved server with accounts on takes uploads only from someone
-        // signed in: its row's Account box signs in and out and rotates the
-        // account's number, and main asks here for a sign-in as an upload needs
-        // one. The page has an account number only while its field, or the box a
-        // new one is shown in, does: it goes to main once, and never comes back.
+        // signed in: its row's Account box signs in and out, redeems an invite
+        // and rotates the account's number, and main asks here for a sign-in as
+        // an upload needs one. The page has an account number, or an invite, only
+        // while its field, or the box a new one is shown in, does: it goes to main
+        // once, and never comes back. An admin manages the server's accounts there
+        // too (Manage Accounts), and the page has them only while that's open.
 
         /** Uploads failing for want of a sign-in: core's code, whose reason starts with the server's name. */
         const failedText = (view, otherwise) => ([INTERFACE_UNAVAILABLE, SIGN_IN_NEEDED].includes(view.code) ? view.message : sentence(view.message ?? otherwise));
@@ -1483,6 +1493,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             const kept = element('div', 'form-text m-0', "This computer has no keyring, so you're signed out when Dropgate closes.");
             const signIn = rowButton('Sign In', 'btn-primary', async () => {
                 if (await openSignIn(id)) rotate.focus();
+            });
+            const redeem = rowButton('Redeem Invite', 'btn-outline-secondary', async () => {
+                if (await openRedeem(id)) rotate.focus();
+            });
+            const manage = rowButton('Manage Accounts', 'btn-outline-secondary', async () => {
+                await manageAccounts(id);
+                if (manage.hidden) (rotate.hidden ? signIn : rotate).focus();
             });
             const rotate = rowButton('Rotate Account Number', 'btn-outline-secondary', async () => {
                 await rotateNumber(id);
@@ -1500,7 +1517,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 kit.ui.toast(`Signed out of ${server.name}.`, { type: 'info' });
             });
             const buttons = element('div', 'server-actions');
-            buttons.append(signIn, rotate, signOut);
+            buttons.append(signIn, redeem, manage, rotate, signOut);
             slot.append(element('div', 'server-slot-caption', 'Account'), text, kept, buttons);
 
             return {
@@ -1511,12 +1528,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const accounts = check?.serverInfo?.capabilities?.accounts?.enabled === true;
                     const who = accounts ? saved.signIns[id] ?? null : null;
                     text.classList.toggle('text-body-secondary', !accounts);
-                    if (!accounts) text.textContent = "This server doesn't use accounts.";
+                    if (!accounts) text.textContent = NO_ACCOUNTS;
                     else if (!who) text.textContent = 'Sign in to upload to this server.';
                     else text.textContent = who.name ? `Signed in as ${who.name}.` : who.role === 'admin' ? 'Signed in as an admin.' : 'Signed in.';
                     kept.hidden = !who || saved.keyring;
                     buttons.hidden = !accounts;
                     signIn.hidden = Boolean(who);
+                    redeem.hidden = Boolean(who);
+                    manage.hidden = who?.role !== 'admin';
                     rotate.hidden = !who;
                     signOut.hidden = !who;
                 },
@@ -1548,6 +1567,64 @@ document.addEventListener('DOMContentLoaded', async () => {
                 window.removeEventListener('keydown', onKey, true);
             };
         }
+
+        /** Hold a dialog open for its first half second, as a second press meant for what was there before would close it unread. Another may show first. */
+        function holdAtFirst(dialog, action, shown = () => {}) {
+            const letGo = holdOpen(dialog, action);
+            dialog.element.addEventListener('toggle', () => setTimeout(() => {
+                letGo();
+                shown();
+            }, 500), { once: true });
+        }
+
+        /** A box with something to copy, shown this once, and its Copy, which ticks. */
+        function copyBox(value, label, copyLabel, copyIt) {
+            const input = element('input', 'form-control selectable');
+            input.type = 'text';
+            input.readOnly = true;
+            input.value = value;
+            input.setAttribute('aria-label', label);
+            let untick = null;
+            const copy = iconButton('content_copy', copyLabel, async () => {
+                await copyIt();
+                clearTimeout(untick);
+                copy.replaceChildren(glyph('check'));
+                untick = setTimeout(() => copy.replaceChildren(glyph('content_copy')), 1_500);
+            });
+            const group = element('div', 'input-group');
+            group.append(input, copy);
+            return { group, input };
+        }
+
+        /**
+         * What a field says under it: its usual help, or what's wrong in its
+         * place, which is said aloud as it's shown, as the help line isn't.
+         * Typing puts the help back.
+         * @returns {(error: string | null) => void}
+         */
+        function fieldSays({ wrap, help }, input, usual) {
+            const alert = element('div', 'visually-hidden');
+            alert.setAttribute('role', 'alert');
+            wrap.append(alert);
+            const say = (error) => {
+                setHelp(help, error ?? usual, Boolean(error));
+                alert.textContent = error ?? '';
+                if (error) input.setAttribute('aria-invalid', 'true');
+                else input.removeAttribute('aria-invalid');
+            };
+            say(null);
+            input.addEventListener('input', () => say(null));
+            return say;
+        }
+
+        /** Before an account number or an invite goes over plain HTTP to another machine: asked every time. */
+        const askPlainSignIn = () => kit.ui.confirm({
+            title: 'Connection Not Secure',
+            body: 'Someone on this network could read your account number.',
+            confirmLabel: 'Sign In Anyway',
+            variant: 'warning',
+            icon: 'warning',
+        });
 
         /** What went wrong with an account's request, in core's words but for too many attempts and a server that can't be reached. */
         function accountFailedText(answer) {
@@ -1602,13 +1679,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             let signedIn = false;
             try {
                 const plain = plainHttpOf(server.url);
-                const goOn = !plain || await kit.ui.confirm({
-                    title: 'Connection Not Secure',
-                    body: 'Someone on this network could read your account number.',
-                    confirmLabel: 'Sign In Anyway',
-                    variant: 'warning',
-                    icon: 'warning',
-                });
+                const goOn = !plain || await askPlainSignIn();
                 if (goOn && !state.over) signedIn = await signInForm(server, state, plain);
             } finally {
                 signingIn.delete(id);
@@ -1637,19 +1708,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const group = element('div', 'input-group');
             group.append(input, eye);
             const field = formField('Account number', group, input.id);
-            // Said aloud as it's shown: the help line it takes the place of isn't.
-            const alert = element('div', 'visually-hidden');
-            alert.setAttribute('role', 'alert');
-            field.wrap.append(alert);
             const usual = 'An account number is 16 digits.';
-            const say = (error) => {
-                setHelp(field.help, error ?? usual, Boolean(error));
-                alert.textContent = error ?? '';
-                if (error) input.setAttribute('aria-invalid', 'true');
-                else input.removeAttribute('aria-invalid');
-            };
-            say(null);
-            input.addEventListener('input', () => say(null));
+            const say = fieldSays(field, input, usual);
             const next = element('p', 'form-text m-0', 'If you cancel, the next server is tried.');
 
             const dialog = kit.ui.dialog({
@@ -1705,6 +1765,67 @@ document.addEventListener('DOMContentLoaded', async () => {
             return signedIn;
         }
 
+        /**
+         * Redeem Invite, for a saved server: the invite, which main redeems,
+         * then the new account's number, shown this once. One on plain HTTP to
+         * another machine is asked about first.
+         * @returns {Promise<boolean>} whether it was redeemed
+         */
+        async function openRedeem(id) {
+            const server = savedById(id);
+            if (!server) return false;
+            const plain = plainHttpOf(server.url);
+            if (plain && !(await askPlainSignIn())) return false;
+            const input = textField('redeem-invite-link');
+            const field = formField('Invite link', input, input.id);
+            const say = fieldSays(field, input, 'Paste the link you were sent.');
+            const dialog = kit.ui.dialog({
+                title: 'Redeem Invite',
+                icon: 'mail',
+                body: [field.wrap],
+                actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Redeem', value: true, variant: 'primary', close: false }],
+            });
+            let answer = null;
+            const go = dialog.action(true);
+            go.addEventListener('click', async () => {
+                const invite = input.value.trim();
+                if (!INVITE.test(invite)) {
+                    say("That isn't an invite link for this server.");
+                    input.focus();
+                    return;
+                }
+                const restore = kit.ui.busy(go, 'Redeeming…');
+                const letGo = holdOpen(dialog, false);
+                input.disabled = true;
+                answer = await api.redeemInvite(id, invite, plain).catch(() => null);
+                letGo();
+                restore();
+                input.disabled = false;
+                if (answer) takeList(answer);
+                if (answer?.number) {
+                    dialog.close(true);
+                } else {
+                    say(accountFailedText(answer));
+                    input.focus();
+                }
+            });
+            await dialog.closed;
+            input.value = '';
+            if (!answer?.number) return false;
+            await showNumber(answer.number);
+            return true;
+        }
+
+        /** A line of text to type, in a form. */
+        function textField(id) {
+            const input = element('input', 'form-control selectable');
+            input.type = 'text';
+            input.id = id;
+            input.spellcheck = false;
+            input.autocomplete = 'off';
+            return input;
+        }
+
         /** Rotate Account Number: asked first, then the new number, shown this once. */
         async function rotateNumber(id) {
             const dialog = kit.ui.dialog({
@@ -1736,33 +1857,373 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** An account's new number, once, to copy or write down. */
         async function showNumber(number) {
-            const input = element('input', 'form-control selectable number-box');
-            input.type = 'text';
-            input.readOnly = true;
-            input.value = number.replace(/(\d{4})(?=\d)/g, '$1 ');
-            input.setAttribute('aria-label', 'Account number');
-            let untick = null;
-            const copy = iconButton('content_copy', 'Copy Number', async () => {
-                await api.copyNumber(number);
-                clearTimeout(untick);
-                copy.replaceChildren(glyph('check'));
-                untick = setTimeout(() => copy.replaceChildren(glyph('content_copy')), 1_500);
-            });
-            const group = element('div', 'input-group');
-            group.append(input, copy);
+            const { group, input } = copyBox(number.replace(/(\d{4})(?=\d)/g, '$1 '), 'Account number', 'Copy Number', () => api.copyNumber(number));
+            input.classList.add('number-box');
             const dialog = kit.ui.dialog({
                 title: 'Your Account Number',
                 icon: 'key',
                 body: [group, element('p', 'form-text text-center m-0', "Save it somewhere safe. It won't be shown again.")],
                 actions: [{ label: 'Done', value: true, variant: 'primary' }],
             });
-            // A second press meant for Rotate would close it unread. Another dialog may show first.
-            const letGo = holdOpen(dialog, true);
-            dialog.element.addEventListener('toggle', () => setTimeout(() => {
+            // Until then, main keeps the window open for it.
+            holdAtFirst(dialog, true, () => api.numberShown().catch(() => {}));
+            await dialog.closed;
+            input.value = '';
+        }
+
+        // Manage Accounts, for an admin: the server's accounts and the invites
+        // nobody has used, as the web UI's Accounts view has them. The kit shows
+        // one dialog at a time, so New Invite, Rename and Remove close the list,
+        // and it opens again after; what they ask of the server is asked from the
+        // list, one request at a time, and what went wrong is said there too, as
+        // toasts are behind a dialog.
+
+        /** Whether an admin is signed in to a saved server, as far as main knows. */
+        const isAdmin = (id) => saved.signIns[id]?.role === 'admin';
+
+        /** A name as its field has it, or null for none. One pasted with a tab or a line in it has a space there. */
+        const nameIn = (input) => input.value.replace(/\p{Cc}+/gu, ' ').trim() || null;
+
+        /** When an invite ends, to the nearest of its largest unit: "Ends in 6 days", "Ends in 23 hours". */
+        function endsIn(expiresAt) {
+            const minutes = Math.max(1, Math.round((expiresAt - Date.now()) / 60_000));
+            const hours = Math.round(minutes / 60);
+            if (minutes < 60) return `Ends in ${countOf(minutes, 'minute')}`;
+            if (hours < 24) return `Ends in ${countOf(hours, 'hour')}`;
+            return `Ends in ${countOf(Math.round(minutes / 1440), 'day')}`;
+        }
+
+        /**
+         * What Manage Accounts has while it's open, its other forms included.
+         * @typedef {object} Managed
+         * @property {{ accounts: object[], invites: object[] } | null} lists - As the server gave them, with what's been changed since; null, to ask for them.
+         * @property {string | null} problem - What went wrong last.
+         * @property {{ act: string, item: object, ask: () => Promise<object>, took: (answer: object) => void } | null} next - What to ask for once the list shows.
+         * @property {{ act: string, id: string } | null} at - The button the focus goes back to.
+         */
+
+        async function manageAccounts(id) {
+            /** @type {Managed} */
+            const state = { lists: null, problem: null, next: null, at: null };
+            while (isAdmin(id)) {
+                const step = await showAccounts(id, state);
+                if (!step) return;
+                await step();
+            }
+        }
+
+        /** One of its requests: main's answer, whose list is taken. */
+        async function askManaged(request) {
+            const answer = await request.catch(() => ({ message: CANT_CONNECT, code: null }));
+            if (answer.servers) takeList(answer);
+            return answer;
+        }
+
+        /**
+         * What a request that failed leads to: a sign-in that has ended is
+         * asked for again, and someone who's no longer an admin leaves.
+         * Anything else is for the list to say.
+         * @returns {(() => Promise<unknown>) | null} The step that comes next, in the list's place.
+         */
+        function managedFailed(id, state, answer) {
+            if (answer.ended) {
+                state.lists = null;
+                return () => openSignIn(id);
+            }
+            if (answer.code === 'AUTH_DENIED') return async () => kit.ui.toast('Only an admin can do this.', { type: 'danger' });
+            state.problem = accountFailedText(answer);
+            return null;
+        }
+
+        /** The list itself. It gives the step pressed that needs a form of its own, or false once it's closed. */
+        async function showAccounts(id, state) {
+            const problem = element('div', 'form-text field-error m-0');
+            problem.setAttribute('role', 'alert');
+            const lists = element('div', 'account-lists');
+            const inviteStep = () => newInvite(id, state);
+            const dialog = kit.ui.dialog({
+                title: 'Manage Accounts',
+                icon: 'group',
+                body: [problem, lists],
+                actions: [{ label: 'Close', value: false, cancel: true }, { label: 'New Invite', value: inviteStep, variant: 'primary' }],
+            });
+            const inviteButton = dialog.action(inviteStep);
+            let open = true;
+            dialog.closed.then(() => {
+                open = false;
+            });
+            let busy = false;
+
+            const say = (text) => {
+                state.problem = text;
+                problem.textContent = text ?? '';
+                problem.hidden = !text;
+            };
+
+            const buttonFor = ({ act, id: item }) => lists.querySelector(`button[data-act="${act}"][data-item="${item}"]`);
+
+            /** The focus, on the button it was on last, drawn again, or on New Invite where its row has gone. */
+            const focusBack = () => {
+                if (!state.at || !dialog.element.open) return;
+                if (document.activeElement !== document.body && !dialog.element.contains(document.activeElement)) return;
+                (buttonFor(state.at) ?? inviteButton).focus();
+            };
+
+            /** A row: who it's for, then its buttons, each described by the name so they can be told apart. */
+            const rowOf = (item, icon, details, buttons) => {
+                const row = element('li', 'account-row');
+                const name = element('span', `account-name${item.name ? '' : ' none'}`, item.name || 'No name');
+                name.id = `account-name-${item.id}`;
+                const kind = glyph(icon);
+                kind.classList.add('kind-icon');
+                const line = element('div', 'account-line');
+                line.append(kind, name, ...details);
+                const actions = element('div', 'server-actions');
+                for (const { act, label, variant = 'btn-outline-secondary', press } of buttons) {
+                    const button = rowButton(label, variant, () => {
+                        if (busy) return;
+                        state.at = { act, id: item.id };
+                        press();
+                    });
+                    button.dataset.act = act;
+                    button.dataset.item = item.id;
+                    button.setAttribute('aria-describedby', name.id);
+                    actions.append(button);
+                }
+                row.append(line, actions);
+                return row;
+            };
+            const pill = (kind, text) => element('span', kind, text);
+
+            const accountRow = (account) => {
+                const admin = account.role === 'admin';
+                return rowOf(account, admin ? 'admin_panel_settings' : 'person', [
+                    ...(admin ? [pill('pill-default', 'Admin')] : []),
+                    ...(account.you ? [pill('pill-quiet', 'You')] : []),
+                    ...(account.disabled ? [pill('pill-quiet pill-off', 'Disabled')] : []),
+                ], [
+                    { act: 'rename', label: 'Rename', press: () => dialog.close(() => renameAccount(id, state, account)) },
+                    { act: 'role', label: admin ? 'Make User' : 'Make Admin', press: () => run(changeOf(id, state, 'role', account, { role: admin ? 'user' : 'admin' })) },
+                    { act: 'disable', label: account.disabled ? 'Enable' : 'Disable', press: () => run(changeOf(id, state, 'disable', account, { disabled: !account.disabled })) },
+                    { act: 'remove', label: 'Remove', variant: 'btn-outline-danger ms-auto', press: () => dialog.close(() => removeAccount(id, state, account)) },
+                ]);
+            };
+            const inviteRow = (invite) => {
+                const row = rowOf(invite, 'mail', [
+                    invite.role === 'admin' ? pill('pill-default', 'Admin') : pill('pill-quiet', 'User'),
+                    element('span', 'account-ends', endsIn(invite.expiresAt)),
+                ], [{
+                    act: 'withdraw', label: 'Withdraw', variant: 'btn-outline-danger', press: () => run({
+                        act: 'withdraw', item: invite, ask: () => api.withdrawInvite(id, invite.id),
+                        took: () => {
+                            state.lists.invites = state.lists.invites.filter((one) => one.id !== invite.id);
+                        },
+                    }),
+                }]);
+                row.classList.add('one-line');
+                return row;
+            };
+            const listOf = (label, rows) => {
+                const list = element('ul', 'account-list');
+                list.setAttribute('role', 'list');
+                list.setAttribute('aria-label', label);
+                list.append(...rows);
+                return list;
+            };
+
+            const paint = () => {
+                inviteButton.disabled = busy || !state.lists;
+                if (!state.lists) {
+                    lists.replaceChildren(...(busy ? [element('div', 'form-text m-0', 'Loading…')] : []));
+                    return;
+                }
+                const { accounts, invites } = state.lists;
+                lists.replaceChildren(listOf('Accounts', accounts.map(accountRow)), element('h3', 'account-heading', 'Invites'),
+                    invites.length > 0 ? listOf('Invites', invites.map(inviteRow)) : element('div', 'account-list account-row form-text m-0', 'No invites waiting.'));
+                for (const button of lists.querySelectorAll('button')) button.disabled = busy;
+            };
+
+            /** After a request: whether the list goes on, or the next step has its place. */
+            const goesOn = (answer) => {
+                if (answer.message !== undefined) {
+                    const step = managedFailed(id, state, answer);
+                    if (step) {
+                        dialog.close(step);
+                        return false;
+                    }
+                    say(state.problem);
+                }
+                // Their own account, made a user, disabled or removed: there's no more to manage.
+                if (!isAdmin(id)) dialog.close(false);
+                return isAdmin(id);
+            };
+
+            async function load() {
+                busy = true;
+                paint();
+                const answer = await askManaged(api.listAccounts(id));
+                if (!open) return;
+                busy = false;
+                if (answer.message === undefined) state.lists = { accounts: answer.accounts, invites: answer.invites };
+                if (!goesOn(answer)) return;
+                paint();
+                focusBack();
+            }
+
+            /** Ask for one change, its button busy and the others off until it's answered. */
+            async function run({ act, item, ask, took }) {
+                say(null);
+                busy = true;
+                paint();
+                const button = buttonFor({ act, id: item.id });
+                if (button) kit.ui.busy(button, button.textContent);
+                const answer = await askManaged(ask());
+                if (!open) {
+                    // Closed meanwhile: a change that wasn't made is said all the same.
+                    if (answer.message !== undefined) kit.ui.toast(answer.code === 'AUTH_DENIED' ? 'Only an admin can do this.' : accountFailedText(answer), { type: 'danger' });
+                    return;
+                }
+                busy = false;
+                const done = answer.message === undefined;
+                if (done) took(answer);
+                if (!goesOn(answer)) return;
+                paint();
+                focusBack();
+                // One that has gone since, or an admin's going, which takes every admin's invite with it: the list as it is now.
+                const adminWent = done && act !== 'withdraw' && item.role === 'admin' && !(answer.account?.role === 'admin' && !answer.account.disabled);
+                if (answer.code === 'NOT_FOUND' || (adminWent && state.lists.invites.some(({ role }) => role === 'admin'))) await load();
+            }
+
+            say(state.problem);
+            dialog.element.addEventListener('toggle', focusBack, { once: true });
+            const { next } = state;
+            state.next = null;
+            if (next) run(next);
+            else if (state.lists) paint();
+            else load();
+            return dialog.closed;
+        }
+
+        /** A change to an account, for the list to ask for: the account goes in as the server then has it. */
+        const changeOf = (id, state, act, account, changes) => ({
+            act, item: account, ask: () => api.changeAccount(id, account.id, changes),
+            took: ({ account: now }) => {
+                state.lists.accounts = state.lists.accounts.map((one) => (one.id === now.id ? now : one));
+            },
+        });
+
+        /** Rename Account: its new name, which the list then asks for. */
+        async function renameAccount(id, state, account) {
+            state.problem = null;
+            const input = textField('rename-account-name');
+            input.maxLength = 64;
+            input.value = account.name ?? '';
+            const field = formField('Name', input, input.id);
+            setHelp(field.help, 'Up to 64 characters.');
+            const dialog = kit.ui.dialog({
+                title: 'Rename Account',
+                icon: 'edit',
+                body: [field.wrap],
+                actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Save', value: true, variant: 'primary' }],
+            });
+            if (!(await dialog.closed)) return;
+            const name = nameIn(input);
+            if (name !== account.name) state.next = changeOf(id, state, 'rename', account, { name });
+        }
+
+        /** Remove: asked first, then the list asks for it. */
+        async function removeAccount(id, state, account) {
+            state.problem = null;
+            const { you, name } = account;
+            const goOn = await kit.ui.confirm({
+                title: you ? 'Remove Your Account?' : 'Remove This Account?',
+                body: you ? "You're signed out at once." : `${name || 'This account'} is signed out and can't sign in again.`,
+                confirmLabel: 'Remove',
+                variant: 'danger',
+                icon: 'delete',
+            });
+            // The kit's prompt stays in the page with its last text: the name goes from it.
+            document.getElementById('kit-dialog-body')?.replaceChildren();
+            if (!goOn) return;
+            state.next = {
+                act: 'remove', item: account, ask: () => api.removeAccount(id, account.id, you),
+                took: () => {
+                    state.lists.accounts = state.lists.accounts.filter((one) => one.id !== account.id);
+                },
+            };
+        }
+
+        /** New Invite: who it's for, then its link, shown this once. */
+        async function newInvite(id, state) {
+            state.problem = null;
+            state.at = null;
+            const input = textField('new-invite-name');
+            input.maxLength = 64;
+            const field = formField('Name (optional)', input, input.id);
+            setHelp(field.help, 'Shown to them and to admins.');
+            const role = element('div');
+            const choices = element('div', 'd-flex gap-4');
+            choices.setAttribute('role', 'radiogroup');
+            choices.setAttribute('aria-label', 'Role');
+            const [user, admin] = [['user', 'User'], ['admin', 'Admin']].map(([value, label]) => {
+                const radio = element('input', 'form-check-input');
+                radio.type = 'radio';
+                radio.name = 'new-invite-role';
+                radio.id = `new-invite-${value}`;
+                radio.checked = value === 'user';
+                const text = element('label', 'form-check-label', label);
+                text.htmlFor = radio.id;
+                const check = element('div', 'form-check');
+                check.append(radio, text);
+                choices.append(check);
+                return radio;
+            });
+            const roleHelp = element('div', 'form-text', 'Admins can manage accounts.');
+            roleHelp.id = 'new-invite-role-help';
+            choices.setAttribute('aria-describedby', roleHelp.id);
+            role.append(element('div', 'form-label', 'Role'), choices, roleHelp);
+
+            const dialog = kit.ui.dialog({
+                title: 'New Invite',
+                icon: 'person_add',
+                body: [field.wrap, role],
+                actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Make Invite', value: true, variant: 'primary', close: false }],
+            });
+            const wanted = () => ({ role: admin.checked ? 'admin' : 'user', name: nameIn(input) });
+            let made = null;
+            let answer = null;
+            const go = dialog.action(true);
+            go.addEventListener('click', async () => {
+                made = wanted();
+                kit.ui.busy(go, 'Making Invite…');
+                const letGo = holdOpen(dialog, false);
+                for (const control of [input, user, admin]) control.disabled = true;
+                answer = await askManaged(api.makeInvite(id, made.role, made.name));
                 letGo();
-                // Until now, main keeps the window open for it.
-                api.numberShown().catch(() => {});
-            }, 500), { once: true });
+                dialog.close(true);
+            });
+            await dialog.closed;
+            if (!answer) return;
+            if (answer.message !== undefined) {
+                await managedFailed(id, state, answer)?.();
+                return;
+            }
+            // The server's lists are in the order of their IDs.
+            const { id: invite, link, expiresAt } = answer.invite;
+            state.lists.invites = [...state.lists.invites, { id: invite, ...made, expiresAt }].sort((a, b) => (a.id < b.id ? -1 : 1));
+            await showInvite(link);
+        }
+
+        /** Invite Ready: a new invite's link, once, to copy and send. */
+        async function showInvite(link) {
+            const { group, input } = copyBox(link, 'Invite link', 'Copy Link', () => api.copyLink(link));
+            const dialog = kit.ui.dialog({
+                title: 'Invite Ready',
+                icon: 'link',
+                body: [element('p', 'mb-0', 'Send this link. It works once, within 7 days.'), group],
+                actions: [{ label: 'Done', value: true, variant: 'primary' }],
+            });
+            holdAtFirst(dialog, true);
             await dialog.closed;
             input.value = '';
         }
@@ -1774,20 +2235,17 @@ document.addEventListener('DOMContentLoaded', async () => {
          * checks it again and saves it, as the default if it's the first.
          * Nothing is saved until then. One on plain HTTP to another machine
          * is asked about first ("Connection Not Secure"): Save Anyway saves it,
-         * kept as accepted. An invite link isn't taken yet: it
-         * comes with accounts. Check leaves the form open (close: false), and
-         * Enter in the address presses it, as the kit's form does.
+         * kept as accepted. An invite's link does for an address: its secret
+         * goes to main apart from it, only once Add and Sign In is pressed, and
+         * the server is saved once the invite has been redeemed there, its new
+         * account's number then shown. Check leaves the form open (close:
+         * false), and Enter in the address presses it, as the kit's form does.
          */
         function openAddServer() {
-            const input = element('input', 'form-control selectable');
-            input.type = 'text';
-            input.id = 'add-server-address';
+            const input = textField('add-server-address');
             input.placeholder = 'https://drop.example.com';
-            input.spellcheck = false;
-            input.autocomplete = 'off';
-            const field = formField('Server address', input, 'add-server-address');
-            const usual = "Starts with https://, or http:// for a server with no HTTPS. Invite links aren't supported yet.";
-            setHelp(field.help, usual);
+            const field = formField('Server address or invite link', input, input.id);
+            const say = fieldSays(field, input, 'Starts with https://, or http:// for a server with no HTTPS.');
             const found = element('div', 'server-found');
             found.hidden = true;
             found.setAttribute('aria-live', 'polite');
@@ -1802,9 +2260,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             let open = true;
             dialog.closed.then(() => {
                 open = false;
+                input.value = '';
             });
 
-            /** The address its check found a Dropgate server at, as typed: Add Server adds it. */
+            /** What was typed as its check found a Dropgate server there: Add Server adds it. */
             let checked = null;
             /** Whether that's plain HTTP to another machine, as its check reached it: Add Server asks first. */
             let plain = false;
@@ -1813,12 +2272,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 plain = false;
                 found.hidden = true;
                 go.textContent = 'Check';
-                setHelp(field.help, usual);
+                say(null);
             };
             input.addEventListener('input', reset);
 
-            /** What a check found: its name and version, how uploads go there, its limits, and the address it was found at. */
-            function showFound(check) {
+            /** What a check found: its name and version, how uploads go there, its limits, and the address it was found at; and, with an invite, what that gives. */
+            function showFound(check, invited) {
                 const info = check.serverInfo;
                 const state = serverState({ url: check.baseUrl }, check);
                 const upload = uploadsOf(check);
@@ -1826,30 +2285,39 @@ document.addEventListener('DOMContentLoaded', async () => {
                 found.replaceChildren(element('div', 'fw-semibold', `${info.name || hostName(check.baseUrl)} · Dropgate ${check.serverVersion ?? info.version}`), how,
                     ...(upload ? [element('div', 'small text-body-secondary', limitsTitle(upload))] : []),
                     ...(state.detail ? [element('div', 'small', state.detail)] : []),
-                    element('div', 'server-address selectable', check.baseUrl));
+                    element('div', 'server-address selectable', check.baseUrl),
+                    ...(invited ? [element('div', 'small mt-1', 'Your invite gives you an account here.')] : []));
                 found.hidden = false;
             }
 
             go.addEventListener('click', async () => {
                 const value = input.value.trim();
                 if (!value) {
-                    setHelp(field.help, "Enter the server's address.", true);
+                    say("Enter the server's address.");
+                    return;
+                }
+                const [, address = value, invite = null] = INVITE_LINK.exec(value) ?? [];
+                // An invite's link cut short, or with more after it: no address, and no invite.
+                if (!invite && /[^/]\/invite\/?#/i.test(value)) {
+                    say(INVITE_INVALID);
                     return;
                 }
                 if (checked !== value) {
                     // Check: asked of the server, and nothing saved.
                     const restore = kit.ui.busy(go, 'Checking…');
-                    const check = await api.checkServer(value).catch(() => null);
+                    const check = await api.checkServer(address).catch(() => null);
                     restore();
                     if (!open || input.value.trim() !== value) return;
-                    if (!check) setHelp(field.help, 'Enter an address such as https://drop.example.com.', true);
-                    else if (!check.ok) setHelp(field.help, connectionFailedText(value, check), true);
-                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) setHelp(field.help, "That isn't a Dropgate server.", true);
+                    if (!check) say('Enter an address such as https://drop.example.com.');
+                    else if (!check.ok) say(connectionFailedText(address, check));
+                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) say("That isn't a Dropgate server.");
+                    else if (invite && check.serverInfo.capabilities.accounts?.enabled !== true) say(NO_ACCOUNTS);
                     else {
-                        showFound(check);
+                        showFound(check, Boolean(invite));
                         checked = value;
                         plain = plainHttpOf(check.baseUrl);
-                        go.textContent = 'Add Server';
+                        go.textContent = invite ? 'Add and Sign In' : 'Add Server';
+                        say(null);
                         setHelp(field.help, '');
                     }
                     return;
@@ -1859,17 +2327,31 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const asked = plain;
                 if (asked) {
                     dialog.close(false);
-                    if (!(await askPlainHttp('Save Anyway'))) return;
+                    // An invite brings an account number, so it's asked about as any sign-in is, which covers saving the server too.
+                    if (!(await (invite ? askPlainSignIn() : askPlainHttp('Save Anyway')))) return;
                 }
                 const before = new Set(saved.servers.map((server) => server.id));
                 const restore = asked ? () => {} : kit.ui.busy(go, 'Adding…');
-                const answer = await api.addServer(value, asked).catch(() => null);
+                const letGo = invite && !asked ? holdOpen(dialog, false) : () => {};
+                input.disabled = Boolean(invite);
+                const answer = await api.addServer(address, asked, invite).catch(() => null);
+                letGo();
                 restore();
+                input.disabled = false;
+                if (answer?.number) {
+                    if (answer.server) openRows.add(answer.server.id);
+                    takeList(answer);
+                    dialog.close(false);
+                    await showNumber(answer.number);
+                    if (!answer.server) kit.ui.toast("The server couldn't be saved.", { type: 'danger' });
+                    return;
+                }
                 if (!answer?.server) {
-                    const why = answer && !answer.check?.ok ? connectionFailedText(value, answer.check) : 'That address no longer answers as a Dropgate server.';
+                    const why = answer?.refused ? accountFailedText(answer.refused)
+                        : answer && !answer.check?.ok ? connectionFailedText(address, answer.check) : 'That address no longer answers as a Dropgate server.';
                     if (open) {
                         reset();
-                        setHelp(field.help, why, true);
+                        say(why);
                     } else if (asked) {
                         kit.ui.toast(why, { type: 'danger' });
                     }

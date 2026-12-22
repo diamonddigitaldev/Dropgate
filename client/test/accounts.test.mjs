@@ -275,33 +275,173 @@ test('a number is rotating until the page has shown it; one that failed isn\'t, 
     const answer = later();
     const { accounts, one, answers } = signedIn({ answers: { rotate: { message: 'No.', code: 'SERVER_UNREACHABLE' } } });
     await accounts.rotate(one.id);
-    assert.equal(accounts.rotating, false);
+    assert.equal(accounts.numberDue, false);
     answers.rotate = () => answer.promise;
     const rotating = accounts.rotate(one.id);
-    assert.equal(accounts.rotating, true);
+    assert.equal(accounts.numberDue, true);
     answer.resolve({ number: NUMBER, token: 'token-two', expiresAt: Date.now() + 60_000 });
     await rotating;
-    assert.equal(accounts.rotating, true, 'another dialog may be in front of it');
+    assert.equal(accounts.numberDue, true, 'another dialog may be in front of it');
     accounts.numberShown();
-    assert.equal(accounts.rotating, false);
+    assert.equal(accounts.numberDue, false);
 
     // The page set up anew has no number to show, given before or after.
     answers.rotate = () => ({ number: NUMBER, token: 'token-three', expiresAt: Date.now() + 60_000 });
     await accounts.rotate(one.id);
-    assert.equal(accounts.rotating, true);
+    assert.equal(accounts.numberDue, true);
     accounts.windowReady(7);
-    assert.equal(accounts.rotating, false);
+    assert.equal(accounts.numberDue, false);
     const late = later();
     answers.rotate = () => late.promise;
     const last = accounts.rotate(one.id);
     accounts.windowReady(7);
     late.resolve({ number: NUMBER, token: 'token-four', expiresAt: Date.now() + 60_000 });
     await last;
-    assert.equal(accounts.rotating, false);
+    assert.equal(accounts.numberDue, false);
 });
 
 test('an upload that ended while its sign-in was checked asks nobody', async () => {
     const { accounts, one, told } = signedIn({ answers: { session: ENDED } });
     assert.equal(await accounts.credential('upload', one.id, { reason: 'expired', fallback: false }, () => false), null);
     assert.deepEqual(told, [['changed']]);
+});
+
+const INVITE = 'i'.repeat(43);
+const joined = (change) => ({ number: NUMBER, ...signInOf({ token: 'token-new', ...change }) });
+
+test('redeeming an invite signs in to its new account, in place of the one there; the number is given once, and the invite kept nowhere', async () => {
+    const { accounts, signIns, servers, one, calls } = signedIn({ answers: { redeem: joined({ name: null }) } });
+    assert.deepEqual(await accounts.redeem(one.id, INVITE), { number: NUMBER });
+    assert.deepEqual(calls, [['redeem', one.url, { invite: INVITE }], ['sign-out', one.url, { token: 'token-one' }]]);
+    assert.deepEqual(accounts.of(servers.list().servers).signIns, { [one.id]: { role: 'user', name: null } });
+    assert.doesNotMatch(JSON.stringify([signIns.get(one.url), servers.list()]), new RegExp(`${INVITE}|${NUMBER}`));
+});
+
+test('an invite that fails says why, and changes nothing', async () => {
+    const why = { message: 'This invite is invalid. Ask for a new one.', code: 'INVITE_INVALID' };
+    const { accounts, signIns, one } = signedIn({ answers: { redeem: why } });
+    assert.deepEqual(await accounts.redeem(one.id, INVITE), why);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+    assert.equal(accounts.numberDue, false);
+});
+
+test('an invite goes over plain HTTP only once the person said so, each time', async () => {
+    const { accounts, plain, calls } = setUp({ answers: { redeem: joined() } });
+    await assert.rejects(accounts.redeem(plain.id, INVITE), (error) => /plain HTTP/.test(error.message) && !error.message.includes(INVITE));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await accounts.redeem(plain.id, INVITE, { plainHttpAccepted: true }), { number: NUMBER });
+});
+
+test('an invite being redeemed keeps the window until its number is shown; one whose page has gone doesn\'t', async () => {
+    const answer = later();
+    const { accounts, one, answers } = setUp({ answers: { redeem: () => answer.promise } });
+    const redeeming = accounts.redeem(one.id, INVITE);
+    assert.equal(accounts.numberDue, true);
+    answer.resolve(joined());
+    await redeeming;
+    assert.equal(accounts.numberDue, true);
+    accounts.numberShown();
+    assert.equal(accounts.numberDue, false);
+
+    const late = later();
+    answers.redeem = () => late.promise;
+    const last = accounts.redeem(one.id, INVITE);
+    await settled();
+    accounts.windowReady(7);
+    late.resolve(joined());
+    await last;
+    assert.equal(accounts.numberDue, false);
+});
+
+test('an invite\'s sign-in is what an upload waiting there needed, and the page\'s question for it goes', async () => {
+    const { accounts, one, told } = setUp({ answers: { redeem: joined() } });
+    const waiting = accounts.credential('upload', one.id, { reason: 'required', fallback: false }, running);
+    await settled();
+    assert.equal(told.some(([what]) => what === 'ask'), true);
+    await accounts.redeem(one.id, INVITE);
+    assert.equal(await waiting, 'token-new');
+    assert.equal(told.some(([what]) => what === 'over'), true);
+});
+
+test('joining a server saves it only once its invite is redeemed', async () => {
+    const { accounts, servers, signIns, calls, answers } = setUp({ answers: { redeem: { message: 'This invite is invalid. Ask for a new one.', code: 'INVITE_INVALID' } } });
+    const url = 'https://new.test';
+    const save = () => servers.add(url, null).server;
+    assert.equal((await accounts.join(url, INVITE, accounts.page, save)).code, 'INVITE_INVALID');
+    assert.equal(servers.list().servers.length, 2);
+    assert.equal(signIns.get(url), null);
+
+    answers.redeem = joined();
+    assert.deepEqual(await accounts.join(url, INVITE, accounts.page, save), { number: NUMBER });
+    assert.equal(servers.list().servers.length, 3);
+    assert.equal(signIns.get(url).token, 'token-new');
+
+    // The page that asked has gone, so nobody would see the number: the invite isn't used.
+    const before = calls.length;
+    const { page } = accounts;
+    accounts.windowReady(7);
+    assert.equal((await accounts.join('https://other.test', INVITE, page, save)).code, null);
+    assert.equal(calls.length, before);
+});
+
+test('a number is given even where its server couldn\'t be saved, or was removed meanwhile, and its sign-in is ended', async () => {
+    const { accounts, servers, signIns, one, calls, answers } = setUp({ answers: { redeem: joined() } });
+    const fails = () => { throw new Error('The disk is full.'); };
+    assert.deepEqual(await accounts.join('https://new.test', INVITE, accounts.page, fails), { number: NUMBER });
+    assert.deepEqual(calls.at(-1), ['sign-out', 'https://new.test', { token: 'token-new' }]);
+    assert.equal(accounts.numberDue, true);
+
+    answers.redeem = () => {
+        servers.remove(one.id);
+        return joined();
+    };
+    assert.deepEqual(await accounts.redeem(one.id, INVITE), { number: NUMBER });
+    assert.deepEqual(calls.at(-1), ['sign-out', one.url, { token: 'token-new' }]);
+    assert.equal(signIns.get(one.url), null);
+});
+
+const ACCOUNT = { id: 'a'.repeat(22), role: 'admin', name: 'Will', disabled: false, you: true };
+
+test('an admin\'s calls go with the sign-in kept, and nothing they give is', async () => {
+    const lists = { accounts: [ACCOUNT, { ...ACCOUNT, id: 'b'.repeat(22), name: 'Sam', you: false }], invites: [] };
+    const { accounts, signIns, one, calls } = signedIn({ answers: { accounts: lists } }, { role: 'admin' });
+    const before = signIns.get(one.url);
+    assert.deepEqual(await accounts.list(one.id), lists);
+    await accounts.invite(one.id, { role: 'user', name: 'Sam' });
+    await accounts.withdraw(one.id, 'c'.repeat(22));
+    await accounts.change(one.id, 'b'.repeat(22), { disabled: true });
+    await accounts.remove(one.id, 'b'.repeat(22), false);
+    assert.deepEqual(calls.map(([action, , sent]) => [action, sent]), [
+        ['accounts', { token: 'token-one' }], ['invite', { token: 'token-one', role: 'user', name: 'Sam' }], ['withdraw', { token: 'token-one', id: 'c'.repeat(22) }],
+        ['change', { token: 'token-one', id: 'b'.repeat(22), disabled: true }], ['remove', { token: 'token-one', id: 'b'.repeat(22) }],
+    ]);
+    assert.deepEqual(signIns.get(one.url), before);
+});
+
+test('what an admin changes of their own account changes who is signed in here', async () => {
+    const { accounts, signIns, one, answers, calls } = signedIn({ answers: { change: { ...ACCOUNT, name: 'William' } } }, { role: 'admin' });
+    await accounts.change(one.id, ACCOUNT.id, { name: 'William' });
+    assert.equal(signIns.get(one.url).name, 'William');
+    answers.change = { ...ACCOUNT, role: 'user' };
+    await accounts.change(one.id, ACCOUNT.id, { role: 'user' });
+    assert.equal(signIns.get(one.url).role, 'user');
+    answers.change = { ...ACCOUNT, disabled: true };
+    await accounts.change(one.id, ACCOUNT.id, { disabled: true });
+    assert.equal(signIns.get(one.url), null);
+
+    signIns.set(one.url, signInOf({ role: 'admin' }));
+    await accounts.remove(one.id, ACCOUNT.id, true);
+    assert.equal(signIns.get(one.url), null);
+    assert.equal(calls.some(([action]) => action === 'sign-out'), false, 'the server ended it itself');
+});
+
+test('an admin\'s call on a sign-in that has ended drops it and says so; on an account that\'s a user now, keeps it as a user\'s', async () => {
+    const { accounts, signIns, one, told, answers } = signedIn({ answers: { accounts: { message: 'Only admins.', code: 'AUTH_DENIED' } } }, { role: 'admin' });
+    assert.deepEqual(await accounts.list(one.id), { message: 'Only admins.', code: 'AUTH_DENIED', ended: false });
+    assert.equal(signIns.get(one.url).role, 'user');
+    answers.accounts = ENDED;
+    assert.deepEqual(await accounts.list(one.id), { ...ENDED, ended: true });
+    assert.equal(signIns.get(one.url), null);
+    assert.deepEqual(told, [['changed']]);
+    assert.equal((await accounts.list(one.id)).ended, true, 'and with nobody signed in, nothing is asked');
 });

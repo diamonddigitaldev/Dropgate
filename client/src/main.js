@@ -220,12 +220,10 @@ const accounts = new Accounts({
     signIns,
     servers,
     ask: async (server, action, secret) => {
-        if (action === 'rotate') {
-            // Nobody would see the new number.
-            if (quitting) return { code: null, message: 'The app is quitting.' };
-            // The person uses the window for more than a share's question: it stays once the share ends.
-            askWindow = null;
-        }
+        // Nobody would see the new number.
+        if (quitting && ['rotate', 'redeem'].includes(action)) return { code: null, message: 'The app is quitting.' };
+        // The person uses the window for more than a share's question: it stays once the share ends.
+        if (!['sign-in', 'sign-out', 'session'].includes(action)) askWindow = null;
         return host.account(server, action, secret);
     },
     changed: () => sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers()),
@@ -387,7 +385,7 @@ function watchWindow(win) {
     const owner = win.webContents.id;
     win.on('close', (event) => {
         if (quitting) return;
-        if (accounts.rotating && !win.webContents.isCrashed()) {
+        if (accounts.numberDue && !win.webContents.isCrashed()) {
             event.preventDefault();
             return;
         }
@@ -693,7 +691,7 @@ function tokensLost(ids) {
  */
 function beforeQuit(event) {
     const main = mainWindow();
-    if (!quitting && accounts.rotating && main && !main.webContents.isCrashed()) {
+    if (!quitting && accounts.numberDue && main && !main.webContents.isCrashed()) {
         event.preventDefault();
         if (main.isMinimized()) main.restore();
         main.show();

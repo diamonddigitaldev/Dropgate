@@ -70,7 +70,8 @@ test('Add Server checks an address first, showing its name, version, encryption 
     await window.locator('#add-server-btn').click();
     const dialog = addServerDialog(window);
     await expect(dialog.getByLabel('Server address')).toBeFocused();
-    await expect(dialog.locator('#add-server-address-help'), 'an invite link, said not to be taken yet').toHaveText(/Invite links aren't supported yet\./);
+    await expect(dialog.getByLabel('Server address or invite link', { exact: true })).toBeVisible();
+    await expect(dialog.locator('#add-server-address-help')).toHaveText('Starts with https://, or http:// for a server with no HTTPS.');
 
     // Check: what it found, and nothing saved.
     await dialog.getByLabel('Server address').fill(desktop.serverUrl);

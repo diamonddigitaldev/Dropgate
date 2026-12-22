@@ -17,6 +17,11 @@ const { plainHttpOf, serverOf } = require('./servers');
 // - A sign-in is only ever changed by an answer about that same sign-in: one
 //   that comes after Sign Out, a newer sign-in or the server's removal changes
 //   nothing here, and a token it brought is ended at the server too.
+// - An invite is passed on like a number, and kept nowhere. What it gives is a
+//   new account's number, shown once, and a sign-in, kept as any other.
+// - An admin's calls (Manage Accounts) go with the sign-in kept. What they
+//   give goes to the page, and none of it is kept, but what it says of the
+//   admin's own account.
 //
 // Kept apart from Electron, so the client's tests can drive it.
 
@@ -30,6 +35,8 @@ class Accounts {
     #rotating = new Map();
     /** @type {Map<string, { over: boolean }>} Each upload's latest wish for a sign-in: over once that run of it has ended, as Retry runs it again under the same ID. */
     #asking = new Map();
+    /** How many invites are being redeemed: each may bring a number. */
+    #redeeming = 0;
     /** Whether the page has a new number it hasn't shown yet: another dialog may be in front of it. */
     #unseen = false;
     /** Which page the window is on: a new number goes with the page that asked for it. */
@@ -81,20 +88,125 @@ class Accounts {
         if (plainHttpOf(url) && !plainHttpAccepted) throw new Error('This server is on plain HTTP: The person is asked first.');
         const answer = await this.ask(serverOf(url), 'sign-in', { number });
         if (answer.message !== undefined) return answer;
-        if (this.servers.get(id)?.url !== url) {
-            // Removed meanwhile.
-            this.#end(url, answer.token);
-            return null;
+        this.#signedIn(id, url, answer);
+        return null;
+    }
+
+    /**
+     * Redeem an invite on a saved server: a new account, signed in. What
+     * waits for a sign-in there goes on.
+     * @param {string} id
+     * @param {string} invite - Its link on that server, its path, or its secret alone: passed on, and not kept.
+     * @returns {Promise<{ number: string } | { message: string, code: string | null, retryAfterMs?: number }>} The account's number, which nothing gives again.
+     */
+    async redeem(id, invite, { plainHttpAccepted = false } = {}) {
+        const { url } = this.servers.get(id);
+        if (plainHttpOf(url) && !plainHttpAccepted) throw new Error('This server is on plain HTTP: The person is asked first.');
+        return this.#redeem(url, invite, this.#page, () => id);
+    }
+
+    /**
+     * Redeem an invite on a server not saved yet, and save it only then.
+     * @param {string} url - The server's address, as its check found it.
+     * @param {string} invite
+     * @param {number} page - The page that asked (`page`), as it was before the check: with that one gone, nobody would see the number, so nothing is redeemed.
+     * @param {() => { id: string }} save - Saves the server, and gives it.
+     */
+    async join(url, invite, page, save) {
+        return this.#redeem(url, invite, page, () => save().id);
+    }
+
+    async #redeem(url, invite, page, saved) {
+        this.#redeeming++;
+        try {
+            await this.signIns.ready;
+            if (page !== this.#page) return { message: 'The window was reloaded.', code: null };
+            const answer = await this.ask(serverOf(url), 'redeem', { invite });
+            if (answer.message !== undefined) return answer;
+            const { number, ...signIn } = answer;
+            if (page === this.#page) this.#unseen = true;
+            let id = null;
+            try {
+                id = saved();
+            } catch {
+                // The settings couldn't be written. The number is theirs all the same, and shown.
+            }
+            const question = this.#questions.get(id);
+            this.#signedIn(id, url, signIn);
+            // The page's own Sign In for them, if it's waiting its turn, isn't needed.
+            if (question) this.over(question.owner, id);
+            return { number };
+        } finally {
+            this.#redeeming--;
+        }
+    }
+
+    /** Keep a sign-in just given, in place of any before it: what waits for one goes on. With its server removed meanwhile, it's ended instead. */
+    #signedIn(id, url, signIn) {
+        const server = this.servers.get(id);
+        if (server?.url.toLowerCase() !== url.toLowerCase()) {
+            this.#end(url, signIn.token);
+            return;
         }
         const before = this.signIns.drop(url);
-        this.signIns.set(url, answer);
-        if (before && before.token !== answer.token) this.#end(url, before.token);
-        this.#settle(id, answer.token);
+        this.signIns.set(url, signIn);
+        if (before && before.token !== signIn.token) this.#end(url, before.token);
+        this.#settle(id, signIn.token);
         // Only as it's written is it known whether it can be.
         this.signIns.written().then(() => {
             if (!this.signIns.keeps) this.changed();
         });
-        return null;
+    }
+
+    /** A server's accounts, and the invites nobody has used: { accounts, invites }. This and the four after it need an admin's sign-in, and say why they couldn't as `#asAdmin()` does. */
+    async list(id) {
+        return this.#asAdmin(id, 'accounts');
+    }
+
+    /** Make an invite: { id, link, expiresAt }. Its link is given only here. */
+    async invite(id, { role, name }) {
+        return this.#asAdmin(id, 'invite', { role, name });
+    }
+
+    /** Withdraw an invite: its link stops working. */
+    async withdraw(id, invite) {
+        return this.#asAdmin(id, 'withdraw', { id: invite });
+    }
+
+    /** Rename an account, change its role, or disable or enable it: the account as it is now. This app's own changes who is signed in here too. */
+    async change(id, account, changes) {
+        return this.#asAdmin(id, 'change', { id: account, ...changes }, (url, token, now) => {
+            if (!now.you) return;
+            if (now.disabled) this.signIns.drop(url, token);
+            else this.signIns.update(url, token, { role: now.role, name: now.name });
+        });
+    }
+
+    /** Remove an account. `you`: it's the one signed in here, which is signed out. */
+    async remove(id, account, you) {
+        return this.#asAdmin(id, 'remove', { id: account }, (url, token) => {
+            if (you) this.signIns.drop(url, token);
+        });
+    }
+
+    /**
+     * One of an admin's calls, with the sign-in kept for that server. One the
+     * server says is over goes, and one that isn't an admin's any more is
+     * kept as a user's.
+     * @returns {Promise<any>} What it gave, or { message, code, retryAfterMs?, ended }.
+     */
+    async #asAdmin(id, action, request = {}, done = () => {}) {
+        await this.signIns.ready;
+        const url = this.servers.get(id)?.url;
+        const held = url ? this.signIns.get(url) : null;
+        if (!held) return { message: 'Your sign-in has ended.', code: 'AUTH_EXPIRED', ended: true };
+        const answer = await this.ask(serverOf(url), action, { token: held.token, ...request });
+        if (answer.message === undefined) {
+            done(url, held.token, answer);
+            return answer;
+        }
+        if (answer.code === 'AUTH_DENIED') this.signIns.update(url, held.token, { role: 'user' });
+        return { ...answer, ended: ENDED_CODES.includes(answer.code) && !(await this.#replaced(url, held.token)) };
     }
 
     /** Sign out of a server: forgotten here, and the server told, which isn't waited for. Gives whether it was signed in. */
@@ -129,7 +241,7 @@ class Accounts {
         try {
             const answer = await rotating;
             if (answer.message === undefined) {
-                this.#unseen = page === this.#page;
+                if (page === this.#page) this.#unseen = true;
                 return answer;
             }
             const ended = ENDED_CODES.includes(answer.code);
@@ -146,8 +258,13 @@ class Accounts {
     }
 
     /** Whether a new number is on its way, or not shown yet: the window that shows it, this once, has to stay. */
-    get rotating() {
-        return this.#rotating.size > 0 || this.#unseen;
+    get numberDue() {
+        return this.#rotating.size > 0 || this.#redeeming > 0 || this.#unseen;
+    }
+
+    /** Which page the window is on, for join(). */
+    get page() {
+        return this.#page;
     }
 
     /**
@@ -258,7 +375,11 @@ class Accounts {
             if (this.signIns.update(url, token, answer) && (before.role !== answer.role || before.name !== answer.name)) this.changed();
             return true;
         }
-        if (!ENDED_CODES.includes(answer.code)) return true;
+        return !ENDED_CODES.includes(answer.code) || this.#replaced(url, token);
+    }
+
+    /** The server says this token is over: it goes, and the page is told. Gives whether another has taken its place, as Rotate's does. */
+    async #replaced(url, token) {
         await this.#rotating.get(url.toLowerCase())?.catch(() => {});
         if (this.signIns.drop(url, token)) this.changed();
         return this.signIns.get(url) !== null;

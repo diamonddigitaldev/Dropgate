@@ -417,6 +417,97 @@ textarea,
     text-align: center;
 }
 
+/* Manage Accounts: a server's accounts, and the invites nobody has used. */
+.account-lists {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+.account-list {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--radius-card);
+}
+
+.account-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.55rem 0.7rem;
+}
+
+.account-row + .account-row {
+    border-top: 1px solid var(--bs-border-color);
+}
+
+.account-row.one-line {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.account-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    font-size: 0.9rem;
+}
+
+.account-line .kind-icon {
+    font-size: 18px;
+    color: var(--bs-secondary-color);
+}
+
+.account-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.account-name.none {
+    font-weight: 400;
+    font-style: italic;
+    color: var(--bs-secondary-color);
+}
+
+.account-ends {
+    font-size: 0.75rem;
+    color: var(--bs-secondary-color);
+}
+
+.account-heading {
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin: 0.2rem 0 -0.2rem;
+}
+
+.pill-quiet {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    color: var(--bs-secondary-color);
+    border: 1px solid var(--bs-border-color);
+}
+
+.pill-off {
+    color: var(--bs-warning-text-emphasis);
+    background: var(--bs-warning-bg-subtle);
+    border-color: var(--bs-warning-border-subtle);
+}
+
 /* What's wrong with a field, in its help line's place: Bootstrap's own red for that. On white it's just enough contrast (4.53:1), so no field goes on a grey panel. */
 .form-text.field-error {
     color: var(--bs-form-invalid-color);

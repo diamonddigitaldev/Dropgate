@@ -259,24 +259,49 @@ engine.onCheck(async ({ call, server }) => {
 
 /** Each account call main asks for, as core makes it. */
 const ACCOUNT_CALLS = {
-    'sign-in': async (account, { number }) => {
+    'sign-in': async ({ account }, { number }) => {
         const { token, expiresAt, role, name } = await account.signIn({ number });
         return { token, expiresAt, role, name: name || null };
     },
-    'sign-out': async (account, { token }) => {
+    'sign-out': async ({ account }, { token }) => {
         await account.signOut({ token });
         return {};
     },
     // Part of a server's check, so it's given as long.
-    session: async (account, { token }) => {
+    session: async ({ account }, { token }) => {
         const { role, name, expiresAt } = await account.session({ token, timeoutMs: 5000 });
         return { role, name: name || null, expiresAt };
     },
-    rotate: async (account, { token: held }) => {
+    rotate: async ({ account }, { token: held }) => {
         const { number, token, expiresAt } = await account.rotateNumber({ token: held });
         return { number, token, expiresAt };
     },
+    redeem: async ({ account }, { invite }) => {
+        const { number, token, expiresAt, role, name } = await account.redeem({ invite });
+        return { number, token, expiresAt, role, name: name || null };
+    },
+    // An admin's, for Manage Accounts.
+    accounts: async ({ admin }, { token }) => {
+        const { accounts, invites } = await admin.list({ token });
+        return { accounts: accounts.map(listed), invites: invites.map(({ id, role, name, expiresAt }) => ({ id, role, name: name || null, expiresAt })) };
+    },
+    invite: async ({ admin }, { token, role, name }) => {
+        const { id, link, expiresAt } = await admin.invite({ token, role, name });
+        return { id, link, expiresAt };
+    },
+    withdraw: async ({ admin }, { token, id }) => {
+        await admin.revokeInvite({ token, id });
+        return {};
+    },
+    change: async ({ admin }, asked) => listed(await admin.update(asked)),
+    remove: async ({ admin }, { token, id }) => {
+        await admin.remove({ token, id });
+        return {};
+    },
 };
+
+/** An account, as a server's list has it. */
+const listed = ({ id, role, name, disabled, you }) => ({ id, role, name: name || null, disabled, you });
 
 /** The account calls under way: quitting waits for them. */
 const accountCalls = new Set();
@@ -291,7 +316,7 @@ engine.onAccount((asked) => {
 async function answerAccount({ call, server, action, ...secret }) {
     let value;
     try {
-        value = await ACCOUNT_CALLS[action]((await clientFor(server)).account, secret);
+        value = await ACCOUNT_CALLS[action](await clientFor(server), secret);
     } catch (error) {
         const wait = error?.details?.retryAfterMs;
         value = {

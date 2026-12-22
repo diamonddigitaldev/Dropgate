@@ -343,3 +343,40 @@ test('the transfer window\'s work waits until it\'s known whether the chosen ada
     assert.equal(win.webContents.sent.filter(([channel]) => channel === ENGINE.CHECK).length, 1);
     win.destroy();
 });
+
+test('what an invite or an admin\'s call gives is checked too, and only reading the list holds nothing up', async () => {
+    const { host, main, ready, answer } = setUp();
+    const id = 'a'.repeat(22);
+    const account = { id, role: 'user', name: null, disabled: false, you: false };
+    const invite = { id, role: 'admin', name: 'Sam', expiresAt: 5 };
+    const link = 'https://drop.test/invite#' + 'i'.repeat(43);
+    const signIn = { token: 'token-one', expiresAt: 5, role: 'user', name: null };
+    const cases = {
+        redeem: [{ number: '9999888877776666', ...signIn }, [signIn, { number: '1', ...signIn }, { number: '9999888877776666' }]],
+        accounts: [{ accounts: [account], invites: [invite] }, [{ accounts: [account] }, { accounts: [{ ...account, id: 'x' }], invites: [] }, { accounts: [{ ...account, number: '1' }], invites: [] },
+            { accounts: [], invites: [{ ...invite, link }] }]],
+        invite: [{ id, link, expiresAt: 5 }, [{ id, link: 'javascript:alert(1)', expiresAt: 5 }, { id, link: 'https://drop.test/', expiresAt: 5 }, { id, link }]],
+        withdraw: [{}, [{ id }]],
+        change: [account, [{}, { ...account, disabled: 1 }]],
+        remove: [{}, [account]],
+    };
+    let win = null;
+    for (const [action, [right, wrongs]] of Object.entries(cases)) {
+        for (const value of [right, ...wrongs]) {
+            const asked = host.account(SERVER, action, { token: 'token-one' });
+            if (!win) {
+                [win] = main.windows;
+                await ready(win);
+            }
+            assert.equal(host.busy, action !== 'accounts', action);
+            if (value === right) {
+                await answer(win, ENGINE.ACCOUNT, value);
+                assert.deepEqual(await asked, value, action);
+            } else {
+                await assert.rejects(answer(win, ENGINE.ACCOUNT, value), /Expected/, action + JSON.stringify(value));
+                assert.equal((await asked).code, null);
+            }
+        }
+    }
+    host.close();
+});

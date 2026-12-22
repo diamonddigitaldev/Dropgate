@@ -541,9 +541,9 @@ test('account:number-shown says the new number is on screen, so its window may c
     setup.answers.rotate = { number: NUMBER, token: 'token-new', expiresAt: Date.now() + 60_000 };
     const page = setup.main.windowPage();
     await setup.main.invoke(IPC.ACCOUNT_ROTATE, page, { id: one.id });
-    assert.equal(setup.accounts.rotating, true);
+    assert.equal(setup.accounts.numberDue, true);
     await setup.main.invoke(IPC.ACCOUNT_NUMBER_SHOWN, page);
-    assert.equal(setup.accounts.rotating, false);
+    assert.equal(setup.accounts.numberDue, false);
 });
 
 test('server:remove signs out of the server too', async () => {
@@ -1162,4 +1162,78 @@ test('the page\'s settings changes go through the kit: never the saved servers o
     assert.throws(() => settings.set({ transfersAtOnce: 9 }), /doesn't take that value/);
     assert.deepEqual([stored().transfersAtOnce, stored().navCollapsed, stored().downloadFolder], [5, true, folder]);
     for (const n of [1, 6]) assert.equal(SETTINGS_CHECKS.transfersAtOnce(n), true);
+});
+
+const INVITE = 'i'.repeat(43);
+const ITEM = 'a'.repeat(22);
+
+test('account:redeem takes a saved server and an invite, as a link, a path or its secret; the answer gives the number once, never the token or the invite', async () => {
+    const [one, plain] = pair();
+    const setup = setUp({ settings: { servers: [one, plain], defaultServer: one.id }, answers: { redeem: { number: NUMBER, ...signInOf() } } });
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.ACCOUNT_REDEEM, page, [
+        [], [INVITE], [{ id: one.id }], [{ id: randomUUID(), invite: INVITE }], [{ id: one.id, invite: 5 }], [{ id: one.id, invite: 'i'.repeat(42) }], [{ id: one.id, invite: `${one.url}/invite?${INVITE}` }],
+        [{ id: one.id, invite: INVITE, plainHttpAccepted: false }], [{ id: one.id, invite: INVITE, url: one.url }],
+    ], /^Error: Expected a saved server, and an invite\.$/);
+    await assert.rejects(setup.main.invoke(IPC.ACCOUNT_REDEEM, page, { id: plain.id, invite: INVITE }), (error) => /plain HTTP/.test(error.message) && !error.message.includes(INVITE));
+    assert.deepEqual(setup.calls, []);
+
+    for (const invite of [`${one.url}/invite#${INVITE}`, `/invite#${INVITE}`, INVITE]) {
+        const answer = await setup.main.invoke(IPC.ACCOUNT_REDEEM, page, { id: one.id, invite });
+        assert.deepEqual([answer.number, answer.signIns], [NUMBER, { [one.id]: { role: 'user', name: 'Will' } }]);
+        assert.doesNotMatch(JSON.stringify(answer), /token-one|iiii/);
+        assert.equal(setup.calls.findLast(([action]) => action === 'redeem')[2].invite, invite);
+    }
+    assert.doesNotMatch(JSON.stringify(setup.stored()), /iiii/);
+    await setup.main.invoke(IPC.ACCOUNT_REDEEM, page, { id: plain.id, invite: INVITE, plainHttpAccepted: true });
+});
+
+test('server:add with an invite saves the server only once it is redeemed there, and never the invite', async () => {
+    const setup = setUp({ settings: { servers: [], defaultServer: null }, check: FOUND, answers: { redeem: { message: 'This invite is invalid. Ask for a new one.', code: 'INVITE_INVALID' } } });
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.SERVER_ADD, page, [
+        [{ url: 'https://dropgate.test', invite: 'short' }], [{ url: 'https://dropgate.test', invite: null }], [{ url: 'https://dropgate.test', invite: `/invite#${INVITE}` }], [{ invite: INVITE }],
+    ], /Expected a server address\./);
+
+    const refused = await setup.main.invoke(IPC.SERVER_ADD, page, { url: 'https://dropgate.test', invite: INVITE });
+    assert.deepEqual([refused.server, refused.number, refused.refused.code, refused.servers], [undefined, undefined, 'INVITE_INVALID', []]);
+    assert.deepEqual(setup.stored(), { servers: [], defaultServer: null });
+
+    setup.answers.redeem = { number: NUMBER, ...signInOf() };
+    const added = await setup.main.invoke(IPC.SERVER_ADD, page, { url: 'https://dropgate.test', invite: INVITE });
+    assert.deepEqual([added.number, added.server.url, added.signIns], [NUMBER, 'https://dropgate.test', { [added.server.id]: { role: 'user', name: 'Will' } }]);
+    assert.doesNotMatch(JSON.stringify([added, setup.stored()]), /iiii|token-one/);
+    assert.deepEqual(setup.calls.map(([action, url, sent]) => [action, url, sent]), Array(2).fill(['redeem', 'https://dropgate.test', { invite: INVITE }]));
+    assert.doesNotMatch(JSON.stringify(setup.work), /iiii/, 'the check is asked with the address alone');
+});
+
+test('Manage Accounts\' channels take a saved server, and IDs and changes of the right kind; each answers what the server gave, with the list', async () => {
+    const [one] = pair();
+    const account = { id: ITEM, role: 'user', name: 'Sam', disabled: false, you: false };
+    const invite = { id: ITEM, link: `${one.url}/invite#${INVITE}`, expiresAt: 5 };
+    const setup = setUp({ settings: savedAsDefault(one), answers: { accounts: { accounts: [account], invites: [] }, invite, change: account } });
+    setup.signIns.set(one.url, signInOf({ role: 'admin' }));
+    const page = setup.main.windowPage();
+    const { id } = one;
+    await refusesAll(setup, IPC.ACCOUNTS_LIST, page, [[], [id], [{ id: randomUUID() }], [{ id, token: 'token-one' }]], /Expected a saved server\./);
+    await refusesAll(setup, IPC.ACCOUNTS_INVITE, page, [
+        [], [{ id }], [{ id: randomUUID(), role: 'user', name: null }], [{ id, role: 'owner', name: null }], [{ id, role: 'user', name: '' }], [{ id, role: 'user', name: 'x'.repeat(257) }], [{ id, role: 'user' }],
+    ], /Expected a saved server, and who to invite\./);
+    await refusesAll(setup, IPC.ACCOUNTS_WITHDRAW, page, [[], [{ id }], [{ id, invite: '../accounts' }], [{ id: randomUUID(), invite: ITEM }]], /Expected a saved server, and an invite\./);
+    await refusesAll(setup, IPC.ACCOUNTS_CHANGE, page, [
+        [], [{ id, account: ITEM }], [{ id, account: ITEM, changes: {} }], [{ id, account: 'x', changes: { name: 'A' } }], [{ id: randomUUID(), account: ITEM, changes: { name: 'A' } }],
+        [{ id, account: ITEM, changes: { disabled: 'yes' } }], [{ id, account: ITEM, changes: { role: 'owner' } }], [{ id, account: ITEM, changes: { token: 'x' } }],
+    ], /Expected a saved server, and what changes of an account\./);
+    await refusesAll(setup, IPC.ACCOUNTS_REMOVE, page, [[], [{ id, account: ITEM }], [{ id, account: 'x', you: false }], [{ id: randomUUID(), account: ITEM, you: false }]], /Expected a saved server, and an account\./);
+    assert.deepEqual(setup.calls, []);
+
+    const ask = (channel, request) => setup.main.invoke(channel, page, { id, ...request });
+    assert.deepEqual((await ask(IPC.ACCOUNTS_LIST)).accounts, [account]);
+    assert.deepEqual((await ask(IPC.ACCOUNTS_INVITE, { role: 'admin', name: null })).invite, invite);
+    assert.deepEqual((await ask(IPC.ACCOUNTS_CHANGE, { account: ITEM, changes: { name: null, disabled: true } })).account, account);
+    assert.equal((await ask(IPC.ACCOUNTS_WITHDRAW, { invite: ITEM })).message, undefined);
+    assert.deepEqual((await ask(IPC.ACCOUNTS_REMOVE, { account: ITEM, you: true })).signIns, {});
+    assert.deepEqual(setup.calls.map(([action]) => action), ['accounts', 'invite', 'change', 'withdraw', 'remove']);
+    const ended = await ask(IPC.ACCOUNTS_LIST);
+    assert.deepEqual([ended.ended, ended.accounts], [true, undefined]);
 });

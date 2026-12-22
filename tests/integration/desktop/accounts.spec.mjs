@@ -14,6 +14,7 @@ import path from 'node:path';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { ACCOUNTS_ON, account, newAccount, NO_SUCH_NUMBER, NUMBER_SHOWN, signInRequests, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
+import { accountBox, endSignIns, enter, KEPT, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
     addServer, cardButton, expect, openServers, plainHttpQuestion, savedServers, serverRow, serverStatus, shareWhileOpen, test, uploadButton, uploadCard, uploadCards,
@@ -22,40 +23,10 @@ import {
 
 test.use({ serverEnv: { ...ACCOUNTS_ON, SERVER_NAME: 'share Space' } });
 
-/** Whether the system has a keyring to encrypt with: CI's Ubuntu has none, and no Linux run is given one (NO_KEYRING). */
-const KEPT = process.platform !== 'linux';
-/** Launched so on Linux, Chromium uses no keyring, whatever the desktop has. */
-const NO_KEYRING = KEPT ? [] : ['--password-store=basic'];
 const NOT_KEPT = "This computer has no keyring, so you're signed out when Dropgate closes.";
 
-const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 const grouped = (number) => number.replace(/(\d{4})(?=\d)/g, '$1 ');
 const signInsFile = (desktop) => path.join(desktop.profile, 'sign-ins');
-const signInDialog = (window) => window.getByRole('dialog', { name: 'Sign In' });
-const accountBox = (window, url) => serverRow(window, url).locator('.server-slot');
-const requestsTo = (server, method, url) => server.requests().filter((r) => r.method === method && r.url === url);
-
-/** The app with the test's server added, showing Settings > Servers. */
-async function launchWith(desktop, url = desktop.serverUrl) {
-    const app = await desktop.launch(...NO_KEYRING);
-    const window = await app.window();
-    await addServer(window, url);
-    return { app, window, box: accountBox(window, url) };
-}
-
-/** Type a number into Sign In, open, and press it. */
-async function enter(window, number) {
-    const dialog = signInDialog(window);
-    await dialog.getByLabel('Account number').fill(number);
-    await dialog.getByRole('button', { name: 'Sign In', exact: true }).click();
-    return dialog;
-}
-
-/** Sign in from the Account box. */
-async function signIn(window, box, number) {
-    await box.getByRole('button', { name: 'Sign In', exact: true }).click();
-    await expect(await enter(window, number)).toBeHidden();
-}
 
 /** An upload waiting, of one made-up file. */
 async function newUpload(desktop, window, name, seed) {
@@ -112,18 +83,11 @@ async function slowWayTo(server, ms) {
     };
 }
 
-/** End every sign-in to an account, as a server's restart does, from outside the app: its number is rotated by someone else signed in. */
-async function endSignIns(server, number) {
-    const { token } = await (await account.signIn(server, number)).json();
-    const { number: next } = await (await account.rotate(server, bearer(token))).json();
-    return next;
-}
-
 test('the Account box signs in, saying what went wrong where the help was; the sign-in outlasts the app, encrypted, and the number is kept nowhere', async ({ desktop, server, secrets }) => {
     const will = await newAccount(server, secrets, { name: 'Will Example' });
     const { app, window, box } = await launchWith(desktop);
     await expect(box).toContainText('Sign in to upload to this server.');
-    await expect(box.getByRole('button')).toHaveText(['Sign In']);
+    await expect(box.getByRole('button')).toHaveText(['Sign In', 'Redeem Invite']);
     expect(fs.existsSync(signInsFile(desktop)), 'a file with nobody signed in').toBe(false);
 
     await box.getByRole('button', { name: 'Sign In', exact: true }).click();

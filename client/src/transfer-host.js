@@ -353,13 +353,14 @@ function createTransferHost({
          * ({ message, code, retryAfterMs? }). With the chosen adapter gone,
          * nothing is asked, and it says why.
          * @param {{ url: string, allowInsecure: boolean }} server
-         * @param {'sign-in' | 'sign-out' | 'session' | 'rotate'} action
-         * @param {{ number: string } | { token: string }} secret - Passed on, and not kept.
+         * @param {'sign-in' | 'sign-out' | 'session' | 'rotate' | 'redeem' | 'accounts' | 'invite' | 'withdraw' | 'change' | 'remove'} action
+         * @param {{ number: string } | { invite: string } | { token: string }} secret - Passed on, and not kept, with what an admin's call is about.
          */
         async account(server, action, secret) {
             const refused = network.refusal();
             if (refused) return { code: INTERFACE_UNAVAILABLE, message: refused };
-            const counts = action !== 'session';
+            // Reading holds nothing up: quitting waits for what changes something.
+            const counts = !['session', 'accounts'].includes(action);
             if (counts) asking++;
             try {
                 const answer = await call(ENGINE.ACCOUNT, { server, action, ...secret });

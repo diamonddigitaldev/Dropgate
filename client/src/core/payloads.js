@@ -231,13 +231,15 @@ function serverAddress(url) {
 
 /**
  * server:add: a server's address, as typed (serverAddress()), and, for one on
- * plain HTTP, whether the person said to save it anyway.
- * @returns {{ url: string, plainHttpAccepted: boolean }}
+ * plain HTTP, whether the person said to save it anyway. With an invite to it,
+ * the invite's secret alone, which is never part of the address.
+ * @returns {{ url: string, plainHttpAccepted: boolean, invite: string | null }}
  */
 function serverToAdd(request) {
-    if (!isRecord(request, ['url', 'plainHttpAccepted'], ['url'])) throw new Error('Expected a server address.');
+    if (!isRecord(request, ['url', 'plainHttpAccepted', 'invite'], ['url'])) throw new Error('Expected a server address.');
     if (request.plainHttpAccepted !== undefined && request.plainHttpAccepted !== true) throw new Error('Expected a server address.');
-    return { url: serverAddress(request.url), plainHttpAccepted: request.plainHttpAccepted === true };
+    if (request.invite !== undefined && !(isText(request.invite, 43) && INVITE.test(request.invite))) throw new Error('Expected a server address.');
+    return { url: serverAddress(request.url), plainHttpAccepted: request.plainHttpAccepted === true, invite: request.invite ?? null };
 }
 
 /**
@@ -410,6 +412,13 @@ const TOKEN = /^[A-Za-z0-9\-._~+/]{1,8192}={0,2}$/;
 /** An account number: 16 digits, however it's grouped on screen. */
 const NUMBER = /^[0-9]{16}$/;
 
+/** An invite: its link, its path as a server's log gives it, or its secret alone. Which server it's for is core's to check. */
+const INVITE = /^(?:(?:https?:\/\/[^/\s]+)?\/invite#)?[A-Za-z0-9_-]{43}$/i;
+
+/** An account's or an invite's ID, as its server gives it: 16 bytes in URL-safe base64. */
+const SERVER_ID = /^[A-Za-z0-9_-]{22}$/;
+const isServerId = (value) => isText(value, 22) && SERVER_ID.test(value);
+
 /** An account's role, and its name or null, as the server gives them. */
 const isWho = ({ role, name }) => ['user', 'admin'].includes(role) && (name === null || (isText(name, 256) && name.length > 0));
 
@@ -439,6 +448,62 @@ function signInRequest(request, saved) {
     return { id: request.id, number: request.number, plainHttpAccepted: request.plainHttpAccepted === true };
 }
 
+/**
+ * account:redeem: a saved server, the invite pasted for it, and, for a server
+ * on plain HTTP, that the person said to sign in anyway.
+ * @param {(id: string) => boolean} saved - Whether main has saved a server by this ID.
+ * @returns {{ id: string, invite: string, plainHttpAccepted: boolean }}
+ */
+function redeemRequest(request, saved) {
+    // Never what was sent: it may be someone's invite.
+    const ok = isRecord(request, ['id', 'invite', 'plainHttpAccepted'], ['id', 'invite']) && isId(request.id) && saved(request.id)
+        && isText(request.invite, MAX_LINK) && INVITE.test(request.invite) && (request.plainHttpAccepted === undefined || request.plainHttpAccepted === true);
+    if (!ok) throw new Error('Expected a saved server, and an invite.');
+    return { id: request.id, invite: request.invite, plainHttpAccepted: request.plainHttpAccepted === true };
+}
+
+/** An account's name as an admin gives it, or null for none. How long it may be is core's to say. */
+const isNewName = (value) => value === null || (isText(value, 256) && value.length > 0);
+
+/**
+ * accounts:invite: a saved server, and the role and name of the account to invite.
+ * @returns {{ id: string, role: 'user' | 'admin', name: string | null }}
+ */
+function inviteToMake(request, saved) {
+    const ok = isRecord(request, ['id', 'role', 'name']) && isId(request.id) && saved(request.id) && ['user', 'admin'].includes(request.role) && isNewName(request.name);
+    if (!ok) throw new Error('Expected a saved server, and who to invite.');
+    return { id: request.id, role: request.role, name: request.name };
+}
+
+/** accounts:withdraw: a saved server, and one of its invites. */
+function inviteToWithdraw(request, saved) {
+    const ok = isRecord(request, ['id', 'invite']) && isId(request.id) && saved(request.id) && isServerId(request.invite);
+    if (!ok) throw new Error('Expected a saved server, and an invite.');
+    return { id: request.id, invite: request.invite };
+}
+
+/**
+ * accounts:change: a saved server, one of its accounts, and what changes: one
+ * or more of its name, its role and whether it's disabled.
+ * @returns {{ id: string, account: string, changes: { name?: string | null, role?: 'user' | 'admin', disabled?: boolean } }}
+ */
+function accountToChange(request, saved) {
+    const { id, account, changes } = isRecord(request, ['id', 'account', 'changes']) ? request : {};
+    const given = (key) => Object.hasOwn(changes, key);
+    const ok = isId(id) && saved(id) && isServerId(account) && isRecord(changes, ['name', 'role', 'disabled'], []) && Object.keys(changes).length > 0
+        && (!given('name') || isNewName(changes.name)) && (!given('role') || ['user', 'admin'].includes(changes.role))
+        && (!given('disabled') || typeof changes.disabled === 'boolean');
+    if (!ok) throw new Error('Expected a saved server, and what changes of an account.');
+    return { id, account, changes: Object.fromEntries(['name', 'role', 'disabled'].filter(given).map((key) => [key, changes[key]])) };
+}
+
+/** accounts:remove: a saved server, one of its accounts, and whether it's the one signed in here. */
+function accountToRemove(request, saved) {
+    const ok = isRecord(request, ['id', 'account', 'you']) && isId(request.id) && saved(request.id) && isServerId(request.account) && typeof request.you === 'boolean';
+    if (!ok) throw new Error('Expected a saved server, and an account.');
+    return { id: request.id, account: request.account, you: request.you };
+}
+
 /** account:copy-number: an account number, its 16 digits alone. */
 function numberOf(number) {
     if (!isText(number, 16) || !NUMBER.test(number)) throw new Error('Expected an account number.');
@@ -463,13 +528,45 @@ function credentialRequest(request) {
 const isAccountFailure = (value) => isRecord(value, ['message', 'code', 'retryAfterMs'], ['message', 'code']) && isText(value.message, MAX_TEXT)
     && (value.code === null || isCode(value.code)) && (value.retryAfterMs === undefined || isCount(value.retryAfterMs));
 
+/** An account in a server's list. */
+function listedAccount(value) {
+    const ok = isRecord(value, ['id', 'role', 'name', 'disabled', 'you']) && isServerId(value.id) && isWho(value) && typeof value.disabled === 'boolean' && typeof value.you === 'boolean';
+    if (!ok) throw new Error('Expected the answer to a call.');
+    return { id: value.id, role: value.role, name: value.name, disabled: value.disabled, you: value.you };
+}
+
+/** An invite in a server's list: never its link. */
+function listedInvite(value) {
+    if (!isRecord(value, ['id', 'role', 'name', 'expiresAt']) || !isServerId(value.id) || !isWho(value) || !isCount(value.expiresAt)) throw new Error('Expected the answer to a call.');
+    return { id: value.id, role: value.role, name: value.name, expiresAt: value.expiresAt };
+}
+
+/** A call that gives nothing. */
+const nothing = (value) => {
+    if (!isRecord(value, [])) throw new Error('Expected the answer to a call.');
+    return {};
+};
+
 /** What each account call gives once it's done. */
 const ACCOUNT_ANSWERS = Object.freeze({
     'sign-in': signInOf,
-    'sign-out': (value) => {
-        if (!isRecord(value, [])) throw new Error('Expected the answer to a call.');
-        return {};
+    'sign-out': nothing,
+    redeem: (value) => {
+        const { number, ...signIn } = isRecord(value, ['number', 'token', 'expiresAt', 'role', 'name']) ? value : {};
+        return { number: numberOf(number), ...signInOf(signIn) };
     },
+    accounts: (value) => {
+        if (!isRecord(value, ['accounts', 'invites']) || !Array.isArray(value.accounts) || !Array.isArray(value.invites)) throw new Error('Expected the answer to a call.');
+        return { accounts: value.accounts.map(listedAccount), invites: value.invites.map(listedInvite) };
+    },
+    invite: (value) => {
+        const ok = isRecord(value, ['id', 'link', 'expiresAt']) && isServerId(value.id) && isWebLink(value.link, MAX_LINK) && INVITE.test(value.link) && isCount(value.expiresAt);
+        if (!ok) throw new Error('Expected the answer to a call.');
+        return { id: value.id, link: value.link, expiresAt: value.expiresAt };
+    },
+    withdraw: nothing,
+    change: listedAccount,
+    remove: nothing,
     session: (value) => {
         if (!isRecord(value, ['role', 'name', 'expiresAt']) || !isCount(value.expiresAt) || !isWho(value)) throw new Error('Expected the answer to a call.');
         return { role: value.role, name: value.name, expiresAt: value.expiresAt };
@@ -568,6 +665,11 @@ module.exports = {
     signInOf,
     signInRequest,
     numberOf,
+    redeemRequest,
+    inviteToMake,
+    inviteToWithdraw,
+    accountToChange,
+    accountToRemove,
     credentialRequest,
     savedOf,
     interfaceOf,

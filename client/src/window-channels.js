@@ -3,8 +3,8 @@
 const fs = require('fs');
 const { IPC } = require('./constants');
 const {
-    defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, isId, linkOf, newUpload, optionsOf, pathList, saveToOf, savedServerOf, serverAddress,
-    serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
+    accountToChange, accountToRemove, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
+    optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
 const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, view } = require('./core/transfers');
@@ -120,8 +120,10 @@ function answerWindowChannels(main) {
         }
     };
     // One on plain HTTP is saved only once the person said to (Save Anyway), and kept as so.
+    // With an invite, only once that's been redeemed there: one that's refused saves nothing.
     kit.ipc.handle(IPC.SERVER_ADD, async (_event, request) => {
-        const { url, plainHttpAccepted } = serverToAdd(request);
+        const { url, plainHttpAccepted, invite } = serverToAdd(request);
+        const { page } = accounts;
         const check = await main.host().check(serverOf(url));
         // The transfer window's answer is checked too: the address it found must be one.
         let found = null;
@@ -131,11 +133,17 @@ function answerWindowChannels(main) {
             found = null;
         }
         if (found && plainHttpOf(found) && !plainHttpAccepted) found = null;
-        const server = found ? servers.add(found, check.serverInfo, { plainHttpAccepted }).server : null;
+        let server = null;
+        const save = () => {
+            ({ server } = servers.add(found, check.serverInfo, { plainHttpAccepted }));
+            return server;
+        };
+        const joined = found && invite ? await accounts.join(found, invite, page, save) : null;
+        if (found && !invite) save();
         if (server) checks.set(server.id, check);
         // The first saved: uploads made with none saved go to it.
         rehome();
-        return { check, ...(server ? { server } : {}), ...listed() };
+        return { check, ...(server ? { server } : {}), ...(joined?.number ? { number: joined.number } : joined ? { refused: joined } : {}), ...listed() };
     });
     // Test, the default server as the window opens, and the default again
     // before an upload starts on it: a saved server checked at its address.
@@ -193,8 +201,39 @@ function answerWindowChannels(main) {
         const answer = await accounts.rotate(savedServerOf(request, saved));
         return { ...answer, ...listed() };
     });
+    // So does a new account's, as its invite is redeemed.
+    kit.ipc.handle(IPC.ACCOUNT_REDEEM, async (_event, request) => {
+        const { id, invite, plainHttpAccepted } = redeemRequest(request, saved);
+        const answer = await accounts.redeem(id, invite, { plainHttpAccepted });
+        return { ...answer, ...listed() };
+    });
     kit.ipc.handle(IPC.ACCOUNT_NUMBER_SHOWN, () => accounts.numberShown());
     kit.ipc.handle(IPC.ACCOUNT_COPY_NUMBER, (_event, number) => main.copyNumber(numberOf(number)));
+
+    // Manage Accounts: what an admin signed in to a saved server asks of it.
+    // Whether they're an admin is the server's to say, each time.
+    /** An answer for the page: what the call gave, as `as` puts it, or why it couldn't, and the list, as it may have signed someone out here. */
+    const managed = async (asked, as = () => ({})) => {
+        const answer = await asked;
+        return { ...(answer.message === undefined ? as(answer) : answer), ...listed() };
+    };
+    kit.ipc.handle(IPC.ACCOUNTS_LIST, (_event, request) => managed(accounts.list(savedServerOf(request, saved)), ({ accounts: all, invites }) => ({ accounts: all, invites })));
+    kit.ipc.handle(IPC.ACCOUNTS_INVITE, (_event, request) => {
+        const { id, role, name } = inviteToMake(request, saved);
+        return managed(accounts.invite(id, { role, name }), (invite) => ({ invite }));
+    });
+    kit.ipc.handle(IPC.ACCOUNTS_WITHDRAW, (_event, request) => {
+        const { id, invite } = inviteToWithdraw(request, saved);
+        return managed(accounts.withdraw(id, invite));
+    });
+    kit.ipc.handle(IPC.ACCOUNTS_CHANGE, (_event, request) => {
+        const { id, account, changes } = accountToChange(request, saved);
+        return managed(accounts.change(id, account, changes), (now) => ({ account: now }));
+    });
+    kit.ipc.handle(IPC.ACCOUNTS_REMOVE, (_event, request) => {
+        const { id, account, you } = accountToRemove(request, saved);
+        return managed(accounts.remove(id, account, you));
+    });
 
     /** The files handed to this window, as the registry keeps them: each one's path, name, size and modification time. */
     const heldFiles = (sender, list) => {

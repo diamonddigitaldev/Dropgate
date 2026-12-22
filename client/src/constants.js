@@ -29,7 +29,7 @@ const IPC = Object.freeze({
     SERVER_CHECK: 'server:check',               // (url) -> { ok: true, baseUrl, serverVersion, serverInfo, dgup } | { ok: false, code, message }, an address not saved (Add Server's Check), asked of the server by the transfer window; kept nowhere
     // The saved servers: each answers the list as it is now, { servers, defaultServer, checks }, checks being what each one's
     // last check this run found, by its ID (main's memory only), and who is signed in to each (below).
-    SERVER_ADD: 'server:add',                   // ({ url, plainHttpAccepted? }) -> { check, server?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back); one on plain HTTP only with plainHttpAccepted: true
+    SERVER_ADD: 'server:add',                   // ({ url, plainHttpAccepted?, invite? }) -> { check, server?, number?, refused?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back); one on plain HTTP only with plainHttpAccepted: true; with an invite's secret, only once that's redeemed: number is the new account's, to show once, or refused ({ message, code, retryAfterMs? }) why not
     SERVER_TEST: 'server:test',                 // ({ id }) -> { check, ...list }: a saved server checked again (Test, the default as the window opens, and before an upload)
     SERVER_REMOVE: 'server:remove',             // ({ id }) -> list: a saved server forgotten, with its settings and its check
     SERVER_MOVE: 'server:move',                 // ({ id, by }) -> list: Move Up (-1) or Move Down (1) in the order
@@ -64,8 +64,16 @@ const IPC = Object.freeze({
     ACCOUNT_DECLINE: 'account:decline',         // ({ id }) the sign-in uploads wait for on this server was cancelled: they go without
     ACCOUNT_SIGN_OUT: 'account:sign-out',       // ({ id }) -> list: the sign-in forgotten, and the server told
     ACCOUNT_ROTATE: 'account:rotate',           // ({ id }) -> { number, ...list }, the account's new number, to show once, or { message, code, retryAfterMs?, ended, ...list }
+    ACCOUNT_REDEEM: 'account:redeem',           // ({ id, invite, plainHttpAccepted? }) -> { number, ...list }, an invite redeemed on a saved server: a new account signed in there, its number to show once, or { message, code, retryAfterMs?, ...list }; the invite is sent on and not kept
     ACCOUNT_NUMBER_SHOWN: 'account:number-shown', // () the new number has been shown: until then its window doesn't close
     ACCOUNT_COPY_NUMBER: 'account:copy-number', // (number) copy it, kept out of the clipboard's history and sync
+    // Manage Accounts, for an admin signed in to a saved server (id). Each answers what it gave with the list, or
+    // { message, code, retryAfterMs?, ended, ...list }: ended, the sign-in is over. Main keeps none of what they give.
+    ACCOUNTS_LIST: 'accounts:list',             // ({ id }) -> { accounts: [{ id, role, name, disabled, you }], invites: [{ id, role, name, expiresAt }] }
+    ACCOUNTS_INVITE: 'accounts:invite',         // ({ id, role, name }) -> { invite: { id, link, expiresAt } }, the one time its link is given
+    ACCOUNTS_WITHDRAW: 'accounts:withdraw',     // ({ id, invite }) its link stops working
+    ACCOUNTS_CHANGE: 'accounts:change',         // ({ id, account, changes: { name?, role?, disabled? } }) -> { account }, as it is now
+    ACCOUNTS_REMOVE: 'accounts:remove',         // ({ id, account, you }) removed; you: the one signed in here, which is signed out
     // Main to page.
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
@@ -106,7 +114,7 @@ const ENGINE = Object.freeze({
     RESUME: 'engine:resume',                    // { id, call }, answered with engine:answer
     CANCEL: 'engine:cancel',                    // { id }
     CHECK: 'engine:check',                      // { call, server: { url, allowInsecure } }, answered with engine:answer
-    ACCOUNT: 'engine:account',                  // { call, server, action: 'sign-in' | 'sign-out' | 'session' | 'rotate', number? | token? } core's account call, answered with engine:answer (what it gave, or { message, code, retryAfterMs? })
+    ACCOUNT: 'engine:account',                  // { call, server, action, number? | invite? | token?, … } one of core's account or admin calls (transfer.js' ACCOUNT_CALLS), answered with engine:answer (what it gave, or { message, code, retryAfterMs? })
     DELETE: 'engine:delete',                    // { id, call } delete a finished upload with its manage token, answered with engine:answer ({ message? })
     FORGET: 'engine:forget',                    // { id } its card is gone: a finished upload's manage token, or a download's link, goes too
     QUIT: 'engine:quit',                        // { call } the app is quitting: cancel everything (its servers told), forget every manage token and link, then answer with engine:answer

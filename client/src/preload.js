@@ -52,8 +52,14 @@ const CH = {
     ACCOUNT_DECLINE: 'account:decline',
     ACCOUNT_SIGN_OUT: 'account:sign-out',
     ACCOUNT_ROTATE: 'account:rotate',
+    ACCOUNT_REDEEM: 'account:redeem',
     ACCOUNT_NUMBER_SHOWN: 'account:number-shown',
     ACCOUNT_COPY_NUMBER: 'account:copy-number',
+    ACCOUNTS_LIST: 'accounts:list',
+    ACCOUNTS_INVITE: 'accounts:invite',
+    ACCOUNTS_WITHDRAW: 'accounts:withdraw',
+    ACCOUNTS_CHANGE: 'accounts:change',
+    ACCOUNTS_REMOVE: 'accounts:remove',
     FILE_OPENED: 'file:opened',
     FILE_OPEN_ERROR: 'file:open-error',
     TRANSFER_ASK_INSECURE: 'transfer:ask-insecure',
@@ -76,7 +82,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     revokeFileAccess: (handle) => ipcRenderer.invoke(CH.FILE_REVOKE, handle),
     checkServer: (url) => ipcRenderer.invoke(CH.SERVER_CHECK, url),
     // The saved servers are main's: each change is asked of it, and answered with the list as it is now, and what each one's last check found.
-    addServer: (url, plainHttpAccepted = false) => ipcRenderer.invoke(CH.SERVER_ADD, plainHttpAccepted ? { url, plainHttpAccepted: true } : { url }),
+    // An invite is its secret alone: the address never holds it.
+    addServer: (url, plainHttpAccepted = false, invite = null) => ipcRenderer.invoke(CH.SERVER_ADD, { url, ...(plainHttpAccepted ? { plainHttpAccepted: true } : {}), ...(invite ? { invite } : {}) }),
     testServer: (id) => ipcRenderer.invoke(CH.SERVER_TEST, { id }),
     removeServer: (id) => ipcRenderer.invoke(CH.SERVER_REMOVE, { id }),
     moveServer: (id, by) => ipcRenderer.invoke(CH.SERVER_MOVE, { id, by }),
@@ -114,13 +121,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onUploadStatus: (callback) => on(CH.UPLOAD_STATUS, callback),
     // A saved server checked by main itself (a fallback trying it): the list, and what each one's last check found.
     onServersChanged: (callback) => on(CH.SERVERS_CHANGED, callback),
-    // Accounts: an account number goes to main once, to sign in, and the page never sees a token.
+    // Accounts: an account number or an invite goes to main once, to sign in, and the page never sees a token.
     signIn: (id, number, plainHttpAccepted = false) => ipcRenderer.invoke(CH.ACCOUNT_SIGN_IN, plainHttpAccepted ? { id, number, plainHttpAccepted: true } : { id, number }),
     declineSignIn: (id) => ipcRenderer.invoke(CH.ACCOUNT_DECLINE, { id }),
     signOut: (id) => ipcRenderer.invoke(CH.ACCOUNT_SIGN_OUT, { id }),
     rotateNumber: (id) => ipcRenderer.invoke(CH.ACCOUNT_ROTATE, { id }),
+    redeemInvite: (id, invite, plainHttpAccepted = false) => ipcRenderer.invoke(CH.ACCOUNT_REDEEM, plainHttpAccepted ? { id, invite, plainHttpAccepted: true } : { id, invite }),
     numberShown: () => ipcRenderer.invoke(CH.ACCOUNT_NUMBER_SHOWN),
     copyNumber: (number) => ipcRenderer.invoke(CH.ACCOUNT_COPY_NUMBER, number),
+    // Manage Accounts, for an admin.
+    listAccounts: (id) => ipcRenderer.invoke(CH.ACCOUNTS_LIST, { id }),
+    makeInvite: (id, role, name) => ipcRenderer.invoke(CH.ACCOUNTS_INVITE, { id, role, name }),
+    withdrawInvite: (id, invite) => ipcRenderer.invoke(CH.ACCOUNTS_WITHDRAW, { id, invite }),
+    changeAccount: (id, account, changes) => ipcRenderer.invoke(CH.ACCOUNTS_CHANGE, { id, account, changes }),
+    removeAccount: (id, account, you) => ipcRenderer.invoke(CH.ACCOUNTS_REMOVE, { id, account, you }),
     onAskSignIn: (callback) => on(CH.ACCOUNT_ASK, callback),
     onAskSignInOver: (callback) => on(CH.ACCOUNT_ASK_OVER, callback),
     // Settings > Network and the bottom bar: main holds the adapter, and asks the network service which there are. The page holds neither.
