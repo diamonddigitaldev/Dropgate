@@ -96,11 +96,11 @@ test('signing out forgets the sign-in and tells the server; a sign-in answered a
     assert.deepEqual(slow.calls.at(-1), ['sign-out', 'https://one.test', { token: 'token-one' }]);
 });
 
-test('signing in again ends the sign-in before it', async () => {
+test('with someone signed in, another sign-in is refused, and nothing is sent', async () => {
     const { accounts, signIns, one, calls } = signedIn({ answers: { 'sign-in': signInOf({ token: 'token-two', name: 'Jordan' }) } });
-    await accounts.signIn(one.id, NUMBER);
-    assert.equal(signIns.get(one.url).token, 'token-two');
-    assert.deepEqual(calls.at(-1), ['sign-out', 'https://one.test', { token: 'token-one' }]);
+    assert.match((await accounts.signIn(one.id, NUMBER)).message, /already signed in/);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+    assert.deepEqual(calls, []);
 });
 
 test('each check of a server signed in to reads who that is again: a new name shows, a sign-in that ended goes, and one it can\'t ask about stays', async () => {
@@ -481,6 +481,7 @@ test('a sign-in asked for while an invite is redeemed there waits, and never tak
     answer.resolve(joined());
     assert.equal((await joining).number, NUMBER);
     assert.match((await signing).message, /already signed in/);
+    assert.match((await accounts.signIn(one.id, NUMBER)).message, /already signed in/, 'pressed again');
     assert.equal(signIns.get(one.url).token, joined().token);
 });
 
@@ -490,4 +491,23 @@ test('a sign-in waiting for an invite that fails goes ahead', async () => {
     assert.equal(await accounts.signIn(one.id, NUMBER), null);
     assert.equal((await joining).message, 'No.');
     assert.equal(signIns.get(one.url).token, 'token-one');
+});
+
+test("where the server can't say whether the sign-in kept there stands, an invite isn't used, and that is why", async () => {
+    const why = { message: 'The request timed out.', code: 'TIMED_OUT' };
+    const { accounts, one, signIns, calls } = signedIn({ answers: { redeem: joined(), session: why } });
+    assert.deepEqual(await accounts.join(one.url, INVITE, accounts.page, () => one), why);
+    assert.deepEqual(calls.map(([action]) => action), ['session']);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+});
+
+test('an invite is used after a sign-out while the server was asked about the sign-in', async () => {
+    const checking = later();
+    const { accounts, one, signIns } = signedIn({ answers: { redeem: joined(), session: () => checking.promise } });
+    const joining = accounts.join(one.url, INVITE, accounts.page, () => one);
+    await settled();
+    accounts.signOut(one.id);
+    checking.resolve({ role: 'user', name: 'Will', expiresAt: Date.now() + 1e6 });
+    assert.equal((await joining).number, NUMBER);
+    assert.equal(signIns.get(one.url).token, joined().token);
 });

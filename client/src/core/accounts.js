@@ -90,11 +90,9 @@ class Accounts {
         const url = this.servers.get(id)?.url;
         if (!url) return null;
         if (plainHttpOf(url) && !plainHttpAccepted) throw new Error('This server is on plain HTTP: The person is asked first.');
-        const before = this.signIns.get(url)?.token;
         return this.#inTurn(url, async () => {
-            // An invite redeemed meanwhile signed them in: this would take its account's place.
-            const now = this.signIns.get(url)?.token;
-            if (now && now !== before) return ALREADY_IN;
+            // An invite redeemed meanwhile signed them in: this would take its account's place. Asked again, too.
+            if (this.signIns.get(url)) return ALREADY_IN;
             const answer = await this.ask(serverOf(url), 'sign-in', { number });
             if (answer.message !== undefined) return answer;
             this.#signedIn(id, url, answer);
@@ -151,7 +149,11 @@ class Accounts {
     async #redeemNow(url, invite, page, saved) {
         // Someone signed in there, as far as the server says: the invite's account would take their place, unasked.
         const held = this.signIns.get(url);
-        if (held && await this.#stillIn(url, held.token)) return ALREADY_IN;
+        if (held) {
+            const why = await this.#failureOf(url, held.token);
+            // Where the server can't say, that's why: they may not be signed in at all.
+            if (this.signIns.get(url)) return why && !ENDED_CODES.includes(why.code) ? why : ALREADY_IN;
+        }
         if (page !== this.#page) return { message: 'The window was reloaded.', code: null };
         const answer = await this.ask(serverOf(url), 'redeem', { invite });
         if (answer.message !== undefined) return answer;
@@ -398,13 +400,20 @@ class Accounts {
      * of either. Where the server can't say, it stands.
      */
     async #stillIn(url, token) {
+        const why = await this.#failureOf(url, token);
+        return !why || !ENDED_CODES.includes(why.code) || this.signIns.get(url) !== null;
+    }
+
+    /** The same question, answered with why the server didn't say yes, or null where it did. */
+    async #failureOf(url, token) {
         const answer = await this.ask(serverOf(url), 'session', { token });
-        if (answer.message === undefined) {
-            const before = this.signIns.get(url);
-            if (this.signIns.update(url, token, answer) && (before.role !== answer.role || before.name !== answer.name)) this.changed();
-            return true;
+        if (answer.message !== undefined) {
+            if (ENDED_CODES.includes(answer.code)) await this.#replaced(url, token);
+            return answer;
         }
-        return !ENDED_CODES.includes(answer.code) || this.#replaced(url, token);
+        const before = this.signIns.get(url);
+        if (this.signIns.update(url, token, answer) && (before.role !== answer.role || before.name !== answer.name)) this.changed();
+        return null;
     }
 
     /** The server says this token is over: it goes, and the page is told. Gives whether another has taken its place, as Rotate's does. */

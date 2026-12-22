@@ -368,6 +368,7 @@ test("a double-click's second press changes nothing in Manage Accounts", async (
 });
 
 test('closing a minimised window with a new number still to see brings it back', async ({ desktop, server, secrets }) => {
+    test.skip(process.platform === 'linux', 'the tests run there with no window manager, which is what minimises a window');
     const invite = await newInvite(server, secrets, { name: 'Ada' });
     const { app, window, box } = await launchWith(desktop);
     const answer = await hold(app, '**/api/v4/account/redeem');
