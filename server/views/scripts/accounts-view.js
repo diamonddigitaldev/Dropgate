@@ -448,7 +448,8 @@ $('inviteNewBtn').addEventListener('click', () => {
 });
 $('accountsLists').addEventListener('click', (e) => {
   const button = e.target.closest('button[data-act]');
-  if (button) void pressed(button);
+  // A double-click's second press may land on another row, drawn in the first's place.
+  if (button && e.detail <= 1) void pressed(button);
 });
 
 /** Wires a form's submit to `go`, which a browser would otherwise send. */

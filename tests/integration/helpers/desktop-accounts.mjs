@@ -40,3 +40,17 @@ export async function signIn(window, box, number) {
     await box.getByRole('button', { name: 'Sign In', exact: true }).click();
     await expect(await enter(window, number)).toBeHidden();
 }
+
+/** Hold the answers to one of the app's requests until they're let go: the server has answered each one held. */
+export async function hold(app, url) {
+    let letGo;
+    const free = new Promise((resolve) => { letGo = resolve; });
+    let held = 0;
+    await app.app.context().route(url, async (route) => {
+        const response = await route.fetch();
+        held++;
+        await free;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    return { letGo, held: () => held };
+}

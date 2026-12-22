@@ -1980,8 +1980,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 line.append(kind, name, ...details);
                 const actions = element('div', 'server-actions');
                 for (const { act, label, variant = 'btn-outline-secondary', press } of buttons) {
-                    const button = rowButton(label, variant, () => {
-                        if (busy) return;
+                    const button = rowButton(label, variant, (event) => {
+                        // A double-click's second press may land on another row, drawn in the first's place.
+                        if (busy || event.detail > 1) return;
                         state.at = { act, id: item.id };
                         press();
                     });
@@ -2297,6 +2298,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return;
                 }
                 const [, address = value, invite = null] = INVITE_LINK.exec(value) ?? [];
+                // An invite's secret alone says no server, and mustn't be asked for as one.
+                if (/^[A-Za-z0-9_-]{43}$/.test(value)) {
+                    say('Enter an address such as https://drop.example.com.');
+                    return;
+                }
                 // An invite's link cut short, or with more after it: no address, and no invite.
                 if (!invite && /[^/]\/invite\/?#/i.test(value)) {
                     say(INVITE_INVALID);

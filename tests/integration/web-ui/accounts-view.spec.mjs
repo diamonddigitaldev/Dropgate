@@ -278,6 +278,26 @@ test("a double-click on Make Invite leaves its link showing, and the backdrop cl
     await expect(inviteRow(page, 'No name')).toHaveCount(1);
 });
 
+test("a double-click's second press changes nothing in the lists", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will', role: 'admin' });
+    await newInvite(server, secrets, { name: 'Ada' });
+    await newInvite(server, secrets, { name: 'Bea' });
+    await signedInToAccounts(page, number);
+    const withdraw = page.getByRole('button', { name: 'Withdraw' });
+    await expect(withdraw).toHaveCount(2);
+    await withdraw.first().click();
+    await expect(withdraw).toHaveCount(1);
+    await expect(withdraw).toBeEnabled();
+    await withdraw.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await withdraw.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(500);
+    await expect(withdraw).toHaveCount(1);
+    expect(adminRequests(server, 'DELETE', '/invite')).toHaveLength(1);
+});
+
 test('an account is renamed, made an admin and a user, disabled, enabled and removed', async ({ page, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
     const sam = await newAccount(server, secrets, { name: 'Sam' });

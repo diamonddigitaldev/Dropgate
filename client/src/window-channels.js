@@ -42,6 +42,7 @@ const { ENDED, view } = require('./core/transfers');
  * @param {() => boolean} main.busy - Whether any transfer runs, is paused or is queued (or a share is under way).
  * @param {(result: { status: 'error', error: string }) => void} main.failed - An upload the page made never started.
  * @param {(link: string) => Promise<void>} main.copyLink - Copy a link, kept out of the clipboard's history.
+ * @param {(contents: Electron.WebContents) => void} main.numberShown - A window's page shows an account's new number.
  * @param {(number: string) => Promise<void>} main.copyNumber - Copy an account number, the same way.
  * @param {(owner: number, download: { link: string, server: object, host: string }) => { id: string }} main.addDownload - A download of a link: its list of files read in the transfer window.
  * @param {(ids: string[], folder: string, owner: number) => void} main.saveTo - Where downloads waiting are saved.
@@ -207,7 +208,7 @@ function answerWindowChannels(main) {
         const answer = await accounts.redeem(id, invite, { plainHttpAccepted });
         return { ...answer, ...listed() };
     });
-    kit.ipc.handle(IPC.ACCOUNT_NUMBER_SHOWN, () => accounts.numberShown());
+    kit.ipc.handle(IPC.ACCOUNT_NUMBER_SHOWN, (event) => main.numberShown(event.sender));
     kit.ipc.handle(IPC.ACCOUNT_COPY_NUMBER, (_event, number) => main.copyNumber(numberOf(number)));
 
     // Manage Accounts: what an admin signed in to a saved server asks of it.

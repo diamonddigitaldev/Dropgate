@@ -564,6 +564,7 @@ answerWindowChannels({
     failed: (result) => finishUpload(result),
     copyLink: copyPrivately,
     // In its groups of four, as the page shows it.
+    numberShown,
     copyNumber: (number) => copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 ')),
     addDownload,
     saveTo: (ids, folder, owner) => transfers.saveTo(ids, saveToOf(folder, owner)),
@@ -995,6 +996,26 @@ function declineFallback(id) {
     Object.assign(card, { savedServer: restore.savedServer, server: restore.server, options: restore.options, movedFrom: restore.movedFrom });
     const result = { status: 'error', error: fallback.reason, ...namedCode(fallback.code) };
     finishUpload(result, transfers.ended(id, result));
+}
+
+/**
+ * A window's page shows an account's new number: seen, once the window is on
+ * screen too. In one that's in the tray or minimised, nobody has seen it yet.
+ */
+function numberShown(contents) {
+    const win = BrowserWindow.fromWebContents(contents);
+    const { page } = accounts;
+    const events = ['show', 'restore', 'focus'];
+    const seen = () => {
+        if (win && !win.isDestroyed()) {
+            if (!win.isVisible() || win.isMinimized()) return false;
+            for (const event of events) win.off(event, seen);
+        }
+        // A page set up anew since has no number to show.
+        if (accounts.page === page) accounts.numberShown();
+        return true;
+    };
+    if (!seen()) for (const event of events) win.on(event, seen);
 }
 
 /** A window's page has set itself up: a question waiting for it is sent now. */

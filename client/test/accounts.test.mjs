@@ -445,3 +445,21 @@ test('an admin\'s call on a sign-in that has ended drops it and says so; on an a
     assert.deepEqual(told, [['changed']]);
     assert.equal((await accounts.list(one.id)).ended, true, 'and with nobody signed in, nothing is asked');
 });
+
+test('two new numbers at once each keep the window until they\'re shown', async () => {
+    const { accounts, one, plain, signIns } = signedIn({ answers: { redeem: joined(), rotate: { number: NUMBER, token: 'token-two', expiresAt: Date.now() + 60_000 } } });
+    await accounts.rotate(one.id);
+    await accounts.redeem(plain.id, INVITE, { plainHttpAccepted: true });
+    assert.notEqual(signIns.get(plain.url), null);
+    accounts.numberShown();
+    assert.equal(accounts.numberDue, true, 'the second is still to be shown');
+    accounts.numberShown();
+    assert.equal(accounts.numberDue, false);
+});
+
+test('joining a server someone is signed in to uses no invite, and leaves them signed in', async () => {
+    const { accounts, one, signIns, calls } = signedIn({ answers: { redeem: joined() } });
+    assert.match((await accounts.join(one.url, INVITE, accounts.page, () => one)).message, /already signed in/);
+    assert.deepEqual(calls, []);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+});

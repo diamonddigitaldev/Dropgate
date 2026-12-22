@@ -107,6 +107,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         busy: record('busy', false),
         failed: record('failed'),
         copyLink: record('copyLink', Promise.resolve()),
+        numberShown: () => accounts.numberShown(),
         copyNumber: record('copyNumber', Promise.resolve()),
         addDownload: record('addDownload', { id: randomUUID() }),
         saveTo: record('saveTo'),

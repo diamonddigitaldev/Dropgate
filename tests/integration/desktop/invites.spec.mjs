@@ -8,7 +8,7 @@
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { ACCOUNTS_ON, account, newAccount, newInvite, NUMBER_SHOWN, redeemRequests, secretsInPage, withAccounts } from '../helpers/accounts.mjs';
 import { addServerDialog, expect, openServers, plainHttpQuestion, savedServers, serverRows, test } from '../helpers/desktop.mjs';
-import { accountBox, endSignIns, enter, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
+import { accountBox, endSignIns, enter, hold, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 
 test.use({ serverEnv: { ...ACCOUNTS_ON, ACCOUNTS_ENABLE_WEB_ADMIN: 'false', SERVER_NAME: 'share Space' } });
@@ -296,4 +296,73 @@ test('Manage Accounts asks to sign in again once the sign-in has ended, and clos
     await expect(manageDialog(window)).toBeHidden();
     await expect(box).toContainText('Sign in to upload to this server.');
     await expect(box.getByRole('button', { name: 'Sign In', exact: true })).toBeFocused();
+});
+
+test("an invite in Add Server never takes the place of someone signed in there, and an invite's secret alone is asked of nobody", async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const invite = await newInvite(server, secrets, { name: 'Ada' });
+    const { app, window, box } = await launchWith(desktop);
+    await signIn(window, box, number);
+    await window.locator('#add-server-btn').click();
+    const dialog = addServerDialog(window);
+    const field = dialog.getByLabel('Server address or invite link');
+    const help = dialog.locator('#add-server-address-help');
+    const asked = app.eventsOf('request').length;
+    await field.fill(invite);
+    await press(dialog, 'Check');
+    await expect(help).toHaveText('Enter an address such as https://drop.example.com.');
+    expect(app.eventsOf('request')).toHaveLength(asked);
+
+    await field.fill(`${desktop.serverUrl}/invite#${invite}`);
+    await press(dialog, 'Check');
+    await press(dialog, 'Add and Sign In');
+    await expect(help).toHaveText("You're already signed in to this server.");
+    expect(redeemRequests(server), "only the one that made Will's account").toHaveLength(1);
+    await press(dialog, 'Cancel');
+    await expect(box).toContainText('Signed in as Will.');
+});
+
+test("a new number that comes while the window is hidden isn't lost as the app quits", async ({ desktop, server, secrets, lanUrl }) => {
+    const invite = await newInvite(server, secrets, { name: 'Ada' });
+    const app = await desktop.launch(...NO_KEYRING);
+    const window = await app.window();
+    const answer = await hold(app, '**/api/v4/account/redeem');
+    await openServers(window);
+    await window.locator('#add-server-btn').click();
+    const dialog = addServerDialog(window);
+    await dialog.getByLabel('Server address or invite link').fill(`${lanUrl}/invite#${invite}`);
+    await press(dialog, 'Check');
+    await press(dialog, 'Add and Sign In');
+    await press(plainHttpQuestion(window), 'Sign In Anyway');
+    await expect.poll(answer.held).toBe(1);
+    // With the question gone, nothing is in front of the number.
+    await expect(plainHttpQuestion(window)).toBeHidden();
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.isVisible()).hide());
+    answer.letGo();
+    // Longer than a number on screen is held.
+    await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+    await app.app.evaluate(({ app: electron }) => electron.quit());
+    await takeNumber(app, window, secrets);
+    await app.quit();
+});
+
+test("a double-click's second press changes nothing in Manage Accounts", async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will', role: 'admin' });
+    await newInvite(server, secrets, { name: 'Ada' });
+    await newInvite(server, secrets, { name: 'Bea' });
+    const { window, box } = await launchWith(desktop);
+    await signIn(window, box, number);
+    await press(box, 'Manage Accounts');
+    const withdraw = manageDialog(window).getByRole('button', { name: 'Withdraw' });
+    await expect(withdraw).toHaveCount(2);
+    await withdraw.first().click();
+    await expect(withdraw).toHaveCount(1);
+    await expect(withdraw).toBeEnabled();
+    const { x, y, width, height } = await withdraw.boundingBox();
+    await window.mouse.move(x + width / 2, y + height / 2);
+    await window.mouse.down({ clickCount: 2 });
+    await window.mouse.up({ clickCount: 2 });
+    await window.waitForTimeout(500);
+    await expect(withdraw).toHaveCount(1);
+    expect(requestsTo(server, 'DELETE', '/api/v4/admin/invite')).toHaveLength(1);
 });

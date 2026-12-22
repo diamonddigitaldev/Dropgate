@@ -38,7 +38,7 @@ class Accounts {
     /** How many invites are being redeemed: each may bring a number. */
     #redeeming = 0;
     /** Whether the page has a new number it hasn't shown yet: another dialog may be in front of it. */
-    #unseen = false;
+    #unseen = 0;
     /** Which page the window is on: a new number goes with the page that asked for it. */
     #page = 0;
 
@@ -113,6 +113,9 @@ class Accounts {
      * @param {() => { id: string }} save - Saves the server, and gives it.
      */
     async join(url, invite, page, save) {
+        await this.signIns.ready;
+        // Saved already, with someone signed in: the invite's account would take their place, unasked.
+        if (this.signIns.get(url)) return { message: "You're already signed in to this server.", code: 'INVALID_ARGUMENT' };
         return this.#redeem(url, invite, page, () => save().id);
     }
 
@@ -124,7 +127,7 @@ class Accounts {
             const answer = await this.ask(serverOf(url), 'redeem', { invite });
             if (answer.message !== undefined) return answer;
             const { number, ...signIn } = answer;
-            if (page === this.#page) this.#unseen = true;
+            if (page === this.#page) this.#unseen++;
             let id = null;
             try {
                 id = saved();
@@ -241,7 +244,7 @@ class Accounts {
         try {
             const answer = await rotating;
             if (answer.message === undefined) {
-                if (page === this.#page) this.#unseen = true;
+                if (page === this.#page) this.#unseen++;
                 return answer;
             }
             const ended = ENDED_CODES.includes(answer.code);
@@ -254,12 +257,12 @@ class Accounts {
 
     /** The page has shown the new number, long enough that no press meant for what was there before it closes it. */
     numberShown() {
-        this.#unseen = false;
+        this.#unseen = Math.max(0, this.#unseen - 1);
     }
 
     /** Whether a new number is on its way, or not shown yet: the window that shows it, this once, has to stay. */
     get numberDue() {
-        return this.#rotating.size > 0 || this.#redeeming > 0 || this.#unseen;
+        return this.#rotating.size > 0 || this.#redeeming > 0 || this.#unseen > 0;
     }
 
     /** Which page the window is on, for join(). */
@@ -337,7 +340,7 @@ class Accounts {
     /** A window's page has set itself up: it's asked what waits for it. */
     windowReady(owner) {
         this.#page++;
-        this.#unseen = false;
+        this.#unseen = 0;
         for (const [id, question] of this.#questions) if (question.owner === owner) this.#show(id, question);
     }
 

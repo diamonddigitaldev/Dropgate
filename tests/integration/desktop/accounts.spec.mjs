@@ -14,7 +14,7 @@ import path from 'node:path';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { ACCOUNTS_ON, account, newAccount, NO_SUCH_NUMBER, NUMBER_SHOWN, signInRequests, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
-import { accountBox, endSignIns, enter, KEPT, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
+import { accountBox, endSignIns, enter, hold, KEPT, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
     addServer, cardButton, expect, openServers, plainHttpQuestion, savedServers, serverRow, serverStatus, shareWhileOpen, test, uploadButton, uploadCard, uploadCards,
@@ -37,20 +37,6 @@ async function newUpload(desktop, window, name, seed) {
     await window.locator('#file-input').setInputFiles([desktop.addFile(file)]);
     await expect(uploadCards(window)).toHaveCount(before + 1);
     return uploadCard(window);
-}
-
-/** Hold the answers to one of the app's requests until they're let go: the server has answered each one held. */
-async function hold(app, url) {
-    let letGo;
-    const free = new Promise((resolve) => { letGo = resolve; });
-    let held = 0;
-    await app.app.context().route(url, async (route) => {
-        const response = await route.fetch();
-        held++;
-        await free;
-        await route.fulfill({ response }).catch(() => {});
-    });
-    return { letGo, held: () => held };
 }
 
 /** A slow way to a server: what the app sends gets there late, and not at all if the app has gone by then. */
