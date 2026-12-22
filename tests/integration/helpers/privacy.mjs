@@ -15,8 +15,8 @@
 //   sign-in, an invite's secret only in the body of a redeem, and a sign-in's
 //   token only in an Authorization header or a WebSocket message (a direct
 //   send opens its transfer with it); none in a URL. No number or token is in
-//   the server's output. The browser's own sign-ins, and the invites it makes,
-//   are noted as they happen.
+//   the server's output, and none of the three is in the pages' consoles. The
+//   browser's own sign-ins, and the invites it makes, are noted as they happen.
 import { expect } from '@playwright/test';
 
 /** The file names and keys a test's flows have handled, and the WebSocket messages its pages sent. */
@@ -29,6 +29,8 @@ export class Secrets {
     keys = new Map();
     /** Every WebSocket message a page sent, as { url, payload }. */
     messagesSent = [];
+    /** What the pages, and the browser about them, wrote to the console. */
+    logged = [];
 
     /**
      * @param {{ name: string }[]} files
@@ -98,6 +100,7 @@ const secretsByContext = new WeakMap();
 /** Make a browser context's pages note what they handle in `secrets`. */
 export function keepSecretsFor(context, secrets) {
     secretsByContext.set(context, secrets);
+    context.on('console', (message) => secrets.logged.push(message.text()));
     // The tokens a page sends, and the numbers it signs in with.
     context.on('request', (request) => {
         const bearer = /^Bearer (\S+)$/.exec(request.headers().authorization ?? '');
@@ -265,6 +268,14 @@ export function secretsSent(server, secrets) {
             if (secret.kind === 'token') continue;
             if (found(message, secret)) leaks.push(`${secret.what}, in a WebSocket message to ${new URL(url).pathname}`);
         }
+    }
+
+    // The pages' consoles: no number, token or invite.
+    // Firefox's own warnings name the page they're about by the address it was opened at, which for
+    // an invite has its secret: that's the visitor's browser telling them, not the page writing it.
+    const logged = secrets.logged.map((line) => Buffer.from(line.replace(/^(\[JavaScript Warning: .*) \{file: "[^"]*" line: \d+[^}]*\}\]$/s, '$1]')));
+    for (const secret of all) {
+        if (['number', 'token', 'invite'].includes(secret.kind) && found(logged, secret)) leaks.push(`${secret.what}, in a page's console`);
     }
 
     // The server's output: no number or token, written any way. (An invite can

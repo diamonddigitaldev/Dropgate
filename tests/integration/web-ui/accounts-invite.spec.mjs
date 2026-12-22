@@ -109,6 +109,25 @@ test('an invite opens the invite view, which leaves the address bar at once, and
     secrets.addAccount(await res.json());
 });
 
+test("an invite's link isn't in the page's history, and one that couldn't be sent can be tried again", async ({ page, server, secrets, baseURL }) => {
+    await openHome(page);
+    const before = await page.evaluate(() => history.length);
+    const secret = await newInvite(server, secrets, { name: 'Jordan' });
+    await openInvite(page, baseURL, `/invite#${secret}`);
+    expect(await page.evaluate(() => history.length), 'one more step of history than the home page').toBe(before + 1);
+
+    await page.route('**/api/v4/account/redeem', (route) => route.abort());
+    await page.locator('#inviteAccept').click();
+    await expect(page.locator('#toast-host .toast-danger')).toHaveCount(1);
+    await expect(page.locator('#inviteInvalidCard')).toBeHidden();
+    await expect(page.locator('#inviteNotNow')).toBeEnabled();
+    await page.unroute('**/api/v4/account/redeem');
+    await page.locator('#inviteAccept').click();
+    await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
+    await page.locator('#numberContinue').click();
+    await expect(page.locator('#accountName')).toHaveText('Jordan');
+});
+
 test('a double-click on Accept leaves the number showing', async ({ page, server, secrets, baseURL }) => {
     await holdStep(page);
     await openInvite(page, baseURL, `/invite#${await newInvite(server, secrets)}`);

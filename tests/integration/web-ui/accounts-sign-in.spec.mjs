@@ -293,6 +293,7 @@ test('Redeem Invite takes a whole link, and the path in the server\'s log, and a
     await expect(card.locator('#numberAdmin')).toBeHidden();
     await expect(page.locator('#panels')).toBeHidden();
     await expect(page.locator('#accountName')).toHaveText('Jordan');
+    expect(server.requests().filter((r) => r.url === '/api/v4/uploads'), 'uploads started before Continue').toEqual([]);
     await card.getByRole('button', { name: 'Continue' }).click();
     await expectUploaded(page);
     await expect.poll(() => secretsInPage(page, secrets), { message: 'the page, once Continue' }).toEqual([]);

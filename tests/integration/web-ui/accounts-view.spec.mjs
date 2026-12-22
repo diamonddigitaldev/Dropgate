@@ -487,6 +487,146 @@ test('a sign-in that has ended is asked for again, and the view opens after it',
     await expect(page.locator('#signInBtn')).toBeVisible();
 });
 
+test("a sign-in that has ended, asked for again and given a user's number, leaves the home page", async ({ page, server, secrets }) => {
+    const { number, token } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    const sam = await newAccount(server, secrets, { name: 'Sam' });
+    await signedInToAccounts(page, number);
+    secrets.addAccount(await (await account.rotate(server, { Authorization: `Bearer ${token}` })).json());
+    await press(accountRow(page, 'Sam'), 'Disable');
+    await enterNumber(page, sam.number);
+    await expect(signInDialog(page)).toBeHidden();
+    await expect(page.locator('#accountName')).toHaveText('Sam');
+    await expect(page.locator('#accountsCard')).toBeHidden();
+    await expect(page.locator('#panels')).toBeVisible();
+    // Looked for once: a toast goes by itself.
+    expect(await page.locator('#toast-host .toast-danger').count(), 'what went wrong').toBe(0);
+    expect(adminRequests(server, 'GET', '/accounts'), 'lists asked for').toHaveLength(1);
+});
+
+for (const [when, late] of [['has the new one', false], ["is waiting for Rotate's answer", true]]) {
+    test(`a change sent with the token Rotate Account Number replaced asks for no sign-in: the page ${when}`, async ({ page, server, secrets }) => {
+        const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+        await newAccount(server, secrets, { name: 'Sam' });
+        await signedInToAccounts(page, number);
+        const release = await hold(page, '/account');
+        let letGo;
+        let rotated = false;
+        const held = new Promise((resolve) => { letGo = resolve; });
+        await page.route('**/api/v4/account/number', async (route) => {
+            const response = await route.fetch();
+            rotated = true;
+            await held;
+            await route.fulfill({ response });
+        });
+        await press(accountRow(page, 'Sam'), 'Disable');
+        await openMenu(page);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await page.locator('#rotateGo').click();
+        await expect.poll(() => rotated).toBe(true);
+        if (!late) {
+            letGo();
+            await expect(page.locator('#rotateNumber')).toHaveValue(/\d{4}$/);
+        }
+        const refused = page.waitForResponse((r) => r.request().method() === 'PATCH');
+        release();
+        expect((await refused).status()).toBe(401);
+        await expect(page.locator('#accountName')).toHaveText('Will');
+        letGo();
+        await expect(page.locator('#rotateNumber')).toHaveValue(/\d{4}$/);
+        await expect(page.locator('#rotateDone')).toBeEnabled();
+        await page.locator('#rotateDone').click();
+        await expect(page.locator('#rotateModal')).toBeHidden();
+        // The lists are had again, and the change can be made.
+        await expect.poll(() => adminRequests(server, 'GET', '/accounts').length).toBe(2);
+        await expect(signInDialog(page)).toBeHidden();
+        await expect(page.locator('#accountName')).toHaveText('Will');
+        await press(accountRow(page, 'Sam'), 'Disable');
+        await expect(accountRow(page, 'Sam').getByRole('button', { name: 'Enable' })).toBeVisible();
+    });
+}
+
+test('what comes after Back shows nothing: lists, a change that failed, and an invite made', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { name: 'Priya' });
+    await openHome(page);
+    await signInFromCorner(page, number);
+    const accountsAsked = () => { void openMenu(page).then(() => page.getByRole('menuitem', { name: 'Accounts' }).click()); };
+    /** Long enough for the page to show what it has been given, or told to. */
+    const aMoment = () => page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
+    /** Back, by script, as a dialog may be over it; then what was held is answered, and the page has had a moment with it. */
+    const backThen = async (release, answered) => {
+        await page.locator('#accountsBack').evaluate((button) => button.click());
+        await expect(page.locator('#accountsCard')).toBeHidden();
+        release();
+        await answered;
+        await aMoment();
+    };
+
+    const lists = await hold(page, '/accounts');
+    const listed = page.waitForResponse('**/api/v4/admin/accounts');
+    accountsAsked();
+    await expect(page.locator('#accountsLoading')).toBeVisible();
+    // No invite can be made until they're here.
+    await page.locator('#inviteNewBtn').click();
+    await aMoment();
+    expect(await page.locator('#inviteNewModal').isVisible(), 'New Invite').toBe(false);
+    await backThen(lists, listed);
+    expect(await page.content()).not.toContain('Priya');
+    await page.unroute('**/api/v4/admin/accounts');
+
+    await openAccounts(page);
+    const failing = await hold(page, '/account', (route) => route.abort());
+    const failed = page.waitForEvent('requestfailed');
+    await press(accountRow(page, 'Priya'), 'Disable');
+    // Asked for again meanwhile, the lists wait too: one thing goes at a time.
+    const before = adminRequests(server, 'GET', '/accounts').length;
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Accounts' }).click();
+    await press(accountRow(page, 'Priya'), 'Make Admin');
+    await backThen(failing, failed);
+    // Looked for once: a toast goes by itself.
+    expect(await page.locator('#toast-host .toast-danger').count(), 'what went wrong, said').toBe(0);
+    expect(adminRequests(server, 'GET', '/accounts')).toHaveLength(before);
+
+    await openAccounts(page);
+    const making = await hold(page, '/invites');
+    const made = page.waitForResponse('**/api/v4/admin/invites');
+    await page.locator('#inviteNewBtn').click();
+    await page.locator('#inviteNewName').fill('Jordan');
+    await page.locator('#inviteNewGo').click();
+    await expect(page.locator('#inviteNewGo')).toBeDisabled();
+    await backThen(making, made);
+    expect(Object.keys((await kept(server)).invites), 'it was made').toEqual(['Jordan']);
+    expect(await secretsInPage(page, secrets)).toEqual([]);
+});
+
+test('Sign Out while an invite shows as a QR code takes its link too, and a dialog closed keeps no name', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await newAccount(server, secrets, { name: 'Priya' });
+    await signedInToAccounts(page, number);
+    await press(accountRow(page, 'Priya'), 'Rename');
+    await expect(page.locator('#renameName')).toHaveValue('Priya');
+    await page.locator('#renameCancel').click();
+    await expect(page.locator('#renameModal')).toBeHidden();
+    await expect(page.locator('#renameName')).toHaveValue('');
+    await press(accountRow(page, 'Priya'), 'Remove');
+    await expect(page.locator('#removeText')).toContainText('Priya');
+    await page.locator('#removeCancel').click();
+    await expect(page.locator('#removeModal')).toBeHidden();
+    await expect(page.locator('#removeText')).toHaveText('');
+
+    await page.locator('#inviteNewBtn').click();
+    await page.locator('#inviteNewGo').click();
+    await expect(page.locator('#inviteReadyLink')).toHaveValue(/#/);
+    await page.locator('#inviteReadyQr').click();
+    await expect(page.locator('#qrModal')).toBeVisible();
+    // The menu is behind the dialog, so it's pressed by script.
+    await page.getByRole('menuitem', { name: 'Sign Out', includeHidden: true }).evaluate((item) => item.click());
+    await expect(page.locator('#signInBtn')).toBeVisible();
+    await expect(page.locator('#qrModal')).toBeHidden();
+    await expect.poll(() => secretsInPage(page, secrets)).toEqual([]);
+});
+
 test('someone who is no longer an admin leaves the view, still signed in', async ({ page, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
     await newAccount(server, secrets, { role: 'admin', name: 'Priya' });

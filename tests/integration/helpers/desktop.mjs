@@ -342,6 +342,8 @@ class Desktop {
         app.context().on('request', (request) => {
             if (toServer(request.url()) && !allowed.has(new URL(request.url()).origin)) this.elsewhere.push(request.url());
         });
+        // No secret is in its windows' consoles either (privacy.mjs).
+        app.context().on('console', (message) => this.secrets.logged.push(message.text()));
         const run = new DesktopApp(app, eventsFile, netLog);
         this.runs.push(run);
         return run;

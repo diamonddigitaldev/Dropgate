@@ -484,6 +484,8 @@ function copyNumber(button, value) {
 // -- Rotate Account Number -----------------------------------------------------
 
 let rotateBusy = false;
+/** Rotate's answer on its way: until it's in, a token that stopped working may only have been replaced. It never fails. */
+let rotating = Promise.resolve();
 
 function rotateStep(showing) {
   $('rotateTitle').textContent = showing ? 'Your Account Number' : 'Rotate Account Number?';
@@ -518,7 +520,9 @@ async function rotate() {
   setBusy(go, true, 'Rotating…');
   $('rotateCancel').disabled = true;
   try {
-    const { number, token } = await client.account.rotateNumber({ token: held.token });
+    const asked = client.account.rotateNumber({ token: held.token });
+    rotating = asked.then(() => {}, () => {});
+    const { number, token } = await asked;
     // This page stays signed in, with the new token; every other sign-in has ended.
     // It's the same sign-in still, so a change to this account on its way at
     // the same time (the Accounts view's) finds it.
@@ -579,6 +583,7 @@ export async function accountAuth({ operation, reason, signal }) {
     } catch (err) {
       if (!signInEnded(err)) return { token };
       // Unless Rotate has given it a new token meanwhile.
+      await rotating;
       if (session === held && held.token === token) {
         session = null;
         paintCorner();
@@ -694,6 +699,8 @@ export function mountAccountsView(view) {
      * opens the view again for an admin.
      */
     async signInAgain(held, token) {
+      // Rotate may be giving it a new token.
+      await rotating;
       if (session === held && held.token === token) {
         session = null;
         paintCorner();
