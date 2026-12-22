@@ -657,8 +657,9 @@ test("quitting waits for a slow keyring to keep a sign-in, and asks for no new n
     const { app, window, box } = await launchWith(desktop);
     await app.app.evaluate(({ safeStorage }) => {
         const encrypt = safeStorage.encryptStringAsync.bind(safeStorage);
+        const free = new Promise((resolve) => { globalThis.letKeyringGo = resolve; });
         safeStorage.encryptStringAsync = async (text) => {
-            await new Promise((resolve) => { setTimeout(resolve, 3_000); });
+            await free;
             return encrypt(text);
         };
     });
@@ -667,8 +668,10 @@ test("quitting waits for a slow keyring to keep a sign-in, and asks for no new n
     const question = window.getByRole('dialog', { name: 'Rotate Account Number?' });
     await expect(question).toBeVisible();
     await app.app.evaluate(({ app: electron }) => electron.quit());
-    // The app may be gone before the page hears back.
-    await question.getByRole('button', { name: 'Rotate', exact: true }).click({ timeout: 2_000 }).catch(() => {});
+    await question.getByRole('button', { name: 'Rotate', exact: true }).click();
+    await expect(window.locator('#toast-host .toast-danger'), 'the refusal').toBeVisible();
+    expect(app.running, 'the app, with the keyring still to answer').toBe(true);
+    await app.app.evaluate(() => globalThis.letKeyringGo());
     await app.exited();
     expect(requestsTo(server, 'POST', '/api/v4/account/number'), 'new numbers asked for').toHaveLength(0);
     expect(fs.existsSync(signInsFile(desktop)), 'the sign-ins file').toBe(true);

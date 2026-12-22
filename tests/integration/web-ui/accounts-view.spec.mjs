@@ -530,15 +530,18 @@ for (const [when, late] of [['has the new one', false], ["is waiting for Rotate'
         const refused = page.waitForResponse((r) => r.request().method() === 'PATCH');
         release();
         expect((await refused).status()).toBe(401);
-        await expect(page.locator('#accountName')).toHaveText('Will');
+        await expect(page.locator('#accountBtn')).toBeVisible();
         letGo();
         await expect(page.locator('#rotateNumber')).toHaveValue(/\d{4}$/);
         await expect(page.locator('#rotateDone')).toBeEnabled();
+        // The lists are had again under the dialog, whose Copy keeps the focus.
+        await expect.poll(() => adminRequests(server, 'GET', '/accounts').length).toBe(2);
+        await expect(page.locator('#rotateCopy')).toBeFocused();
         await page.locator('#rotateDone').click();
         await expect(page.locator('#rotateModal')).toBeHidden();
-        // The lists are had again, and the change can be made.
-        await expect.poll(() => adminRequests(server, 'GET', '/accounts').length).toBe(2);
+        // The change can be made.
         await expect(signInDialog(page)).toBeHidden();
+        await expect(page.locator('#accountBtn')).toBeVisible();
         await expect(page.locator('#accountName')).toHaveText('Will');
         await press(accountRow(page, 'Sam'), 'Disable');
         await expect(accountRow(page, 'Sam').getByRole('button', { name: 'Enable' })).toBeVisible();

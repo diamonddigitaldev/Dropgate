@@ -414,7 +414,8 @@ async function open() {
     $('accountsCard').hidden = false;
   }
   const at = visit;
-  $('accountsTitle').focus();
+  // Had again under a dialog, such as Rotate's with the new number to copy, it leaves the focus there.
+  if (!document.activeElement?.closest('.modal.show')) $('accountsTitle').focus();
   // Nothing to show: back to the home page, which says why.
   if (!(await load()) && visit === at && $('accountsLists').hidden) back();
 }

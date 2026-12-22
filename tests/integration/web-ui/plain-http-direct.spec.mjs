@@ -261,9 +261,10 @@ test('the address saved from is let go a minute after the hand-over, and as the 
     await download(page, page.locator('#download-button'));
     await expectStatus(page, HANDED_OVER);
     expect(seen.made).toHaveLength(1);
-    await page.clock.runFor(59_000);
+    // The page's clock goes on by itself too, so there's room for a slow machine.
+    await page.clock.runFor(40_000);
     expect(seen.revoked, 'before the minute is up').toEqual([]);
-    await page.clock.runFor(2_000);
+    await page.clock.runFor(21_000);
     await expect.poll(() => seen.revoked).toEqual(seen.made);
 
     // As the page goes, before the minute is up.

@@ -22,7 +22,6 @@ const CHUNKS = '**/api/v4/upload/chunks/*';
 
 /** How often the page has asked the server who is signed in. */
 const asksWho = (server) => server.requests().filter((r) => r.method === 'GET' && r.url === '/api/v4/account').length;
-const lastToast = (page) => page.locator('#toast-host .toast-body').last();
 
 /** Hold the page's requests to `url` until let go. Held `late`, the server has had each and only its answer waits. */
 async function hold(page, url, { late = false } = {}) {
@@ -59,6 +58,12 @@ async function rotateElsewhere(server, secrets, token) {
     return rotated.number;
 }
 
+/** Signed in, in the corner. (Signed out, its hidden menu can still hold a name.) */
+async function expectSignedIn(page, name) {
+    await expect(page.locator('#accountBtn')).toBeVisible();
+    await expect(page.locator('#accountName')).toHaveText(name);
+}
+
 async function expectUploaded(page) {
     await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
     secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
@@ -86,7 +91,7 @@ test.describe('with accounts on', () => {
         await enterNumber(page, next);
         await expect(signInDialog(page)).toBeHidden();
         await expectUploaded(page);
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
     });
 
     test('an upload whose sign-in ends part-way fails once Sign In is cancelled', async ({ page, server, secrets }) => {
@@ -122,7 +127,7 @@ test.describe('with accounts on', () => {
         chunk.letGo();
         await expect(page.locator('#toast-host .toast-danger')).toHaveCount(1);
         await expect(signInDialog(page)).toBeHidden();
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
     });
 
     test('an upload under way goes on after Rotate Account Number, and asks nothing', async ({ page, server, secrets }) => {
@@ -136,7 +141,7 @@ test.describe('with accounts on', () => {
         await expectUploaded(page);
         expect(asksWho(server)).toBe(1);
         await expect(signInDialog(page)).toBeHidden();
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
     });
 
     test("an upload that finds its token replaced waits for Rotate's answer, still on its way", async ({ page, server, secrets }) => {
@@ -148,13 +153,13 @@ test.describe('with accounts on', () => {
         const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v4/account' && r.status() === 401);
         chunk.letGo();
         await asked;
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
         rotation.letGo();
         await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
         await page.locator('#rotateDone').click();
         await expectUploaded(page);
         await expect(signInDialog(page)).toBeHidden();
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
     });
 
     test('Rotate Account Number with a sign-in that has ended asks for another', async ({ page, server, secrets }) => {
@@ -191,7 +196,7 @@ test.describe('with accounts on', () => {
         await enterNumber(page, number);
         await staysOpen('#signInModal', '#signInGo', signingIn);
         await expect(signInDialog(page)).toBeHidden();
-        await expect(page.locator('#accountName')).toHaveText('Sam');
+        await expectSignedIn(page, 'Sam');
 
         const rotating = await hold(page, '**/api/v4/account/number');
         await pressRotate(page);
@@ -225,15 +230,18 @@ test.describe('with accounts on', () => {
             await openMenu(page);
             await page.getByRole('menuitem', { name: 'Sign Out' }).click();
             await signInFromCorner(page, priya.number);
+            // Signing out said so, and that goes by itself.
+            await expect(page.locator('#toast-host .toast')).toHaveCount(0, { timeout: 15_000 });
             const answered = page.waitForResponse('**/api/v4/admin/account');
             change.letGo();
             await answered;
+            await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
+            expect(await page.locator('#toast-host .toast').count(), 'said of whoever is signed in now').toBe(0);
             // Still an admin's menu, whose list the server still gives.
             await openMenu(page);
             await page.getByRole('menuitem', { name: 'Accounts' }).click();
             await expect(page.locator('#accountsList .acc-row')).toHaveCount(2);
-            await expect(page.locator('#accountName')).toHaveText('Priya');
-            await expect(lastToast(page)).toHaveText('Signed out.');
+            await expectSignedIn(page, 'Priya');
         });
     }
 });
