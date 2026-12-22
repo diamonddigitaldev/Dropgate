@@ -75,12 +75,12 @@ test('what isn\'t a claim needs no test: what is logged or stored, and what the 
 const DESKTOP_KEEPS = {
     'docs/PRIVACY.md': {
         section: '## 🖥️ The desktop app',
-        names: ['`config.json`', '**Your saved servers**', '**Allow Fallback**', '**Network**', '`Location Data`', '`Partial Downloads`', 'transfer window', 'manage token',
+        names: ['`config.json`', '**Your saved servers**', '**Your sign-ins**', '`sign-ins`', '**Allow Fallback**', '**Network**', '`Location Data`', '`Partial Downloads`', 'transfer window', 'manage token',
             'Mark of the Web', 'tray', '`dropgate-bundle-'],
     },
     'docs/technical/DATA-PROCESSING.md': {
         section: '### 2.5 Dropgate Client (Electron)',
-        names: ['`settingsSchema`', '**Saved servers**', '`servers`', '`defaultServer`', '**The fallback between saved servers**', '`downloadFolder`',
+        names: ['`settingsSchema`', '**Saved servers**', '`servers`', '`defaultServer`', '**Sign-ins**', '`sign-ins`', '**The fallback between saved servers**', '`downloadFolder`',
             '**The network adapter**', '`networkInterface`', '`networkBar`', '`externalIpCheck`', '`barShowsIpv4`', '`barShowsIpv6`', '`locationRefresh`',
             '**The External IP**', '**The location data**', '**The refreshed location data**', '`Location Data`',
             '`transfersAtOnce`', '`Partial Downloads`', '**The tray icon**', '**The Mark of the Web**', "**The app's own browser files**", 'transfer window',
@@ -98,7 +98,7 @@ function sectionOf(markdown, heading) {
     return lines.slice(start, end === -1 ? undefined : end).join('\n');
 }
 
-test('the privacy docs say what the desktop app keeps: its settings and saved servers, the fallback, the partial folder, the tray, the transfer window\'s secrets, the bundle names and the Mark of the Web', () => {
+test('the privacy docs say what the desktop app keeps: its settings, saved servers and sign-ins, the fallback, the partial folder, the tray, the transfer window\'s secrets, the bundle names and the Mark of the Web', () => {
     const missing = Object.entries(DESKTOP_KEEPS).flatMap(([doc, { section, names }]) => {
         const text = sectionOf(read(doc), section);
         if (text === null) return [`${doc}: no "${section}" section`];
@@ -154,6 +154,65 @@ test('a cost left out of the Network paragraph, or stated with no test, is a pro
     assert.deepEqual(networkCostProblems(doc, markdown.replace('**Network** (**Settings**', 'Network (**Settings**')), [
         `${doc}: no **Network** paragraph in "## 🖥️ The desktop app"`,
     ]);
+});
+
+// What a server with accounts on keeps of them, and what it doesn't, as each
+// doc's accounts section must state it: a list item or table row holding these
+// words, with a test linked.
+const ACCOUNTS_FACTS = {
+    'docs/PRIVACY.md': {
+        section: '## 👤 Accounts',
+        facts: {
+            'the accounts file, with its accounts and invites': ['`data/accounts.sqlite`', 'each account', 'each invite', 'hash'],
+            'which account made an upload': ['**Which account made an upload', "isn't kept"],
+            'when someone signed in': ['**When someone signed in', "isn't kept"],
+            'the sign-ins in memory': ["**Sign-ins are held in the server's memory only", '1,000'],
+            'the failed sign-ins by address': ['**Failed sign-ins', 'keyed hash', '15 minutes'],
+            "the first admin's invite in the log": ["**The first admin's invite is in the log", '`INFO`'],
+        },
+    },
+    'docs/technical/DATA-PROCESSING.md': {
+        section: '### 2.7 Accounts',
+        facts: {
+            'the accounts': ['| **Accounts** | Yes', '`data/accounts.sqlite`', 'hash'],
+            'the pending invites': ['| **Pending invites** | Yes', '`data/accounts.sqlite`', 'SHA-256'],
+            'which account made an upload': ['| **Which account made an upload or a direct transfer** | **Never**'],
+            'when someone signed in': ['| **When someone signed in, or was last there** | **Never**'],
+            'the sign-ins in memory': ['| **Sign-ins** | Transiently | Server memory', '1,000'],
+            'the failed sign-ins by address': ['| **Failed sign-ins and invites per address** | Transiently', 'keyed hash', '15 minutes'],
+            "the first admin's invite in the log": ["| **The first admin's invite** | In the server's log", '`INFO`'],
+        },
+    },
+};
+
+/** Each fact a doc's accounts section doesn't state in a block of its own with a test linked. */
+function accountsProblems(doc, markdown) {
+    const { section, facts } = ACCOUNTS_FACTS[doc];
+    const text = sectionOf(markdown, section);
+    if (text === null) return [`${doc}: no "${section}" section`];
+    const blocks = blocksOf(text);
+    return Object.entries(facts)
+        .filter(([, words]) => !blocks.some((block) => words.every((word) => block.raw.includes(word)) && testLinks(block, doc).length > 0))
+        .map(([fact]) => `${doc}, "${section}": doesn't state ${fact} with its test`);
+}
+
+test('the privacy docs state what a server keeps of accounts and what it doesn\'t, each with its test', () => {
+    expectNone(Object.keys(ACCOUNTS_FACTS).flatMap((doc) => accountsProblems(doc, read(doc))), 'Say what the server keeps of accounts:');
+});
+
+test('a fact about accounts left out, or stated with no test, is a problem', () => {
+    for (const [doc, { section, facts }] of Object.entries(ACCOUNTS_FACTS)) {
+        const markdown = read(doc);
+        for (const [fact, words] of Object.entries(facts)) {
+            const lines = markdown.split(/\r?\n/);
+            const at = lines.findIndex((line) => words.every((word) => line.includes(word)));
+            assert.notEqual(at, -1, `${doc}: ${fact}`);
+            const problem = [`${doc}, "${section}": doesn't state ${fact} with its test`];
+            assert.deepEqual(accountsProblems(doc, lines.toSpliced(at, 1).join('\n')), problem, 'left out');
+            assert.deepEqual(accountsProblems(doc, lines.with(at, lines[at].replace(/\]\([^)]+\)/g, ']')).join('\n')), problem, 'with no test');
+        }
+        assert.deepEqual(accountsProblems(doc, markdown.replace(section, '## Gone')), [`${doc}: no "${section}" section`]);
+    }
 });
 
 test('a section is read to the next heading of its level, so a name past it doesn\'t count', () => {

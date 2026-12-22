@@ -41,11 +41,11 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 **Uploads are disabled / 404 on upload routes**
 - Make sure `ENABLE_UPLOAD=true`.
 
-**"File at index 0 too large" / "These files are too large together" / "This upload is over the server's limit of … MB" / 413**
+**"This upload is over the server's limit of … MB." / 413**
 - Increase `UPLOAD_MAX_FILE_SIZE_MB`. It counts in 1024s (`100` is 100 × 1024 × 1024 bytes), and applies to the whole upload: for several files, their combined size.
 - If you're behind NGINX/Caddy/etc, also check your proxy's upload/body size limit.
 
-**“Server out of capacity” / 507**
+**"The server is out of space. Try again later." / 507**
 - Increase `UPLOAD_MAX_STORAGE_GB` (or set `0` for unlimited), and/or free disk space.
 
 **"Too many uploads in progress from this address." / 429 at the start**
@@ -283,14 +283,18 @@ If clients see “Too many requests”:
 
 **The Web UI asks to sign in again**
 - A sign-in is kept in the page's memory only, so reloading or closing the page signs it out. Sign in again with the number. A password manager can keep it for you.
+- The sign-in ended: the server restarted, or its `ACCOUNTS_SESSION_DAYS` passed.
 - Rotate Account Number, from another device, signs out every other device. Sign in with the new number.
 
 **The desktop app asks to sign in again**
-- The sign-in ended: the server restarted, its `ACCOUNTS_SESSION_DAYS` passed, or the number was rotated on another device. Sign in again.
+- The sign-in ended: the server restarted, its `ACCOUNTS_SESSION_DAYS` passed, the number was rotated on another device, or an admin disabled or removed the account. Sign in again.
 - "This computer has no keyring, so you're signed out when Dropgate closes.": on Linux, install and unlock GNOME Keyring or KWallet, then restart the app and sign in again.
 
 **"No account has that number."**
 - Check the number: 16 digits, with or without spaces. If it's lost, see below.
+
+**"This account is disabled. Ask the server's admin."**
+- An admin disabled it. **Enable**, in Accounts or **Manage Accounts**, lets it sign in again with the same number.
 
 **"Too many attempts. Try again in 15 minutes."**
 - The server refuses sign-ins and invites from an address after 10 fail in 15 minutes. Wait the minutes it says. Behind a reverse proxy, check `TRUST_PROXY`, or every client counts as the proxy's one address ([Rate limiting](#6-rate-limiting)).
@@ -300,6 +304,7 @@ If clients see “Too many requests”:
 
 **A lost account number**
 - The server keeps only a hash of it, so it can't be shown again. An admin sends a new invite, and removes the old account.
+- If the connection dropped just as an invite was accepted or a number rotated, the new number may never have arrived. The invite is used, or the old number no longer works, so it's lost in the same way.
 - If the only admin's number is lost, run `admin-invite` on the server for a new admin invite ([Accounts](../server/README.md#accounts)).
 
 **No first admin's invite in the log**

@@ -39,17 +39,19 @@ describe('errors', () => {
         }
     });
 
-    test('a request body that can\'t be read answers 400 INVALID_REQUEST, and one too large 413 TOO_LARGE, quoting none of it', async () => {
+    test('a request body that can\'t be read answers 400 INVALID_REQUEST, and one too large 413 TOO_LARGE, uncached and quoting none of it', async () => {
         for (const route of ['/api/v4/uploads', '/api/v4/upload/complete']) {
             const unreadable = await fetch(server.baseUrl + route, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"files": zq7BODY',
             });
+            assert.equal(unreadable.headers.get('cache-control'), 'no-store', route);
             assert.deepEqual(await jsonAnswer(unreadable), { status: 400, body: { code: 'INVALID_REQUEST', error: "The request couldn't be read." } }, route);
         }
 
         const tooLarge = await fetch(`${server.baseUrl}/api/v4/upload/complete`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: 'zq7BODY'.repeat(200_000) }),
         });
+        assert.equal(tooLarge.headers.get('cache-control'), 'no-store');
         assert.deepEqual(await jsonAnswer(tooLarge), { status: 413, body: { code: 'TOO_LARGE', error: 'The request is too large.' } });
     });
 
@@ -74,12 +76,13 @@ describe('errors', () => {
     });
 });
 
-test('the rate limit answers 429 RATE_LIMITED, with Retry-After', async (t) => {
+test('the rate limit answers 429 RATE_LIMITED, with Retry-After, and isn\'t cached', async (t) => {
     const server = await startServer({ env: { RATE_LIMIT_MAX_REQUESTS: '1' } });
     t.after(server.stop);
     assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
     const res = await fetch(`${server.baseUrl}/api/info`);
     assert.ok(Number(res.headers.get('retry-after')) > 0, 'Retry-After gives a number of seconds');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await jsonAnswer(res), { status: 429, body: { code: 'RATE_LIMITED', error: 'Too many requests. Try again later.' } });
 });
 

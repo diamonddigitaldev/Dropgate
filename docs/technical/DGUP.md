@@ -2,7 +2,7 @@
 
 **Protocol Version:** 4.0
 **Status:** In development, until Dropgate 4.0.0
-**Last Updated:** October 2026
+**Last Updated:** December 2026
 
 ---
 

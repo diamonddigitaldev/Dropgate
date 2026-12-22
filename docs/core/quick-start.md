@@ -15,7 +15,7 @@ const client = new DropgateClient({
 
 There's no version to give: core knows its own, and works out with the server whether they work together. A server on plain `http://` on another machine also needs `allowInsecure: true`, which is never automatic ([Insecure Servers](api-reference.md#insecure-servers)).
 
-Its calls are grouped by feature: `client.hosted` uploads and downloads through the server, `client.direct` transfers from one device to another, `client.links` resolves sharing codes and links, `client.server` is the server, and `client.operations` is what's running.
+Its calls are grouped by feature: `client.hosted` uploads and downloads through the server, `client.direct` transfers from one device to another, `client.links` resolves sharing codes and links, `client.account` signs in to a server with accounts, `client.admin` manages them, `client.server` is the server, and `client.operations` is what's running.
 
 ## Connecting to the Server
 

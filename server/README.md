@@ -184,8 +184,7 @@ Dropgate 4's direct transfers find each other through the server's rendezvous, a
 
 ### Accounts
 
-> [!WARNING]
-> Accounts aren't finished. With them on, uploading and sending directly need a sign-in. Leave them off unless you're trying them out.
+With accounts on, only people an admin has invited can upload or start a direct transfer. What the server keeps of them is in [Privacy](../docs/PRIVACY.md#-accounts).
 
 | Variable | Default | Description |
 | --- | --- | --- |
