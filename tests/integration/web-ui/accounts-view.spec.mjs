@@ -578,7 +578,7 @@ for (const [when, late] of [['has the new one', false], ["is waiting for Rotate'
     });
 }
 
-test('what comes after Back shows nothing: lists, a change that failed, and an invite made', async ({ page, server, secrets }) => {
+test('what comes after Back shows nothing of the lists or an invite made, but a change that failed is said', async ({ page, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
     await newAccount(server, secrets, { name: 'Priya' });
     await openHome(page);
@@ -617,8 +617,9 @@ test('what comes after Back shows nothing: lists, a change that failed, and an i
     await page.getByRole('menuitem', { name: 'Accounts' }).click();
     await press(accountRow(page, 'Priya'), 'Make Admin');
     await backThen(failing, failed);
-    // Looked for once: a toast goes by itself.
-    expect(await page.locator('#toast-host .toast-danger').count(), 'what went wrong, said').toBe(0);
+    await expect(page.locator('#toast-host .toast-danger'), 'what went wrong, said').toHaveCount(1);
+    await expect(page.locator('#accountsCard')).toBeHidden();
+    expect((await kept(server)).accounts.Priya, 'as she was').toEqual({ role: 'user', disabled: false });
     expect(adminRequests(server, 'GET', '/accounts')).toHaveLength(before);
 
     await openAccounts(page);
@@ -864,15 +865,18 @@ test('an upload under way carries on behind the view, and its link is there afte
     await expect(page.locator('#panels')).toBeHidden();
 });
 
-test("Accounts isn't in the menu while a new account's number shows, and is after Continue", async ({ page, server, secrets }) => {
+test("Accounts and Rotate Account Number aren't in the menu while a new account's number shows, and are after Continue", async ({ page, server, secrets }) => {
     await page.goto(await firstAdminPath(server, secrets));
     await page.locator('#inviteAccept').click();
     await expect(page.locator('#numberCard')).toBeVisible();
     await expect(page.locator('#tagline')).toBeHidden();
     await openMenu(page);
-    expect(await menuItems(page)).toEqual(['Rotate Account Number', 'Sign Out']);
+    expect(await menuItems(page)).toEqual(['Sign Out']);
     await page.keyboard.press('Escape');
     await page.locator('#numberContinue').click();
+    await openMenu(page);
+    expect(await menuItems(page)).toEqual(['Accounts', 'Rotate Account Number', 'Sign Out']);
+    await page.keyboard.press('Escape');
     await openAccounts(page);
     expect(await rowsOf(page, '#accountsList')).toEqual([{ name: 'No name', tags: ['Admin', 'You'], buttons: ['Rename', 'Make User', 'Disable', 'Remove'] }]);
 });

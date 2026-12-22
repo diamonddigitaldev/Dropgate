@@ -204,7 +204,7 @@ test('file:revoke takes a handle this window holds', async () => {
     assert.deepEqual(setup.work.at(-1), ['handles.revoke', page.sender.id, mine.handle]);
 });
 
-test('server:check takes a server\'s address, never a path or another scheme', async () => {
+test('server:check takes a server\'s address, never a path, another scheme, an account number or an invite\'s secret', async () => {
     const setup = setUp();
     const page = setup.main.windowPage();
     await refusesAll(setup, IPC.SERVER_CHECK, page, [
@@ -212,12 +212,21 @@ test('server:check takes a server\'s address, never a path or another scheme', a
         ['C:\\Users\\will\\file.bin'], ['C:/Users/will/file.bin'], ['\\\\server\\share\\file.bin'], ['file:///etc/passwd'],
         ['javascript:alert(1)'], ['ftp://dropgate.test'], ['http:/dropgate.test'], ['dropgate.test/a b'],
     ], /Expected a server address\./);
+    // Whole, cut short, or with something round it: each would be the host of a request's URL.
+    const number = '1234-5678-9012-3456';
+    const secret = 'aB_dEfGh-jKlMnOpQrStUvWxYz0123456789aBcDeFg';
+    await refusesAll(setup, IPC.SERVER_CHECK, page, [
+        [number], [number.replaceAll('-', '')], [`https://${number}`], [`${number}/`], [`${number}:443`],
+        [secret], [secret.slice(0, -1)], [secret.slice(0, 32)], [`${secret}A`], [`http://${secret}/`], [`${secret.slice(1)}#`],
+    ], /Expected a server address\./);
 
     for (const [typed, server] of [
         ['https://dropgate.test', { url: 'https://dropgate.test', allowInsecure: false }],
         ['  dropgate.test  ', { url: 'dropgate.test', allowInsecure: false }],
         ['localhost:3000', { url: 'localhost:3000', allowInsecure: false }],
         ['http://192.168.1.2:52443', { url: 'http://192.168.1.2:52443', allowInsecure: true }],
+        ['a-home-server-of-31-characters-', { url: 'a-home-server-of-31-characters-', allowInsecure: false }],
+        ['1234-5678-9012-3456.example.com', { url: '1234-5678-9012-3456.example.com', allowInsecure: false }],
     ]) {
         await setup.main.invoke(IPC.SERVER_CHECK, page, typed);
         assert.deepEqual(setup.work.at(-1), ['host.check', server], typed);
