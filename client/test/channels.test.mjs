@@ -221,7 +221,8 @@ test('server:check takes a server\'s address, never a path, another scheme, an a
         [number.slice(0, -1)], [`${number}7`], [`${number}.`], [`${number},`], [`x@${number}`], [`https://a:b@${number}`], [number.replace('-', '%2D')],
         [number.replaceAll('-', '\u2013')], [`${secret}.`], [`(${secret})`],
         [`account-${number}`], [`${number}x`], [`No.${number}`], [`drop.example.com${secret}`], [`${secret.slice(0, 20)}\u200b${secret.slice(20)}`],
-        [number.replaceAll('-', '_')], [`(${number}.)`], [`${number}.\u201d`], [`${secret}...`], [number.slice(0, 14)], [number.slice(5)],
+        [number.replaceAll('-', '_')], [`(${number}.)`], [`${number}.\u201d`], [`${secret}...`], [`${number}.:443`], [`https://${number}./x`], [`${secret}.:443`],
+        [`${secret.slice(0, 31)}_`], [`${secret.slice(0, 31)}-`], [number.slice(0, 14)], [number.slice(5)],
         [number.replace(/\d/g, (digit) => String.fromCharCode(0xFF10 + Number(digit)))],
     ], /Expected a server address\./);
 
@@ -232,6 +233,8 @@ test('server:check takes a server\'s address, never a path, another scheme, an a
         ['http://192.168.1.2:52443', { url: 'http://192.168.1.2:52443', allowInsecure: true }],
         ['a-home-server-of-31-characters-', { url: 'a-home-server-of-31-characters-', allowInsecure: false }],
         ['http://[2001:1234:5678:9012::1]:52443', { url: 'http://[2001:1234:5678:9012::1]:52443', allowInsecure: true }],
+        ['https://[2001:1234:5678:9012::1]', { url: 'https://[2001:1234:5678:9012::1]', allowInsecure: false }],
+        ['https://[2001:1234:5678:9012::1]/', { url: 'https://[2001:1234:5678:9012::1]/', allowInsecure: false }],
         ['http://[::1]', { url: 'http://[::1]', allowInsecure: true }],
         ['192-168-100-200', { url: '192-168-100-200', allowInsecure: false }],
         ['https://192.168.100.200:52443', { url: 'https://192.168.100.200:52443', allowInsecure: false }],

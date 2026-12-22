@@ -221,12 +221,13 @@ function uploadsToStart(request, startable) {
  * like that, and next to no name on a home network does.
  */
 function isCredential(address) {
-    let host = address.replace(/[\p{P}\p{S}]+$/u, '');
+    // What ends a sentence comes off as typed, before it's read as part of a name, and a dot before a port or path after.
+    let host = address.replace(/[^\p{L}\p{N}\]_-]+$/u, '');
     try {
         host = new URL(/^https?:/i.test(host) ? host : `https://${host}`).hostname;
     } catch { /* No host: as typed. */ }
     if (host.startsWith('[')) return false; // IPv6
-    const end = host.split('.').at(-1);
+    const end = host.replace(/[^\p{L}\p{N}_-]+$/u, '').split('.').at(-1);
     return /[a-z0-9_-]{32}/i.test(end) || /[0-9](?:[^a-z0-9]*[0-9]){12}/i.test(end) || /[0-9]{4}(?:[^a-z0-9]+[0-9]{4}){2}/i.test(end);
 }
 
