@@ -288,7 +288,8 @@ test('a new number that comes while the window is out of sight is still there to
     await browserWindow.evaluate((win) => win.hide());
     answer.letGo();
     // Out of sight, the page shows nothing new: quitting brings the window back, and the number with it.
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    // The wait is longer than a dialog would take to close, and the next to count as seen.
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
     await app.app.evaluate(({ app: electron }) => electron.quit());
     await expect.poll(() => browserWindow.evaluate((win) => win.isVisible())).toBe(true);
     const shown = window.getByRole('dialog', { name: 'Your Account Number' });
