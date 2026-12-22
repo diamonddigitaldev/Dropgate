@@ -276,6 +276,23 @@ describe('invites', () => {
         assert.deepEqual(rows(accounts.file, 'invites'), []);
     });
 
+    test('if expired ones can\'t be removed, it says so with no more than the error\'s code, and carries on', async (t) => {
+        t.mock.timers.enable({ apis: ['setInterval'] });
+        const logged = [];
+        const accounts = open(t, { log: (...line) => logged.push(line) });
+        const { secret } = accounts.makeInvite({ role: 'user', name: 'Swept' });
+        inFile(accounts.file, (db) => db.exec("CREATE TRIGGER no_sweeping BEFORE DELETE ON invites BEGIN SELECT RAISE(ABORT, 'refused'); END"));
+        accounts.clock.now += 7 * DAY;
+        t.mock.timers.tick(MINUTE);
+        assert.deepEqual(logged, [['error', "Expired invites couldn't be removed (SQLITE_CONSTRAINT_TRIGGER)."]]);
+        assert.deepEqual(await accounts.redeem(secret), { refused: 'INVITE_INVALID' });
+        // The next sweep tries again.
+        inFile(accounts.file, (db) => db.exec('DROP TRIGGER no_sweeping'));
+        t.mock.timers.tick(MINUTE);
+        assert.deepEqual(rows(accounts.file, 'invites'), []);
+        assert.equal(logged.length, 1);
+    });
+
     test('a role that isn\'t one, or a name that\'s too long or has control characters, makes no invite', (t) => {
         const accounts = open(t);
         for (const invite of [{}, { role: 'owner' }, { role: 'Admin' }, { role: 'user', name: 'a'.repeat(65) }, { role: 'user', name: 'a\nb' },
@@ -352,6 +369,57 @@ describe('sign-ins', () => {
         }
     });
 
+    test('what a token finds is its account, when it ends and who that is, and never the token', async (t) => {
+        const accounts = open(t);
+        const { token, expiresAt } = await join(accounts, { role: 'admin', name: 'Priya' });
+        const found = accounts.session(token);
+        assert.deepEqual(found, { accountId: found.accountId, expiresAt, role: 'admin', name: 'Priya' });
+        assert.match(found.accountId, /^[A-Za-z0-9_-]{22}$/);
+    });
+
+    test('one that has ended is forgotten within a minute, and so is the first admin\'s invite: a clock put back revives neither', async (t) => {
+        t.mock.timers.enable({ apis: ['setInterval'] });
+        const accounts = open(t);
+        const { token } = await join(accounts);
+        const secret = accounts.makeFirstAdminInvite();
+        const { now } = accounts.clock;
+        accounts.clock.now += 30 * DAY;
+        t.mock.timers.tick(MINUTE);
+        accounts.clock.now = now;
+        assert.equal(accounts.session(token), null);
+        assert.deepEqual(await accounts.redeem(secret), { refused: 'INVITE_INVALID' });
+    });
+
+    test('an account holds 1,000 at once: one more ends its oldest, and nobody else\'s', async (t) => {
+        const accounts = open(t);
+        const [one, other] = [await join(accounts), await join(accounts)];
+        // Hashed once, then answered at once, as 1,000 real hashes take a while.
+        const { number_hash: hash } = rows(accounts.file, 'accounts').find(({ id }) => id === accounts.session(one.token).accountId);
+        t.mock.method(crypto, 'argon2', (_algorithm, _parameters, done) => setImmediate(done, null, hash));
+        const tokens = [one.token];
+        while (tokens.length < 1000) tokens.push((await accounts.signIn(one.number)).token);
+        const held = () => tokens.filter((token) => accounts.session(token)).length;
+        assert.equal(held(), 1000);
+        tokens.push((await accounts.signIn(one.number)).token);
+        assert.equal(accounts.session(tokens[0]), null, 'the oldest');
+        assert.equal(held(), 1000);
+        // One signed out leaves room for another.
+        accounts.signOut(tokens[5]);
+        tokens.push((await accounts.signIn(one.number)).token);
+        assert.ok(accounts.session(tokens[1]));
+        assert.equal(held(), 1000);
+        assert.ok(accounts.session(other.token));
+    });
+
+    test('asking for a new number with a sign-in that has ended costs no hash', async (t) => {
+        const accounts = open(t);
+        const { token } = await join(accounts);
+        accounts.signOut(token);
+        const seen = watchHashes(t);
+        for (const ended of [token, 'A'.repeat(43), undefined]) assert.deepEqual(await accounts.rotateNumber(ended), { refused: 'AUTH_EXPIRED' });
+        assert.equal(seen.calls.length, 0);
+    });
+
     test('signing out ends that sign-in only, and a restart ends them all', async (t) => {
         const accounts = open(t);
         const { number, token } = await join(accounts);
@@ -397,6 +465,36 @@ describe('sign-ins', () => {
         assert.ok((await accounts.signIn(given.number)).token);
         assert.ok(accounts.session(given.token));
     });
+});
+
+/**
+ * Another process that has the accounts file, runs `sql` with these values, and lets go a moment later.
+ * Resolves once it has it; `closed` is how it ended.
+ */
+const holdFile = async (file, sql, ...values) => {
+    const other = spawn(process.execPath, ['-e', `
+        const db = new (require('better-sqlite3'))(process.argv[1]);
+        db.exec('BEGIN IMMEDIATE');
+        db.prepare(process.argv[2]).run(...process.argv.slice(3));
+        console.log('held');
+        setTimeout(() => { db.exec('COMMIT'); db.close(); }, 400);
+    `, file, sql, ...values], { cwd: path.dirname(fileURLToPath(new URL('../accounts.js', import.meta.url))), stdio: ['ignore', 'pipe', 'inherit'] });
+    const closed = once(other, 'close');
+    await once(other.stdout, 'data');
+    return { closed };
+};
+
+test('a number is given while another process writes: each waits for the other, and neither is lost', async (t) => {
+    const accounts = open(t);
+    const { token } = await join(accounts);
+    const invite = accounts.makeInvite({ role: 'user', name: 'Sam' });
+    for (const [name, give] of [['Rotated', () => accounts.rotateNumber(token)], ['Redeemed', () => accounts.redeem(invite.secret)]]) {
+        const { closed } = await holdFile(accounts.file, "INSERT INTO invites VALUES (?, randomblob(32), 'admin', ?, 9e15)", name, name);
+        const { number } = await give();
+        assert.deepEqual(await closed, [0, null]);
+        assert.ok((await accounts.signIn(number)).token);
+        assert.ok(rows(accounts.file, 'invites').some((row) => row.name === name));
+    }
 });
 
 describe('managing accounts', () => {
@@ -543,15 +641,7 @@ describe('managing accounts', () => {
         const accounts = open(t);
         const ids = [await join(accounts, admin), await join(accounts, admin)].map(({ token }) => idOf(accounts, token));
         // Another process has the file, disables the second admin, and lets go a moment later.
-        const other = spawn(process.execPath, ['-e', `
-            const db = new (require('better-sqlite3'))(process.argv[1]);
-            db.exec('BEGIN IMMEDIATE');
-            db.prepare('UPDATE accounts SET disabled = 1 WHERE id = ?').run(process.argv[2]);
-            console.log('held');
-            setTimeout(() => { db.exec('COMMIT'); db.close(); }, 400);
-        `, accounts.file, ids[1]], { cwd: path.dirname(fileURLToPath(new URL('../accounts.js', import.meta.url))), stdio: ['ignore', 'pipe', 'inherit'] });
-        const closed = once(other, 'close');
-        await once(other.stdout, 'data');
+        const { closed } = await holdFile(accounts.file, 'UPDATE accounts SET disabled = 1 WHERE id = ?', ids[1]);
         assert.deepEqual(accounts.removeAccount(ids[0]), { refused: 'LAST_ADMIN' });
         assert.deepEqual(await closed, [0, null]);
         assert.equal(accounts.account(ids[0]).disabled, false);

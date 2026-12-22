@@ -127,7 +127,7 @@ With `ENABLE_ACCOUNTS=true` ([Dropgate Server README](../../server/README.md#acc
 
 - **An invite** is 32 random bytes, base64url. It comes after the `#` of an invite link, and goes only in this body. It makes one account, then it's gone. A used, expired, withdrawn, unknown or malformed one is `404`, `INVITE_INVALID`, and nothing but redeeming it says whether it works.
 - **The account number** is 16 random digits, and all a person signs in with. It's given only as it's made. Spaces and hyphens in a typed one don't matter. A wrong, malformed or missing number is `401`, `SIGN_IN_FAILED`. A disabled account's is `403`, `ACCOUNT_DISABLED`.
-- **The token** is 32 random bytes, base64url, sent as `Authorization: Bearer <token>`. The server keeps only its SHA-256, in memory. It lasts until `expiresAt` (milliseconds since 1970), which is `ACCOUNTS_SESSION_DAYS` after the sign-in. It ends sooner when it's signed out, when the server restarts, or when its account is removed or disabled.
+- **The token** is 32 random bytes, base64url, sent as `Authorization: Bearer <token>`. The server keeps only its SHA-256, in memory. It lasts until `expiresAt` (milliseconds since 1970), which is `ACCOUNTS_SESSION_DAYS` after the sign-in. It ends sooner when it's signed out, when the server restarts, when its account is removed or disabled, or when it's the oldest of an account's 1,000 and one more is made.
 - **`role`** is `admin` or `user`, and **`name`** is what an admin called the account, or `null`.
 - **A new number** replaces the old one at once and ends every sign-in of the account. The answer's token is the asking device's new one.
 - **The admin routes** need an admin's token. A user's is `403`, `AUTH_DENIED`. An account or invite is named by its ID, 16 random bytes in base64url, in the `Dropgate-Account` or `Dropgate-Invite` header and never in a URL. One that isn't there is `404`, `NOT_FOUND`.
@@ -790,6 +790,7 @@ Dropgate 4 works with no Dropgate 3 client, link or upload. Each gets a clear "u
 | Account token, invite | 32 bytes each | Random. |
 | Account number | 16 digits | Random. |
 | Sign-in | 30 days | `ACCOUNTS_SESSION_DAYS`, 1 to 365. |
+| Sign-ins per account | 1,000 | One more ends the oldest. |
 | Failed sign-ins per address | 10 in 15 minutes | Redeemed invites included. |
 
 ---

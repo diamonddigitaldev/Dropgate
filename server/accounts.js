@@ -41,6 +41,9 @@ const HASHES_BUSY_RETRY_SECONDS = 1;
 /** Hashed in place of something that isn't an account number, so it takes as long as a wrong one. */
 const NOT_A_NUMBER = '0'.repeat(NUMBER_DIGITS);
 
+/** Sign-ins one account holds at once. One more ends its oldest, so nobody can fill the memory with their own. */
+const MAX_SIGN_INS = 1000;
+
 const MAX_NAME_CHARACTERS = 64;
 const ROLES = new Set(['admin', 'user']);
 /** An invite's secret or a sign-in's token: 32 bytes in base64url. */
@@ -231,6 +234,10 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
     const sessions = new Map();
 
     const startSession = (accountId) => {
+        // In the order they were made, as a Map keeps them.
+        const own = [];
+        for (const [key, held] of sessions) if (held.accountId === accountId) own.push(key);
+        for (const key of own.slice(0, Math.max(0, own.length + 1 - MAX_SIGN_INS))) sessions.delete(key);
         const token = randomSecret();
         const expiresAt = now() + sessionDays * DAY_MS;
         sessions.set(sha256(token).toString('base64url'), { accountId, expiresAt });
