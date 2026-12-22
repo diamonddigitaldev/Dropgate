@@ -1523,18 +1523,29 @@ document.addEventListener('DOMContentLoaded', async () => {
             };
         }
 
-        /** Hold a dialog open while its answer matters: neither the action given, its close button nor Escape closes it until what this gives is called. */
+        /**
+         * Hold a dialog open while its answer matters: neither the action
+         * given, its close button nor Escape closes it until what this gives is
+         * called. Escape is stopped as its key goes down: Chromium closes a
+         * dialog at a second one, whatever its cancel event was told.
+         */
         function holdOpen(dialog, action) {
             const closers = [dialog.action(action), dialog.element.querySelector('.btn-close')];
             const swallow = (event) => {
                 event.preventDefault();
                 event.stopImmediatePropagation();
             };
+            // Before its turn, the dialog showing is another.
+            const onKey = (event) => {
+                if (event.key === 'Escape' && dialog.element.open) swallow(event);
+            };
             for (const button of closers) button.disabled = true;
             dialog.element.addEventListener('cancel', swallow, true);
+            window.addEventListener('keydown', onKey, true);
             return () => {
                 for (const button of closers) button.disabled = false;
                 dialog.element.removeEventListener('cancel', swallow, true);
+                window.removeEventListener('keydown', onKey, true);
             };
         }
 
@@ -1702,22 +1713,25 @@ document.addEventListener('DOMContentLoaded', async () => {
                 body: [element('p', 'mb-0', 'Your old number stops working. Your other devices are signed out.')],
                 actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Rotate', value: true, variant: 'primary', close: false }],
             });
-            let answer = null;
+            let asked = null;
             const go = dialog.action(true);
             go.addEventListener('click', async () => {
                 const restore = kit.ui.busy(go, 'Rotating…');
                 const letGo = holdOpen(dialog, false);
-                answer = await api.rotateNumber(id).catch(() => ({ code: null }));
+                asked = api.rotateNumber(id).catch(() => ({ code: null }));
+                const answer = await asked;
                 letGo();
                 restore();
                 if (answer.servers) takeList(answer);
                 dialog.close(true);
             });
-            if (!(await dialog.closed)) return;
+            await dialog.closed;
+            if (!asked) return;
+            // Once asked for, a new number is shown however its question closed: the old one is no use.
+            const answer = await asked;
             if (answer.number) await showNumber(answer.number);
             else if (answer.ended) await openSignIn(id, null);
             else kit.ui.toast(accountFailedText(answer), { type: 'danger' });
-            answer = null;
         }
 
         /** An account's new number, once, to copy or write down. */
@@ -1742,8 +1756,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 body: [group, element('p', 'form-text text-center m-0', "Save it somewhere safe. It won't be shown again.")],
                 actions: [{ label: 'Done', value: true, variant: 'primary' }],
             });
-            // A second press meant for Rotate would close it unread.
-            setTimeout(holdOpen(dialog, true), 500);
+            // A second press meant for Rotate would close it unread. Another dialog may show first.
+            const letGo = holdOpen(dialog, true);
+            dialog.element.addEventListener('toggle', () => setTimeout(letGo, 500), { once: true });
             await dialog.closed;
             input.value = '';
         }

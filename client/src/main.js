@@ -219,7 +219,15 @@ const signIns = new SignIns({
 const accounts = new Accounts({
     signIns,
     servers,
-    ask: (server, action, secret) => host.account(server, action, secret),
+    ask: async (server, action, secret) => {
+        if (action === 'rotate') {
+            // Nobody would see the new number.
+            if (quitting) return { code: null, message: 'The app is quitting.' };
+            // The person uses the window for more than a share's question: it stays once the share ends.
+            askWindow = null;
+        }
+        return host.account(server, action, secret);
+    },
     changed: () => sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers()),
     bringForward: () => windowToAsk().webContents.id,
     show: (owner, question) => {
@@ -369,7 +377,8 @@ const watched = (win = mainWindow()) => Boolean(win) && win.isVisible() && win.i
  * host closes too (its window is hidden, and would keep the app running with
  * nothing open), so the app quits with its windows, as it always has: unless
  * a share is under way, which runs with no window, and quits the app once
- * it's done (settle()).
+ * it's done (settle()). While an account's new number is on its way it stays:
+ * it shows the number this once, and the old one may be no use already.
  */
 function watchWindow(win) {
     if (appWindows.has(win)) return win;
@@ -378,6 +387,10 @@ function watchWindow(win) {
     const owner = win.webContents.id;
     win.on('close', (event) => {
         if (quitting) return;
+        if (accounts.rotating) {
+            event.preventDefault();
+            return;
+        }
         // Closing already: declining its questions mustn't close it again.
         if (askWindow === win) askWindow = null;
         declineQuestionsOf(owner);
@@ -409,7 +422,7 @@ function watchWindow(win) {
         appWindows.delete(win);
         if (askWindow === win) askWindow = null;
         setImmediate(() => {
-            // A server being told of a sign-out hears of it first.
+            // A server asked for a sign-in or told of a sign-out answers first.
             const close = () => {
                 if (appWindows.size === 0 && !going()) host?.close();
             };
@@ -469,7 +482,7 @@ if (kit.primary) {
         // Anything a run before left part-written (a crash's) goes before anything runs.
         emptyPartials();
         // Who is signed in reaches the window once it's read, which nothing waits for but an upload that needs it.
-        signIns.load(() => servers.list().servers.map(({ url }) => url)).then(() => sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers()));
+        accounts.load();
         // Before anything can make a request: a saved adapter holds the session from here on.
         network = createNetworkHost({
             kit,
@@ -675,9 +688,18 @@ function tokensLost(ids) {
  * window closing with nothing going, the OS. Nothing new starts; anything
  * the transfer window never had is dropped; the transfer window cancels what
  * runs there, each server told, and then the app quits, with nothing of any
- * transfer kept. Whatever ended unseen is told of first.
+ * transfer kept. Whatever ended unseen is told of first. While an account's
+ * new number is on its way it doesn't quit, as its window doesn't close.
  */
 function beforeQuit(event) {
+    const main = mainWindow();
+    if (!quitting && accounts.rotating && main) {
+        event.preventDefault();
+        if (main.isMinimized()) main.restore();
+        main.show();
+        main.focus();
+        return;
+    }
     quitting = true;
     tray.hide();
     flushEnds();
@@ -686,11 +708,12 @@ function beforeQuit(event) {
     // Running transfers are cancelled there, finished uploads' manage tokens
     // and downloads' links forgotten; then, once the file service has exited
     // (holding no partial file open), the partial folder is emptied. A
-    // sign-in just made or gone is written first too, within the same wait.
+    // sign-in just made or gone is written first too, for as long again at most.
     if (host?.busy || host?.keeping || signIns.writing) {
         event.preventDefault();
-        const written = Promise.race([signIns.written(), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
-        Promise.allSettled([host?.quit(), written]).then(async () => {
+        Promise.allSettled([host?.quit()]).then(async () => {
+            // After it, as a sign-in still being made is there only then.
+            await Promise.race([signIns.written(), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
             readyToQuit = true;
             await host?.close();
             emptyPartials();

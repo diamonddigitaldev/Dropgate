@@ -131,7 +131,7 @@ test('a sign-in changes only while it has the token it was asked about', () => {
 });
 
 test('a file that can\'t be read is no one\'s: it goes, and the log says only that', async () => {
-    const written = [Buffer.from('not ours'), await vaultWith().encrypt('{"version":2,"signIns":[]}'), await vaultWith().encrypt(JSON.stringify({ version: 1, signIns: [{ url: ONE, token: 'a b', role: 'user' }] }))];
+    const written = [await vaultWith().encrypt('not ours'), await vaultWith().encrypt('{"version":2,"signIns":[]}'), await vaultWith().encrypt(JSON.stringify({ version: 1, signIns: [{ url: ONE, token: 'a b', role: 'user' }] }))];
     const warned = [];
     for (const bytes of written) {
         const at = folder();
@@ -143,6 +143,23 @@ test('a file that can\'t be read is no one\'s: it goes, and the log says only th
         assert.equal(fs.existsSync(fileIn(at)), false);
     }
     assert.deepEqual(warned, ["The sign-ins couldn't be read (SyntaxError)."]);
+});
+
+test('a file that can\'t be opened or decrypted just now is left, for the next start to read', async () => {
+    const at = folder();
+    const first = signInsIn(at);
+    first.set(ONE, signInOf());
+    await first.written();
+    const warned = [];
+    const locked = signInsIn(at, { warn: (what) => warned.push(what) });
+    locked.vault.decrypt = async () => { throw Object.assign(new Error('The keyring is locked.'), { code: 'LOCKED' }); };
+    assert.deepEqual(await locked.load(() => [ONE]), []);
+    assert.equal(locked.get(ONE), null);
+    await locked.written();
+    assert.deepEqual(warned, ["The sign-ins couldn't be read (LOCKED)."]);
+    const next = signInsIn(at);
+    await next.load(() => [ONE]);
+    assert.equal(next.get(ONE).token, 'token-one');
 });
 
 test('a write that fails leaves no file, and the log says only that', async () => {

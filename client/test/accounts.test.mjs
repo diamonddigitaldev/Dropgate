@@ -219,8 +219,11 @@ test('cancelled, or its window closed, every upload waiting there goes without; 
     assert.deepEqual(told.map(([what, , { id }]) => [what, id]), [['ask', one.id], ['ask', plain.id]]);
     accounts.decline(one.id);
     assert.equal(await waiting[0], null);
+    told.length = 0;
     accounts.declineOwner(7);
     assert.equal(await waiting[1], null);
+    // The window may only have hidden to the tray: its dialog goes.
+    assert.deepEqual(told, [['waits', `to ${plain.id}`, false], ['over', 7, plain.id]]);
     told.length = 0;
     accounts.windowReady(7);
     assert.deepEqual(told, []);
@@ -238,6 +241,50 @@ test('an upload that ends while it waits is let go: the question changes with wh
     accounts.release('second');
     assert.equal(await second, null);
     assert.deepEqual(told.at(-1), ['over', 7, one.id]);
+});
+
+test('a run cancelled while its sign-in was checked asks for nothing more: the same upload, tried again, gets the next one', async () => {
+    const checking = later();
+    const { accounts, one } = signedIn({ answers: { session: () => checking.promise, 'sign-in': signInOf({ token: 'token-two' }) } });
+    const first = accounts.credential('upload', one.id, { reason: 'expired', fallback: false }, running);
+    await settled();
+    accounts.release('upload');
+    accounts.signOut(one.id);
+    const second = accounts.credential('upload', one.id, { reason: 'required', fallback: false }, running);
+    await settled();
+    checking.resolve(ENDED);
+    assert.equal(await first, null);
+    await accounts.signIn(one.id, NUMBER);
+    assert.equal(await second, 'token-two');
+});
+
+test('a server removed before the sign-ins were read is signed out of once they are', async () => {
+    const setup = signedIn();
+    await setup.signIns.written();
+    const next = accountsOn(setup.servers, path.dirname(setup.signIns.file));
+    const reading = next.accounts.load();
+    assert.equal(next.accounts.signOut(setup.one.id), false);
+    setup.servers.remove(setup.one.id);
+    await reading;
+    await settled();
+    assert.deepEqual(next.calls, [['sign-out', setup.one.url, { token: 'token-one' }]]);
+    assert.deepEqual(next.told, [['changed']]);
+});
+
+test('a number is rotating until it has been given, and for a moment after; one that failed isn\'t', async (t) => {
+    const answer = later();
+    const { accounts, one, answers } = signedIn({ answers: { rotate: { message: 'No.', code: 'SERVER_UNREACHABLE' } } });
+    await accounts.rotate(one.id);
+    assert.equal(accounts.rotating, false);
+    answers.rotate = () => answer.promise;
+    const rotating = accounts.rotate(one.id);
+    assert.equal(accounts.rotating, true);
+    answer.resolve({ number: NUMBER, token: 'token-two', expiresAt: Date.now() + 1_000 });
+    await rotating;
+    assert.equal(accounts.rotating, true);
+    const now = performance.now();
+    t.mock.method(performance, 'now', () => now + 1_000);
+    assert.equal(accounts.rotating, false);
 });
 
 test('an upload that ended while its sign-in was checked asks nobody', async () => {

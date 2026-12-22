@@ -7,7 +7,9 @@
 // one, Share with Dropgate's too.
 //
 // The plain-HTTP server is the test's server at this machine's LAN address.
+import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { ACCOUNTS_ON, account, newAccount, NO_SUCH_NUMBER, NUMBER_SHOWN, signInRequests, withAccounts } from '../helpers/accounts.mjs';
@@ -64,6 +66,50 @@ async function newUpload(desktop, window, name, seed) {
     await window.locator('#file-input').setInputFiles([desktop.addFile(file)]);
     await expect(uploadCards(window)).toHaveCount(before + 1);
     return uploadCard(window);
+}
+
+/** Hold the answers to one of the app's requests until they're let go: the server has answered each one held. */
+async function hold(app, url) {
+    let letGo;
+    const free = new Promise((resolve) => { letGo = resolve; });
+    let held = 0;
+    await app.app.context().route(url, async (route) => {
+        const response = await route.fetch();
+        held++;
+        await free;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    return { letGo, held: () => held };
+}
+
+/** A slow way to a server: what the app sends gets there late, and not at all if the app has gone by then. */
+async function slowWayTo(server, ms) {
+    const { hostname, port } = new URL(server.baseUrl);
+    const sockets = new Set();
+    const way = net.createServer((socket) => {
+        const on = net.connect(Number(port), hostname);
+        for (const end of [socket, on]) {
+            sockets.add(end);
+            end.on('error', () => {});
+            end.on('close', () => {
+                socket.destroy();
+                on.destroy();
+            });
+        }
+        socket.on('data', (bytes) => setTimeout(() => {
+            if (!on.destroyed) on.write(bytes);
+        }, ms));
+        on.pipe(socket);
+    });
+    way.listen(0, '127.0.0.1');
+    await once(way, 'listening');
+    return {
+        url: `http://127.0.0.1:${way.address().port}`,
+        close() {
+            for (const end of sockets) end.destroy();
+            way.close();
+        },
+    };
 }
 
 /** End every sign-in to an account, as a server's restart does, from outside the app: its number is rotated by someone else signed in. */
@@ -199,6 +245,110 @@ test('Rotate Account Number asks, then shows the new number once, to copy; this 
     expect((await account.signIn(server, next.replaceAll(' ', ''))).status).toBe(201);
 });
 
+test('a new number on its way is always shown: Escape, closing the window and quitting wait for it', async ({ desktop, server, secrets }) => {
+    const will = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    await signIn(window, box, will.number);
+    const answer = await hold(app, '**/api/v4/account/number');
+    await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+    const question = window.getByRole('dialog', { name: 'Rotate Account Number?' });
+    await question.getByRole('button', { name: 'Rotate', exact: true }).click();
+    await expect(question.getByRole('button', { name: 'Rotating…' })).toBeVisible();
+    await expect.poll(answer.held).toBe(1);
+    // The old number is no use now. Chromium closes a dialog at a second Escape by itself.
+    for (let press = 0; press < 4; press++) await window.keyboard.press('Escape');
+    await expect(question).toBeVisible();
+    await app.app.evaluate(({ app: electron, BrowserWindow }) => {
+        BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).close();
+        electron.quit();
+    });
+    await expect(question).toBeVisible();
+    expect(app.running).toBe(true);
+    answer.letGo();
+    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+    const number = shown.getByRole('textbox', { name: 'Account number' });
+    await expect(number).toHaveValue(NUMBER_SHOWN);
+    const next = (await number.inputValue()).replaceAll(' ', '');
+    secrets.addNumber(next);
+    expect((await account.signIn(server, next)).status).toBe(201);
+    await shown.getByRole('button', { name: 'Done' }).click();
+    await app.quit();
+    expect(app.running).toBe(false);
+});
+
+test('a new number that waits its turn behind another dialog is still held open as it shows', async ({ desktop, server, secrets }) => {
+    const next = await startServer({ env: { ...ACCOUNTS_ON, SERVER_NAME: 'Home Server' }, requests: true });
+    try {
+        desktop.alsoAllowed.push(new URL(next.baseUrl).origin);
+        const { number: mine } = await newAccount(server, secrets, { name: 'Will' });
+        const { app, window, box } = await launchWith(desktop);
+        await signIn(window, box, mine);
+        await addServer(window, next.baseUrl);
+        const answer = await hold(app, '**/api/v4/account/number');
+        await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+        await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+        await expect.poll(answer.held).toBe(1);
+        // An upload to the other server asks for a sign-in meanwhile: next in line, before the number.
+        const [, { id }] = savedServers(desktop);
+        await app.app.evaluate(({ BrowserWindow }, server) => {
+            BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).webContents.send('account:ask', { id: server, reason: 'upload', fallback: false });
+        }, id);
+        answer.letGo();
+        const other = signInDialog(window);
+        await expect(other).toContainText('Sign in to Home Server to start your upload.');
+        // For longer than the number is held.
+        await window.waitForTimeout(800);
+        await other.getByRole('button', { name: 'Cancel' }).click();
+        const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+        await expect(shown).toBeVisible();
+        expect(await shown.getByRole('button', { name: 'Done' }).isDisabled(), 'held as it shows').toBe(true);
+        secrets.addNumber((await shown.getByRole('textbox', { name: 'Account number' }).inputValue()).replaceAll(' ', ''));
+        await expect(shown.getByRole('button', { name: 'Done' })).toBeEnabled();
+    } finally {
+        await next.stop();
+    }
+});
+
+test('a sign-out just asked for as the app quits reaches the server, slow as it is, with the transfer window still to start', async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const way = await slowWayTo(server, 300);
+    try {
+        desktop.alsoAllowed.push(way.url);
+        const { app, window, box } = await launchWith(desktop, way.url);
+        await signIn(window, box, number);
+        // With the transfer window gone, as it is once idle, it starts again for this; quit before its page has loaded.
+        await app.app.evaluate(({ app: electron, BrowserWindow }) => {
+            BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/transfer.html')).destroy();
+            electron.once('browser-window-created', () => setImmediate(() => electron.quit()));
+        });
+        const [{ id }] = savedServers(desktop);
+        // The app may be gone before the page hears back.
+        await window.evaluate((saved) => window.electronAPI.signOut(saved), id).catch(() => {});
+        await app.exited();
+        expect(requestsTo(server, 'POST', '/api/v4/account/sign-out')).toHaveLength(1);
+    } finally {
+        way.close();
+    }
+});
+
+test('a sign-in under way as the app quits is kept', async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    const answer = await hold(app, '**/api/v4/account/sign-in');
+    await box.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await enter(window, number);
+    await expect.poll(answer.held).toBe(1);
+    await app.app.evaluate(({ app: electron }) => electron.quit());
+    answer.letGo();
+    await app.exited();
+    expect(fs.existsSync(signInsFile(desktop))).toBe(KEPT);
+
+    const again = await desktop.launch(...NO_KEYRING);
+    const next = await again.window();
+    await openServers(next);
+    await expect(accountBox(next, desktop.serverUrl)).toContainText(KEPT ? 'Signed in as Will.' : 'Sign in to upload to this server.');
+});
+
 test('over plain HTTP each sign-in asks first, and Cancel sends nothing', async ({ desktop, server, secrets, lanUrl }) => {
     const { number } = await newAccount(server, secrets, { name: 'Will' });
     const { window, box } = await launchWith(desktop, lanUrl);
@@ -294,6 +444,36 @@ test('Share with Dropgate with no sign-in opens the window to ask; signed in, it
     await signInDialog(main).getByRole('button', { name: 'Cancel' }).click();
     await expect(uploadStatus(main)).toHaveText('Failed: share Space needs a sign-in.');
     await expect(cardButton(uploadCard(main), 'Retry')).toBeVisible();
+});
+
+test('a window opened for a share stays once a number is rotated in it', async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { app: first } = await launchWith(desktop);
+    await first.quit();
+    const file = madeUpFile('Shared while rotating é.bin', 200_000, 508);
+    secrets.addFiles([file]);
+    const app = await desktop.launch(desktop.addFile(file), '--upload', ...NO_KEYRING);
+    const window = await app.window();
+    const finishing = await hold(app, '**/api/v4/upload/complete');
+    await expect(signInDialog(window)).toBeVisible();
+    await enter(window, number);
+    await expect.poll(finishing.held).toBe(1);
+    await openServers(window);
+    await accountBox(window, desktop.serverUrl).getByRole('button', { name: 'Rotate Account Number' }).click();
+    await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+    const next = shown.getByRole('textbox', { name: 'Account number' });
+    await expect(next).toHaveValue(NUMBER_SHOWN);
+    secrets.addNumber((await next.inputValue()).replaceAll(' ', ''));
+    // Past the moment in which no window showing a new number closes.
+    await window.waitForTimeout(1_200);
+    finishing.letGo();
+    await expect.poll(() => app.eventsOf('clipboard').length, { timeout: 30_000 }).toBe(1);
+    secrets.addLink(app.eventsOf('clipboard')[0].text);
+    // As long as it takes the window to close and the app to quit after a share.
+    await window.waitForTimeout(1_500);
+    expect(app.running).toBe(true);
+    await expect(shown).toBeVisible();
 });
 
 test('with Allow Fallback on, Sign In says what Cancel does, and the upload moves to the next server', async ({ desktop, server, secrets }) => {

@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mock, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { fakeMain } from './helpers/main-process.mjs';
 
 const require = createRequire(import.meta.url);
@@ -25,6 +25,12 @@ const { ENGINE, INTERFACE_UNAVAILABLE, TRANSFERS } = require('../src/constants.j
 const SERVER = { url: 'https://dropgate.test', allowInsecure: false };
 const OPTIONS = { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true };
 const FILES = [{ path: '/secret/plans.bin', name: 'plans.bin', size: 1, mtimeMs: 1 }];
+
+// One left with a window of its own would hold the run for its 30 seconds idle.
+const hosts = [];
+afterEach(() => {
+    for (const host of hosts.splice(0)) host.close();
+});
 
 function setUp(network) {
     const main = fakeMain();
@@ -38,6 +44,7 @@ function setUp(network) {
         onFinished: (id, outcome) => finished.push([id, outcome]),
         ...(network ? { network } : {}),
     });
+    hosts.push(host);
     /** The transfer window's page, ready: main hands it the port and its work. */
     const ready = async (win) => main.invoke(ENGINE.READY, main.transferPage(win.webContents));
     const answer = (win, channel, value = {}) => {
@@ -114,11 +121,16 @@ test('an account call goes to the transfer window with its secret, and its answe
     await ready(win);
     const [, sent] = win.webContents.sent.findLast(([channel]) => channel === ENGINE.ACCOUNT);
     assert.deepEqual({ ...sent, call: null }, { call: null, server: SERVER, action: 'sign-in', number: '1234567890123456' });
-    for (const wrong of [{}, { ...signIn, token: 'two words' }, { ...signIn, role: 'owner' }, { ...signIn, name: '' }, { ...signIn, expiresAt: -1 }, { ...signIn, number: '1234567890123456' }, { message: 'No.' }]) {
-        await assert.rejects(answer(win, ENGINE.ACCOUNT, wrong), /Expected/, JSON.stringify(wrong));
-    }
     await answer(win, ENGINE.ACCOUNT, signIn);
     assert.deepEqual(await signing, signIn);
+    // One main refuses is an answer too: nothing waits on it for good.
+    for (const wrong of [{}, { ...signIn, token: 'two words' }, { ...signIn, role: 'owner' }, { ...signIn, name: '' }, { ...signIn, expiresAt: -1 }, { ...signIn, number: '1234567890123456' }, { message: 'No.' }]) {
+        const refused = host.account(SERVER, 'sign-in', { number: '1234567890123456' });
+        await assert.rejects(answer(win, ENGINE.ACCOUNT, wrong), /Expected/, JSON.stringify(wrong));
+        const { code, message } = await refused;
+        assert.equal(code, null);
+        assert.match(message, /^Expected/);
+    }
 
     for (const [action, value] of [['session', { role: 'admin', name: 'Will', expiresAt: 5 }], ['rotate', { number: '9999888877776666', token: 'token-new', expiresAt: 5 }], ['sign-out', {}],
         ['session', { message: 'Too many attempts.', code: 'RATE_LIMITED', retryAfterMs: 1_000 }]]) {
@@ -138,9 +150,9 @@ test('with the chosen adapter gone, no account call is made', async () => {
     assert.deepEqual(main.windows, []);
 });
 
-test('a server being told of a sign-out holds quitting until it has been', async () => {
+for (const [action, given] of [['sign-out', {}], ['sign-in', { token: 'token-one', expiresAt: 5, role: 'user', name: null }], ['rotate', { number: '9999888877776666', token: 'token-new', expiresAt: 5 }]]) test(`a server asked for a ${action} holds quitting until it answers`, async () => {
     const { host, main, ready, answer } = setUp();
-    const out = host.account(SERVER, 'sign-out', { token: 'token-one' });
+    const out = host.account(SERVER, action, action === 'sign-in' ? { number: '1234567890123456' } : { token: 'token-one' });
     const [win] = main.windows;
     await ready(win);
     assert.equal(host.busy, true);
@@ -148,7 +160,7 @@ test('a server being told of a sign-out holds quitting until it has been', async
     const quitting = host.quit().then(() => { quit = true; });
     await new Promise(setImmediate);
     assert.equal(quit, false);
-    await answer(win, ENGINE.ACCOUNT, {});
+    await answer(win, ENGINE.ACCOUNT, given);
     await out;
     assert.equal(host.busy, false);
     await answer(win, ENGINE.QUIT);

@@ -52,35 +52,49 @@ class SignIns {
      * saved, and only those that haven't ended. A file that can't be read is
      * no use to anyone, and goes. One kept with a keyring that isn't there now
      * is left until something changes.
+     * is left until something changes. One that can't be read or decrypted
+     * just now (held open by something else, the keyring still locked) is left
+     * too: the next start may read it.
      * @param {() => string[]} urls - The saved servers' addresses, once it's been read.
+     * @returns {Promise<{ url: string, token: string }[]>} those left out as their server is no longer saved.
      */
     load(urls) {
-        this.ready = this.#read(urls);
-        return this.ready;
+        const read = this.#read(urls);
+        this.ready = read.then(() => {});
+        return read;
     }
 
     async #read(urls) {
-        if (!fs.existsSync(this.file) || !(await this.#available())) return;
+        if (!fs.existsSync(this.file) || !(await this.#available())) return [];
         let list = [];
-        let again = false;
+        let read;
         try {
-            const read = await this.vault.decrypt(fs.readFileSync(this.file));
-            again = read.again;
+            read = await this.vault.decrypt(fs.readFileSync(this.file));
+        } catch (error) {
+            this.warn(`The sign-ins couldn't be read (${error?.code ?? error?.name ?? 'error'}).`);
+            return [];
+        }
+        try {
             const kept = JSON.parse(read.text);
             if (isRecord(kept, ['version', 'signIns']) && kept.version === FILE_VERSION && Array.isArray(kept.signIns)) list = kept.signIns;
         } catch (error) {
             this.warn(`The sign-ins couldn't be read (${error?.code ?? error?.name ?? 'error'}).`);
         }
         const saved = new Set(urls().map(keyOf));
+        const left = [];
         for (const entry of list) {
             try {
                 const { url, ...signIn } = entry;
-                if (isText(url, 2_048) && saved.has(keyOf(url)) && signIn.expiresAt > this.now()) this.#held.set(keyOf(url), { url, ...signInOf(signIn) });
+                if (!isText(url, 2_048) || signIn.expiresAt <= this.now()) continue;
+                const checked = { url, ...signInOf(signIn) };
+                if (saved.has(keyOf(url))) this.#held.set(keyOf(url), checked);
+                else left.push({ url, token: checked.token });
             } catch {
                 // Not a sign-in: dropped.
             }
         }
-        if (again || this.#held.size !== list.length || list.length === 0) this.#write();
+        if (read.again || this.#held.size !== list.length || list.length === 0) this.#write();
+        return left;
     }
 
     /** Whether sign-ins outlast the app: the system can encrypt them, as far as is known yet. */

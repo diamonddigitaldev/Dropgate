@@ -91,8 +91,8 @@ function createTransferHost({
     const outputs = new Map();
     /** The calls waiting for the transfer window's answer. */
     const calls = new Map();
-    /** How many servers are being told of a sign-out: quitting waits for them. */
-    let signingOut = 0;
+    /** How many sign-ins, sign-outs and new numbers servers are being asked for: quitting waits for them. */
+    let asking = 0;
     /** The finished uploads whose manage tokens the transfer window holds, and the downloads whose links it holds, by ID: never the tokens or links. */
     const kept = new Set();
     /** The file service's exit, while it runs. */
@@ -149,7 +149,18 @@ function createTransferHost({
         fromTransferWindow(event);
         const answer = isId(call) ? calls.get(call) : undefined;
         if (!answer) throw new Error('Expected the answer to a call.');
-        const checked = answerOf(answer.kind, value);
+        let checked;
+        try {
+            checked = answerOf(answer.kind, value);
+        } catch (error) {
+            // A server's own answer can be refused here: what asked would wait for good.
+            if (answer.account) {
+                calls.delete(call);
+                answer.reject(error);
+                idleSoon();
+            }
+            throw error;
+        }
         calls.delete(call);
         answer.resolve(checked);
         idleSoon();
@@ -305,7 +316,7 @@ function createTransferHost({
         const id = randomUUID();
         const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : channel === ENGINE.ACCOUNT ? payload.action : 'pause';
         return new Promise((resolve, reject) => {
-            calls.set(id, { kind, resolve, reject });
+            calls.set(id, { kind, account: channel === ENGINE.ACCOUNT, resolve, reject });
             send(channel, { ...payload, call: id });
         });
     }
@@ -348,7 +359,8 @@ function createTransferHost({
         async account(server, action, secret) {
             const refused = network.refusal();
             if (refused) return { code: INTERFACE_UNAVAILABLE, message: refused };
-            if (action === 'sign-out') signingOut++;
+            const counts = action !== 'session';
+            if (counts) asking++;
             try {
                 const answer = await call(ENGINE.ACCOUNT, { server, action, ...secret });
                 const since = answer.message === undefined ? null : network.refusal();
@@ -356,7 +368,7 @@ function createTransferHost({
             } catch (error) {
                 return { code: null, message: error.message };
             } finally {
-                if (action === 'sign-out') signingOut--;
+                if (counts) asking--;
             }
         },
 
@@ -457,9 +469,9 @@ function createTransferHost({
             idleSoon();
         },
 
-        /** Whether an upload is running there, paused or not, or a server is being told of a sign-out. */
+        /** Whether an upload is running there, paused or not, or a server is being asked for a sign-in, a sign-out or a new number. */
         get busy() {
-            return running.size > 0 || signingOut > 0;
+            return running.size > 0 || asking > 0;
         },
 
         /** Whether the transfer window holds a finished upload's manage token: quitting asks it to forget them. */
@@ -474,7 +486,7 @@ function createTransferHost({
          * uploads' outcomes reach onFinished as they end.
          */
         async quit() {
-            if (!win || (running.size === 0 && kept.size === 0 && signingOut === 0)) return;
+            if (!win || (running.size === 0 && kept.size === 0 && asking === 0)) return;
             kept.clear();
             let timer;
             const waited = new Promise((resolve) => {

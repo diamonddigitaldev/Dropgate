@@ -278,8 +278,17 @@ const ACCOUNT_CALLS = {
     },
 };
 
-// Core's words and code, which never hold what it was given.
-engine.onAccount(async ({ call, server, action, ...secret }) => {
+/** The account calls under way: quitting waits for them. */
+const accountCalls = new Set();
+
+engine.onAccount((asked) => {
+    const answered = answerAccount(asked);
+    accountCalls.add(answered);
+    answered.finally(() => accountCalls.delete(answered));
+});
+
+/** Answer one, with core's words and code where it failed, which never hold what it was given. */
+async function answerAccount({ call, server, action, ...secret }) {
     let value;
     try {
         value = await ACCOUNT_CALLS[action]((await clientFor(server)).account, secret);
@@ -291,7 +300,7 @@ engine.onAccount(async ({ call, server, action, ...secret }) => {
         };
     }
     engine.answer(call, value);
-});
+}
 
 // --- Transfers ---
 
@@ -525,7 +534,8 @@ engine.onQuit(async ({ call }) => {
     const operations = [...running.values()].map(({ operation }) => operation);
     for (const operation of operations) operation.cancel();
     await Promise.allSettled(operations.map((operation) => operation.result));
-    while (requests.size > 0) await Promise.allSettled([...requests]);
+    // One asked for just now may not have made its request yet.
+    while (requests.size > 0 || accountCalls.size > 0) await Promise.allSettled([...requests, ...accountCalls]);
     engine.answer(call, {});
 });
 

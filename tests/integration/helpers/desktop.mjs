@@ -138,6 +138,8 @@ export class DesktopApp {
         /** The end of what it wrote to stderr, but D-Bus's complaints: a crash's own lines are there. */
         this.stderr = [];
         const child = app.process();
+        /** Kept, as Playwright no longer gives it once the app has quit. */
+        this.child = child;
         child.once('exit', (code, signal) => {
             this.ended = { code, signal };
         });
@@ -204,13 +206,12 @@ export class DesktopApp {
 
     /** Whether the app is still running. */
     get running() {
-        const child = this.app.process();
-        return child.exitCode === null && child.signalCode === null;
+        return this.child.exitCode === null && this.child.signalCode === null;
     }
 
     /** Wait for the app to quit by itself, and return its exit code. The wait ends well inside a test's time, so a hang gets its report. */
     exited(timeout = 30_000) {
-        return exitOf(this.app.process(), timeout, 'The desktop app');
+        return exitOf(this.child, timeout, 'The desktop app');
     }
 
     /** Quit, as Exit in the app's menu does. */

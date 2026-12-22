@@ -23,11 +23,18 @@ const { plainHttpOf, serverOf } = require('./servers');
 /** Core's codes for a sign-in that's over, so asking again is the way on. */
 const ENDED_CODES = Object.freeze(['AUTH_EXPIRED', 'AUTH_REQUIRED', 'ACCOUNT_DISABLED', 'CAPABILITY_UNSUPPORTED']);
 
+/** How long a new number is only just shown: a press meant for the wait before it doesn't close its window. */
+const NEW_NUMBER_MS = 1_000;
+
 class Accounts {
     /** @type {Map<string, { reason: 'upload' | 'expired', owner: number, waiting: Map<string, { fallback: boolean, resolve: (token: string | null) => void }> }>} The sign-ins asked for, by their server's ID. */
     #questions = new Map();
     /** @type {Map<string, Promise<unknown>>} The numbers being rotated, by their server's address: until it's known, a token that stopped working may only have been replaced. */
     #rotating = new Map();
+    /** @type {Map<string, { over: boolean }>} Each upload's latest wish for a sign-in: over once that run of it has ended, as Retry runs it again under the same ID. */
+    #asking = new Map();
+    /** When the last new number was given to the page. */
+    #numberAt = -Infinity;
 
     /**
      * @param {object} options
@@ -42,6 +49,13 @@ class Accounts {
      */
     constructor({ signIns, servers, ask, changed, bringForward, show, over, waits }) {
         Object.assign(this, { signIns, servers, ask, changed, bringForward, show, over, waits });
+    }
+
+    /** Read the sign-ins kept. One whose server was removed before they were read is ended there now, as removing it says. */
+    async load() {
+        const left = await this.signIns.load(() => this.servers.list().servers.map(({ url }) => url));
+        for (const { url, token } of left) this.#end(url, token);
+        this.changed();
     }
 
     /**
@@ -114,13 +128,21 @@ class Accounts {
         this.#rotating.set(key, rotating);
         try {
             const answer = await rotating;
-            if (answer.message === undefined) return answer;
+            if (answer.message === undefined) {
+                this.#numberAt = performance.now();
+                return answer;
+            }
             const ended = ENDED_CODES.includes(answer.code);
             if (ended) this.signIns.drop(url, held.token);
             return { ...answer, ended };
         } finally {
             if (this.#rotating.get(key) === rotating) this.#rotating.delete(key);
         }
+    }
+
+    /** Whether a new number is on its way, or only just shown: the window that shows it, this once, has to stay. */
+    get rotating() {
+        return this.#rotating.size > 0 || performance.now() - this.#numberAt < NEW_NUMBER_MS;
     }
 
     /**
@@ -144,18 +166,23 @@ class Accounts {
      * @returns {Promise<string | null>} The token, or null for none.
      */
     async credential(upload, id, { reason, fallback }, running) {
+        const ask = this.#asking.get(upload) ?? { over: false };
+        this.#asking.set(upload, ask);
         await this.signIns.ready;
         const url = this.servers.get(id)?.url;
         if (!url) return null;
         const held = this.signIns.get(url);
         // The server's word is that a token ended, not that this one did: Rotate, or signing in again, gives a new one while an upload holds the old.
         if (held && (reason === 'required' || await this.#stillIn(url, held.token))) return this.signIns.get(url)?.token ?? held.token;
-        if (!running()) return null;
+        if (ask.over || !running()) return null;
         return new Promise((resolve) => this.#wait(id, upload, { fallback, resolve }, reason === 'expired' ? 'expired' : 'upload'));
     }
 
     /** The upload has ended: it waits for no sign-in. */
     release(upload) {
+        const ask = this.#asking.get(upload);
+        if (ask) ask.over = true;
+        this.#asking.delete(upload);
         for (const [id, question] of this.#questions) {
             const waiting = question.waiting.get(upload);
             if (!waiting) continue;
@@ -176,9 +203,13 @@ class Accounts {
         this.#settle(id, null);
     }
 
-    /** A window is closing: what it was asked is cancelled. */
+    /** A window is closing: what it was asked is cancelled, and its dialog goes, as it may only hide to the tray. */
     declineOwner(owner) {
-        for (const [id, question] of this.#questions) if (question.owner === owner) this.#settle(id, null);
+        for (const [id, question] of this.#questions) {
+            if (question.owner !== owner) continue;
+            this.#settle(id, null);
+            this.over(owner, id);
+        }
     }
 
     /** A window's page has set itself up: it's asked what waits for it. */
