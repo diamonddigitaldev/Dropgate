@@ -214,18 +214,20 @@ function uploadsToStart(request, startable) {
 }
 
 /**
- * Whether an address's host is an account number or an invite's secret, whole,
- * cut short or with something round it, pasted where an address goes. Asked
- * for as a server, it would be in a request's URL and a DNS lookup. Next to no
- * real host is as long with no dot in it, and none has a "%".
+ * Whether an address's host, as the request would have it, ends in an account
+ * number or an invite's secret: whole, with something round it, or cut short
+ * by a few characters (13 digits and 32 characters are enough). Asked for as
+ * a server, it would be in a request's URL and a DNS lookup. No domain ends
+ * like that, and next to no name on a home network does.
  */
 function isCredential(address) {
-    const host = address.replace(/^https?:\/\//i, '').split(/[/?#]/)[0].split('@').at(-1);
+    let host = address;
+    try {
+        host = new URL(/^https?:/i.test(address) ? address : `https://${address}`).hostname;
+    } catch { /* No host: as typed. */ }
     if (host.startsWith('[')) return false; // IPv6
-    if (host.includes('%')) return true;
-    const name = host.replace(/:\d*$/, '').replace(/^[^a-z0-9_-]+|[^a-z0-9_-]+$/gi, '');
-    if (name.includes('.')) return false;
-    return /[a-z0-9_-]{32}/i.test(name) || (!/[a-z]/i.test(name) && name.replace(/\D/g, '').length >= 12);
+    const end = host.replace(/[.]$/, '').split('.').at(-1);
+    return /[a-z0-9_-]{32}/i.test(end) || /[0-9](?:-*[0-9]){12}/.test(end);
 }
 
 /**
