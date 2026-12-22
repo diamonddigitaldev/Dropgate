@@ -23,9 +23,10 @@ const path = require('node:path');
 
 const LOG = path.join(process.cwd(), 'requests.jsonl');
 const BODIES = process.env.DROPGATE_TEST_REQUEST_BODIES !== '0';
-fs.writeFileSync(LOG, '');
+// Kept open: opening it for every piece held a large upload up for seconds, as Firefox sends its body in small ones.
+const log = fs.openSync(LOG, 'w');
 
-const write = (entry) => fs.appendFileSync(LOG, `${JSON.stringify(entry)}\n`);
+const write = (entry) => fs.writeSync(log, `${JSON.stringify(entry)}\n`);
 const now = () => Math.round(performance.timeOrigin + performance.now());
 let count = 0;
 
