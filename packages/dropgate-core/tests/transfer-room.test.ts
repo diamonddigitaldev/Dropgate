@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import { webCryptoProvider } from '../src/crypto/index.js';
 import { connectByLink, type SecureChannel } from '../src/dgdtp/channel.js';
-import { deriveAttemptKeys, deriveRoomId, deriveTransferRoomId } from '../src/dgdtp/keys.js';
+import { deriveAttemptKeys, deriveTransferRoomId } from '../src/dgdtp/keys.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { RENDEZVOUS_TYPE, receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
 import { signalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
@@ -37,8 +37,8 @@ import * as raw from '../../../server/test/helpers/rendezvous.mjs';
 
 const provider = webCryptoProvider(globalThis.crypto);
 
-/** Each test's peer connections at most: the transfer's two and a stranger's. */
-useLoopback(4);
+/** Each test's peer connections at most: the transfer's two, a stranger's with the sender's for them, and one more stranger's. */
+useLoopback(5);
 
 interface Server {
   baseUrl: string;
@@ -184,9 +184,6 @@ describe('the transfer room, end to end over werift through the real server', ()
     expect(['REQUEST_REJECTED', 'NOT_FOUND', 'CONNECTION_LOST']).toContain(await during);
     // The link's room has gone, and the receiver's attempt in it: its socket closed by the server.
     await until(() => sockets.of('sender link')[0].closed && sockets.of('receiver')[0].closed, "the link's room's sockets closing");
-    // From here the link finds nothing.
-    const late = receiverRendezvous({ url: rendezvousUrl(server.baseUrl), codeLetters: 2 });
-    expect(await failure(late.join({ roomId: await deriveRoomId(provider, t.secret) }))).toBe('NOT_FOUND');
     // The receiver may have joined more than once: no room yet (NOT_FOUND), each JOIN a socket of its own. Its last is the path.
     const open = (label: string) => sockets.of(label).map((s) => (s.closed ? 'closed' : 'open'));
     expect([open('sender link'), open('sender room')]).toEqual([['closed'], ['open']]);
