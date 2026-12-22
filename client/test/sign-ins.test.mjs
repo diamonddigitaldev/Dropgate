@@ -131,7 +131,7 @@ test('a sign-in changes only while it has the token it was asked about', () => {
 });
 
 test('a file that can\'t be read is no one\'s: it goes, and the log says only that', async () => {
-    const written = [await vaultWith().encrypt('not ours'), await vaultWith().encrypt('{"version":2,"signIns":[]}'), await vaultWith().encrypt(JSON.stringify({ version: 1, signIns: [{ url: ONE, token: 'a b', role: 'user' }] }))];
+    const written = [await vaultWith().encrypt('not ours'), await vaultWith().encrypt(JSON.stringify({ version: 2, signIns: [{ url: ONE, ...signInOf() }] })), await vaultWith().encrypt(JSON.stringify({ version: 1, signIns: [{ url: ONE, token: 'a b', role: 'user' }] }))];
     const warned = [];
     for (const bytes of written) {
         const at = folder();
@@ -209,4 +209,83 @@ test('Linux\'s basic_text is no keyring: it hides nothing', async () => {
     assert.equal(await vaultOf(storage('kwallet6', false), 'linux').available(), false);
     // Only Linux has backends to ask about.
     assert.equal(await vaultOf({ isAsyncEncryptionAvailable: async () => true }, 'win32').available(), true);
+});
+
+test('a server removed since is only told of a sign-in that still stands', async () => {
+    const at = folder();
+    const first = signInsIn(at, { now: () => 0 });
+    first.set(ONE, signInOf({ expiresAt: 1_000 }));
+    first.set(TWO, signInOf({ token: 'token-two', expiresAt: 1_001 }));
+    await first.written();
+    assert.deepEqual(await signInsIn(at, { now: () => 1_000 }).load(() => []), [{ url: TWO, token: 'token-two' }]);
+});
+
+test('one replaced while it is being written never reaches the file, which is only ever put there whole', async (t) => {
+    const at = folder();
+    const vault = vaultWith();
+    const { encrypt } = vault;
+    const going = [];
+    vault.encrypt = async (text) => {
+        await new Promise((resolve) => { going.push(resolve); });
+        return encrypt(text);
+    };
+    const written = t.mock.method(fs, 'writeFileSync');
+    const signIns = new SignIns({ file: fileIn(at), vault });
+    const settled = () => new Promise(setImmediate);
+    signIns.set(ONE, signInOf());
+    await settled();
+    signIns.set(ONE, signInOf({ token: 'token-two' }));
+    going[0]();
+    await settled();
+    assert.equal(going.length, 2);
+    assert.deepEqual(fs.readdirSync(at), [], 'the first is dropped');
+    going[1]();
+    await signIns.written();
+    assert.equal((await keptIn(at)).signIns[0].token, 'token-two');
+    // Written beside it, then moved into place, and only this user may read it (Windows keeps the profile's own rules).
+    assert.deepEqual(written.mock.calls.map(({ arguments: [file, , options] }) => [file, options]), [[`${fileIn(at)}.new`, { mode: 0o600 }]]);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(fileIn(at)).mode & 0o777, 0o600);
+});
+
+test('one left half-written goes with the last sign-in too', async () => {
+    const at = folder();
+    const signIns = signInsIn(at);
+    signIns.set(ONE, signInOf());
+    await signIns.written();
+    fs.writeFileSync(`${fileIn(at)}.new`, 'left by a crash');
+    signIns.drop(ONE);
+    assert.deepEqual(fs.readdirSync(at), []);
+});
+
+test('a sign-in made while the file is still being read is kept beside those in it', async () => {
+    const at = folder();
+    const first = signInsIn(at);
+    first.set(ONE, signInOf());
+    await first.written();
+    const vault = vaultWith();
+    let answer;
+    vault.available = () => {
+        vault.available = async () => true;
+        return new Promise((resolve) => { answer = resolve; });
+    };
+    const next = new SignIns({ file: fileIn(at), vault });
+    const reading = next.load(() => [ONE, TWO]);
+    next.set(TWO, signInOf({ token: 'token-two' }));
+    await new Promise(setImmediate);
+    answer(true);
+    await reading;
+    await next.written();
+    assert.deepEqual([next.get(ONE)?.token, next.get(TWO)?.token], ['token-one', 'token-two']);
+    assert.equal((await keptIn(at)).signIns.length, 2);
+});
+
+test("a system that can't say whether it encrypts counts as one that doesn't", async () => {
+    const at = folder();
+    const vault = vaultWith();
+    vault.available = async () => { throw new Error('No answer.'); };
+    const warned = [];
+    const signIns = new SignIns({ file: fileIn(at), vault, warn: (what) => warned.push(what) });
+    signIns.set(ONE, signInOf());
+    await signIns.written();
+    assert.deepEqual([signIns.keeps, warned, fs.readdirSync(at)], [false, [], []]);
 });

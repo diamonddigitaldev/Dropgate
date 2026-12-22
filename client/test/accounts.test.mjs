@@ -345,11 +345,12 @@ test('an invite being redeemed keeps the window until its number is shown; one w
 
     const late = later();
     answers.redeem = () => late.promise;
+    accounts.signOut(one.id);
     const last = accounts.redeem(one.id, INVITE);
     await settled();
     accounts.windowReady(7);
     late.resolve(joined());
-    await last;
+    assert.equal((await last).number, NUMBER, 'redeemed, though nobody sees its number');
     assert.equal(accounts.numberDue, false);
 });
 
@@ -510,4 +511,83 @@ test('an invite is used after a sign-out while the server was asked about the si
     checking.resolve({ role: 'user', name: 'Will', expiresAt: Date.now() + 1e6 });
     assert.equal((await joining).number, NUMBER);
     assert.equal(signIns.get(one.url).token, joined().token);
+});
+
+for (const code of ['AUTH_EXPIRED', 'AUTH_REQUIRED', 'ACCOUNT_DISABLED', 'CAPABILITY_UNSUPPORTED']) {
+    test(`a server that answers ${code} has ended the sign-in kept for it: a check, Rotate and Manage Accounts each drop it`, async () => {
+        const why = { message: 'No.', code };
+        const ways = {
+            session: (accounts, id) => accounts.checked(id, FOUND),
+            rotate: async (accounts, id) => assert.equal((await accounts.rotate(id)).ended, true),
+            accounts: async (accounts, id) => assert.equal((await accounts.list(id)).ended, true),
+        };
+        for (const [action, ask] of Object.entries(ways)) {
+            const { accounts, one, signIns } = signedIn({ answers: { [action]: why } }, { role: 'admin' });
+            await ask(accounts, one.id);
+            assert.equal(signIns.get(one.url), null, action);
+        }
+    });
+}
+
+test("a server's address in another case is the same server: a sign-in there waits for its invite, and an invite for its new number", async () => {
+    const LOUD = 'https://ONE.test';
+    const answer = later();
+    const first = setUp({ answers: { redeem: () => answer.promise, 'sign-in': signInOf({ token: 'token-other' }) } });
+    const joining = first.accounts.join(LOUD, INVITE, first.accounts.page, () => first.one);
+    await settled();
+    const signing = first.accounts.signIn(first.one.id, NUMBER);
+    await settled();
+    assert.deepEqual(first.calls.map(([action]) => action), ['redeem']);
+    answer.resolve(joined());
+    assert.equal((await joining).number, NUMBER);
+    assert.match((await signing).message, /already signed in/);
+
+    const rotated = later();
+    const { accounts, one, signIns, calls } = signedIn({ answers: { rotate: () => rotated.promise, session: ENDED, redeem: joined() } });
+    const rotating = accounts.rotate(one.id);
+    const other = accounts.join(LOUD, INVITE, accounts.page, () => one);
+    await settled();
+    rotated.resolve({ number: '9999888877776666', token: 'token-new', expiresAt: Date.now() + 5e6 });
+    await rotating;
+    assert.match((await other).message, /already signed in/);
+    assert.equal(signIns.get(one.url).token, 'token-new');
+    assert.ok(!calls.some(([action]) => action === 'redeem'), 'the invite is still good');
+});
+
+test('a sign-in waiting for one that broke goes ahead', async () => {
+    let broken = true;
+    const { accounts, one, signIns } = setUp({
+        answers: {
+            'sign-in': () => {
+                if (!broken) return signInOf();
+                broken = false;
+                throw new Error('Broken.');
+            },
+        },
+    });
+    const first = accounts.signIn(one.id, NUMBER);
+    const second = accounts.signIn(one.id, NUMBER);
+    await assert.rejects(first, /Broken/);
+    assert.equal(await second, null);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+});
+
+test('a number shown twice over never hides that the next one is still to be shown', async () => {
+    const { accounts, one } = signedIn({ answers: { rotate: { number: NUMBER, token: 'token-two', expiresAt: Date.now() + 60_000 } } });
+    accounts.numberShown();
+    await accounts.rotate(one.id);
+    assert.equal(accounts.numberDue, true);
+});
+
+test('an upload, and Manage Accounts, wait for the sign-ins kept to be read, rather than ask for another', async () => {
+    const setup = signedIn({}, { role: 'admin' });
+    await setup.signIns.written();
+    const next = accountsOn(setup.servers, path.dirname(setup.signIns.file), { answers: { accounts: { accounts: [], invites: [] } } });
+    const reading = next.accounts.load();
+    const credential = next.accounts.credential('upload', setup.one.id, { reason: 'required', fallback: false }, running);
+    const list = next.accounts.list(setup.one.id);
+    await reading;
+    assert.equal(await credential, 'token-one');
+    assert.deepEqual(await list, { accounts: [], invites: [] });
+    assert.ok(!next.told.some(([what]) => what === 'ask'), 'nobody is asked');
 });

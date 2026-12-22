@@ -12,13 +12,15 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
-import { ACCOUNTS_ON, account, newAccount, NO_SUCH_NUMBER, NUMBER_SHOWN, signInRequests, withAccounts } from '../helpers/accounts.mjs';
+import {
+    ACCOUNTS_ON, account, enterNumber, newAccount, NO_SUCH_NUMBER, NUMBER_SHOWN, openHome, openMenu, signInDialog as webSignInDialog, signInFromCorner, signInRequests, withAccounts,
+} from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { accountBox, endSignIns, enter, hold, KEPT, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
     addServer, cardButton, expect, openServers, plainHttpQuestion, savedServers, serverRow, serverStatus, shareWhileOpen, test, uploadButton, uploadCard, uploadCards,
-    uploadsStarted, uploadStatus,
+    uploadLink, uploadsStarted, uploadStatus,
 } from '../helpers/desktop.mjs';
 
 test.use({ serverEnv: { ...ACCOUNTS_ON, SERVER_NAME: 'share Space' } });
@@ -119,11 +121,16 @@ test('the Account box signs in, saying what went wrong where the help was; the s
     await cardButton(card, 'Upload').click();
     await window.getByRole('alertdialog', { name: 'Upload Security Warning' }).getByRole('button', { name: 'Upload Anyway' }).click({ timeout: 2_000 }).catch(() => {});
     await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+    const link = await uploadLink(window).inputValue();
+    secrets.addLink(link);
     await app.quit();
 
     expect(fs.existsSync(signInsFile(desktop)), 'the sign-ins file').toBe(KEPT);
     const held = { texts: [will.number, grouped(will.number), 'William Example', 'Will Example', ...secrets.tokens], bytes: [] };
     expect(heldIn(desktop.profile, held), 'a number, a name or a token in the profile').toEqual([]);
+    const { pathname, hash } = new URL(link);
+    const uploaded = ['Signed in é.bin', desktop.folder, link, pathname.slice(1), ...(hash ? [hash.slice(1)] : [])];
+    expect(heldIn(desktop.profile, { texts: uploaded, bytes: [] }), 'what the profile holds of the upload').toEqual([]);
     if (KEPT) expect(fs.readFileSync(signInsFile(desktop)).includes(new URL(desktop.serverUrl).host), 'which servers, in plain').toBe(false);
 
     const again = await desktop.launch(...NO_KEYRING);
@@ -193,6 +200,58 @@ test('Rotate Account Number asks, then shows the new number once, to copy; this 
     await expect(box).toContainText('Signed in as Will.');
     expect((await account.signIn(server, will.number)).status).toBe(401);
     expect((await account.signIn(server, next.replaceAll(' ', ''))).status).toBe(201);
+});
+
+test('the web UI and the app signed in to one account: whichever rotates its number stays signed in, and the other is asked to sign in again', async ({ desktop, page, server, secrets }) => {
+    const will = await newAccount(server, secrets, { name: 'Will' });
+    const { window, box } = await launchWith(desktop);
+    await signIn(window, box, will.number);
+    await openHome(page);
+    await signInFromCorner(page, will.number);
+
+    // The web UI rotates. The app's next upload asks, and goes ahead with the new number.
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+    await page.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+    await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
+    const second = (await page.locator('#rotateNumber').inputValue()).replaceAll(' ', '');
+    secrets.addNumber(second);
+    await page.locator('#rotateDone').click();
+    await expect(page.locator('#rotateModal')).toBeHidden();
+    await newUpload(desktop, window, 'After the web UI rotated é.bin', 511);
+    await uploadButton(window).click();
+    await expect(signInDialog(window)).toBeVisible();
+    await expect(uploadStatus(window)).toHaveText('Waiting for your sign-in…');
+    const old = await enter(window, will.number);
+    await expect(old).toContainText('No account has that number.');
+    await expect(await enter(window, second)).toBeHidden();
+    await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+
+    // The app rotates. The web UI's next upload asks, and goes ahead with the new number.
+    await openServers(window);
+    await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+    await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+    const third = (await shown.getByRole('textbox', { name: 'Account number' }).inputValue()).replaceAll(' ', '');
+    secrets.addNumber(third);
+    await shown.getByRole('button', { name: 'Done' }).click();
+    await expect(shown).toBeHidden();
+    const file = madeUpFile('After the app rotated é.bin', 200_000, 512);
+    secrets.addFiles([file]);
+    await page.locator('#fileInput').setInputFiles([{ name: file.name, mimeType: 'application/octet-stream', buffer: file.buffer }]);
+    await page.locator('#startBtn').click();
+    await expect(webSignInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has ended. Sign in again to carry on.');
+    await enterNumber(page, second);
+    await expect(webSignInDialog(page)).toContainText('No account has that number.');
+    await enterNumber(page, third);
+    await expect(webSignInDialog(page)).toBeHidden();
+    await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
+    secrets.addLink(await page.locator('#shareLink').inputValue());
+
+    // The app's own sign-in outlived its rotation.
+    await newUpload(desktop, window, 'Still signed in é.bin', 513);
+    await uploadButton(window).click();
+    await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
 });
 
 test('a new number on its way is always shown: Escape, closing the window and quitting wait for it', async ({ desktop, server, secrets }) => {
@@ -504,4 +563,116 @@ test('with Allow Fallback on, Sign In says what Cancel does, and the upload move
     } finally {
         await next.stop();
     }
+});
+
+test('closing the window on Sign In stops the upload that asked, and the app quits', async ({ desktop }) => {
+    const { app, window } = await launchWith(desktop);
+    await newUpload(desktop, window, 'Closed on é.bin', 514);
+    await uploadButton(window).click();
+    await expect(signInDialog(window)).toBeVisible();
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).close());
+    // Nothing is left to do, so nothing stays behind, in the tray or anywhere else.
+    await app.exited(15_000);
+});
+
+test("Sign In never says the next server is tried where it isn't: no server below, Allow Fallback off, or an upload already begun, which stays where it is", async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const next = await startServer({ env: { ENABLE_UPLOAD: 'true', SERVER_NAME: 'Home Server' }, requests: true });
+    try {
+        desktop.alsoAllowed.push(new URL(next.baseUrl).origin);
+        const { app, window, box } = await launchWith(desktop);
+        const allowFallback = serverRow(window, desktop.serverUrl).getByRole('switch', { name: 'Allow Fallback' });
+        const says = signInDialog(window).getByText('If you cancel, the next server is tried.');
+        /** Start an upload signed out, and cancel its Sign In, which says nothing of another server: it fails there. */
+        const refused = async (name, seed, why) => {
+            await newUpload(desktop, window, name, seed);
+            await uploadButton(window).click();
+            await expect(signInDialog(window)).toBeVisible();
+            await expect(says).toBeHidden();
+            await signInDialog(window).getByRole('button', { name: 'Cancel' }).click();
+            await expect(uploadStatus(window)).toHaveText(why);
+        };
+        await allowFallback.click();
+        await refused('No server below é.bin', 515, 'Failed: share Space needs a sign-in. No server is saved below it to try.');
+
+        await addServer(window, next.baseUrl);
+        await openServers(window);
+        await allowFallback.click();
+        await refused('Not allowed é.bin', 516, 'Failed: share Space needs a sign-in.');
+
+        // Its sign-in ends part-way.
+        await openServers(window);
+        await allowFallback.click();
+        await signIn(window, box, number);
+        let letGo;
+        const free = new Promise((resolve) => { letGo = resolve; });
+        let chunks = 0;
+        await app.app.context().route('**/api/v4/upload/chunks/*', async (route) => {
+            chunks++;
+            await free;
+            await route.continue();
+        });
+        await newUpload(desktop, window, 'Begun é.bin', 517);
+        await uploadButton(window).click();
+        await expect.poll(() => chunks, { message: 'the chunk on its way' }).toBe(1);
+        secrets.addNumber(await endSignIns(server, number));
+        letGo();
+        await expect(signInDialog(window)).toContainText('Your sign-in to share Space has ended. Sign in again to carry on.');
+        await expect(says).toBeHidden();
+        await signInDialog(window).getByRole('button', { name: 'Cancel' }).click();
+        await expect(uploadStatus(window)).toHaveText(/^Failed: /);
+        expect(uploadsStarted(next)).toHaveLength(0);
+    } finally {
+        await next.stop();
+    }
+});
+
+test('Rotate Account Number with a sign-in that has ended asks for another', async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { window, box } = await launchWith(desktop);
+    await signIn(window, box, number);
+    const next = await endSignIns(server, number);
+    secrets.addNumber(next);
+    const rotate = async () => {
+        await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+        await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+    };
+    await rotate();
+    await expect(signInDialog(window)).toContainText('Sign in to share Space.');
+    await expect(await enter(window, next)).toBeHidden();
+    await expect(box).toContainText('Signed in as Will.');
+    await rotate();
+    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+    const shownNumber = shown.getByRole('textbox', { name: 'Account number' });
+    await expect(shownNumber).toHaveValue(NUMBER_SHOWN);
+    secrets.addNumber((await shownNumber.inputValue()).replaceAll(' ', ''));
+    // The app doesn't quit on a new number that has only just been shown.
+    await shown.getByRole('button', { name: 'Done' }).click();
+    await expect(shown).toBeHidden();
+});
+
+test("quitting waits for a slow keyring to keep a sign-in, and asks for no new number meanwhile, as nobody would see it", async ({ desktop, server, secrets }) => {
+    test.skip(!KEPT, 'nothing is kept with no keyring');
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    await app.app.evaluate(({ safeStorage }) => {
+        const encrypt = safeStorage.encryptStringAsync.bind(safeStorage);
+        safeStorage.encryptStringAsync = async (text) => {
+            await new Promise((resolve) => { setTimeout(resolve, 3_000); });
+            return encrypt(text);
+        };
+    });
+    await signIn(window, box, number);
+    await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+    const question = window.getByRole('dialog', { name: 'Rotate Account Number?' });
+    await expect(question).toBeVisible();
+    await app.app.evaluate(({ app: electron }) => electron.quit());
+    // The app may be gone before the page hears back.
+    await question.getByRole('button', { name: 'Rotate', exact: true }).click({ timeout: 2_000 }).catch(() => {});
+    await app.exited();
+    expect(requestsTo(server, 'POST', '/api/v4/account/number'), 'new numbers asked for').toHaveLength(0);
+    expect(fs.existsSync(signInsFile(desktop)), 'the sign-ins file').toBe(true);
+    const next = await (await desktop.launch()).window();
+    await openServers(next);
+    await expect(accountBox(next, desktop.serverUrl)).toContainText('Signed in as Will.');
 });

@@ -252,6 +252,7 @@ test('an admin manages accounts and invites with the web admin page off', async 
     await press(row(window, 'Accounts', 'Samira'), 'Remove');
     await press(question, 'Remove');
     await expect(list.getByRole('list', { name: 'Accounts' }).getByRole('listitem')).toHaveCount(1);
+    expect(await withAccounts(server, (accounts) => accounts.listAccounts().map(({ name }) => name)), 'the accounts the server has').toEqual(['Will']);
     await list.getByText('Close', { exact: true }).click();
     await expect(box.getByRole('button', { name: 'Manage Accounts' })).toBeFocused();
 

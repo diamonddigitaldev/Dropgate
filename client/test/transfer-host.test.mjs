@@ -124,7 +124,7 @@ test('an account call goes to the transfer window with its secret, and its answe
     await answer(win, ENGINE.ACCOUNT, signIn);
     assert.deepEqual(await signing, signIn);
     // One main refuses is an answer too: nothing waits on it for good.
-    for (const wrong of [{}, { ...signIn, token: 'two words' }, { ...signIn, role: 'owner' }, { ...signIn, name: '' }, { ...signIn, expiresAt: -1 }, { ...signIn, number: '1234567890123456' }, { message: 'No.' }]) {
+    for (const wrong of [{}, { ...signIn, token: 'two words' }, { ...signIn, role: 'owner' }, { ...signIn, name: '' }, { ...signIn, expiresAt: -1 }, { ...signIn, number: '1234567890123456' }, { ...signIn, token: 'x'.repeat(8_195) }, { message: 'No.' }]) {
         const refused = host.account(SERVER, 'sign-in', { number: '1234567890123456' });
         await assert.rejects(answer(win, ENGINE.ACCOUNT, wrong), /Expected/, JSON.stringify(wrong));
         const { code, message } = await refused;
@@ -148,6 +148,23 @@ test('with the chosen adapter gone, no account call is made', async () => {
     const { host, main } = setUp({ refusal: () => 'Ethernet isn\'t connected.', whenSettled: async () => {} });
     assert.deepEqual(await host.account(SERVER, 'sign-in', { number: '1234567890123456' }), { code: INTERFACE_UNAVAILABLE, message: 'Ethernet isn\'t connected.' });
     assert.deepEqual(main.windows, []);
+});
+
+test('an adapter gone while a server was asked is why it couldn\'t be; an answer that came is still used', async () => {
+    let refusal = null;
+    const { host, main, ready, answer } = setUp({ refusal: () => refusal, whenSettled: async () => {} });
+    const lost = host.account(SERVER, 'session', { token: 'token-one' });
+    const [win] = main.windows;
+    await ready(win);
+    refusal = 'Ethernet isn\'t connected.';
+    await answer(win, ENGINE.ACCOUNT, { message: 'The server can\'t be reached.', code: 'SERVER_UNREACHABLE' });
+    assert.deepEqual(await lost, { code: INTERFACE_UNAVAILABLE, message: 'Ethernet isn\'t connected.' });
+    refusal = null;
+    const given = host.account(SERVER, 'session', { token: 'token-one' });
+    refusal = 'Ethernet isn\'t connected.';
+    const session = { role: 'user', name: null, expiresAt: 5 };
+    await answer(win, ENGINE.ACCOUNT, session);
+    assert.deepEqual(await given, session);
 });
 
 for (const [action, given] of [['sign-out', {}], ['sign-in', { token: 'token-one', expiresAt: 5, role: 'user', name: null }], ['rotate', { number: '9999888877776666', token: 'token-new', expiresAt: 5 }]]) test(`a server asked for a ${action} holds quitting until it answers`, async () => {
@@ -351,7 +368,11 @@ test('what an invite or an admin\'s call gives is checked too, and only reading 
     const invite = { id, role: 'admin', name: 'Sam', expiresAt: 5 };
     const link = 'https://drop.test/invite#' + 'i'.repeat(43);
     const signIn = { token: 'token-one', expiresAt: 5, role: 'user', name: null };
+    const session = { role: 'user', name: 'Sam', expiresAt: 5 };
+    const rotated = { number: '9999888877776666', token: 'token-new', expiresAt: 5 };
     const cases = {
+        session: [session, [{ ...session, token: 'token-one' }, { ...session, number: '9999888877776666' }]],
+        rotate: [rotated, [{ ...rotated, number: '9999 8888' }, { ...rotated, number: '99998888777766665' }, { ...rotated, token: 'two words' }, { ...rotated, token: 'x'.repeat(8_195) }, { ...rotated, role: 'user' }]],
         redeem: [{ number: '9999888877776666', ...signIn }, [signIn, { number: '1', ...signIn }, { number: '9999888877776666' }]],
         accounts: [{ accounts: [account], invites: [invite] }, [{ accounts: [account] }, { accounts: [{ ...account, id: 'x' }], invites: [] }, { accounts: [{ ...account, number: '1' }], invites: [] },
             { accounts: [], invites: [{ ...invite, link }] }]],
@@ -368,7 +389,7 @@ test('what an invite or an admin\'s call gives is checked too, and only reading 
                 [win] = main.windows;
                 await ready(win);
             }
-            assert.equal(host.busy, action !== 'accounts', action);
+            assert.equal(host.busy, !['session', 'accounts'].includes(action), action);
             if (value === right) {
                 await answer(win, ENGINE.ACCOUNT, value);
                 assert.deepEqual(await asked, value, action);

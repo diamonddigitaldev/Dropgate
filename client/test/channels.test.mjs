@@ -570,6 +570,15 @@ test('engine:credential is for an upload running there, and says why it asks; ma
     ], /Expected what a sign-in is for\./);
     assert.deepEqual(await main.invoke(ENGINE.CREDENTIAL, page, asked), { token: 'token-one' });
     assert.deepEqual(setup.work.at(-1), ['onCredential', id, { reason: 'required', begun: false }]);
+    // A download running there needs none.
+    const download = randomUUID();
+    const reading = host.metadata(download, `${SERVER.url}/abc#key`);
+    await main.invoke(ENGINE.READY, page);
+    const [, { call }] = main.windows[0].webContents.sent.findLast(([channel]) => channel === ENGINE.METADATA);
+    await main.invoke(ENGINE.ANSWER, page, call, { files: [{ name: 'plans.bin', size: 1 }], encrypted: true });
+    await reading;
+    host.download(download, folder);
+    await refusesAll(setup, ENGINE.CREDENTIAL, page, [[{ ...asked, id: download }]], /Expected what a sign-in is for\./);
     // Ended while it waited: it's given nothing.
     const late = main.invoke(ENGINE.CREDENTIAL, page, asked);
     await main.invoke(ENGINE.FINISHED, page, id, { status: 'cancelled' });
@@ -1209,6 +1218,17 @@ test('server:add with an invite saves the server only once it is redeemed there,
     assert.doesNotMatch(JSON.stringify(setup.work), /iiii/, 'the check is asked with the address alone');
 });
 
+test('server:add with an invite uses none once the page that asked has gone: nobody would see the number', async () => {
+    let answer;
+    const setup = setUp({ settings: { servers: [], defaultServer: null }, check: new Promise((resolve) => { answer = resolve; }), answers: { redeem: { number: NUMBER, ...signInOf() } } });
+    const adding = setup.main.invoke(IPC.SERVER_ADD, setup.main.windowPage(), { url: 'https://dropgate.test', invite: INVITE });
+    setup.accounts.windowReady(1);
+    answer(FOUND);
+    const { refused, number, servers } = await adding;
+    assert.deepEqual([refused.message, number, servers], ['The window was reloaded.', undefined, []]);
+    assert.deepEqual(setup.calls, []);
+});
+
 test('Manage Accounts\' channels take a saved server, and IDs and changes of the right kind; each answers what the server gave, with the list', async () => {
     const [one] = pair();
     const account = { id: ITEM, role: 'user', name: 'Sam', disabled: false, you: false };
@@ -1226,7 +1246,7 @@ test('Manage Accounts\' channels take a saved server, and IDs and changes of the
         [], [{ id, account: ITEM }], [{ id, account: ITEM, changes: {} }], [{ id, account: 'x', changes: { name: 'A' } }], [{ id: randomUUID(), account: ITEM, changes: { name: 'A' } }],
         [{ id, account: ITEM, changes: { disabled: 'yes' } }], [{ id, account: ITEM, changes: { role: 'owner' } }], [{ id, account: ITEM, changes: { token: 'x' } }],
     ], /Expected a saved server, and what changes of an account\./);
-    await refusesAll(setup, IPC.ACCOUNTS_REMOVE, page, [[], [{ id, account: ITEM }], [{ id, account: 'x', you: false }], [{ id: randomUUID(), account: ITEM, you: false }]], /Expected a saved server, and an account\./);
+    await refusesAll(setup, IPC.ACCOUNTS_REMOVE, page, [[], [{ id, account: ITEM }], [{ id, account: 'x', you: false }], [{ id, account: ITEM, you: 'yes' }], [{ id: randomUUID(), account: ITEM, you: false }]], /Expected a saved server, and an account\./);
     assert.deepEqual(setup.calls, []);
 
     const ask = (channel, request) => setup.main.invoke(channel, page, { id, ...request });
