@@ -214,12 +214,21 @@ function uploadsToStart(request, startable) {
 }
 
 /**
+ * Whether a host is an account number, or an invite's secret, whole or cut
+ * short, pasted where an address goes. Asked for as a server, it would be in
+ * a request's URL and a DNS lookup. Next to no real host is as long with no dot in it.
+ */
+const isCredential = (host) => /^\d{16}$/.test(host.replaceAll('-', '')) || /^[a-z0-9_-]{32,}$/i.test(host);
+
+/**
  * server:check: a server's address, as typed: with http:// or https://, or
  * with no scheme (core reads it as https://), a port after its host's colon.
- * A path (C:\…, C:/…, /…, \\server\…), or any other scheme, is no address.
+ * A path (C:\…, C:/…, /…, \\server\…), any other scheme, or a credential
+ * (isCredential()) is no address.
  */
 function serverAddress(url) {
     const address = typeof url === 'string' ? url.trim() : '';
+    if (isCredential(address.replace(/^https?:\/\//i, '').split(/[/?#:]/)[0])) throw new Error('Expected a server address.');
     // A colon not followed by a digit ends a scheme ("file:", "C:"); "localhost:3000" has a port.
     const scheme = address.match(/^([a-z][a-z0-9+.-]*):(?!\d)/i)?.[1];
     const web = /^https?:\/\/[^/]/i.test(address);

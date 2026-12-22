@@ -517,7 +517,9 @@ if (kit.primary) {
                 const why = stopped.get(id) ?? (finished.status === 'error' && network.refusal() ? { message: network.refusal(), code: INTERFACE_UNAVAILABLE } : null);
                 stopped.delete(id);
                 const outcome = why && finished.status !== 'success' ? { status: 'error', message: why.message, code: why.code } : finished;
-                const { status, link, code } = outcome;
+                const { status, link } = outcome;
+                // An upload asks for a sign-in again once: one that ends after that needs another as much as one never given.
+                const code = outcome.code === 'AUTH_EXPIRED' ? SIGN_IN_NEEDED : outcome.code;
                 const upload = transfers.get(id);
                 // No sign-in was given: said of its server by name, not in core's words.
                 const message = code === SIGN_IN_NEEDED && upload?.savedServer ? `${upload.savedServer.name} needs a sign-in.` : outcome.message;

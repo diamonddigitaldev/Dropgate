@@ -299,7 +299,7 @@ test('Manage Accounts asks to sign in again once the sign-in has ended, and clos
     await expect(box.getByRole('button', { name: 'Sign In', exact: true })).toBeFocused();
 });
 
-test("an invite in Add Server never takes the place of someone signed in there, and an invite's secret alone is asked of nobody", async ({ desktop, server, secrets }) => {
+test("an invite in Add Server never takes the place of someone signed in there, and an invite's secret alone, or an account number, is asked of nobody", async ({ desktop, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { name: 'Will' });
     const invite = await newInvite(server, secrets, { name: 'Ada' });
     const { app, window, box } = await launchWith(desktop);
@@ -309,9 +309,12 @@ test("an invite in Add Server never takes the place of someone signed in there, 
     const field = dialog.getByLabel('Server address or invite link');
     const help = dialog.locator('#add-server-address-help');
     const asked = app.eventsOf('request').length;
-    await field.fill(invite);
-    await press(dialog, 'Check');
-    await expect(help).toHaveText('Enter an address such as https://drop.example.com.');
+    for (const typed of [invite, invite.slice(0, -1), number.replace(/(\d{4})(?=\d)/g, '$1-')]) {
+        await field.fill(typed);
+        await expect(help).not.toHaveText('Enter an address such as https://drop.example.com.');
+        await press(dialog, 'Check');
+        await expect(help).toHaveText('Enter an address such as https://drop.example.com.');
+    }
     expect(app.eventsOf('request')).toHaveLength(asked);
 
     await field.fill(`${desktop.serverUrl}/invite#${invite}`);

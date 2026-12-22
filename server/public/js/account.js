@@ -110,6 +110,8 @@ function paintCorner() {
   const admin = session?.role === 'admin';
   // Not in the invite view, whose number would be lost under it.
   if (accountsView) $('accountsBtn').hidden = !admin || inviteView;
+  // Nor this, which would leave that number showing when it no longer works.
+  $('rotateNumberBtn').hidden = inviteView;
   // Only an admin sees the accounts, so it closes with the sign-in it was opened by.
   if (!admin) accountsView?.close();
   if (!session) {

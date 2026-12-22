@@ -460,6 +460,28 @@ test('an upload with no sign-in asks for one, and waits; cancelled, it fails wit
     await expect(uploadStatus(window)).toHaveText('Cancelled');
 });
 
+test('an upload whose sign-in ends twice part-way fails, saying its server needs a sign-in', async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    await signIn(window, box, number);
+    // Each chunk is held until its sign-in has ended.
+    const waiting = [];
+    await app.app.context().route('**/api/v4/upload/chunks/*', (route) => new Promise((done) => {
+        waiting.push(() => { done(route.continue()); });
+    }));
+    await newUpload(desktop, window, 'Ended twice é.bin', 518);
+    await uploadButton(window).click();
+    await expect.poll(() => waiting.length, { message: 'the chunk on its way' }).toBe(1);
+    const second = await endSignIns(server, number);
+    secrets.addNumber(second);
+    waiting[0]();
+    await expect(await enter(window, second)).toBeHidden();
+    await expect.poll(() => waiting.length, { message: 'the chunk on its way again' }).toBe(2);
+    secrets.addNumber(await endSignIns(server, second));
+    waiting[1]();
+    await expect(uploadStatus(window)).toHaveText('Failed: share Space needs a sign-in.');
+});
+
 test('accounts turned on since the server was checked: the upload fails, and Retry asks', async ({ desktop, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { name: 'Will' });
     const app = await desktop.launch(...NO_KEYRING);

@@ -178,7 +178,7 @@ async function failed(err, held, token) {
  * @param {(token: string) => Promise<T>} call
  * @param {Array<HTMLButtonElement | HTMLInputElement>} [others]
  * @returns {Promise<{ result: T, held: object, at: object } | null>} What it gave, the sign-in it was made
- *   with and the visit it was made in; null if it failed, which has been said.
+ *   with and the visit it was made in; null if it failed, which has been said, after Back too.
  */
 async function change(button, label, call, others = []) {
   if (busy || !visit) return null;
@@ -198,8 +198,14 @@ async function change(button, label, call, others = []) {
   setBusy(button, false);
   for (const el of others) el.disabled = false;
   // Left with Back, or signed out, meanwhile. A change to this page's own
-  // account still counts.
-  if (visit !== at) return error ? null : { result, held, at };
+  // account still counts, and one that wasn't made is said all the same.
+  if (visit !== at) {
+    if (!error) return { result, held, at };
+    if (signInEnded(error)) page.toast("The change wasn't made. Try again.", 'danger');
+    else if (DropgateError.is(error, 'AUTH_DENIED')) page.toast('Only an admin can do this.', 'danger');
+    else say(error);
+    return null;
+  }
   busy = false;
   if (error) {
     if (document.activeElement === document.body) button.focus();
