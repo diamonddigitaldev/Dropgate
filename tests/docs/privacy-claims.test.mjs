@@ -165,7 +165,7 @@ const ACCOUNTS_FACTS = {
         facts: {
             'the accounts file, with its accounts and invites': ['`data/accounts.sqlite`', 'each account', 'each invite', 'hash'],
             'which account made an upload': ['**Which account made an upload', "isn't kept"],
-            'when someone signed in': ['**When someone signed in', "isn't kept"],
+            'when someone signed in': ['**When someone signed in', "isn't in the file or the log"],
             'the sign-ins in memory': ["**Sign-ins are held in the server's memory only", '1,000'],
             'the failed sign-ins by address': ['**Failed sign-ins', 'keyed hash', '15 minutes'],
             "the first admin's invite in the log": ["**The first admin's invite is in the log", '`INFO`'],
@@ -177,7 +177,7 @@ const ACCOUNTS_FACTS = {
             'the accounts': ['| **Accounts** | Yes', '`data/accounts.sqlite`', 'hash'],
             'the pending invites': ['| **Pending invites** | Yes', '`data/accounts.sqlite`', 'SHA-256'],
             'which account made an upload': ['| **Which account made an upload or a direct transfer** | **Never**'],
-            'when someone signed in': ['| **When someone signed in, or was last there** | **Never**'],
+            'when someone signed in': ['| **When someone signed in, or was last there** | **No**'],
             'the sign-ins in memory': ['| **Sign-ins** | Transiently | Server memory', '1,000'],
             'the failed sign-ins by address': ['| **Failed sign-ins and invites per address** | Transiently', 'keyed hash', '15 minutes'],
             "the first admin's invite in the log": ["| **The first admin's invite** | In the server's log", '`INFO`'],
