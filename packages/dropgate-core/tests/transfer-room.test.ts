@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import { webCryptoProvider } from '../src/crypto/index.js';
 import { connectByLink, type SecureChannel } from '../src/dgdtp/channel.js';
-import { deriveAttemptKeys, deriveTransferRoomId } from '../src/dgdtp/keys.js';
+import { deriveAttemptKeys, deriveRoomId, deriveTransferRoomId } from '../src/dgdtp/keys.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { RENDEZVOUS_TYPE, receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
 import { signalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
@@ -176,14 +176,17 @@ describe('the transfer room, end to end over werift through the real server', ()
     // Offered: the link's room and the receiver's attempt in it.
     await heldBecomes(server, { rooms: 1, attempts: 1, sockets: 2 });
     await t.receiver.accept({ sink: t.sink });
-    // Someone holding the link, as the move happens: the room is locked, or already gone.
+    // Someone holding the link, as the move happens: the room is locked, or already gone, or locks once they're in, which drops them.
     const during = failure(connectByLink(provider, {
       rendezvous: receiverRendezvous({ url: rendezvousUrl(server.baseUrl), codeLetters: 2 }), secret: t.secret, peer: peer('receiver'),
     }));
     await until(() => bothUp(t), 'the transfer room and its path');
-    expect(['REQUEST_REJECTED', 'NOT_FOUND']).toContain(await during);
+    expect(['REQUEST_REJECTED', 'NOT_FOUND', 'CONNECTION_LOST']).toContain(await during);
     // The link's room has gone, and the receiver's attempt in it: its socket closed by the server.
     await until(() => sockets.of('sender link')[0].closed && sockets.of('receiver')[0].closed, "the link's room's sockets closing");
+    // From here the link finds nothing.
+    const late = receiverRendezvous({ url: rendezvousUrl(server.baseUrl), codeLetters: 2 });
+    expect(await failure(late.join({ roomId: await deriveRoomId(provider, t.secret) }))).toBe('NOT_FOUND');
     // The receiver may have joined more than once: no room yet (NOT_FOUND), each JOIN a socket of its own. Its last is the path.
     const open = (label: string) => sockets.of(label).map((s) => (s.closed ? 'closed' : 'open'));
     expect([open('sender link'), open('sender room')]).toEqual([['closed'], ['open']]);
