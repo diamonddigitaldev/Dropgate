@@ -691,6 +691,12 @@ const API_CORS = {
     exposedHeaders: ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'],
 };
 app.use('/api', cors(API_CORS));
+// No answer under it is cached, one given before a body is read or by the rate
+// limiter included.
+app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+});
 
 // Dropgate 3's API paths. A Dropgate 3 client stops before them, at /api/info,
 // which says this server speaks version 4; anything that asks anyway is told
@@ -798,12 +804,8 @@ if (Number(rateLimitMaxRequests) > 0 && Number(rateLimitWindowMs) > 0) {
 }
 
 const apiRouter = express.Router();
-// Dropgate 4's routes. Their answers are never cached.
+// Dropgate 4's routes.
 const v4Router = express.Router();
-v4Router.use((_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
-});
 
 // Express hands a router's error on without the path the router is mounted
 // at, so each router notes the route's pattern (never the request's path,
@@ -1889,7 +1891,6 @@ apiRouter.get('/info', limiter, (req, res) => {
         credentialRequired: enableAccounts,
     } : { enabled: false };
 
-    res.set('Cache-Control', 'no-store');
     res.status(200).json({
         name: serverName,
         version: version,
@@ -1911,7 +1912,7 @@ apiRouter.get('/info', limiter, (req, res) => {
 });
 
 // Anything under /api that isn't a route is a JSON error, as every API error is.
-const apiNotFound = (_req, res) => res.set('Cache-Control', 'no-store').status(404).json({ code: 'NOT_FOUND', error: 'There is nothing here.' });
+const apiNotFound = (_req, res) => res.status(404).json({ code: 'NOT_FOUND', error: 'There is nothing here.' });
 apiRouter.use(apiNotFound);
 v4Router.use(noteRoute);
 apiRouter.use(noteRoute);

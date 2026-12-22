@@ -55,6 +55,7 @@ Dropgate was built so that sharing a file doesn't mean handing it to someone els
 - **Simple Share Links** - Links expire after a set number of downloads or a set time.
 - **Direct Transfer (P2P)** - Good for big files, and nothing is stored on the server (when enabled).
 - **Built-in Web UI** - Send and receive from a browser with nothing to install.
+- **Accounts** - Optional, off by default. With them on, only people you invite can upload or start a direct transfer.
 - **Server Controls** - Set size and rate limits, how long files are kept and how much storage they can use.
 - **Self-Host Ready** - Works behind common reverse proxies and tunnels.
 
