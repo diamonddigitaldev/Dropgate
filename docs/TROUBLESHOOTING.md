@@ -283,6 +283,10 @@ If clients see “Too many requests”:
 - A sign-in is kept in the page's memory only, so reloading or closing the page signs it out. Sign in again with the number. A password manager can keep it for you.
 - Rotate Account Number, from another device, signs out every other device. Sign in with the new number.
 
+**The desktop app asks to sign in again**
+- The sign-in ended: the server restarted, its `ACCOUNTS_SESSION_DAYS` passed, or the number was rotated on another device. Sign in again.
+- "This computer has no keyring, so you're signed out when Dropgate closes.": on Linux, install and unlock GNOME Keyring or KWallet, then restart the app and sign in again.
+
 **"No account has that number."**
 - Check the number: 16 digits, with or without spaces. If it's lost, see below.
 
