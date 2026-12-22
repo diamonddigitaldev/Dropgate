@@ -102,7 +102,7 @@ export function keepSecretsFor(context, secrets) {
     secretsByContext.set(context, secrets);
     context.on('console', (message) => secrets.logged.push(message.text()));
     // An error nothing caught is in the console too.
-    context.on('weberror', (e) => secrets.logged.push(String(e.error()?.stack ?? e.error())));
+    context.on('weberror', (e) => secrets.logged.push(`${e.error()}\n${e.error()?.stack ?? ''}`));
     // The tokens a page sends, and the numbers it signs in with.
     context.on('request', (request) => {
         const bearer = /^Bearer (\S+)$/.exec(request.headers().authorization ?? '');

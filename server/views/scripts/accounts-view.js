@@ -405,6 +405,9 @@ async function showInviteQr() {
 
 // -- Opening and closing -------------------------------------------------------------
 
+/** The focus is in an open dialog. */
+const inDialog = () => Boolean(document.activeElement?.closest('.modal.show'));
+
 async function open() {
   if (!visit) {
     visit = {};
@@ -415,7 +418,7 @@ async function open() {
   }
   const at = visit;
   // Had again under a dialog, such as Rotate's with the new number to copy, it leaves the focus there.
-  if (!document.activeElement?.closest('.modal.show')) $('accountsTitle').focus();
+  if (!inDialog()) $('accountsTitle').focus();
   // Nothing to show: back to the home page, which says why.
   if (!(await load()) && visit === at && $('accountsLists').hidden) back();
 }
@@ -436,7 +439,8 @@ function close() {
 
 function back() {
   close();
-  $('accountBtn').focus();
+  // Rotate's dialog may be over the view, with the new number to copy.
+  if (!inDialog()) $('accountBtn').focus();
 }
 
 page = mountAccountsView({ open, close, isOpen: () => visit !== null });

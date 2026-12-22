@@ -503,6 +503,36 @@ test("a sign-in that has ended, asked for again and given a user's number, leave
     expect(adminRequests(server, 'GET', '/accounts'), 'lists asked for').toHaveLength(1);
 });
 
+test("lists that can't be had again under Rotate Account Number close the view, and leave the focus on Copy", async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
+    await openHome(page);
+    await signInFromCorner(page, number);
+    let letGo;
+    const held = new Promise((resolve) => { letGo = resolve; });
+    let asked = 0;
+    await page.route('**/api/v4/admin/accounts', async (route) => {
+        // Asked for with the token Rotate replaces, then with nobody there to answer.
+        if (++asked > 1) return route.abort();
+        await held;
+        return route.continue();
+    });
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Accounts' }).click();
+    await expect.poll(() => asked).toBe(1);
+    await openMenu(page);
+    await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+    await page.locator('#rotateGo').click();
+    await expect(page.locator('#rotateNumber')).toHaveValue(/\d{4}$/);
+    letGo();
+    await expect.poll(() => asked).toBe(2);
+    await expect(page.locator('#accountsCard')).toBeHidden();
+    await expect(page.locator('#rotateCopy')).toBeFocused();
+    await expect(page.locator('#rotateDone')).toBeEnabled();
+    await page.locator('#rotateDone').click();
+    await expect(page.locator('#rotateModal')).toBeHidden();
+    await expect(page.locator('#accountBtn')).toBeFocused();
+});
+
 for (const [when, late] of [['has the new one', false], ["is waiting for Rotate's answer", true]]) {
     test(`a change sent with the token Rotate Account Number replaced asks for no sign-in: the page ${when}`, async ({ page, server, secrets }) => {
         const { number } = await newAccount(server, secrets, { role: 'admin', name: 'Will' });
@@ -599,6 +629,8 @@ test('what comes after Back shows nothing: lists, a change that failed, and an i
     await page.locator('#inviteNewGo').click();
     await expect(page.locator('#inviteNewGo')).toBeDisabled();
     await backThen(making, made);
+    // Back closed New Invite too, whose own button went with the view.
+    await expect(page.locator('#accountBtn')).toBeFocused();
     expect(Object.keys((await kept(server)).invites), 'it was made').toEqual(['Jordan']);
     expect(await secretsInPage(page, secrets)).toEqual([]);
 });

@@ -344,7 +344,7 @@ class Desktop {
         });
         // No secret is in its windows' consoles either (privacy.mjs).
         app.context().on('console', (message) => this.secrets.logged.push(message.text()));
-        app.context().on('weberror', (e) => this.secrets.logged.push(String(e.error()?.stack ?? e.error())));
+        app.context().on('weberror', (e) => this.secrets.logged.push(`${e.error()}\n${e.error()?.stack ?? ''}`));
         const run = new DesktopApp(app, eventsFile, netLog);
         this.runs.push(run);
         return run;

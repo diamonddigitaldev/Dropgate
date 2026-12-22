@@ -231,12 +231,12 @@ test.describe('with accounts on', () => {
             await page.getByRole('menuitem', { name: 'Sign Out' }).click();
             await signInFromCorner(page, priya.number);
             // Signing out said so, and that goes by itself.
-            await expect(page.locator('#toast-host .toast')).toHaveCount(0, { timeout: 15_000 });
+            await expect(page.locator('#toast-host .toast-note')).toHaveCount(0, { timeout: 15_000 });
             const answered = page.waitForResponse('**/api/v4/admin/account');
             change.letGo();
             await answered;
             await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
-            expect(await page.locator('#toast-host .toast').count(), 'said of whoever is signed in now').toBe(0);
+            expect(await page.locator('#toast-host .toast-note').count(), 'said of whoever is signed in now').toBe(0);
             // Still an admin's menu, whose list the server still gives.
             await openMenu(page);
             await page.getByRole('menuitem', { name: 'Accounts' }).click();
