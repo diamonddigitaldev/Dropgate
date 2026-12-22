@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { inspect } from 'node:util';
 import { DropgateClient } from '../src/index.js';
 import type { CredentialProvider, CredentialRequest, DownloadSink } from '../src/index.js';
+import { credentialExpired, OperationCredentials } from '../src/credentials.js';
 import { errorFromStatus } from '../src/errors.js';
 import { CHUNK_SIZE, fakeV4 } from './helpers/fake-v4.js';
 
@@ -394,6 +395,40 @@ describe('Typed outcomes, never retried as they are', () => {
   }
 });
 
+describe("An operation's credential, by itself", () => {
+  const signal = () => new AbortController().signal;
+
+  it('says why when there is no provider, and one never asked for is never renewed', async () => {
+    await expect(OperationCredentials.required(undefined, 'hosted.upload', BASE_URL, signal()))
+      .rejects.toMatchObject({ code: 'AUTH_REQUIRED', message: expect.stringContaining('was given no auth provider') as string });
+    expect(await OperationCredentials.none.renew(signal())).toBe(false);
+    expect(OperationCredentials.none.headers()).toEqual({});
+  });
+
+  it("cancelled already, the provider isn't asked", async () => {
+    const provider = giving(TOKEN);
+    const reason = new Error('Cancelled.');
+    await expect(OperationCredentials.required(provider, 'hosted.upload', BASE_URL, AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('shows no token, however it is printed', async () => {
+    const held = await OperationCredentials.required(giving(TOKEN), 'hosted.upload', BASE_URL, signal());
+    expect(held.token()).toBe(TOKEN);
+    for (const text of [JSON.stringify({ held }), String(held), inspect(held, { depth: 8, showHidden: true })]) {
+      expect(text).toContain('[Credentials]');
+      expect(text).not.toContain(TOKEN);
+    }
+  });
+
+  it('has expired only by a 401 that says so', () => {
+    expect(credentialExpired(401, { code: 'AUTH_EXPIRED' })).toBe(true);
+    for (const [status, body] of [[403, { code: 'AUTH_EXPIRED' }], [500, { code: 'AUTH_EXPIRED' }], [401, { code: 'AUTH_REQUIRED' }], [401, null], [401, 'AUTH_EXPIRED']] as const) {
+      expect(credentialExpired(status, body)).toBe(false);
+    }
+  });
+});
+
 describe('Never in a snapshot, result, error, log or URL', () => {
   it('a completed upload, encrypted: only the Authorization header carries it', async () => {
     const server = fakeServer({ credentialRequired: true });
@@ -451,6 +486,12 @@ describe('Only what a credential may be, and only to its own server', () => {
       expect(server.uploads()).toEqual([]);
     });
   }
+
+  it('takes a token of up to 8,192 characters', async () => {
+    const ask = (token: string) => OperationCredentials.required(giving(token), 'hosted.upload', BASE_URL, new AbortController().signal);
+    expect((await ask('a'.repeat(8192))).token()).toHaveLength(8192);
+    await expect(ask('a'.repeat(8193))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
 
   it('refuses an auth option that is not a function', () => {
     for (const auth of [TOKEN, { token: TOKEN }, null]) {

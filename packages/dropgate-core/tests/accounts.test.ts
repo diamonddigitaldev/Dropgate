@@ -209,6 +209,25 @@ describe('Each call makes one request, to the client\'s own server', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('waits 15 seconds with no `timeoutMs`', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { client, seen } = clientOf((r) => new Promise((_, reject) => {
+        r.init.signal!.addEventListener('abort', () => reject(r.init.signal!.reason as Error));
+      }));
+      let code: string | null = null;
+      const asked = failure(() => client.account.session({ token: TOKEN })).then((err) => { code = err.code; });
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(seen).toHaveLength(1);
+      expect(code).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await asked;
+      expect(code).toBe('TIMED_OUT');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('over plain http to another machine only with allowInsecure, and its errors say so', async () => {
     expect(() => clientOf(() => json(200, {}), { server: 'http://files.example' })).toThrow(expect.objectContaining({ code: 'INSECURE_TRANSPORT_NOT_ALLOWED' }));
     const { client } = clientOf(() => json(401, { code: 'SIGN_IN_FAILED' }), { server: 'http://files.example', allowInsecure: true });
@@ -243,6 +262,16 @@ describe('What each refusal says', () => {
       }
       // Not a code a server's own failure can name.
       expect(errorFromStatus(500, { code }).code).toBe('SERVER_ERROR');
+    }
+  });
+
+  it('only too many attempts says how long to wait, whatever a refusal is sent with', async () => {
+    const after = { 'Retry-After': '90' };
+    const { client: limited } = clientOf(() => json(429, { code: 'RATE_LIMITED' }, after));
+    expect((await failure(() => limited.account.signIn({ number: NUMBER }))).details).toEqual({ retryAfterMs: 90_000 });
+    for (const [status, code] of REFUSALS) {
+      const { client } = clientOf(() => json(status, { code }, after));
+      expect((await failure(() => client.account.signIn({ number: NUMBER }))).details, code).toBeUndefined();
     }
   });
 
@@ -289,7 +318,7 @@ describe('What is given is checked first, and nothing is sent', () => {
     }
     for (const invite of [
       `https://other.example/invite#${SECRET}`, `https://files.example:8443/invite#${SECRET}`, `https://files.example.evil.example/invite#${SECRET}`,
-      `https://me:pass@files.example/invite#${SECRET}`, `${BASE_URL}/invite?x=1#${SECRET}`, `${BASE_URL}/p2p#${SECRET}`, `${BASE_URL}/invite/${SECRET}`,
+      `https://me:pass@files.example/invite#${SECRET}`, `https://me@files.example/invite#${SECRET}`, `https://:pass@files.example/invite#${SECRET}`, `${BASE_URL}/invite?x=1#${SECRET}`, `${BASE_URL}/p2p#${SECRET}`, `${BASE_URL}/invite/${SECRET}`,
       `ftp://files.example/invite#${SECRET}`, `${BASE_URL}/invite`, `${BASE_URL}/invite#`, `/invite/${SECRET}`, `files.example/invite#${SECRET}`, `#${SECRET}`,
       SECRET.slice(1), `${SECRET}A`, `${SECRET.slice(0, -1)}!`, 'zq7word', '', null, undefined, 42,
     ]) {

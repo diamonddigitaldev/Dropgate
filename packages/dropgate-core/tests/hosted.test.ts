@@ -7,6 +7,7 @@ import type { DownloadSink, UploadResult } from '../src/index.js';
 import { encryptedSize, paddedLength, padme, ObjectLayout } from '../src/object/index.js';
 import { readZip } from './helpers/zip-reader.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
+import { join } from '../../../server/test/helpers/accounts.mjs';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 
 // Uploads, metadata and downloads, one file and several, against the real
@@ -196,9 +197,17 @@ describe('One file on Dropgate 4, against the real server', { timeout: 60_000 },
     });
   });
 
-  it("checks the server's limit against the stored size: padding is clamped to it, and a file too large unpadded is refused before it starts", async () => {
-    await withServer({ UPLOAD_MAX_FILE_SIZE_MB: '1' }, async (server) => {
-      const client = new DropgateClient({ server: server.baseUrl });
+  // The limits are the server's, for everyone on it together: accounts change nothing about them.
+  const signedIn = async (server: Server, accounts: boolean) => {
+    if (!accounts) return new DropgateClient({ server: server.baseUrl });
+    const { token } = await join(server, { name: 'Sam' }) as { token: string };
+    return new DropgateClient({ server: server.baseUrl, auth: () => ({ token }) });
+  };
+  const EITHER_WAY = [{ how: 'accounts off', accounts: false }, { how: 'accounts on', accounts: true }];
+
+  it.each(EITHER_WAY)("checks the server's limit against the stored size: padding is clamped to it, and a file too large unpadded is refused before it starts, with $how", async ({ accounts }) => {
+    await withServer({ UPLOAD_MAX_FILE_SIZE_MB: '1', ENABLE_ACCOUNTS: String(accounts) }, async (server) => {
+      const client = await signedIn(server, accounts);
       // Padmé would take this past 1 MiB stored, so the padding stops at exactly 1 MiB.
       const near = 1_040_000;
       expect(encryptedSize(padme(near), CHUNK)).toBeGreaterThan(MiB);
@@ -226,10 +235,10 @@ describe('One file on Dropgate 4, against the real server', { timeout: 60_000 },
     });
   });
 
-  it("counts the stored, padded size against the server's storage", async () => {
+  it.each(EITHER_WAY)("counts the stored, padded size against the server's storage, with $how", async ({ accounts }) => {
     // Room for the file's 1,040,000 bytes and its tags, but not for its padding.
-    await withServer({ UPLOAD_MAX_FILE_SIZE_MB: '0', UPLOAD_MAX_STORAGE_GB: '0.00097' }, async (server) => {
-      const client = new DropgateClient({ server: server.baseUrl });
+    await withServer({ UPLOAD_MAX_FILE_SIZE_MB: '0', UPLOAD_MAX_STORAGE_GB: '0.00097', ENABLE_ACCOUNTS: String(accounts) }, async (server) => {
+      const client = await signedIn(server, accounts);
       const room = Math.floor(0.00097 * 1024 ** 3);
       const near = 1_040_000;
       expect(encryptedSize(near, CHUNK)).toBeLessThan(room);
@@ -238,6 +247,10 @@ describe('One file on Dropgate 4, against the real server', { timeout: 60_000 },
       expect(outcome.status === 'failed' && outcome.error).toMatchObject({ code: 'SERVER_FULL', status: 507 });
       // Unencrypted, it isn't padded, and fits.
       expect((await upload(client, new File([new Uint8Array(near)], 'near.bin'), { encrypt: false })).id).toMatch(UPLOAD_ID);
+      // What one person stores is room nobody else has.
+      const other = await signedIn(server, accounts);
+      const late = await other.hosted.upload({ files: new File([new Uint8Array(CHUNK)], 'late.bin'), lifetimeMs: 60_000, encrypt: false }).result;
+      expect(late.status === 'failed' && late.error).toMatchObject({ code: 'SERVER_FULL', status: 507 });
     });
   });
 });
