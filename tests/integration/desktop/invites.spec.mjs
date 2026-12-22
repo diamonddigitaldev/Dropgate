@@ -366,3 +366,22 @@ test("a double-click's second press changes nothing in Manage Accounts", async (
     await expect(withdraw).toHaveCount(1);
     expect(requestsTo(server, 'DELETE', '/api/v4/admin/invite')).toHaveLength(1);
 });
+
+test('closing a minimised window with a new number still to see brings it back', async ({ desktop, server, secrets }) => {
+    const invite = await newInvite(server, secrets, { name: 'Ada' });
+    const { app, window, box } = await launchWith(desktop);
+    const answer = await hold(app, '**/api/v4/account/redeem');
+    await press(box, 'Redeem Invite');
+    const dialog = window.getByRole('dialog', { name: 'Redeem Invite' });
+    await dialog.getByLabel('Invite link').fill(`${desktop.serverUrl}/invite#${invite}`);
+    await press(dialog, 'Redeem');
+    await expect.poll(answer.held).toBe(1);
+    const main = await app.app.browserWindow(window);
+    await main.evaluate((win) => win.minimize());
+    await expect.poll(() => main.evaluate((win) => win.isMinimized())).toBe(true);
+    await main.evaluate((win) => win.close());
+    await expect.poll(() => main.evaluate((win) => win.isMinimized())).toBe(false);
+    answer.letGo();
+    await takeNumber(app, window, secrets);
+    await app.quit();
+});

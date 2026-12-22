@@ -1184,6 +1184,7 @@ test('account:redeem takes a saved server and an invite, as a link, a path or it
         assert.deepEqual([answer.number, answer.signIns], [NUMBER, { [one.id]: { role: 'user', name: 'Will' } }]);
         assert.doesNotMatch(JSON.stringify(answer), /token-one|iiii/);
         assert.equal(setup.calls.findLast(([action]) => action === 'redeem')[2].invite, invite);
+        await setup.main.invoke(IPC.ACCOUNT_SIGN_OUT, page, { id: one.id });
     }
     assert.doesNotMatch(JSON.stringify(setup.stored()), /iiii/);
     await setup.main.invoke(IPC.ACCOUNT_REDEEM, page, { id: plain.id, invite: INVITE, plainHttpAccepted: true });

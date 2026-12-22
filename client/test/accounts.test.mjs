@@ -309,19 +309,19 @@ test('an upload that ended while its sign-in was checked asks nobody', async () 
 const INVITE = 'i'.repeat(43);
 const joined = (change) => ({ number: NUMBER, ...signInOf({ token: 'token-new', ...change }) });
 
-test('redeeming an invite signs in to its new account, in place of the one there; the number is given once, and the invite kept nowhere', async () => {
-    const { accounts, signIns, servers, one, calls } = signedIn({ answers: { redeem: joined({ name: null }) } });
+test('redeeming an invite signs in to its new account, in place of one that has ended; the number is given once, and the invite kept nowhere', async () => {
+    const { accounts, signIns, servers, one, calls } = signedIn({ answers: { redeem: joined({ name: null }), session: ENDED } });
     assert.deepEqual(await accounts.redeem(one.id, INVITE), { number: NUMBER });
-    assert.deepEqual(calls, [['redeem', one.url, { invite: INVITE }], ['sign-out', one.url, { token: 'token-one' }]]);
+    assert.deepEqual(calls, [['session', one.url, { token: 'token-one' }], ['redeem', one.url, { invite: INVITE }]]);
     assert.deepEqual(accounts.of(servers.list().servers).signIns, { [one.id]: { role: 'user', name: null } });
     assert.doesNotMatch(JSON.stringify([signIns.get(one.url), servers.list()]), new RegExp(`${INVITE}|${NUMBER}`));
 });
 
 test('an invite that fails says why, and changes nothing', async () => {
     const why = { message: 'This invite is invalid. Ask for a new one.', code: 'INVITE_INVALID' };
-    const { accounts, signIns, one } = signedIn({ answers: { redeem: why } });
+    const { accounts, signIns, one } = setUp({ answers: { redeem: why } });
     assert.deepEqual(await accounts.redeem(one.id, INVITE), why);
-    assert.equal(signIns.get(one.url).token, 'token-one');
+    assert.equal(signIns.get(one.url), null);
     assert.equal(accounts.numberDue, false);
 });
 
@@ -458,8 +458,36 @@ test('two new numbers at once each keep the window until they\'re shown', async 
 });
 
 test('joining a server someone is signed in to uses no invite, and leaves them signed in', async () => {
-    const { accounts, one, signIns, calls } = signedIn({ answers: { redeem: joined() } });
+    const { accounts, one, signIns, calls } = signedIn({ answers: { redeem: joined(), session: { role: 'user', name: 'Will', expiresAt: Date.now() + 1e6 } } });
     assert.match((await accounts.join(one.url, INVITE, accounts.page, () => one)).message, /already signed in/);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls.map(([action]) => action), ['session']);
+    assert.equal(signIns.get(one.url).token, 'token-one');
+});
+
+test("an invite is used where the sign-in kept there has ended at the server", async () => {
+    const { accounts, one, signIns } = signedIn({ answers: { redeem: joined(), session: ENDED } });
+    assert.equal((await accounts.join(one.url, INVITE, accounts.page, () => one)).number, NUMBER);
+    assert.equal(signIns.get(one.url).token, joined().token);
+});
+
+test('a sign-in asked for while an invite is redeemed there waits, and never takes the place of its account', async () => {
+    const answer = later();
+    const { accounts, one, signIns, calls } = setUp({ answers: { redeem: () => answer.promise, 'sign-in': signInOf({ token: 'token-other' }) } });
+    const joining = accounts.join(one.url, INVITE, accounts.page, () => one);
+    await settled();
+    const signing = accounts.signIn(one.id, NUMBER);
+    await settled();
+    assert.deepEqual(calls.map(([action]) => action), ['redeem']);
+    answer.resolve(joined());
+    assert.equal((await joining).number, NUMBER);
+    assert.match((await signing).message, /already signed in/);
+    assert.equal(signIns.get(one.url).token, joined().token);
+});
+
+test('a sign-in waiting for an invite that fails goes ahead', async () => {
+    const { accounts, one, signIns } = setUp({ answers: { redeem: { message: 'No.', code: 'INVITE_INVALID' }, 'sign-in': signInOf() } });
+    const joining = accounts.join(one.url, INVITE, accounts.page, () => one);
+    assert.equal(await accounts.signIn(one.id, NUMBER), null);
+    assert.equal((await joining).message, 'No.');
     assert.equal(signIns.get(one.url).token, 'token-one');
 });

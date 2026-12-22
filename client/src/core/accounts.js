@@ -27,6 +27,8 @@ const { plainHttpOf, serverOf } = require('./servers');
 
 /** Core's codes for a sign-in that's over, so asking again is the way on. */
 const ENDED_CODES = Object.freeze(['AUTH_EXPIRED', 'AUTH_REQUIRED', 'ACCOUNT_DISABLED', 'CAPABILITY_UNSUPPORTED']);
+/** Why an invite isn't used, or a number isn't sent, where someone is signed in. */
+const ALREADY_IN = Object.freeze({ message: "You're already signed in to this server.", code: 'INVALID_ARGUMENT' });
 
 class Accounts {
     /** @type {Map<string, { reason: 'upload' | 'expired', owner: number, waiting: Map<string, { fallback: boolean, resolve: (token: string | null) => void }> }>} The sign-ins asked for, by their server's ID. */
@@ -37,8 +39,10 @@ class Accounts {
     #asking = new Map();
     /** How many invites are being redeemed: each may bring a number. */
     #redeeming = 0;
-    /** Whether the page has a new number it hasn't shown yet: another dialog may be in front of it. */
+    /** How many new numbers the page has and hasn't shown yet: another dialog may be in front of it. */
     #unseen = 0;
+    /** The sign-in or invite under way at each address: the next there waits for it. @type {Map<string, Promise<any>>} */
+    #turns = new Map();
     /** Which page the window is on: a new number goes with the page that asked for it. */
     #page = 0;
 
@@ -86,10 +90,28 @@ class Accounts {
         const url = this.servers.get(id)?.url;
         if (!url) return null;
         if (plainHttpOf(url) && !plainHttpAccepted) throw new Error('This server is on plain HTTP: The person is asked first.');
-        const answer = await this.ask(serverOf(url), 'sign-in', { number });
-        if (answer.message !== undefined) return answer;
-        this.#signedIn(id, url, answer);
-        return null;
+        const before = this.signIns.get(url)?.token;
+        return this.#inTurn(url, async () => {
+            // An invite redeemed meanwhile signed them in: this would take its account's place.
+            const now = this.signIns.get(url)?.token;
+            if (now && now !== before) return ALREADY_IN;
+            const answer = await this.ask(serverOf(url), 'sign-in', { number });
+            if (answer.message !== undefined) return answer;
+            this.#signedIn(id, url, answer);
+            return null;
+        });
+    }
+
+    /** Do this once whatever sign-in or invite is under way at the address has ended. */
+    async #inTurn(url, work) {
+        const key = url.toLowerCase();
+        const turn = (this.#turns.get(key) ?? Promise.resolve()).then(work, work);
+        this.#turns.set(key, turn);
+        try {
+            return await turn;
+        } finally {
+            if (this.#turns.get(key) === turn) this.#turns.delete(key);
+        }
     }
 
     /**
@@ -113,9 +135,6 @@ class Accounts {
      * @param {() => { id: string }} save - Saves the server, and gives it.
      */
     async join(url, invite, page, save) {
-        await this.signIns.ready;
-        // Saved already, with someone signed in: the invite's account would take their place, unasked.
-        if (this.signIns.get(url)) return { message: "You're already signed in to this server.", code: 'INVALID_ARGUMENT' };
         return this.#redeem(url, invite, page, () => save().id);
     }
 
@@ -123,25 +142,32 @@ class Accounts {
         this.#redeeming++;
         try {
             await this.signIns.ready;
-            if (page !== this.#page) return { message: 'The window was reloaded.', code: null };
-            const answer = await this.ask(serverOf(url), 'redeem', { invite });
-            if (answer.message !== undefined) return answer;
-            const { number, ...signIn } = answer;
-            if (page === this.#page) this.#unseen++;
-            let id = null;
-            try {
-                id = saved();
-            } catch {
-                // The settings couldn't be written. The number is theirs all the same, and shown.
-            }
-            const question = this.#questions.get(id);
-            this.#signedIn(id, url, signIn);
-            // The page's own Sign In for them, if it's waiting its turn, isn't needed.
-            if (question) this.over(question.owner, id);
-            return { number };
+            return await this.#inTurn(url, () => this.#redeemNow(url, invite, page, saved));
         } finally {
             this.#redeeming--;
         }
+    }
+
+    async #redeemNow(url, invite, page, saved) {
+        // Someone signed in there, as far as the server says: the invite's account would take their place, unasked.
+        const held = this.signIns.get(url);
+        if (held && await this.#stillIn(url, held.token)) return ALREADY_IN;
+        if (page !== this.#page) return { message: 'The window was reloaded.', code: null };
+        const answer = await this.ask(serverOf(url), 'redeem', { invite });
+        if (answer.message !== undefined) return answer;
+        const { number, ...signIn } = answer;
+        if (page === this.#page) this.#unseen++;
+        let id = null;
+        try {
+            id = saved();
+        } catch {
+            // The settings couldn't be written. The number is theirs all the same, and shown.
+        }
+        const question = this.#questions.get(id);
+        this.#signedIn(id, url, signIn);
+        // The page's own Sign In for them, if it's waiting its turn, isn't needed.
+        if (question) this.over(question.owner, id);
+        return { number };
     }
 
     /** Keep a sign-in just given, in place of any before it: what waits for one goes on. With its server removed meanwhile, it's ended instead. */

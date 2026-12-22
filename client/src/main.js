@@ -387,6 +387,8 @@ function watchWindow(win) {
         if (quitting) return;
         if (accounts.numberDue && !win.webContents.isCrashed()) {
             event.preventDefault();
+            // Minimised, it would seem to ignore the press: the number is what it waits for.
+            if (win.isMinimized()) toFront(win);
             return;
         }
         // Closing already: declining its questions mustn't close it again.
@@ -563,8 +565,8 @@ answerWindowChannels({
     busy: going,
     failed: (result) => finishUpload(result),
     copyLink: copyPrivately,
-    // In its groups of four, as the page shows it.
     numberShown,
+    // In its groups of four, as the page shows it.
     copyNumber: (number) => copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 ')),
     addDownload,
     saveTo: (ids, folder, owner) => transfers.saveTo(ids, saveToOf(folder, owner)),
@@ -694,9 +696,7 @@ function beforeQuit(event) {
     const main = mainWindow();
     if (!quitting && accounts.numberDue && main && !main.webContents.isCrashed()) {
         event.preventDefault();
-        if (main.isMinimized()) main.restore();
-        main.show();
-        main.focus();
+        toFront(main);
         return;
     }
     quitting = true;
@@ -996,6 +996,13 @@ function declineFallback(id) {
     Object.assign(card, { savedServer: restore.savedServer, server: restore.server, options: restore.options, movedFrom: restore.movedFrom });
     const result = { status: 'error', error: fallback.reason, ...namedCode(fallback.code) };
     finishUpload(result, transfers.ended(id, result));
+}
+
+/** Bring a window back on screen, wherever it is, in front. */
+function toFront(win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
 }
 
 /**
