@@ -47,8 +47,9 @@
 // saved server, in order, as main keeps them: its name, its address, its
 // status (what its last check this run found, which main holds in memory, or
 // "Not Checked Yet"), its limits once checked, its settings for new uploads
-// (bounded by its limits), Test, Set as Default, Move Up, Move Down and
-// Remove; Add Server checks an address before it's added. The page changes
+// (bounded by its limits), its Account box (Sign In, Rotate Account Number,
+// Sign Out, below, "--- Accounts ---"), Test, Set as Default, Move Up, Move
+// Down and Remove; Add Server checks an address before it's added. The page changes
 // none of it itself: main does, as it asks.
 //
 // Settings > Network (below, "--- Settings > Network ---") is the Connection
@@ -77,6 +78,12 @@ const GOING = ['queued', 'running', 'paused'];
 
 /** The code a transfer and a server check have while the chosen adapter isn't there: constants.js' INTERFACE_UNAVAILABLE. Its reason starts with the adapter's name, which is never recased. */
 const INTERFACE_UNAVAILABLE = 'INTERFACE_UNAVAILABLE';
+
+/** The code of an upload whose server needs a sign-in it wasn't given (core's). Its reason starts with the server's name, which is never recased either. */
+const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
+
+/** What a server that can't be reached says, before what to try with its address. */
+const CANT_CONNECT = "Couldn't connect to the server. Check the address, and that it's running.";
 
 document.addEventListener('DOMContentLoaded', async () => {
     // The files the app is opened with (#93): "Open with", files dropped on its
@@ -113,7 +120,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * shows them.
          * @type {{ servers: any[], defaultServer: string | null, checks: Record<string, any> }}
          */
-        let saved = { servers: [], defaultServer: null, checks: {} };
+        let saved = { servers: [], defaultServer: null, checks: {}, signIns: {}, keyring: true };
         /** The default server, as main reads it (the first, if the one named is gone): new uploads and Share with Dropgate start on it. */
         const defaultSaved = () => saved.servers.find((server) => server.id === saved.defaultServer) ?? saved.servers[0] ?? null;
         /** A saved server, by its ID, or null when it isn't saved (removed, or none given). */
@@ -347,6 +354,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'paused':
                     return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
                 case 'running': {
+                    if (view.signingIn) return { text: 'Waiting for your sign-in…', tone: 'warning' };
                     if (view.phase === 'chunk' && typeof view.percent === 'number') {
                         const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
                         return { text: `Uploading ${Math.floor(view.percent)}%${of}`, tone: 'running' };
@@ -359,7 +367,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         return { text: `Uploaded to ${view.server.name} · ${view.options?.encrypt ? 'End-to-End Encrypted' : 'Not Encrypted'}`, tone: 'success' };
                     }
                     return { text: view.options?.encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', tone: 'success' };
-                case 'failed': return { text: `Failed: ${view.code === INTERFACE_UNAVAILABLE ? view.message : sentence(view.message ?? 'The upload stopped.')}`, tone: 'danger' };
+                case 'failed': return { text: `Failed: ${failedText(view, 'The upload stopped.')}`, tone: 'danger' };
                 case 'cancelled': return { text: 'Cancelled', tone: 'muted' };
                 case 'deleted': return { text: 'Deleted from the server. Its link no longer works.', tone: 'muted' };
                 default: return { text: view.state, tone: 'muted' };
@@ -1095,8 +1103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Why a check couldn't connect, and what to try. */
         function connectionFailedText(serverUrl, error) {
             if (error?.code === 'REDIRECT_NOT_FOLLOWED' || error?.code === INTERFACE_UNAVAILABLE) return error.message;
-            const text = "Couldn't connect to the server. Check the address, and that it's running.";
-            return isPlainHttp(serverUrl) ? text : `${text} For a server with no HTTPS, start the address with http://.`;
+            return isPlainHttp(serverUrl) ? CANT_CONNECT : `${CANT_CONNECT} For a server with no HTTPS, start the address with http://.`;
         }
 
         // --- Settings > Servers ---
@@ -1107,8 +1114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // uploads: File lifetime and Max downloads, offering only what its
         // last check said it allows (off until it's checked), saved through
         // main as each becomes a value it allows; its Allow Fallback, saved as
-        // it's flipped; and the account's place, which accounts fill in
-        // later. Then Test, Set as Default, Move Up, Move Down (the order a
+        // it's flipped; and its Account box (below, "--- Accounts ---"). Then Test, Set as Default, Move Up, Move Down (the order a
         // fallback tries them in) and Remove (which asks first). A row is built once and
         // drawn again as the list or a check changes, so a field being typed
         // in keeps its focus and what's in it.
@@ -1123,7 +1129,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Take main's answer: the list, the default and the checks as they are now; every row, and what uploads go by, follow. */
         function takeList(list) {
-            saved = { servers: list.servers, defaultServer: list.defaultServer, checks: list.checks ?? {} };
+            saved = { servers: list.servers, defaultServer: list.defaultServer, checks: list.checks ?? {}, signIns: list.signIns ?? {}, keyring: list.keyring !== false };
             for (const [id, check] of Object.entries(saved.checks)) seenChecks.set(id, check);
             renderServers();
             refreshServer();
@@ -1286,12 +1292,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 onChange: async (checked) => takeList(await api.setServerOptions(id, { allowFallback: checked }).catch(() => saved)),
             });
 
-            // The account's place: accounts come later, so only what a server without them says.
-            const slot = element('div', 'server-slot');
-            slot.append(element('div', 'server-slot-caption', 'Account'), element('div', 'server-slot-text text-body-secondary', "This server doesn't use accounts."));
+            const account = accountBox(id);
 
             const body = element('div', 'server-body');
-            body.append(element('div', 'small fw-semibold mt-1', 'New uploads to this server'), fields, fallback.element, slot);
+            body.append(element('div', 'small fw-semibold mt-1', 'New uploads to this server'), fields, fallback.element, account.element);
 
             const test = rowButton('Test', 'btn-outline-secondary', () => testServer(id));
             const makeDefault = rowButton('Set as Default', 'btn-outline-secondary', async () => {
@@ -1310,7 +1314,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 const ok = await kit.ui.confirm({
                     title: 'Remove This Server?',
-                    body: `${server.name} and its settings are removed.`,
+                    body: `${server.name} and its settings are removed.${saved.signIns[id] ? " You're signed out of it." : ''}`,
                     confirmLabel: 'Remove',
                     variant: 'danger',
                     icon: 'delete',
@@ -1370,7 +1374,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         ? `This server doesn't allow unlimited. It keeps files up to ${hours(limits.hours)}.`
                         : `Too long: This server keeps files up to ${hours(limits.hours)}.`;
                 } else within.lifetime = life;
-                setHelp(lifetimeField.help, lifeWhy ?? (limits.hours === 0 ? 'No time limit on this server.' : `Up to ${hours(limits.hours)}.`), lifeWhy ? 'danger' : undefined);
+                setHelp(lifetimeField.help, lifeWhy ?? (limits.hours === 0 ? 'No time limit on this server.' : `Up to ${hours(limits.hours)}.`), Boolean(lifeWhy));
 
                 const n = readDownloads();
                 let downloadsWhy = null;
@@ -1381,7 +1385,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         : `Too many: This server allows up to ${countOf(limits.downloads, 'download')}.`;
                 } else within.maxDownloads = n;
                 const allows = limits.downloads === 0 ? '0 means unlimited.' : limits.downloads === 1 ? 'This server allows 1 download.' : `Up to ${countOf(limits.downloads, 'download')}.`;
-                setHelp(downloadsField.help, downloadsWhy ?? allows, downloadsWhy ? 'danger' : undefined);
+                setHelp(downloadsField.help, downloadsWhy ?? allows, Boolean(downloadsWhy));
                 return within;
             };
 
@@ -1448,7 +1452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 toggleIcon.textContent = open ? 'expand_less' : 'expand_more';
                 paintFields(server, upload);
                 if (fallback.input.checked !== (server.allowFallback === true)) fallback.set(server.allowFallback === true);
-                slot.hidden = !upload;
+                account.paint(check);
                 makeDefault.hidden = isDefault;
                 up.disabled = index === 0;
                 down.disabled = index === saved.servers.length - 1;
@@ -1460,6 +1464,288 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             return { element: row, paint };
+        }
+
+        // --- Accounts ---
+        // A saved server with accounts on takes uploads only from someone
+        // signed in: its row's Account box signs in and out and rotates the
+        // account's number, and main asks here for a sign-in as an upload needs
+        // one. The page has an account number only while its field, or the box a
+        // new one is shown in, does: it goes to main once, and never comes back.
+
+        /** Uploads failing for want of a sign-in: core's code, whose reason starts with the server's name. */
+        const failedText = (view, otherwise) => ([INTERFACE_UNAVAILABLE, SIGN_IN_NEEDED].includes(view.code) ? view.message : sentence(view.message ?? otherwise));
+
+        /** A server row's Account box, built once: its buttons keep the focus as it's painted. */
+        function accountBox(id) {
+            const slot = element('div', 'server-slot');
+            const text = element('div', 'server-slot-text');
+            const kept = element('div', 'form-text m-0', "This computer has no keyring, so you're signed out when Dropgate closes.");
+            const signIn = rowButton('Sign In', 'btn-primary', async () => {
+                if (await openSignIn(id)) rotate.focus();
+            });
+            const rotate = rowButton('Rotate Account Number', 'btn-outline-secondary', async () => {
+                await rotateNumber(id);
+                if (rotate.hidden) signIn.focus();
+            });
+            const signOut = rowButton('Sign Out', 'btn-outline-secondary', async () => {
+                const server = savedById(id);
+                try {
+                    takeList(await api.signOut(id));
+                } catch {
+                    // Removed meanwhile: signed out with it.
+                    return;
+                }
+                signIn.focus();
+                kit.ui.toast(`Signed out of ${server.name}.`, { type: 'info' });
+            });
+            const buttons = element('div', 'server-actions');
+            buttons.append(signIn, rotate, signOut);
+            slot.append(element('div', 'server-slot-caption', 'Account'), text, kept, buttons);
+
+            return {
+                element: slot,
+                /** As the server's last check, and main's word on who is signed in, are now. It shows once a check has reached the server. */
+                paint(check) {
+                    slot.hidden = !uploadsOf(check);
+                    const accounts = check?.serverInfo?.capabilities?.accounts?.enabled === true;
+                    const who = accounts ? saved.signIns[id] ?? null : null;
+                    text.classList.toggle('text-body-secondary', !accounts);
+                    if (!accounts) text.textContent = "This server doesn't use accounts.";
+                    else if (!who) text.textContent = 'Sign in to upload to this server.';
+                    else text.textContent = who.name ? `Signed in as ${who.name}.` : who.role === 'admin' ? 'Signed in as an admin.' : 'Signed in.';
+                    kept.hidden = !who || saved.keyring;
+                    buttons.hidden = !accounts;
+                    signIn.hidden = Boolean(who);
+                    rotate.hidden = !who;
+                    signOut.hidden = !who;
+                },
+            };
+        }
+
+        /** Hold a dialog open while its answer matters: neither the action given, its close button nor Escape closes it until what this gives is called. */
+        function holdOpen(dialog, action) {
+            const closers = [dialog.action(action), dialog.element.querySelector('.btn-close')];
+            const swallow = (event) => {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            };
+            for (const button of closers) button.disabled = true;
+            dialog.element.addEventListener('cancel', swallow, true);
+            return () => {
+                for (const button of closers) button.disabled = false;
+                dialog.element.removeEventListener('cancel', swallow, true);
+            };
+        }
+
+        /** What went wrong with an account's request, in core's words but for too many attempts and a server that can't be reached. */
+        function accountFailedText(answer) {
+            if (answer?.code === 'RATE_LIMITED') return `Too many attempts. Try again in ${countOf(Math.max(1, Math.ceil((answer.retryAfterMs ?? 0) / 60_000)), 'minute')}.`;
+            if (!answer?.code || ['SERVER_UNREACHABLE', 'TIMED_OUT'].includes(answer.code)) return CANT_CONNECT;
+            return answer.message;
+        }
+
+        /**
+         * The Sign In dialogs open, or about to be, by their server's ID: what
+         * uploads wait for it (ask), or null for the Account box's own.
+         * @type {Map<string, { ask: { reason: string, fallback: boolean } | null, over: boolean, next: object | null, paint: () => void, close: () => void }>}
+         */
+        const signingIn = new Map();
+
+        // Uploads wait for a sign-in: one dialog for each server, whatever opened it.
+        api.onAskSignIn(({ id, reason, fallback }) => {
+            const ask = { reason, fallback };
+            const open = signingIn.get(id);
+            if (!open) openSignIn(id, ask);
+            else if (open.over) open.next = ask;
+            else {
+                open.ask = ask;
+                open.paint();
+            }
+        });
+        // Nothing waits for it any more (cancelled from their cards): it closes, unless the Account box opened it.
+        api.onAskSignInOver(({ id }) => {
+            const open = signingIn.get(id);
+            if (!open) return;
+            open.next = null;
+            open.ask = null;
+            if (open.forUploads) {
+                open.over = true;
+                open.close();
+            } else {
+                open.paint();
+            }
+        });
+
+        /**
+         * Sign In, for a saved server: from its Account box, or because uploads
+         * wait for it (ask), which are declined when it's cancelled. One on
+         * plain HTTP to another machine is asked about first, every time.
+         * @returns {Promise<boolean>} whether it's signed in
+         */
+        async function openSignIn(id, ask = null) {
+            const server = savedById(id);
+            if (!server || signingIn.has(id)) return false;
+            const state = { ask, forUploads: Boolean(ask), over: false, next: null, paint() {}, close() {} };
+            signingIn.set(id, state);
+            let signedIn = false;
+            try {
+                const plain = plainHttpOf(server.url);
+                const goOn = !plain || await kit.ui.confirm({
+                    title: 'Connection Not Secure',
+                    body: 'Someone on this network could read your account number.',
+                    confirmLabel: 'Sign In Anyway',
+                    variant: 'warning',
+                    icon: 'warning',
+                });
+                if (goOn && !state.over) signedIn = await signInForm(server, state, plain);
+            } finally {
+                signingIn.delete(id);
+                if (!signedIn && state.ask) api.declineSignIn(id).catch(() => {});
+                if (!signedIn && state.next) openSignIn(id, state.next);
+            }
+            return signedIn;
+        }
+
+        /** Sign In's own form: an account number, which main signs in with. It gives whether it did. */
+        async function signInForm(server, state, plain) {
+            const why = element('p', 'mb-0');
+            const input = element('input', 'form-control selectable number-input');
+            input.id = 'sign-in-number';
+            input.type = 'password';
+            input.inputMode = 'numeric';
+            input.autocomplete = 'off';
+            input.spellcheck = false;
+            const eye = iconButton('visibility', 'Show Number', () => {
+                const show = input.type === 'password';
+                input.type = show ? 'text' : 'password';
+                eye.replaceChildren(glyph(show ? 'visibility_off' : 'visibility'));
+                eye.title = show ? 'Hide Number' : 'Show Number';
+                eye.setAttribute('aria-label', eye.title);
+            });
+            const group = element('div', 'input-group');
+            group.append(input, eye);
+            const field = formField('Account number', group, input.id);
+            // Said aloud as it's shown: the help line it takes the place of isn't.
+            const alert = element('div', 'visually-hidden');
+            alert.setAttribute('role', 'alert');
+            field.wrap.append(alert);
+            const usual = 'An account number is 16 digits.';
+            const say = (error) => {
+                setHelp(field.help, error ?? usual, Boolean(error));
+                alert.textContent = error ?? '';
+                if (error) input.setAttribute('aria-invalid', 'true');
+                else input.removeAttribute('aria-invalid');
+            };
+            say(null);
+            input.addEventListener('input', () => say(null));
+            const next = element('p', 'form-text m-0', 'If you cancel, the next server is tried.');
+
+            const dialog = kit.ui.dialog({
+                title: 'Sign In',
+                icon: 'login',
+                body: [why, field.wrap, next],
+                actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Sign In', value: true, variant: 'primary', close: false }],
+            });
+            let busy = false;
+            state.paint = () => {
+                why.textContent = !state.ask ? `Sign in to ${server.name}.`
+                    : state.ask.reason === 'expired' ? `Your sign-in to ${server.name} has ended. Sign in again to carry on.`
+                        : `Sign in to ${server.name} to start your upload.`;
+                next.hidden = !state.ask?.fallback;
+            };
+            // While it's signing in, what comes of that counts: it closes after.
+            state.close = () => {
+                if (!busy) dialog.close(false);
+            };
+            state.paint();
+
+            const go = dialog.action(true);
+            go.addEventListener('click', async () => {
+                if (busy) return;
+                const number = input.value.replace(/[\s-]/g, '');
+                if (!/^\d{16}$/.test(number)) {
+                    say(usual);
+                    input.focus();
+                    return;
+                }
+                busy = true;
+                const restore = kit.ui.busy(go, 'Signing In…');
+                const letGo = holdOpen(dialog, false);
+                input.disabled = true;
+                const answer = await api.signIn(server.id, number, plain).catch(() => null);
+                busy = false;
+                letGo();
+                restore();
+                input.disabled = false;
+                if (answer) takeList(answer);
+                if (answer && answer.message === undefined) {
+                    input.value = '';
+                    dialog.close(true);
+                } else if (state.over) {
+                    dialog.close(false);
+                } else {
+                    say(accountFailedText(answer));
+                    input.focus();
+                }
+            });
+            const signedIn = await dialog.closed;
+            input.value = '';
+            return signedIn;
+        }
+
+        /** Rotate Account Number: asked first, then the new number, shown this once. */
+        async function rotateNumber(id) {
+            const dialog = kit.ui.dialog({
+                title: 'Rotate Account Number?',
+                icon: 'autorenew',
+                body: [element('p', 'mb-0', 'Your old number stops working. Your other devices are signed out.')],
+                actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Rotate', value: true, variant: 'primary', close: false }],
+            });
+            let answer = null;
+            const go = dialog.action(true);
+            go.addEventListener('click', async () => {
+                const restore = kit.ui.busy(go, 'Rotating…');
+                const letGo = holdOpen(dialog, false);
+                answer = await api.rotateNumber(id).catch(() => ({ code: null }));
+                letGo();
+                restore();
+                if (answer.servers) takeList(answer);
+                dialog.close(true);
+            });
+            if (!(await dialog.closed)) return;
+            if (answer.number) await showNumber(answer.number);
+            else if (answer.ended) await openSignIn(id, null);
+            else kit.ui.toast(accountFailedText(answer), { type: 'danger' });
+            answer = null;
+        }
+
+        /** An account's new number, once, to copy or write down. */
+        async function showNumber(number) {
+            const input = element('input', 'form-control selectable number-box');
+            input.type = 'text';
+            input.readOnly = true;
+            input.value = number.replace(/(\d{4})(?=\d)/g, '$1 ');
+            input.setAttribute('aria-label', 'Account number');
+            let untick = null;
+            const copy = iconButton('content_copy', 'Copy Number', async () => {
+                await api.copyNumber(number);
+                clearTimeout(untick);
+                copy.replaceChildren(glyph('check'));
+                untick = setTimeout(() => copy.replaceChildren(glyph('content_copy')), 1_500);
+            });
+            const group = element('div', 'input-group');
+            group.append(input, copy);
+            const dialog = kit.ui.dialog({
+                title: 'Your Account Number',
+                icon: 'key',
+                body: [group, element('p', 'form-text text-center m-0', "Save it somewhere safe. It won't be shown again.")],
+                actions: [{ label: 'Done', value: true, variant: 'primary' }],
+            });
+            // A second press meant for Rotate would close it unread.
+            setTimeout(holdOpen(dialog, true), 500);
+            await dialog.closed;
+            input.value = '';
         }
 
         /**
@@ -1528,7 +1814,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             go.addEventListener('click', async () => {
                 const value = input.value.trim();
                 if (!value) {
-                    setHelp(field.help, "Enter the server's address.", 'danger');
+                    setHelp(field.help, "Enter the server's address.", true);
                     return;
                 }
                 if (checked !== value) {
@@ -1537,9 +1823,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const check = await api.checkServer(value).catch(() => null);
                     restore();
                     if (!open || input.value.trim() !== value) return;
-                    if (!check) setHelp(field.help, 'Enter an address such as https://drop.example.com.', 'danger');
-                    else if (!check.ok) setHelp(field.help, connectionFailedText(value, check), 'danger');
-                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) setHelp(field.help, "That isn't a Dropgate server.", 'danger');
+                    if (!check) setHelp(field.help, 'Enter an address such as https://drop.example.com.', true);
+                    else if (!check.ok) setHelp(field.help, connectionFailedText(value, check), true);
+                    else if (!check.serverInfo?.version || !check.serverInfo?.capabilities) setHelp(field.help, "That isn't a Dropgate server.", true);
                     else {
                         showFound(check);
                         checked = value;
@@ -1564,7 +1850,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const why = answer && !answer.check?.ok ? connectionFailedText(value, answer.check) : 'That address no longer answers as a Dropgate server.';
                     if (open) {
                         reset();
-                        setHelp(field.help, why, 'danger');
+                        setHelp(field.help, why, true);
                     } else if (asked) {
                         kit.ui.toast(why, { type: 'danger' });
                     }
@@ -1589,7 +1875,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // --- Initial Settings Load ---
         const settings = await kitApi.getSettings();
-        saved = { servers: settings.servers, defaultServer: settings.defaultServer, checks: {} };
+        saved = { ...saved, servers: settings.servers, defaultServer: settings.defaultServer };
         // The default's row opens with its settings for new uploads shown.
         if (defaultSaved()) openRows.add(defaultSaved().id);
         renderServers();
@@ -2106,7 +2392,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         /** The fallback's question: whether an upload goes to the next server, which would be a step down. */
-        function askFallback({ id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }) {
+        function askFallback({ id, from, to, reason, code, encrypt, plain, unencrypted, lifetime, downloads, asked }) {
             const view = shown.get(id)?.view;
             const steps = [];
             if (plain && encrypt) steps.push(`End-to-end encrypted, but ${to.host} is plain HTTP.`);
@@ -2117,7 +2403,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (lifetime !== null || downloads !== null) steps.push("It would go with the server's limits instead.");
             return kit.ui.confirm({
                 title: `Upload to ${to.host} Instead?`,
-                body: `${from.host} couldn't take ${view ? nameOf(view) : 'this upload'}: ${sentence(reason)}`,
+                body: `${from.host} couldn't take ${view ? nameOf(view) : 'this upload'}: ${code === SIGN_IN_NEEDED ? reason : sentence(reason)}`,
                 detail: steps.join(' '),
                 confirmLabel: 'Upload There',
                 variant: 'warning',
@@ -2498,7 +2784,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         ? `${host} doesn't allow unlimited. It keeps files up to ${hours(limits.hours)}.`
                         : `Too long for ${host}, which keeps files up to ${hours(limits.hours)}.`;
                 }
-                setHelp(lifetimeField.help, lifeWhy ?? allows, lifeWhy ? 'danger' : undefined);
+                setHelp(lifetimeField.help, lifeWhy ?? allows, Boolean(lifeWhy));
 
                 const n = readDownloads();
                 const by = downloadsBy.host;
@@ -2511,7 +2797,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 const downloadsAllow = limits.downloads === 0 ? '0 means unlimited downloads.'
                     : limits.downloads === 1 ? `${by} allows 1 download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
-                setHelp(downloadsField.help, downloadsWhy ?? downloadsAllow, downloadsWhy ? 'danger' : undefined);
+                setHelp(downloadsField.help, downloadsWhy ?? downloadsAllow, Boolean(downloadsWhy));
                 apply.disabled = Boolean(lifeWhy || downloadsWhy);
             };
             for (const control of [lifetimeValue, downloads]) control.addEventListener('input', check);
@@ -2635,10 +2921,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             return Number.isInteger(n) ? countOf(n, 'hour') : `${n} hours`;
         }
 
-        /** A field's help line, plain, or in a tone. */
-        function setHelp(element, text, tone) {
+        /** A field's help line, or what's wrong with the field in its place. */
+        function setHelp(element, text, wrong = false) {
             element.textContent = text;
-            element.className = `form-text reserved${tone ? ` text-${tone}-emphasis` : ''}`;
+            element.className = `form-text reserved${wrong ? ' field-error' : ''}`;
         }
 
         // From now on the files the app is opened with go straight in; any that came early, now.

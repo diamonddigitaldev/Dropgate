@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { accountsOn } from './helpers/accounts.mjs';
 import { fakeMain } from './helpers/main-process.mjs';
 
 const require = createRequire(import.meta.url);
@@ -221,9 +222,9 @@ function channels({ servers: list, checks: found = {} }) {
     const { answerWindowChannels } = main.load('../src/window-channels.js');
     const { Handles } = require('../src/core/handles.js');
     answerWindowChannels({
-        kit: main.kit, handles: new Handles(), transfers, servers, checks, host: () => ({ check: async () => ({ ok: false }) }),
+        kit: main.kit, handles: new Handles(), transfers, servers, checks, accounts: accountsOn(servers, os.tmpdir()).accounts, host: () => ({ check: async () => ({ ok: false }) }),
         windowReady: none, start: (id, server) => started.push([id, server]), pause: none, resume: none, cancel: none, delete: none, busy: () => false, failed: none,
-        copyLink: none, addDownload: none, saveTo: none, show: none, chooseFolder: none, chose: () => false, defaultFolder: none, setDefaultFolder: none,
+        copyLink: none, copyNumber: none, addDownload: none, saveTo: none, show: none, chooseFolder: none, chose: () => false, defaultFolder: none, setDefaultFolder: none,
     });
     const page = main.windowPage();
     const addUpload = async (request = {}) => {

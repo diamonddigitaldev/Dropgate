@@ -1,7 +1,7 @@
 // Settings > Servers, as the signed-off mockup draws it: a row for each saved
 // server, in order, with its name, its address under it, its status line in
 // its tone, Default, its limits once checked, its settings for new uploads
-// bounded by those limits, the account's place (no sign-in yet), Test, Set as
+// bounded by those limits, the account's place, Test, Set as
 // Default, Move Up, Move Down and Remove (which asks first); and Add Server,
 // which checks an address and shows what it found before it's added. The app
 // saves the list in its settings (main alone changes it), and keeps what each
@@ -253,7 +253,7 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     expect(storedList(desktop).urls).toEqual([]);
 });
 
-test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place with no sign-in yet, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, lanUrl }) => {
+test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, lanUrl }) => {
     let app = await desktop.launch();
     let window = await app.window();
     await desktop.setUp(window);
@@ -273,9 +273,9 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(secure.locator('.server-limits')).toHaveText(limits);
     expect(copySlips(limits), 'the limits, against the copy rules').toEqual([]);
 
-    // The account's place: what a server with no accounts says, and none of the sign-in buttons yet.
+    // The account's place: what a server with no accounts says, and no button to sign in.
     await expect(secure.locator('.server-slot')).toContainText("This server doesn't use accounts.");
-    for (const name of ['Sign In', 'Sign Out', 'Redeem Invite', 'New Account Number', 'Manage Accounts']) {
+    for (const name of ['Sign In', 'Sign Out', 'Rotate Account Number']) {
         await expect(window.getByRole('tabpanel').getByRole('button', { name }), name).toHaveCount(0);
     }
     // Its settings for new uploads show and hide.
@@ -310,7 +310,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect.poll(() => held !== null, { message: 'the check, held' }).toBe(true);
     await expect(serverStatus(plain)).toHaveText('Checking…');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-running\b/);
-    const busy = plain.locator('.server-actions button').first();
+    const busy = plain.locator('.server-actions').last().locator('button').first();
     await expect(busy).toHaveText('Testing…');
     await expect(busy).toBeDisabled();
     await expect(busy.locator('.spinner-border[aria-hidden="true"]')).toHaveCount(1);

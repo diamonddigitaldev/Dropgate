@@ -24,8 +24,8 @@ const everything = [...scripts, ...pages].flatMap(({ name, words }) => words.map
 const slipsOf = (rule) => everything.flatMap(({ where, text }) => copySlips(text).filter((reason) => rule.test(reason)).map((reason) => `${where}: ${reason} in ${text}`));
 
 test('the checks read every script and page of the client\'s own, with their words and none of their comments', () => {
-    assert.deepEqual(scripts.map(({ name }) => name).sort(), ['constants.js', 'core/adapters.js', 'core/bound-dns.js', 'core/external-ip.js', 'core/file-service.js', 'core/handles.js',
-        'core/location-refresh.js', 'core/location.js', 'core/network-service.js', 'core/notices.js', 'core/payloads.js', 'core/routes.js', 'core/servers.js', 'core/share.js', 'core/socks5.js', 'core/stun.js', 'core/transfers.js',
+    assert.deepEqual(scripts.map(({ name }) => name).sort(), ['constants.js', 'core/accounts.js', 'core/adapters.js', 'core/bound-dns.js', 'core/external-ip.js', 'core/file-service.js', 'core/handles.js',
+        'core/location-refresh.js', 'core/location.js', 'core/network-service.js', 'core/notices.js', 'core/payloads.js', 'core/routes.js', 'core/servers.js', 'core/share.js', 'core/sign-ins.js', 'core/socks5.js', 'core/stun.js', 'core/transfers.js',
         'file-service.js', 'main.js', 'menu.js', 'network-host.js', 'network-service.js', 'preload.js', 'renderer.js', 'transfer-host.js', 'transfer-preload.js', 'transfer.js', 'tray.js',
         'window-channels.js']);
     assert.deepEqual(pages.map(({ name }) => name).sort(), ['index.html', 'transfer.html']);
@@ -91,13 +91,14 @@ test('a file\'s name or a server\'s address is never recased: nothing the page s
     assert.equal(recasing.length, 1, 'the page recases text');
     assert.match(renderer, /const sentence = \(text\) => \(text \? text\[0\]\.toUpperCase\(\) \+ text\.slice\(1\) : text\);/,
         'the one is the capital after a colon in core\'s reason, which never names a file');
-    assert.match(renderer, /`Failed: \$\{view\.code === INTERFACE_UNAVAILABLE \? view\.message : sentence\(view\.message/, 'and it leaves alone a reason that starts with an adapter\'s name');
+    assert.match(renderer, /\[INTERFACE_UNAVAILABLE, SIGN_IN_NEEDED\]\.includes\(view\.code\) \? view\.message : sentence\(view\.message/, 'and it leaves alone a reason that starts with an adapter\'s name, or a server\'s');
+    assert.match(renderer, /code === SIGN_IN_NEEDED \? reason : sentence\(reason\)/, 'in a fallback\'s question too');
 });
 
 test('a button that says it\'s doing something is the kit\'s busy button: disabled, with its spinner', () => {
     const renderer = readFileSync(new URL('../src/renderer.js', import.meta.url), 'utf8');
     const labels = [...renderer.matchAll(/kit\.ui\.busy\(\w+, ([^)]+)\)/g)].map(([, label]) => label);
-    assert.deepEqual(labels, ["pause ? 'Pausing…' : 'Resuming…'", "'Deleting…'", "'Testing…'", "'Checking…'", "'Adding…'", "'Checking…'"]);
+    assert.deepEqual(labels, ["pause ? 'Pausing…' : 'Resuming…'", "'Deleting…'", "'Testing…'", "'Signing In…'", "'Rotating…'", "'Checking…'", "'Adding…'", "'Checking…'"]);
     // Never a label the page writes itself: a button's text is the kit's, or its own label.
     assert.doesNotMatch(renderer, /(Btn|Button|button)\.textContent = ['`][^'`]*ing…/);
     assert.doesNotMatch(readSource('index.html'), /<button[^>]*>[^<]*ing…/);

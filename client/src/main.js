@@ -1,14 +1,15 @@
-const { app, BrowserWindow, dialog, clipboard, ClipboardItem, Notification, powerSaveBlocker, shell } = require('electron');
+const { app, BrowserWindow, dialog, clipboard, ClipboardItem, Notification, powerSaveBlocker, safeStorage, shell } = require('electron');
 const { randomUUID } = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { countOf } = require('@diamonddigitaldev/electron-kit/format');
 
 const {
-    APP_NAME, AT_ONCE_RANGE, INTERFACE_CHANGED, INTERFACE_UNAVAILABLE, IPC, MAIN_ONLY_SETTINGS, PARTIAL_FOLDER, SETTINGS_CHECKS, SETTINGS_DEFAULTS, SETTINGS_SCHEMA_VERSION, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS,
+    APP_NAME, AT_ONCE_RANGE, INTERFACE_CHANGED, INTERFACE_UNAVAILABLE, IPC, MAIN_ONLY_SETTINGS, PARTIAL_FOLDER, SETTINGS_CHECKS, SETTINGS_DEFAULTS, SETTINGS_SCHEMA_VERSION, SIGN_INS_FILE, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS,
     TRANSFERS, migrateSettings,
 } = require('./constants');
 const { menuItems } = require('./menu');
+const { Accounts } = require('./core/accounts');
 const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
 const { endNotice, countsLine } = require('./core/notices');
@@ -16,6 +17,7 @@ const {
     ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
 } = require('./core/servers');
 const { shareUpload } = require('./core/share');
+const { SignIns, vaultOf } = require('./core/sign-ins');
 const { GOING, Pacer, Transfers, inFolder, view } = require('./core/transfers');
 const { createNetworkHost } = require('./network-host');
 const { createTransferHost } = require('./transfer-host');
@@ -110,6 +112,16 @@ const { answerWindowChannels } = require('./window-channels');
 //   with anything but yes, the upload stops. Once its server has taken its
 //   start, a failure fails it, with Retry. It carries nothing from one server
 //   to the next but its files and options.
+// - Signing in (core/accounts.js), on a server with accounts on: the page
+//   hands main an account number, which the transfer window signs in with and
+//   nothing keeps. Main keeps the token it gets, with when it ends and the
+//   account's role and name, in one file beside config.json, encrypted whole
+//   by the system (core/sign-ins.js), or in memory only where the system has
+//   no keyring. An upload is given its server's token as it needs it; with
+//   none, or once it has ended, the main window comes forward with Sign In
+//   (Share with Dropgate's too), and cancelled, the upload fails, or moves on
+//   where it allows fallback. The log says nothing of any of it but that the
+//   file couldn't be read or written.
 // - A chosen adapter (Settings > Network, network-host.js) holds every request
 //   the transfer window makes, and every update check and download, to it,
 //   through the network service, and it fails closed. As it goes (or the service exits), everything running is stopped
@@ -194,6 +206,29 @@ kit.settings.onChange((changes) => {
 const servers = new Servers(kit.settings);
 const checks = new ServerChecks((id) => {
     if (id === servers.default()?.id) network?.serverChecked();
+    // Whoever is signed in there is read again: their name may have changed, or the sign-in ended.
+    accounts.checked(id, checks.get(id)).catch(() => {});
+});
+
+// The sign-ins, read once the app is ready (the system's encryption isn't there before), and who is signed in.
+const signIns = new SignIns({
+    file: path.join(app.getPath('userData'), SIGN_INS_FILE),
+    vault: vaultOf(safeStorage),
+    warn: (what) => kit.log.warn(what),
+});
+const accounts = new Accounts({
+    signIns,
+    servers,
+    ask: (server, action, secret) => host.account(server, action, secret),
+    changed: () => sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers()),
+    bringForward: () => windowToAsk().webContents.id,
+    show: (owner, question) => {
+        if (readyWindows.has(owner)) sendTo(mainWindow(), IPC.ACCOUNT_ASK, question);
+    },
+    over: (owner, id) => {
+        if (readyWindows.has(owner)) sendTo(mainWindow(), IPC.ACCOUNT_ASK_OVER, { id });
+    },
+    waits: (upload, waits) => transfers.signingIn(upload, waits),
 });
 
 // Where downloads are written until they're whole: emptied at every start and at quit.
@@ -276,6 +311,9 @@ let readyForShares = false;
 // The tray icon, while the main window is closed with transfers going, and whether its notification has been shown this run.
 const tray = createTray({ icon: path.join(__dirname, 'img', 'dropgate'), open: openFromTray, quit: () => app.quit() });
 let toldOfTray = false;
+
+// Core's code for an upload with no sign-in to give a server that wants one.
+const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
 
 // Quitting: from before-quit on, nothing starts and the window no longer hides
 // to the tray; once the transfer window has cancelled everything, it quits.
@@ -371,14 +409,20 @@ function watchWindow(win) {
         appWindows.delete(win);
         if (askWindow === win) askWindow = null;
         setImmediate(() => {
-            if (appWindows.size === 0 && !going()) host?.close();
+            // A server being told of a sign-out hears of it first.
+            const close = () => {
+                if (appWindows.size === 0 && !going()) host?.close();
+            };
+            if (appWindows.size === 0 && !going() && host?.busy) host.quit().finally(close);
+            else close();
         });
     });
     return win;
 }
 
-/** A window closing: every question it was asked and never answered is declined: a share's, or a fallback's (the upload stops). */
+/** A window closing: every question it was asked and never answered is declined: a share's, a fallback's (the upload stops), or a sign-in's. */
 function declineQuestionsOf(owner) {
+    accounts.declineOwner(owner);
     for (const card of transfers.list()) {
         if (card.ask?.owner !== owner || card.state !== 'waiting') continue;
         if (card.ask.fallback) declineFallback(card.id);
@@ -424,6 +468,8 @@ if (kit.primary) {
     kit.ready.then(() => {
         // Anything a run before left part-written (a crash's) goes before anything runs.
         emptyPartials();
+        // Who is signed in reaches the window once it's read, which nothing waits for but an upload that needs it.
+        signIns.load(() => servers.list().servers.map(({ url }) => url)).then(() => sendTo(mainWindow(), IPC.SERVERS_CHANGED, listedServers()));
         // Before anything can make a request: a saved adapter holds the session from here on.
         network = createNetworkHost({
             kit,
@@ -445,18 +491,27 @@ if (kit.primary) {
             onPauseEnding: pauseEnding,
             onTokensLost: tokensLost,
             onSaved: (id, filePath) => transfers.saved(id, filePath),
+            onCredential: (id, { reason, begun }) => {
+                const card = transfers.get(id);
+                // Cancelled, it moves on: only where it allows that, nothing was sent, and there's a server below.
+                const fallback = card.options.allowFallback === true && !begun && serversBelow(servers.list().servers, card.savedServer.id).length > 0;
+                return accounts.credential(id, card.savedServer.id, { reason, fallback }, () => !quitting && transfers.has(id) && GOING.includes(transfers.get(id).state));
+            },
             partials,
             onFinished: (id, finished) => {
+                accounts.release(id);
                 // Stopped for the adapter, or failed with it gone: that's why, whatever the transfer window saw.
                 const why = stopped.get(id) ?? (finished.status === 'error' && network.refusal() ? { message: network.refusal(), code: INTERFACE_UNAVAILABLE } : null);
                 stopped.delete(id);
                 const outcome = why && finished.status !== 'success' ? { status: 'error', message: why.message, code: why.code } : finished;
-                const { status, link, message, code } = outcome;
-                // Refused before any byte was sent, an upload that allows it moves on.
+                const { status, link, code } = outcome;
                 const upload = transfers.get(id);
+                // No sign-in was given: said of its server by name, not in core's words.
+                const message = code === SIGN_IN_NEEDED && upload?.savedServer ? `${upload.savedServer.name} needs a sign-in.` : outcome.message;
+                // Refused before any byte was sent, an upload that allows it moves on.
                 if (upload?.kind === 'upload' && !quitting && movesOn(upload, outcome)) {
                     kit.log.info(`An upload's server couldn't take it (${outcome.code}): Trying the next saved server.`);
-                    fallBackOrFail(upload, message);
+                    fallBackOrFail(upload, message, code);
                     return;
                 }
                 const result = status === 'error' ? { status, error: message, ...(code ? { code } : {}) } : { status, ...(link ? { link } : {}) };
@@ -480,6 +535,7 @@ answerWindowChannels({
     transfers,
     servers,
     checks,
+    accounts,
     host: () => host,
     network: () => network,
     windowReady,
@@ -496,6 +552,8 @@ answerWindowChannels({
     busy: going,
     failed: (result) => finishUpload(result),
     copyLink: copyPrivately,
+    // In its groups of four, as the page shows it.
+    copyNumber: (number) => copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 ')),
     addDownload,
     saveTo: (ids, folder, owner) => transfers.saveTo(ids, saveToOf(folder, owner)),
     show: showSaved,
@@ -627,12 +685,14 @@ function beforeQuit(event) {
     transfers.close();
     // Running transfers are cancelled there, finished uploads' manage tokens
     // and downloads' links forgotten; then, once the file service has exited
-    // (holding no partial file open), the partial folder is emptied.
-    if (host?.busy || host?.keeping) {
+    // (holding no partial file open), the partial folder is emptied. A
+    // sign-in just made or gone is written first too, within the same wait.
+    if (host?.busy || host?.keeping || signIns.writing) {
         event.preventDefault();
-        host.quit().finally(async () => {
+        const written = Promise.race([signIns.written(), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
+        Promise.allSettled([host?.quit(), written]).then(async () => {
             readyToQuit = true;
-            await host.close();
+            await host?.close();
             emptyPartials();
             app.quit();
         });
@@ -801,7 +861,7 @@ function sendQuestion(id) {
 /** The saved servers, the default and each one's last check, as the window's server channels answer them. */
 const listedServers = () => {
     const list = servers.list();
-    return { ...list, checks: checks.of(list.servers) };
+    return { ...list, checks: checks.of(list.servers), ...accounts.of(list.servers) };
 };
 
 /**
@@ -814,11 +874,12 @@ const listedServers = () => {
  * meanwhile: it stops there.
  * @param {any} card
  * @param {string} reason
+ * @param {string} [code] - Core's, where it refused it.
  */
-async function fallBack(card, reason) {
+async function fallBack(card, reason, code) {
     const { id } = card;
     // The server it was going to first, and what it was refused for: kept however often it moves.
-    card.fellFrom ??= { server: card.server, reason };
+    card.fellFrom ??= { server: card.server, reason, ...namedCode(code) };
     // This fallback, until it ends: cancelled meanwhile, the upload drops it (and may be tried again since).
     const run = card.fellFrom;
     const from = card.movedFrom ?? card.savedServer;
@@ -855,17 +916,20 @@ async function fallBack(card, reason) {
         return;
     }
     const said = /[.!?]$/.test(card.fellFrom.reason) ? card.fellFrom.reason : `${card.fellFrom.reason}.`;
-    const result = { status: 'error', error: `${said} ${below.length > 0 ? 'No server below it in Settings › Servers could take it.' : 'No server is saved below it to try.'}` };
+    const result = { status: 'error', error: `${said} ${below.length > 0 ? 'No server below it in Settings › Servers could take it.' : 'No server is saved below it to try.'}`, ...namedCode(card.fellFrom.code) };
     delete card.fellFrom;
     finishUpload(result, transfers.ended(id, result));
 }
 
+/** A reason that starts with a server's name says so with its code, so the page never recases it. */
+const namedCode = (code) => (code === SIGN_IN_NEEDED ? { code } : {});
+
 /** The fallback, as an upload starts it: should it ever stop on an error of its own, the upload fails with its server's reason, rather than wait. */
-function fallBackOrFail(card, reason) {
-    fallBack(card, reason).catch((error) => {
+function fallBackOrFail(card, reason, code) {
+    fallBack(card, reason, code).catch((error) => {
         kit.log.error(`The fallback stopped (${error?.name ?? 'error'}).`);
         delete card.fellFrom;
-        const result = { status: 'error', error: reason };
+        const result = { status: 'error', error: reason, ...namedCode(code) };
         const ended = transfers.ended(card.id, result);
         if (ended) finishUpload(result, ended);
     });
@@ -891,6 +955,7 @@ function askFallback(card, to, steps) {
                 from: named(to.from),
                 to: named(to.savedServer),
                 reason: fellFrom.reason,
+                ...namedCode(fellFrom.code),
                 encrypt: to.options.encrypt,
                 ...steps,
                 asked: { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads },
@@ -907,7 +972,7 @@ function declineFallback(id) {
     delete card.ask;
     delete card.fellFrom;
     Object.assign(card, { savedServer: restore.savedServer, server: restore.server, options: restore.options, movedFrom: restore.movedFrom });
-    const result = { status: 'error', error: fallback.reason };
+    const result = { status: 'error', error: fallback.reason, ...namedCode(fallback.code) };
     finishUpload(result, transfers.ended(id, result));
 }
 
@@ -917,6 +982,7 @@ function windowReady(contents) {
     for (const card of transfers.list()) {
         if (card.ask?.owner === contents.id) sendQuestion(card.id);
     }
+    accounts.windowReady(contents.id);
 }
 
 /** Start an upload waiting, a window's own or a share: it's queued, and runs in the transfer window once it has a place. */
@@ -1056,16 +1122,17 @@ async function deleteUpload(id) {
 }
 
 /**
- * Copy a link, marked so the clipboard's history and sync leave it out: it
- * holds the key. Windows' clipboard history and cloud clipboard, and the apps
+ * Copy a link, or an account number, marked so the clipboard's history and
+ * sync leave it out: a link holds the key, and a number is all it takes to
+ * sign in. Windows' clipboard history and cloud clipboard, and the apps
  * that watch the clipboard, skip what carries these formats (Microsoft's
  * "Cloud Clipboard and Clipboard History Formats"); KDE's Klipper skips what
  * carries its password manager hint. It's all written at once.
- * @param {string} link
+ * @param {string} text
  */
-function copyPrivately(link) {
+function copyPrivately(text) {
     const raw = (format) => `electron application/osclipboard;format="${format}"`;
-    const item = { 'text/plain': link };
+    const item = { 'text/plain': text };
     if (process.platform === 'win32') {
         const no = new Blob([new Uint8Array(4)]); // a DWORD of 0
         item[raw('CanIncludeInClipboardHistory')] = no;

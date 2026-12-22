@@ -18,6 +18,7 @@ const CH = {
     RESUME: 'engine:resume',
     CANCEL: 'engine:cancel',
     CHECK: 'engine:check',
+    ACCOUNT: 'engine:account',
     DELETE: 'engine:delete',
     FORGET: 'engine:forget',
     QUIT: 'engine:quit',
@@ -26,6 +27,7 @@ const CH = {
     PAUSE_ENDING: 'engine:pause-ending',
     FINISHED: 'engine:finished',
     ANSWER: 'engine:answer',
+    CREDENTIAL: 'engine:credential',
 };
 
 /** Listen for work from main; the callback gets its value, never the IPC event. */
@@ -41,6 +43,7 @@ contextBridge.exposeInMainWorld('engine', {
     pauseEnding: (id, deadline) => ipcRenderer.invoke(CH.PAUSE_ENDING, id, deadline),
     finished: (id, result) => ipcRenderer.invoke(CH.FINISHED, id, result),
     answer: (call, value) => ipcRenderer.invoke(CH.ANSWER, call, value),
+    credential: (request) => ipcRenderer.invoke(CH.CREDENTIAL, request),
     onUpload: (callback) => on(CH.UPLOAD, callback),
     onMetadata: (callback) => on(CH.METADATA, callback),
     onDownload: (callback) => on(CH.DOWNLOAD, callback),
@@ -48,6 +51,7 @@ contextBridge.exposeInMainWorld('engine', {
     onResume: (callback) => on(CH.RESUME, callback),
     onCancel: (callback) => on(CH.CANCEL, callback),
     onCheck: (callback) => on(CH.CHECK, callback),
+    onAccount: (callback) => on(CH.ACCOUNT, callback),
     onDelete: (callback) => on(CH.DELETE, callback),
     onForget: (callback) => on(CH.FORGET, callback),
     onQuit: (callback) => on(CH.QUIT, callback),

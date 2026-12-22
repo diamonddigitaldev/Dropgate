@@ -4,7 +4,7 @@ const fs = require('fs');
 const { IPC } = require('./constants');
 const {
     defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, isId, linkOf, newUpload, optionsOf, pathList, saveToOf, savedServerOf, serverAddress,
-    serverMoveOf, serverOptionsOf, serverToAdd, transfersOf, uploadOf, uploadsToStart, watchingOf,
+    serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
 const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, view } = require('./core/transfers');
@@ -28,6 +28,7 @@ const { ENDED, view } = require('./core/transfers');
  * @param {import('./core/handles').Handles} main.handles - The files handed to each window.
  * @param {import('./core/servers').Servers} main.servers - The saved servers, and the default.
  * @param {import('./core/servers').ServerChecks} main.checks - What each saved server's last check found, in memory.
+ * @param {import('./core/accounts').Accounts} main.accounts - Who is signed in to each saved server, and the sign-ins uploads wait for.
  * @param {import('./core/transfers').Transfers} main.transfers
  *   Main's registry of transfers, by the ID it made: a window's own (owner), or a share's (no owner), which may be waiting on a window's answer (ask).
  * @param {() => any} main.host - The transfer host (transfer-host.js), once the app is ready.
@@ -41,6 +42,7 @@ const { ENDED, view } = require('./core/transfers');
  * @param {() => boolean} main.busy - Whether any transfer runs, is paused or is queued (or a share is under way).
  * @param {(result: { status: 'error', error: string }) => void} main.failed - An upload the page made never started.
  * @param {(link: string) => Promise<void>} main.copyLink - Copy a link, kept out of the clipboard's history.
+ * @param {(number: string) => Promise<void>} main.copyNumber - Copy an account number, the same way.
  * @param {(owner: number, download: { link: string, server: object, host: string }) => { id: string }} main.addDownload - A download of a link: its list of files read in the transfer window.
  * @param {(ids: string[], folder: string, owner: number) => void} main.saveTo - Where downloads waiting are saved.
  * @param {(id: string) => void} main.show - Show a finished download in its folder.
@@ -50,7 +52,7 @@ const { ENDED, view } = require('./core/transfers');
  * @param {(owner: number, folder: string | null) => { path: string, label: string, chosen: boolean }} main.setDefaultFolder - Settings > Transfers' Browse or Reset.
  */
 function answerWindowChannels(main) {
-    const { kit, handles, transfers, servers, checks } = main;
+    const { kit, handles, transfers, servers, checks, accounts } = main;
     const has = (id) => transfers.has(id);
 
     // A window's page has set itself up: a share's question waiting for it is sent now.
@@ -96,7 +98,7 @@ function answerWindowChannels(main) {
     const saved = (id) => Boolean(servers.get(id));
     const listed = () => {
         const list = servers.list();
-        return { ...list, checks: checks.of(list.servers) };
+        return { ...list, checks: checks.of(list.servers), ...accounts.of(list.servers) };
     };
 
     /** A saved server's settings for new uploads, as an upload takes them: Unlimited is a lifetime of 0, whatever value was kept beside it. */
@@ -146,11 +148,12 @@ function answerWindowChannels(main) {
     });
     // A server an upload uses, waiting or going, isn't removed: one waiting
     // left with no server to go to (the last one removed) could never start.
-    // Once its uploads end or are removed, it can go.
+    // Once its uploads end or are removed, it can go. Removing it signs out of it.
     kit.ipc.handle(IPC.SERVER_REMOVE, (_event, request) => {
         const id = savedServerOf(request, saved);
         const using = transfers.list().some((card) => card.kind === 'upload' && !ENDED.includes(card.state) && card.savedServer?.id === id);
         if (using) throw new Error('An upload uses this server.');
+        accounts.signOut(id);
         servers.remove(id);
         checks.forget(id);
         rehome();
@@ -170,6 +173,27 @@ function answerWindowChannels(main) {
         servers.setOptions(id, options);
         return listed();
     });
+
+    // Accounts, on a saved server that has them on (its box in Settings >
+    // Servers, and Sign In as an upload needs one). The page sends the number
+    // it was typed, and hears who signed in: never a token. A server on plain
+    // HTTP takes a sign-in only once the person said to, each time.
+    kit.ipc.handle(IPC.ACCOUNT_SIGN_IN, async (_event, request) => {
+        const { id, number, plainHttpAccepted } = signInRequest(request, saved);
+        const failed = await accounts.signIn(id, number, { plainHttpAccepted });
+        return { ...(failed ?? {}), ...listed() };
+    });
+    kit.ipc.handle(IPC.ACCOUNT_DECLINE, (_event, request) => accounts.decline(savedServerOf(request, saved)));
+    kit.ipc.handle(IPC.ACCOUNT_SIGN_OUT, (_event, request) => {
+        accounts.signOut(savedServerOf(request, saved));
+        return listed();
+    });
+    // The new number goes to the page this once, to be shown: main keeps none.
+    kit.ipc.handle(IPC.ACCOUNT_ROTATE, async (_event, request) => {
+        const answer = await accounts.rotate(savedServerOf(request, saved));
+        return { ...answer, ...listed() };
+    });
+    kit.ipc.handle(IPC.ACCOUNT_COPY_NUMBER, (_event, number) => main.copyNumber(numberOf(number)));
 
     /** The files handed to this window, as the registry keeps them: each one's path, name, size and modification time. */
     const heldFiles = (sender, list) => {

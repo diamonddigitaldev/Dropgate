@@ -402,12 +402,97 @@ const isFileList = (value) => isRecord(value, ['files', 'encrypted']) && typeof 
     && Array.isArray(value.files) && value.files.length > 0 && value.files.length <= MAX_FILES
     && value.files.every((file) => isRecord(file, ['name', 'size']) && isText(file.name, MAX_NAME) && file.name.length > 0 && isCount(file.size));
 
+// --- Accounts ---
+
+/** A sign-in's token, as core takes one (RFC 6750's token68), and as long as it takes. */
+const TOKEN = /^[A-Za-z0-9\-._~+/]{1,8192}={0,2}$/;
+
+/** An account number: 16 digits, however it's grouped on screen. */
+const NUMBER = /^[0-9]{16}$/;
+
+/** An account's role, and its name or null, as the server gives them. */
+const isWho = ({ role, name }) => ['user', 'admin'].includes(role) && (name === null || (isText(name, 256) && name.length > 0));
+
+/**
+ * A sign-in: its token, when it ends (ms since 1970), and the account's role
+ * and name. There's no place in it for an account number.
+ * @returns {{ token: string, expiresAt: number, role: 'user' | 'admin', name: string | null }}
+ */
+function signInOf(value) {
+    const ok = isRecord(value, ['token', 'expiresAt', 'role', 'name']) && isText(value.token, 8_194) && TOKEN.test(value.token) && isCount(value.expiresAt) && isWho(value);
+    if (!ok) throw new Error('Expected a sign-in.');
+    return { token: value.token, expiresAt: value.expiresAt, role: value.role, name: value.name };
+}
+
+/**
+ * account:sign-in: a saved server, the account number typed for it (its 16
+ * digits alone), and, for a server on plain HTTP, that the person said to sign
+ * in anyway.
+ * @param {(id: string) => boolean} saved - Whether main has saved a server by this ID.
+ * @returns {{ id: string, number: string, plainHttpAccepted: boolean }}
+ */
+function signInRequest(request, saved) {
+    // Never what was sent: it may be someone's number.
+    if (!isRecord(request, ['id', 'number', 'plainHttpAccepted'], ['id', 'number']) || !isId(request.id) || !saved(request.id)) throw new Error('Expected a saved server, and an account number.');
+    if (!isText(request.number, 16) || !NUMBER.test(request.number)) throw new Error('Expected a saved server, and an account number.');
+    if (request.plainHttpAccepted !== undefined && request.plainHttpAccepted !== true) throw new Error('Expected a saved server, and an account number.');
+    return { id: request.id, number: request.number, plainHttpAccepted: request.plainHttpAccepted === true };
+}
+
+/** account:copy-number: an account number, its 16 digits alone. */
+function numberOf(number) {
+    if (!isText(number, 16) || !NUMBER.test(number)) throw new Error('Expected an account number.');
+    return number;
+}
+
+/**
+ * engine:credential: an upload running there whose server wants a sign-in:
+ * for its start (required), or because the last one has ended (expired), and
+ * whether its server had taken its start (begun). Which server is main's to
+ * say: a token goes nowhere but where main sent the upload.
+ * @returns {{ id: string, reason: 'required' | 'expired', begun: boolean }}
+ */
+function credentialRequest(request) {
+    const ok = isRecord(request, ['id', 'operation', 'reason', 'begun']) && isId(request.id) && request.operation === 'hosted.upload'
+        && ['required', 'expired'].includes(request.reason) && typeof request.begun === 'boolean';
+    if (!ok) throw new Error('Expected what a sign-in is for.');
+    return { id: request.id, reason: request.reason, begun: request.begun };
+}
+
+/** Why an account call failed: core's reason, its code, and how long to wait after too many attempts. */
+const isAccountFailure = (value) => isRecord(value, ['message', 'code', 'retryAfterMs'], ['message', 'code']) && isText(value.message, MAX_TEXT)
+    && (value.code === null || isCode(value.code)) && (value.retryAfterMs === undefined || isCount(value.retryAfterMs));
+
+/** What each account call gives once it's done. */
+const ACCOUNT_ANSWERS = Object.freeze({
+    'sign-in': signInOf,
+    'sign-out': (value) => {
+        if (!isRecord(value, [])) throw new Error('Expected the answer to a call.');
+        return {};
+    },
+    session: (value) => {
+        if (!isRecord(value, ['role', 'name', 'expiresAt']) || !isCount(value.expiresAt) || !isWho(value)) throw new Error('Expected the answer to a call.');
+        return { role: value.role, name: value.name, expiresAt: value.expiresAt };
+    },
+    rotate: (value) => {
+        const ok = isRecord(value, ['number', 'token', 'expiresAt']) && isText(value.number, 16) && NUMBER.test(value.number)
+            && isText(value.token, 8_194) && TOKEN.test(value.token) && isCount(value.expiresAt);
+        if (!ok) throw new Error('Expected the answer to a call.');
+        return { number: value.number, token: value.token, expiresAt: value.expiresAt };
+    },
+});
+
 /**
  * engine:answer: a server check's answer; a metadata read's (the list of
- * files, or why it couldn't be read); or a pause's, a resume's, a delete's or
- * a quit's (core's reason when it couldn't, or nothing).
+ * files, or why it couldn't be read); an account call's (what it gave, or why
+ * it couldn't); or a pause's, a resume's, a delete's or a quit's (core's
+ * reason when it couldn't, or nothing).
  */
 function answerOf(kind, value) {
+    if (Object.hasOwn(ACCOUNT_ANSWERS, kind)) {
+        if (!isAccountFailure(value)) return ACCOUNT_ANSWERS[kind](value);
+        return { message: value.message, code: value.code, ...(value.retryAfterMs === undefined ? {} : { retryAfterMs: value.retryAfterMs }) };
+    }
     const reason = isRecord(value, ['message'], []) && (value.message === undefined || isText(value.message, MAX_TEXT));
     let ok;
     if (kind === 'check') ok = isRecord(value, ['ok', 'baseUrl', 'serverVersion', 'serverInfo', 'dgup', 'code', 'message'], ['ok']) && typeof value.ok === 'boolean';
@@ -454,6 +539,8 @@ module.exports = {
     UUID,
     LIFETIME_UNIT_MS,
     isId,
+    isRecord,
+    isText,
     pathList,
     handleOf,
     newUpload,
@@ -478,6 +565,10 @@ module.exports = {
     deadlineOf,
     outcomeOf,
     answerOf,
+    signInOf,
+    signInRequest,
+    numberOf,
+    credentialRequest,
     savedOf,
     interfaceOf,
     watchingOf,

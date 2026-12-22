@@ -8,6 +8,8 @@
 //   gets its port once its page is ready;
 // - quitting asks the transfer window to cancel everything, and waits at most
 //   5 seconds for its answer;
+// - core's account calls are passed on with their number or token, refused
+//   with the chosen adapter gone, and a sign-out on its way holds quitting;
 // - a finished upload's manage token stays in the transfer window (main knows
 //   only which uploads have one) until its card goes, it's deleted, or the app
 //   quits, and the transfer window stays while it holds one.
@@ -102,6 +104,59 @@ test('the file service lives with the transfer window, holding a grant only whil
     assert.equal(service.killed, false, 'it stays while the transfer window does');
     host.close();
     assert.equal(service.killed, true);
+});
+
+test('an account call goes to the transfer window with its secret, and its answer is checked: what it gives, or why it couldn\'t', async () => {
+    const { host, main, ready, answer } = setUp();
+    const signIn = { token: 'token-one', expiresAt: 1_900_000_000_000, role: 'user', name: null };
+    const signing = host.account(SERVER, 'sign-in', { number: '1234567890123456' });
+    const [win] = main.windows;
+    await ready(win);
+    const [, sent] = win.webContents.sent.findLast(([channel]) => channel === ENGINE.ACCOUNT);
+    assert.deepEqual({ ...sent, call: null }, { call: null, server: SERVER, action: 'sign-in', number: '1234567890123456' });
+    for (const wrong of [{}, { ...signIn, token: 'two words' }, { ...signIn, role: 'owner' }, { ...signIn, name: '' }, { ...signIn, expiresAt: -1 }, { ...signIn, number: '1234567890123456' }, { message: 'No.' }]) {
+        await assert.rejects(answer(win, ENGINE.ACCOUNT, wrong), /Expected/, JSON.stringify(wrong));
+    }
+    await answer(win, ENGINE.ACCOUNT, signIn);
+    assert.deepEqual(await signing, signIn);
+
+    for (const [action, value] of [['session', { role: 'admin', name: 'Will', expiresAt: 5 }], ['rotate', { number: '9999888877776666', token: 'token-new', expiresAt: 5 }], ['sign-out', {}],
+        ['session', { message: 'Too many attempts.', code: 'RATE_LIMITED', retryAfterMs: 1_000 }]]) {
+        const asked = host.account(SERVER, action, { token: 'token-one' });
+        await answer(win, ENGINE.ACCOUNT, value);
+        assert.deepEqual(await asked, value, action);
+    }
+    // The transfer window going is an answer too.
+    const lost = host.account(SERVER, 'session', { token: 'token-one' });
+    win.destroy();
+    assert.deepEqual(await lost, { code: null, message: 'The transfer window stopped.' });
+});
+
+test('with the chosen adapter gone, no account call is made', async () => {
+    const { host, main } = setUp({ refusal: () => 'Ethernet isn\'t connected.', whenSettled: async () => {} });
+    assert.deepEqual(await host.account(SERVER, 'sign-in', { number: '1234567890123456' }), { code: INTERFACE_UNAVAILABLE, message: 'Ethernet isn\'t connected.' });
+    assert.deepEqual(main.windows, []);
+});
+
+test('a server being told of a sign-out holds quitting until it has been', async () => {
+    const { host, main, ready, answer } = setUp();
+    const out = host.account(SERVER, 'sign-out', { token: 'token-one' });
+    const [win] = main.windows;
+    await ready(win);
+    assert.equal(host.busy, true);
+    let quit = false;
+    const quitting = host.quit().then(() => { quit = true; });
+    await new Promise(setImmediate);
+    assert.equal(quit, false);
+    await answer(win, ENGINE.ACCOUNT, {});
+    await out;
+    assert.equal(host.busy, false);
+    await answer(win, ENGINE.QUIT);
+    await quitting;
+    // Asking who is signed in holds nothing.
+    void host.account(SERVER, 'session', { token: 'token-one' });
+    assert.equal(host.busy, false);
+    host.close();
 });
 
 test('quitting asks the transfer window to cancel everything there, and waits for its answer, or 5 seconds at most', async (t) => {

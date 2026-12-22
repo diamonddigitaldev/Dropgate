@@ -128,6 +128,14 @@ class Transfers {
         return card;
     }
 
+    /** An upload waits for someone to sign in to its server, or does no more. */
+    signingIn(id, waits) {
+        const card = this.#cards.get(id);
+        if (!card || Boolean(card.signingIn) === waits) return;
+        card.signingIn = waits;
+        this.changed(card);
+    }
+
     /** A finished download is in its folder, at this path (a bundle saved as files: its own folder): for Show in Folder or Open Folder. */
     saved(id, filePath) {
         const card = this.#cards.get(id);
@@ -526,11 +534,12 @@ function view(card) {
         // An upload's: the saved server it goes to (its ID, name and host), or null with none saved when it was made.
         // And, once it has fallen back, the saved server it was going to first (movedFrom); and whether the
         // window is asking about it (a share to a server with no end-to-end encryption, or a step down), so
-        // it isn't started from there meanwhile.
+        // it isn't started from there meanwhile; and whether it runs, but waits for a sign-in to that server.
         ...(card.kind === 'upload' ? {
             server: card.savedServer ? { ...card.savedServer } : null,
             movedFrom: card.movedFrom ? { ...card.movedFrom } : null,
             asking: Boolean(card.ask),
+            signingIn: card.signingIn === true,
         } : {}),
         // A download's: its server's host, whether it's encrypted (once read), where it's saved, the files it
         // saves (null for all) and whether as one ZIP, whether it's saved in a folder of its own, and whether

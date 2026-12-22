@@ -48,6 +48,11 @@ const CH = {
     NETWORK_WATCH: 'network:watch',
     NETWORK_SET_INTERFACE: 'network:set-interface',
     NETWORK_CHECK_IP: 'network:check-ip',
+    ACCOUNT_SIGN_IN: 'account:sign-in',
+    ACCOUNT_DECLINE: 'account:decline',
+    ACCOUNT_SIGN_OUT: 'account:sign-out',
+    ACCOUNT_ROTATE: 'account:rotate',
+    ACCOUNT_COPY_NUMBER: 'account:copy-number',
     FILE_OPENED: 'file:opened',
     FILE_OPEN_ERROR: 'file:open-error',
     TRANSFER_ASK_INSECURE: 'transfer:ask-insecure',
@@ -56,6 +61,8 @@ const CH = {
     TRANSFER_REMOVED: 'transfer:removed',
     UPLOAD_STATUS: 'upload:status',
     SERVERS_CHANGED: 'servers:changed',
+    ACCOUNT_ASK: 'account:ask',
+    ACCOUNT_ASK_OVER: 'account:ask-over',
     NETWORK_CHANGED: 'network:changed',
 };
 
@@ -106,6 +113,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onUploadStatus: (callback) => on(CH.UPLOAD_STATUS, callback),
     // A saved server checked by main itself (a fallback trying it): the list, and what each one's last check found.
     onServersChanged: (callback) => on(CH.SERVERS_CHANGED, callback),
+    // Accounts: an account number goes to main once, to sign in, and the page never sees a token.
+    signIn: (id, number, plainHttpAccepted = false) => ipcRenderer.invoke(CH.ACCOUNT_SIGN_IN, plainHttpAccepted ? { id, number, plainHttpAccepted: true } : { id, number }),
+    declineSignIn: (id) => ipcRenderer.invoke(CH.ACCOUNT_DECLINE, { id }),
+    signOut: (id) => ipcRenderer.invoke(CH.ACCOUNT_SIGN_OUT, { id }),
+    rotateNumber: (id) => ipcRenderer.invoke(CH.ACCOUNT_ROTATE, { id }),
+    copyNumber: (number) => ipcRenderer.invoke(CH.ACCOUNT_COPY_NUMBER, number),
+    onAskSignIn: (callback) => on(CH.ACCOUNT_ASK, callback),
+    onAskSignInOver: (callback) => on(CH.ACCOUNT_ASK_OVER, callback),
     // Settings > Network and the bottom bar: main holds the adapter, and asks the network service which there are. The page holds neither.
     watchNetwork: (on) => ipcRenderer.invoke(CH.NETWORK_WATCH, { on }),
     setNetworkInterface: (name) => ipcRenderer.invoke(CH.NETWORK_SET_INTERFACE, { name }),

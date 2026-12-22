@@ -28,7 +28,7 @@ const IPC = Object.freeze({
     FILE_REVOKE: 'file:revoke',                 // (handle) the page is done with it
     SERVER_CHECK: 'server:check',               // (url) -> { ok: true, baseUrl, serverVersion, serverInfo, dgup } | { ok: false, code, message }, an address not saved (Add Server's Check), asked of the server by the transfer window; kept nowhere
     // The saved servers: each answers the list as it is now, { servers, defaultServer, checks }, checks being what each one's
-    // last check this run found, by its ID (main's memory only).
+    // last check this run found, by its ID (main's memory only), and who is signed in to each (below).
     SERVER_ADD: 'server:add',                   // ({ url, plainHttpAccepted? }) -> { check, server?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back); one on plain HTTP only with plainHttpAccepted: true
     SERVER_TEST: 'server:test',                 // ({ id }) -> { check, ...list }: a saved server checked again (Test, the default as the window opens, and before an upload)
     SERVER_REMOVE: 'server:remove',             // ({ id }) -> list: a saved server forgotten, with its settings and its check
@@ -58,6 +58,13 @@ const IPC = Object.freeze({
     NETWORK_WATCH: 'network:watch',             // ({ on }) -> the network's state: Settings > Network is shown or not; while it is, the network service runs, and the adapters it lists reach the page
     NETWORK_SET_INTERFACE: 'network:set-interface', // ({ name }) -> the network's state: the adapter to hold every connection to, a name the network service lists now, or null for any; anything else is refused
     NETWORK_CHECK_IP: 'network:check-ip',       // () -> the network's state: Check Again, the External IP asked for now, its answer pushed
+    // The sign-ins, on servers with accounts on. The list answers above, and these, also say who is signed in to each server
+    // (signIns: { [id]: { role, name } }, never a token), and whether sign-ins outlast the app (keyring).
+    ACCOUNT_SIGN_IN: 'account:sign-in',         // ({ id, number, plainHttpAccepted? }) -> list, signed in to a saved server, or { message, code, retryAfterMs?, ...list }, why not; the number is sent on and not kept; one on plain HTTP only with plainHttpAccepted: true
+    ACCOUNT_DECLINE: 'account:decline',         // ({ id }) the sign-in uploads wait for on this server was cancelled: they go without
+    ACCOUNT_SIGN_OUT: 'account:sign-out',       // ({ id }) -> list: the sign-in forgotten, and the server told
+    ACCOUNT_ROTATE: 'account:rotate',           // ({ id }) -> { number, ...list }, the account's new number, to show once, or { message, code, retryAfterMs?, ended, ...list }
+    ACCOUNT_COPY_NUMBER: 'account:copy-number', // (number) copy it, kept out of the clipboard's history and sync
     // Main to page.
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
@@ -67,12 +74,14 @@ const IPC = Object.freeze({
     TRANSFER_REMOVED: 'transfer:removed',       // push: [id], transfers gone from main's registry
     UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, link? | error? } }, an upload's outcome, to the main window
     SERVERS_CHANGED: 'servers:changed',         // push: the saved servers' list answer ({ servers, defaultServer, checks }), when main checked one itself (a fallback trying it)
+    ACCOUNT_ASK: 'account:ask',                 // push: { id, reason: 'upload' | 'expired', fallback }, uploads wait for a sign-in to this saved server: answered with account:sign-in or account:decline; sent again as what waits changes
+    ACCOUNT_ASK_OVER: 'account:ask-over',       // push: { id }, nothing waits for that sign-in any more
     NETWORK_CHANGED: 'network:changed',         // push: the network's state ({ name, present, adapters, connection }), when the chosen adapter, the list of adapters, the OS's word on being online or the External IP changed
 });
 
 /** The pushes, which main sends and the page only listens for. */
 const PUSHES = Object.freeze([
-    IPC.FILE_OPENED, IPC.FILE_OPEN_ERROR, IPC.TRANSFER_ASK_INSECURE, IPC.TRANSFER_ASK_FALLBACK, IPC.TRANSFER_CHANGED, IPC.TRANSFER_REMOVED, IPC.UPLOAD_STATUS, IPC.SERVERS_CHANGED, IPC.NETWORK_CHANGED,
+    IPC.FILE_OPENED, IPC.FILE_OPEN_ERROR, IPC.TRANSFER_ASK_INSECURE, IPC.TRANSFER_ASK_FALLBACK, IPC.TRANSFER_CHANGED, IPC.TRANSFER_REMOVED, IPC.UPLOAD_STATUS, IPC.SERVERS_CHANGED, IPC.ACCOUNT_ASK, IPC.ACCOUNT_ASK_OVER, IPC.NETWORK_CHANGED,
 ]);
 
 /**
@@ -96,6 +105,7 @@ const ENGINE = Object.freeze({
     RESUME: 'engine:resume',                    // { id, call }, answered with engine:answer
     CANCEL: 'engine:cancel',                    // { id }
     CHECK: 'engine:check',                      // { call, server: { url, allowInsecure } }, answered with engine:answer
+    ACCOUNT: 'engine:account',                  // { call, server, action: 'sign-in' | 'sign-out' | 'session' | 'rotate', number? | token? } core's account call, answered with engine:answer (what it gave, or { message, code, retryAfterMs? })
     DELETE: 'engine:delete',                    // { id, call } delete a finished upload with its manage token, answered with engine:answer ({ message? })
     FORGET: 'engine:forget',                    // { id } its card is gone: a finished upload's manage token, or a download's link, goes too
     QUIT: 'engine:quit',                        // { call } the app is quitting: cancel everything (its servers told), forget every manage token and link, then answer with engine:answer
@@ -104,11 +114,12 @@ const ENGINE = Object.freeze({
     UPDATE: 'engine:update',                    // (id, snapshot) core's snapshot, which names no file and holds no key
     PAUSE_ENDING: 'engine:pause-ending',        // (id, deadline) a paused upload's or download's server drops it at this time (ms since 1970): notify
     FINISHED: 'engine:finished',                // (id, { status: 'success', link? } | { status: 'cancelled' } | { status: 'error', message }): a completed upload's link, a download's nothing
-    ANSWER: 'engine:answer',                    // (call, value) the answer to a check, a metadata read, a pause, a resume, a delete or a quit
+    ANSWER: 'engine:answer',                    // (call, value) the answer to a check, a metadata read, an account call, a pause, a resume, a delete or a quit
+    CREDENTIAL: 'engine:credential',            // ({ id, operation, reason, begun }) -> { token } | null: an upload running there wants a sign-in for its server; answered once there is one, or the person cancelled
 });
 
 /** What main sends the transfer window, which its page only listens for. */
-const ENGINE_PUSHES = Object.freeze([ENGINE.PORT, ENGINE.UPLOAD, ENGINE.METADATA, ENGINE.DOWNLOAD, ENGINE.PAUSE, ENGINE.RESUME, ENGINE.CANCEL, ENGINE.CHECK, ENGINE.DELETE, ENGINE.FORGET, ENGINE.QUIT]);
+const ENGINE_PUSHES = Object.freeze([ENGINE.PORT, ENGINE.UPLOAD, ENGINE.METADATA, ENGINE.DOWNLOAD, ENGINE.PAUSE, ENGINE.RESUME, ENGINE.CANCEL, ENGINE.CHECK, ENGINE.ACCOUNT, ENGINE.DELETE, ENGINE.FORGET, ENGINE.QUIT]);
 
 /**
  * The messages between main and the file service (a utilityProcess, over
@@ -193,6 +204,12 @@ const NETWORK = Object.freeze({ SETTLE_MS: 5_000, RESTART_MS: 1_000, IDLE_MS: 30
  * into place once it's whole. Main empties it at every start and at quit.
  */
 const PARTIAL_FOLDER = 'Partial Downloads';
+
+/**
+ * The sign-ins' file in the app's profile (userData), beside config.json,
+ * encrypted whole (core/sign-ins.js). Not there with none.
+ */
+const SIGN_INS_FILE = 'sign-ins';
 
 /**
  * How the transfer window reads a file from the file service, over their
@@ -321,6 +338,6 @@ const TRANSFERS = Object.freeze({
 });
 
 module.exports = {
-    APP_NAME, IPC, PUSHES, ENGINE, ENGINE_PUSHES, FILE_SERVICE, NETWORK_SERVICE, NETWORK, INTERFACE_UNAVAILABLE, INTERFACE_CHANGED, LOCATION_DATA_FOLDER, REFRESHED_DATA_FOLDER, PARTIAL_FOLDER, READ_PIECE_BYTES,
+    APP_NAME, IPC, PUSHES, ENGINE, ENGINE_PUSHES, FILE_SERVICE, NETWORK_SERVICE, NETWORK, INTERFACE_UNAVAILABLE, INTERFACE_CHANGED, LOCATION_DATA_FOLDER, REFRESHED_DATA_FOLDER, PARTIAL_FOLDER, READ_PIECE_BYTES, SIGN_INS_FILE,
     SETTINGS_DEFAULTS, MAIN_ONLY_SETTINGS, AT_ONCE_RANGE, MAX_INTERFACE_NAME, SETTINGS_CHECKS, SETTINGS_SCHEMA_VERSION, migrateSettings, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS, TRANSFERS,
 };

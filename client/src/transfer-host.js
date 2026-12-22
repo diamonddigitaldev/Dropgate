@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const path = require('path');
 const { BrowserWindow, MessageChannelMain, utilityProcess } = require('electron');
 const { ENGINE, FILE_SERVICE, INTERFACE_UNAVAILABLE, TRANSFERS } = require('./constants');
-const { answerOf, deadlineOf, isId, outcomeOf, savedOf, snapshotOf } = require('./core/payloads');
+const { answerOf, credentialRequest, deadlineOf, isId, outcomeOf, savedOf, snapshotOf } = require('./core/payloads');
 
 // The transfer host: the hidden transfer window, which runs core and makes
 // every request Dropgate makes, and the file service, which reads the files
@@ -42,6 +42,10 @@ const { answerOf, deadlineOf, isId, outcomeOf, savedOf, snapshotOf } = require('
 //   link, from the moment main hands it over to read its list of files.
 //   Main knows only which transfers it holds one for: neither leaves the
 //   transfer window, and main never keeps the link it passed on.
+// - Core's account calls are made there too (engine:account): main passes on
+//   an account number or a token for each, and keeps the sign-ins itself. An
+//   upload whose server wants a sign-in asks main for it (engine:credential),
+//   and waits: main says what server that is, never the page.
 // - While an adapter is chosen, the transfer session's every request goes
 //   through the network service (network-host.js). A launch's work waits to
 //   hear whether the adapter's there; with it gone, a check, a list of files
@@ -59,11 +63,12 @@ const { answerOf, deadlineOf, isId, outcomeOf, savedOf, snapshotOf } = require('
  * @param {(id: string, result: object) => void} options.onFinished - An upload's or a download's one outcome.
  * @param {(ids: string[]) => void} [options.onTokensLost] - The transfer window stopped holding these finished uploads' manage tokens, or these downloads' links.
  * @param {(id: string, filePath: string) => void} [options.onSaved] - A download's file is in place, here.
+ * @param {(id: string, asked: { reason: 'required' | 'expired', begun: boolean }) => Promise<string | null>} [options.onCredential] - An upload running wants a sign-in for its server: its token, or null for none.
  * @param {string} [options.partials] - The partial folder, where the file service writes a download until it's whole.
  * @param {{ refusal: () => string | null, whenSettled: () => Promise<void> }} [options.network] - The chosen adapter (network-host.js): why nothing can connect now, and when that's known.
  */
 function createTransferHost({
-    kit, appInfo, onUpdate, onPauseEnding, onFinished, onTokensLost = () => {}, onSaved = () => {}, partials = '', network = { refusal: () => null, whenSettled: () => Promise.resolve() },
+    kit, appInfo, onUpdate, onPauseEnding, onFinished, onTokensLost = () => {}, onSaved = () => {}, onCredential = () => Promise.resolve(null), partials = '', network = { refusal: () => null, whenSettled: () => Promise.resolve() },
 }) {
     const session = kit.sessions.isolated('transfer');
 
@@ -86,6 +91,8 @@ function createTransferHost({
     const outputs = new Map();
     /** The calls waiting for the transfer window's answer. */
     const calls = new Map();
+    /** How many servers are being told of a sign-out: quitting waits for them. */
+    let signingOut = 0;
     /** The finished uploads whose manage tokens the transfer window holds, and the downloads whose links it holds, by ID: never the tokens or links. */
     const kept = new Set();
     /** The file service's exit, while it runs. */
@@ -146,6 +153,15 @@ function createTransferHost({
         calls.delete(call);
         answer.resolve(checked);
         idleSoon();
+    }, { session });
+
+    kit.ipc.handle(ENGINE.CREDENTIAL, async (event, request) => {
+        fromTransferWindow(event);
+        const { id, reason, begun } = credentialRequest(request);
+        if (!known(id) || running.get(id).kind !== 'upload') throw new Error('Expected what a sign-in is for.');
+        const token = await onCredential(id, { reason, begun });
+        // Ended while it waited: it's given nothing.
+        return token && known(id) ? { token } : null;
     }, { session });
 
     /** Hand the transfer window its port to the file service, once its page is ready for it. */
@@ -284,10 +300,10 @@ function createTransferHost({
         else queued.push([channel, payload]);
     }
 
-    /** Send work that's answered, and wait for its answer: a check's, or a pause's, a resume's, a delete's or a quit's (each { message? }). */
+    /** Send work that's answered, and wait for its answer: a check's, an account call's (by its action), or a pause's, a resume's, a delete's or a quit's (each { message? }). */
     function call(channel, payload) {
         const id = randomUUID();
-        const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : 'pause';
+        const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : channel === ENGINE.ACCOUNT ? payload.action : 'pause';
         return new Promise((resolve, reject) => {
             calls.set(id, { kind, resolve, reject });
             send(channel, { ...payload, call: id });
@@ -319,6 +335,29 @@ function createTransferHost({
             const answer = await call(ENGINE.CHECK, { server });
             const since = answer.ok ? null : network.refusal();
             return since ? { ok: false, code: INTERFACE_UNAVAILABLE, message: since } : answer;
+        },
+
+        /**
+         * One of core's account calls: what it gave, or why it couldn't
+         * ({ message, code, retryAfterMs? }). With the chosen adapter gone,
+         * nothing is asked, and it says why.
+         * @param {{ url: string, allowInsecure: boolean }} server
+         * @param {'sign-in' | 'sign-out' | 'session' | 'rotate'} action
+         * @param {{ number: string } | { token: string }} secret - Passed on, and not kept.
+         */
+        async account(server, action, secret) {
+            const refused = network.refusal();
+            if (refused) return { code: INTERFACE_UNAVAILABLE, message: refused };
+            if (action === 'sign-out') signingOut++;
+            try {
+                const answer = await call(ENGINE.ACCOUNT, { server, action, ...secret });
+                const since = answer.message === undefined ? null : network.refusal();
+                return since ? { code: INTERFACE_UNAVAILABLE, message: since } : answer;
+            } catch (error) {
+                return { code: null, message: error.message };
+            } finally {
+                if (action === 'sign-out') signingOut--;
+            }
         },
 
         /**
@@ -418,9 +457,9 @@ function createTransferHost({
             idleSoon();
         },
 
-        /** Whether an upload is running there, paused or not. */
+        /** Whether an upload is running there, paused or not, or a server is being told of a sign-out. */
         get busy() {
-            return running.size > 0;
+            return running.size > 0 || signingOut > 0;
         },
 
         /** Whether the transfer window holds a finished upload's manage token: quitting asks it to forget them. */
@@ -435,7 +474,7 @@ function createTransferHost({
          * uploads' outcomes reach onFinished as they end.
          */
         async quit() {
-            if (!win || (running.size === 0 && kept.size === 0)) return;
+            if (!win || (running.size === 0 && kept.size === 0 && signingOut === 0)) return;
             kept.clear();
             let timer;
             const waited = new Promise((resolve) => {

@@ -352,6 +352,7 @@ textarea,
     display: flex;
     flex-direction: column;
     gap: 0.55rem;
+    margin-bottom: 0.5rem;
     padding-top: 0.2rem;
     border-top: 1px solid var(--bs-border-color);
 }
@@ -360,7 +361,7 @@ textarea,
     --bs-gutter-x: 0.75rem;
 }
 
-/* The account's place, which accounts fill in a later version. */
+/* The server's Account box. */
 .server-slot {
     border: 1px dashed var(--bs-border-color);
     border-radius: var(--radius-card);
@@ -401,6 +402,24 @@ textarea,
 
 .icon-btn .material-icons-round {
     font-size: 16px;
+}
+
+/* An account number, as it's typed, and as a new one is shown, once. */
+.number-input {
+    font-family: var(--bs-font-monospace);
+    letter-spacing: 0.05em;
+}
+
+.form-control.number-box {
+    font-family: var(--bs-font-monospace);
+    font-size: 1.15rem;
+    letter-spacing: 0.05em;
+    text-align: center;
+}
+
+/* What's wrong with a field, in its help line's place: Bootstrap's own red for that. On white it's just enough contrast (4.53:1), so no field goes on a grey panel. */
+.form-text.field-error {
+    color: var(--bs-form-invalid-color);
 }
 
 /* ── Settings > Network ──────────────────────────────────────────────────── */

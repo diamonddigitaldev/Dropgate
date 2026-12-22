@@ -13,6 +13,10 @@ import { DropgateClient, DropgateError, lifetime } from './dropgate-core.js';
 // bytes go between this page and the file service, over the MessagePort main
 // hands this page, by the grant or output main made for it: never through
 // main, and never by path.
+//
+// Accounts: this page makes core's account calls for main, each with the
+// number or the token main gives it, and keeps neither. An upload whose server
+// wants a sign-in asks main for it, and holds the token only as long as it runs.
 
 const engine = window.engine;
 
@@ -196,21 +200,40 @@ function countedFetch(input, init) {
     return request;
 }
 
-async function newClient(server) {
+/** The clients whose server, as their check found it, takes uploads with no sign-in. */
+const open = new WeakSet();
+
+/** A server's client, not kept for others: auth is core's credential provider, for one upload's alone. */
+async function makeClient(server, auth) {
     const { appInfo } = await started;
-    const client = new DropgateClient({
+    return new DropgateClient({
         server: server.url,
         // Only an address typed with http:// is used over plain HTTP, and
         // then as it is: an https:// one is never retried over HTTP.
         allowInsecure: server.allowInsecure,
         appInfo,
         fetchFn: countedFetch,
+        ...(auth ? { auth } : {}),
     });
+}
+
+async function newClient(server) {
+    const client = await makeClient(server);
     clients.set(keyOf(server), client);
     return client;
 }
 
 const clientFor = async (server) => clients.get(keyOf(server)) ?? newClient(server);
+
+/**
+ * The client an upload runs on: its server's, where a check found that uploads
+ * there need no sign-in. Otherwise one of its own, as core doesn't say which
+ * upload it wants a credential for, and main shows it on that upload.
+ */
+async function clientForUpload(server, auth) {
+    const checked = clients.get(keyOf(server));
+    return checked && open.has(checked) ? checked : makeClient(server, auth);
+}
 
 // A server check: whether the server is there, and what it allows.
 engine.onCheck(async ({ call, server }) => {
@@ -218,6 +241,7 @@ engine.onCheck(async ({ call, server }) => {
     try {
         const client = await newClient(server);
         const compat = await client.server.connect({ timeoutMs: 5000 });
+        if (compat.serverInfo?.capabilities?.upload?.credentialRequired !== true) open.add(client);
         value = {
             ok: true,
             baseUrl: client.server.baseUrl,
@@ -227,6 +251,44 @@ engine.onCheck(async ({ call, server }) => {
         };
     } catch (error) {
         value = { ok: false, code: error?.code ?? null, message: error?.message || String(error) };
+    }
+    engine.answer(call, value);
+});
+
+// --- Accounts ---
+
+/** Each account call main asks for, as core makes it. */
+const ACCOUNT_CALLS = {
+    'sign-in': async (account, { number }) => {
+        const { token, expiresAt, role, name } = await account.signIn({ number });
+        return { token, expiresAt, role, name: name || null };
+    },
+    'sign-out': async (account, { token }) => {
+        await account.signOut({ token });
+        return {};
+    },
+    // Part of a server's check, so it's given as long.
+    session: async (account, { token }) => {
+        const { role, name, expiresAt } = await account.session({ token, timeoutMs: 5000 });
+        return { role, name: name || null, expiresAt };
+    },
+    rotate: async (account, { token: held }) => {
+        const { number, token, expiresAt } = await account.rotateNumber({ token: held });
+        return { number, token, expiresAt };
+    },
+};
+
+// Core's words and code, which never hold what it was given.
+engine.onAccount(async ({ call, server, action, ...secret }) => {
+    let value;
+    try {
+        value = await ACCOUNT_CALLS[action]((await clientFor(server)).account, secret);
+    } catch (error) {
+        const wait = error?.details?.retryAfterMs;
+        value = {
+            message: error?.message || "The server couldn't be asked.", code: DropgateError.is(error) ? error.code : null,
+            ...(Number.isFinite(wait) && wait >= 0 ? { retryAfterMs: Math.ceil(wait) } : {}),
+        };
     }
     engine.answer(call, value);
 });
@@ -297,7 +359,9 @@ engine.onUpload(async ({ id, server, options, files }) => {
     let operation;
     try {
         const sources = files.map((file) => new GrantedFile(file));
-        operation = (await clientFor(server)).hosted.upload({
+        // Its server wants a sign-in: main gives the one it has, or asks the person for one.
+        const auth = ({ operation: what, reason }) => engine.credential({ id, operation: what, reason, begun: running.get(id)?.begun === true });
+        operation = (await clientForUpload(server, auth)).hosted.upload({
             files: sources.length === 1 ? sources[0] : sources,
             lifetimeMs: lifetime.toMs(options.lifetime.value, options.lifetime.unit),
             maxDownloads: options.maxDownloads,

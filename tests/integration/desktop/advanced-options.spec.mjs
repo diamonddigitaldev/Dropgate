@@ -83,7 +83,7 @@ test.describe('on a server that keeps files up to 24 hours and allows up to 5 do
         await lifetime.fill('2');
         await unit.selectOption('days');
         await expect(dialog.locator('#options-lifetime-help')).toHaveText(`Too long for ${host}, which keeps files up to 24 hours.`);
-        await expect(dialog.locator('#options-lifetime-help')).toHaveClass(/text-danger-emphasis/);
+        await expect(dialog.locator('#options-lifetime-help')).toHaveClass(/field-error/);
         await expect(apply).toBeDisabled();
         await unit.selectOption('hours');
         await lifetime.fill('12');

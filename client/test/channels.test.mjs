@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { NUMBER, accountsOn, signInOf } from './helpers/accounts.mjs';
 import { fakeMain } from './helpers/main-process.mjs';
 
 const require = createRequire(import.meta.url);
@@ -55,7 +56,7 @@ const SNAPSHOT = {
  * Both sets of channels, answered as main answers them, with everything they
  * act on recording what it's asked to do in `work`.
  */
-function setUp({ settings = SETTINGS, check = { ok: true } } = {}) {
+function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {}) {
     const main = fakeMain({ settings });
     const work = [];
     // The kit's settings, as main's server list reads and writes them.
@@ -79,6 +80,7 @@ function setUp({ settings = SETTINGS, check = { ok: true } } = {}) {
         check: record('host.check', Promise.resolve(check)),
     };
 
+    const { accounts, signIns, calls, told } = accountsOn(servers, fs.mkdtempSync(path.join(folder, 'profile-')), { answers });
     const networkHost = { on: true, refused: null };
     Object.assign(networkHost, {
         state: () => ({ connection: { on: networkHost.on } }),
@@ -93,6 +95,7 @@ function setUp({ settings = SETTINGS, check = { ok: true } } = {}) {
         transfers,
         servers,
         checks,
+        accounts,
         host: () => transferHost,
         network: () => networkHost,
         windowReady: record('windowReady'),
@@ -104,6 +107,7 @@ function setUp({ settings = SETTINGS, check = { ok: true } } = {}) {
         busy: record('busy', false),
         failed: record('failed'),
         copyLink: record('copyLink', Promise.resolve()),
+        copyNumber: record('copyNumber', Promise.resolve()),
         addDownload: record('addDownload', { id: randomUUID() }),
         saveTo: record('saveTo'),
         show: record('show'),
@@ -120,8 +124,9 @@ function setUp({ settings = SETTINGS, check = { ok: true } } = {}) {
         onUpdate: record('onUpdate'),
         onPauseEnding: record('onPauseEnding'),
         onFinished: record('onFinished'),
+        onCredential: record('onCredential', Promise.resolve('token-one')),
     });
-    return { main, work, handles, transfers, host, servers, checks, networkHost, stored: () => current };
+    return { main, signIns, calls, told, work, handles, transfers, host, servers, checks, networkHost, stored: () => current };
 }
 
 /** Each payload, invoked on a channel from a page, is refused with this message, and nothing is done. */
@@ -424,7 +429,7 @@ test('server:test checks a saved server, by its ID, at its saved address; main k
 
     const tested = await setup.main.invoke(IPC.SERVER_TEST, page, { id: second.id });
     assert.deepEqual(setup.work.at(-1), ['host.check', { url: 'http://two.test', allowInsecure: true }], 'its saved address, never one from the page');
-    assert.deepEqual(tested, { check: FOUND, servers: [first, second], defaultServer: first.id, checks: { [second.id]: FOUND } });
+    assert.deepEqual(tested, { check: FOUND, servers: [first, second], defaultServer: first.id, checks: { [second.id]: FOUND }, signIns: {}, keyring: true });
     assert.deepEqual(setup.stored(), { servers: [first, second], defaultServer: first.id }, 'nothing a check found is written');
     for (const [channel, request] of [[IPC.SERVER_MOVE, { id: second.id, by: -1 }], [IPC.SERVER_SET_DEFAULT, { id: second.id }], [IPC.SERVER_SET_OPTIONS, { id: first.id, options: { maxDownloads: 2 } }]]) {
         assert.deepEqual((await setup.main.invoke(channel, page, request)).checks, { [second.id]: FOUND }, channel);
@@ -440,7 +445,7 @@ test('server:test checks a saved server, by its ID, at its saved address; main k
     const testing = slow.main.invoke(IPC.SERVER_TEST, slowPage, { id: first.id });
     await slow.main.invoke(IPC.SERVER_REMOVE, slowPage, { id: first.id });
     answer(FOUND);
-    assert.deepEqual(await testing, { check: FOUND, servers: [], defaultServer: null, checks: {} });
+    assert.deepEqual(await testing, { check: FOUND, servers: [], defaultServer: null, checks: {}, signIns: {}, keyring: true });
     assert.equal(slow.checks.get(first.id), null);
 });
 
@@ -477,6 +482,85 @@ test('server:remove, server:move, server:set-default and server:set-options take
     const left = await setup.main.invoke(IPC.SERVER_REMOVE, page, { id: third.id });
     assert.deepEqual([ids(left), left.defaultServer], [[second.id, first.id], second.id]);
     assert.deepEqual(setup.stored(), { servers: left.servers, defaultServer: left.defaultServer });
+});
+
+/** Two saved servers, the second on plain HTTP. */
+const pair = () => [saved(), saved({ url: 'http://plain.test', name: 'plain.test' })];
+
+test('account:sign-in takes a saved server and an account number\'s 16 digits; plain HTTP only with the person\'s word; the answer says who, never the token or the number', async () => {
+    const [one, plain] = pair();
+    const setup = setUp({ settings: { servers: [one, plain], defaultServer: one.id }, answers: { 'sign-in': signInOf() } });
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.ACCOUNT_SIGN_IN, page, [
+        [], [NUMBER], [{ id: one.id }], [{ id: randomUUID(), number: NUMBER }], [{ id: one.url, number: NUMBER }], [{ id: one.id, number: 1234567890123456 }],
+        [{ id: one.id, number: '1234 5678 9012 3456' }], [{ id: one.id, number: '123456789012345' }], [{ id: one.id, number: '12345678901234567' }],
+        [{ id: one.id, number: NUMBER, plainHttpAccepted: 'yes' }], [{ id: one.id, number: NUMBER, url: 'https://elsewhere.test' }],
+    ], /^Error: Expected a saved server, and an account number\.$/);
+    await assert.rejects(setup.main.invoke(IPC.ACCOUNT_SIGN_IN, page, { id: plain.id, number: NUMBER }), (error) => /plain HTTP/.test(error.message) && !error.message.includes(NUMBER));
+    assert.deepEqual(setup.calls, [], 'nothing asked of any server');
+
+    const answer = await setup.main.invoke(IPC.ACCOUNT_SIGN_IN, page, { id: one.id, number: NUMBER });
+    assert.deepEqual([answer.message, answer.signIns, answer.keyring], [undefined, { [one.id]: { role: 'user', name: 'Will' } }, true]);
+    assert.doesNotMatch(JSON.stringify([answer, setup.stored()]), /token-one|1234567890123456/);
+    await setup.main.invoke(IPC.ACCOUNT_SIGN_IN, page, { id: plain.id, number: NUMBER, plainHttpAccepted: true });
+    assert.deepEqual(setup.calls.map(([action, url]) => [action, url]), [['sign-in', one.url], ['sign-in', plain.url]]);
+});
+
+test('account:sign-in, account:rotate and account:sign-out say why they couldn\'t, or the list as it is now; a new number goes to the page once', async () => {
+    const [one] = pair();
+    const answers = { 'sign-in': { message: 'Too many attempts.', code: 'RATE_LIMITED', retryAfterMs: 60_000 } };
+    const setup = setUp({ settings: savedAsDefault(one), answers });
+    const page = setup.main.windowPage();
+    for (const channel of [IPC.ACCOUNT_SIGN_OUT, IPC.ACCOUNT_ROTATE, IPC.ACCOUNT_DECLINE]) {
+        await refusesAll(setup, channel, page, [[], [one.id], [{ id: randomUUID() }], [{ id: one.id, token: 'token-one' }]], /Expected a saved server\./);
+    }
+    const failed = await setup.main.invoke(IPC.ACCOUNT_SIGN_IN, page, { id: one.id, number: NUMBER });
+    assert.deepEqual([failed.message, failed.code, failed.retryAfterMs, failed.signIns], ['Too many attempts.', 'RATE_LIMITED', 60_000, {}]);
+
+    setup.signIns.set(one.url, signInOf());
+    answers.rotate = { number: '9999888877776666', token: 'token-new', expiresAt: Date.now() + 1e6 };
+    const rotated = await setup.main.invoke(IPC.ACCOUNT_ROTATE, page, { id: one.id });
+    assert.equal(rotated.number, '9999888877776666');
+    assert.doesNotMatch(JSON.stringify(rotated), /token-new/);
+    assert.deepEqual((await setup.main.invoke(IPC.ACCOUNT_SIGN_OUT, page, { id: one.id })).signIns, {});
+    assert.deepEqual(setup.calls.at(-1), ['sign-out', one.url, { token: 'token-new' }]);
+});
+
+test('account:copy-number takes an account number, and nothing else', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.ACCOUNT_COPY_NUMBER, page, [[], ['1234 5678 9012 3456'], [1234567890123456], ['https://dropgate.test'], [{ number: NUMBER }]], /Expected an account number\./);
+    await setup.main.invoke(IPC.ACCOUNT_COPY_NUMBER, page, NUMBER);
+    assert.deepEqual(setup.work.at(-1), ['copyNumber', NUMBER]);
+});
+
+test('server:remove signs out of the server too', async () => {
+    const [one, plain] = pair();
+    const setup = setUp({ settings: { servers: [one, plain], defaultServer: one.id } });
+    setup.signIns.set(one.url, signInOf());
+    setup.signIns.set(plain.url, signInOf({ token: 'token-two' }));
+    const left = await setup.main.invoke(IPC.SERVER_REMOVE, setup.main.windowPage(), { id: one.id });
+    assert.deepEqual(Object.keys(left.signIns), [plain.id]);
+    assert.equal(setup.signIns.get(one.url), null);
+    assert.deepEqual(setup.calls, [['sign-out', one.url, { token: 'token-one' }]]);
+});
+
+test('engine:credential is for an upload running there, and says why it asks; main says which server, and gives the token alone', async () => {
+    const setup = setUp();
+    const { main, host } = setup;
+    const id = randomUUID();
+    host.upload(id, SERVER, OPTIONS, [{ path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 }]);
+    const page = main.transferPage(main.windows[0].webContents);
+    const asked = { id, operation: 'hosted.upload', reason: 'required', begun: false };
+    await refusesAll(setup, ENGINE.CREDENTIAL, page, [
+        [], [id], [{ ...asked, id: randomUUID() }], [{ ...asked, operation: 'direct.send' }], [{ ...asked, reason: 'curious' }], [{ ...asked, begun: 1 }], [{ ...asked, server: SERVER }], [{ id }],
+    ], /Expected what a sign-in is for\./);
+    assert.deepEqual(await main.invoke(ENGINE.CREDENTIAL, page, asked), { token: 'token-one' });
+    assert.deepEqual(setup.work.at(-1), ['onCredential', id, { reason: 'required', begun: false }]);
+    // Ended while it waited: it's given nothing.
+    const late = main.invoke(ENGINE.CREDENTIAL, page, asked);
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'cancelled' });
+    assert.equal(await late, null);
 });
 
 test('transfer:add-files adds files this window holds to its own upload waiting, each once; one started takes none', async () => {
@@ -742,7 +826,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
         step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
-        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false,
+        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, signingIn: false,
     }]);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(path.basename(folder)), 'no folder in what the window gets');
 });

@@ -3,7 +3,8 @@
 // a file's bytes, and for a 32-byte secret known only by its hash (an
 // upload's manage token). desktop/profile.spec.mjs, desktop/tray.spec.mjs,
 // desktop/delete-upload.spec.mjs, desktop/nothing-kept.spec.mjs,
-// desktop/servers.spec.mjs and desktop/network-kept.spec.mjs scan the whole
+// desktop/servers.spec.mjs, desktop/accounts.spec.mjs and
+// desktop/network-kept.spec.mjs scan the whole
 // profile with it after a run.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
