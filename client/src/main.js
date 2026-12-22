@@ -1352,7 +1352,8 @@ function settle() {
     const main = mainWindow();
     if (appWindows.size === 0) {
         kit.log.info('Background task complete, quitting app');
-        // The transfer window closes as it quits, once a server being told of a sign-out has heard.
+        // A server still being told of a sign-out hears of it first, as the app quits.
+        if (!host?.busy) host?.close();
         app.quit();
     } else if (main && !main.isVisible() && tray.showing) {
         kit.log.info('Every transfer has ended with the window in the tray: Quitting.');

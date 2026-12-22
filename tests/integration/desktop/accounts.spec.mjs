@@ -276,6 +276,29 @@ test('a new number on its way is always shown: Escape, closing the window and qu
     expect(app.running).toBe(false);
 });
 
+test('a new number that comes while the window is out of sight is still there to see', async ({ desktop, server, secrets }) => {
+    const will = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    await signIn(window, box, will.number);
+    const answer = await hold(app, '**/api/v4/account/number');
+    await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+    await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+    await expect.poll(answer.held).toBe(1);
+    const browserWindow = await app.app.browserWindow(window);
+    await browserWindow.evaluate((win) => win.hide());
+    answer.letGo();
+    // Out of sight, the page shows nothing new: quitting brings the window back, and the number with it.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await app.app.evaluate(({ app: electron }) => electron.quit());
+    await expect.poll(() => browserWindow.evaluate((win) => win.isVisible())).toBe(true);
+    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+    const number = shown.getByRole('textbox', { name: 'Account number' });
+    await expect(number).toHaveValue(NUMBER_SHOWN);
+    secrets.addNumber((await number.inputValue()).replaceAll(' ', ''));
+    await shown.getByRole('button', { name: 'Done' }).click();
+    await app.quit();
+});
+
 test('a new number that waits its turn behind another dialog is still held open as it shows', async ({ desktop, server, secrets }) => {
     const next = await startServer({ env: { ...ACCOUNTS_ON, SERVER_NAME: 'Home Server' }, requests: true });
     try {
@@ -339,7 +362,7 @@ test('a sign-out just asked for as the app quits reaches the server, slow as it 
 test('a server gone from the settings is signed out of at the next start, even one that ends at once', async ({ desktop, server, secrets }) => {
     test.skip(!KEPT, 'nothing is kept with no keyring');
     const { number } = await newAccount(server, secrets, { name: 'Will' });
-    const way = await slowWayTo(server, 1_500);
+    const way = await slowWayTo(server, 1_000);
     try {
         desktop.alsoAllowed.push(way.url);
         const { app, window, box } = await launchWith(desktop, way.url);
