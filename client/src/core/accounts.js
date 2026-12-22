@@ -23,9 +23,6 @@ const { plainHttpOf, serverOf } = require('./servers');
 /** Core's codes for a sign-in that's over, so asking again is the way on. */
 const ENDED_CODES = Object.freeze(['AUTH_EXPIRED', 'AUTH_REQUIRED', 'ACCOUNT_DISABLED', 'CAPABILITY_UNSUPPORTED']);
 
-/** How long a new number is only just shown: a press meant for the wait before it doesn't close its window. */
-const NEW_NUMBER_MS = 1_000;
-
 class Accounts {
     /** @type {Map<string, { reason: 'upload' | 'expired', owner: number, waiting: Map<string, { fallback: boolean, resolve: (token: string | null) => void }> }>} The sign-ins asked for, by their server's ID. */
     #questions = new Map();
@@ -33,8 +30,10 @@ class Accounts {
     #rotating = new Map();
     /** @type {Map<string, { over: boolean }>} Each upload's latest wish for a sign-in: over once that run of it has ended, as Retry runs it again under the same ID. */
     #asking = new Map();
-    /** When the last new number was given to the page. */
-    #numberAt = -Infinity;
+    /** Whether the page has a new number it hasn't shown yet: another dialog may be in front of it. */
+    #unseen = false;
+    /** Which page the window is on: a new number goes with the page that asked for it. */
+    #page = 0;
 
     /**
      * @param {object} options
@@ -115,6 +114,7 @@ class Accounts {
         const { url } = this.servers.get(id);
         const held = this.signIns.get(url);
         if (!held) return { message: 'Your sign-in has ended.', code: 'AUTH_EXPIRED', ended: true };
+        const page = this.#page;
         const asked = this.ask(serverOf(url), 'rotate', { token: held.token });
         const key = url.toLowerCase();
         const rotating = (async () => {
@@ -129,7 +129,7 @@ class Accounts {
         try {
             const answer = await rotating;
             if (answer.message === undefined) {
-                this.#numberAt = performance.now();
+                this.#unseen = page === this.#page;
                 return answer;
             }
             const ended = ENDED_CODES.includes(answer.code);
@@ -140,9 +140,14 @@ class Accounts {
         }
     }
 
-    /** Whether a new number is on its way, or only just shown: the window that shows it, this once, has to stay. */
+    /** The page has shown the new number, long enough that no press meant for what was there before it closes it. */
+    numberShown() {
+        this.#unseen = false;
+    }
+
+    /** Whether a new number is on its way, or not shown yet: the window that shows it, this once, has to stay. */
     get rotating() {
-        return this.#rotating.size > 0 || performance.now() - this.#numberAt < NEW_NUMBER_MS;
+        return this.#rotating.size > 0 || this.#unseen;
     }
 
     /**
@@ -214,6 +219,8 @@ class Accounts {
 
     /** A window's page has set itself up: it's asked what waits for it. */
     windowReady(owner) {
+        this.#page++;
+        this.#unseen = false;
         for (const [id, question] of this.#questions) if (question.owner === owner) this.#show(id, question);
     }
 

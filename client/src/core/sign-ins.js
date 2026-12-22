@@ -49,12 +49,11 @@ class SignIns {
 
     /**
      * Read what was kept, once, as the app starts: only for servers still
-     * saved, and only those that haven't ended. A file that can't be read is
+     * saved, and only those that haven't ended. One that holds anything else is
      * no use to anyone, and goes. One kept with a keyring that isn't there now
-     * is left until something changes.
-     * is left until something changes. One that can't be read or decrypted
-     * just now (held open by something else, the keyring still locked) is left
-     * too: the next start may read it.
+     * is left until something changes, and so is one that can't be opened or
+     * decrypted just now (held open by something else, the keyring still
+     * locked): the next start may read it.
      * @param {() => string[]} urls - The saved servers' addresses, once it's been read.
      * @returns {Promise<{ url: string, token: string }[]>} those left out as their server is no longer saved.
      */

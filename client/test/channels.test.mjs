@@ -126,7 +126,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         onFinished: record('onFinished'),
         onCredential: record('onCredential', Promise.resolve('token-one')),
     });
-    return { main, signIns, calls, told, work, handles, transfers, host, servers, checks, networkHost, stored: () => current };
+    return { main, accounts, answers, signIns, calls, told, work, handles, transfers, host, servers, checks, networkHost, stored: () => current };
 }
 
 /** Each payload, invoked on a channel from a page, is refused with this message, and nothing is done. */
@@ -532,6 +532,18 @@ test('account:copy-number takes an account number, and nothing else', async () =
     await refusesAll(setup, IPC.ACCOUNT_COPY_NUMBER, page, [[], ['1234 5678 9012 3456'], [1234567890123456], ['https://dropgate.test'], [{ number: NUMBER }]], /Expected an account number\./);
     await setup.main.invoke(IPC.ACCOUNT_COPY_NUMBER, page, NUMBER);
     assert.deepEqual(setup.work.at(-1), ['copyNumber', NUMBER]);
+});
+
+test('account:number-shown says the new number is on screen, so its window may close', async () => {
+    const [one] = pair();
+    const setup = setUp({ settings: { servers: [one], defaultServer: one.id } });
+    setup.signIns.set(one.url, signInOf());
+    setup.answers.rotate = { number: NUMBER, token: 'token-new', expiresAt: Date.now() + 60_000 };
+    const page = setup.main.windowPage();
+    await setup.main.invoke(IPC.ACCOUNT_ROTATE, page, { id: one.id });
+    assert.equal(setup.accounts.rotating, true);
+    await setup.main.invoke(IPC.ACCOUNT_NUMBER_SHOWN, page);
+    assert.equal(setup.accounts.rotating, false);
 });
 
 test('server:remove signs out of the server too', async () => {

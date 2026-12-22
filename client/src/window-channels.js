@@ -193,6 +193,7 @@ function answerWindowChannels(main) {
         const answer = await accounts.rotate(savedServerOf(request, saved));
         return { ...answer, ...listed() };
     });
+    kit.ipc.handle(IPC.ACCOUNT_NUMBER_SHOWN, () => accounts.numberShown());
     kit.ipc.handle(IPC.ACCOUNT_COPY_NUMBER, (_event, number) => main.copyNumber(numberOf(number)));
 
     /** The files handed to this window, as the registry keeps them: each one's path, name, size and modification time. */

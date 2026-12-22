@@ -1758,7 +1758,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
             // A second press meant for Rotate would close it unread. Another dialog may show first.
             const letGo = holdOpen(dialog, true);
-            dialog.element.addEventListener('toggle', () => setTimeout(letGo, 500), { once: true });
+            dialog.element.addEventListener('toggle', () => setTimeout(() => {
+                letGo();
+                // Until now, main keeps the window open for it.
+                api.numberShown().catch(() => {});
+            }, 500), { once: true });
             await dialog.closed;
             input.value = '';
         }

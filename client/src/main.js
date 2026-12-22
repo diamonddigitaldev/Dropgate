@@ -377,7 +377,7 @@ const watched = (win = mainWindow()) => Boolean(win) && win.isVisible() && win.i
  * host closes too (its window is hidden, and would keep the app running with
  * nothing open), so the app quits with its windows, as it always has: unless
  * a share is under way, which runs with no window, and quits the app once
- * it's done (settle()). While an account's new number is on its way it stays:
+ * it's done (settle()). While an account's new number is still to be shown it stays:
  * it shows the number this once, and the old one may be no use already.
  */
 function watchWindow(win) {
@@ -387,7 +387,7 @@ function watchWindow(win) {
     const owner = win.webContents.id;
     win.on('close', (event) => {
         if (quitting) return;
-        if (accounts.rotating) {
+        if (accounts.rotating && !win.webContents.isCrashed()) {
             event.preventDefault();
             return;
         }
@@ -689,11 +689,11 @@ function tokensLost(ids) {
  * the transfer window never had is dropped; the transfer window cancels what
  * runs there, each server told, and then the app quits, with nothing of any
  * transfer kept. Whatever ended unseen is told of first. While an account's
- * new number is on its way it doesn't quit, as its window doesn't close.
+ * new number is still to be shown it doesn't quit, as its window doesn't close.
  */
 function beforeQuit(event) {
     const main = mainWindow();
-    if (!quitting && accounts.rotating && main) {
+    if (!quitting && accounts.rotating && main && !main.webContents.isCrashed()) {
         event.preventDefault();
         if (main.isMinimized()) main.restore();
         main.show();
@@ -1352,7 +1352,7 @@ function settle() {
     const main = mainWindow();
     if (appWindows.size === 0) {
         kit.log.info('Background task complete, quitting app');
-        host?.close();
+        // The transfer window closes as it quits, once a server being told of a sign-out has heard.
         app.quit();
     } else if (main && !main.isVisible() && tray.showing) {
         kit.log.info('Every transfer has ended with the window in the tray: Quitting.');

@@ -64,6 +64,7 @@ const IPC = Object.freeze({
     ACCOUNT_DECLINE: 'account:decline',         // ({ id }) the sign-in uploads wait for on this server was cancelled: they go without
     ACCOUNT_SIGN_OUT: 'account:sign-out',       // ({ id }) -> list: the sign-in forgotten, and the server told
     ACCOUNT_ROTATE: 'account:rotate',           // ({ id }) -> { number, ...list }, the account's new number, to show once, or { message, code, retryAfterMs?, ended, ...list }
+    ACCOUNT_NUMBER_SHOWN: 'account:number-shown', // () the new number has been shown: until then its window doesn't close
     ACCOUNT_COPY_NUMBER: 'account:copy-number', // (number) copy it, kept out of the clipboard's history and sync
     // Main to page.
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File

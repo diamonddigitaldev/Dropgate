@@ -296,8 +296,13 @@ test('a new number that waits its turn behind another dialog is still held open 
         answer.letGo();
         const other = signInDialog(window);
         await expect(other).toContainText('Sign in to Home Server to start your upload.');
-        // For longer than the number is held.
-        await window.waitForTimeout(800);
+        // For longer than the number is held once shown. Neither closing the window nor quitting loses it.
+        await window.waitForTimeout(1_200);
+        await app.app.evaluate(({ app: electron, BrowserWindow }) => {
+            BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).close();
+            electron.quit();
+        });
+        await expect(other).toBeVisible();
         await other.getByRole('button', { name: 'Cancel' }).click();
         const shown = window.getByRole('dialog', { name: 'Your Account Number' });
         await expect(shown).toBeVisible();
@@ -326,6 +331,30 @@ test('a sign-out just asked for as the app quits reaches the server, slow as it 
         await window.evaluate((saved) => window.electronAPI.signOut(saved), id).catch(() => {});
         await app.exited();
         expect(requestsTo(server, 'POST', '/api/v4/account/sign-out')).toHaveLength(1);
+    } finally {
+        way.close();
+    }
+});
+
+test('a server gone from the settings is signed out of at the next start, even one that ends at once', async ({ desktop, server, secrets }) => {
+    test.skip(!KEPT, 'nothing is kept with no keyring');
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const way = await slowWayTo(server, 1_500);
+    try {
+        desktop.alsoAllowed.push(way.url);
+        const { app, window, box } = await launchWith(desktop, way.url);
+        await signIn(window, box, number);
+        await app.quit();
+        const config = path.join(desktop.profile, 'config.json');
+        const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+        fs.writeFileSync(config, JSON.stringify({ ...saved, settings: { ...saved.settings, servers: [], defaultServer: null } }));
+        // A share with no server to go to: no window opens, and the app quits.
+        const file = madeUpFile('Nowhere to go é.bin', 1_000, 509);
+        secrets.addFiles([file]);
+        const next = await desktop.launch(desktop.addFile(file), '--upload');
+        await next.exited();
+        expect(requestsTo(server, 'POST', '/api/v4/account/sign-out')).toHaveLength(1);
+        expect(fs.existsSync(signInsFile(desktop))).toBe(false);
     } finally {
         way.close();
     }

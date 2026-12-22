@@ -271,7 +271,7 @@ test('a server removed before the sign-ins were read is signed out of once they 
     assert.deepEqual(next.told, [['changed']]);
 });
 
-test('a number is rotating until it has been given, and for a moment after; one that failed isn\'t', async (t) => {
+test('a number is rotating until the page has shown it; one that failed isn\'t, nor one whose page has gone', async () => {
     const answer = later();
     const { accounts, one, answers } = signedIn({ answers: { rotate: { message: 'No.', code: 'SERVER_UNREACHABLE' } } });
     await accounts.rotate(one.id);
@@ -279,11 +279,24 @@ test('a number is rotating until it has been given, and for a moment after; one 
     answers.rotate = () => answer.promise;
     const rotating = accounts.rotate(one.id);
     assert.equal(accounts.rotating, true);
-    answer.resolve({ number: NUMBER, token: 'token-two', expiresAt: Date.now() + 1_000 });
+    answer.resolve({ number: NUMBER, token: 'token-two', expiresAt: Date.now() + 60_000 });
     await rotating;
+    assert.equal(accounts.rotating, true, 'another dialog may be in front of it');
+    accounts.numberShown();
+    assert.equal(accounts.rotating, false);
+
+    // The page set up anew has no number to show, given before or after.
+    answers.rotate = () => ({ number: NUMBER, token: 'token-three', expiresAt: Date.now() + 60_000 });
+    await accounts.rotate(one.id);
     assert.equal(accounts.rotating, true);
-    const now = performance.now();
-    t.mock.method(performance, 'now', () => now + 1_000);
+    accounts.windowReady(7);
+    assert.equal(accounts.rotating, false);
+    const late = later();
+    answers.rotate = () => late.promise;
+    const last = accounts.rotate(one.id);
+    accounts.windowReady(7);
+    late.resolve({ number: NUMBER, token: 'token-four', expiresAt: Date.now() + 60_000 });
+    await last;
     assert.equal(accounts.rotating, false);
 });
 
