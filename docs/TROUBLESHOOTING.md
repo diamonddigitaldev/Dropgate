@@ -314,5 +314,5 @@ If clients see “Too many requests”:
 
 When asking for help, include:
 - Your `GET /api/info` output
-- A short snippet of server logs around the error (ideally with `LOG_LEVEL=DEBUG`)
+- A short snippet of server logs around the error (ideally with `LOG_LEVEL=DEBUG`). With accounts on, leave out any line with `/invite#`: it may be a working admin invite
 - Whether you’re using a reverse proxy/tunnel (NGINX/Caddy/Cloudflare Tunnel/Tailscale)
