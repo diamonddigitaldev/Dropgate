@@ -300,11 +300,14 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
 
         const refused = await Promise.all(slow.slice(AT_ONCE).map((s) => s.answered));
         assert.deepEqual(refused.map((r) => [r.status, r.retryAfter, r.body?.code]), Array(8 - AT_ONCE).fill([429, '1', 'RATE_LIMITED']));
-        // What the taken ones sent is on disk already, each at its place.
-        const temp = fs.readFileSync(path.join(server.tmpDir, uploadId));
-        for (let i = 0; i < AT_ONCE; i++) {
-            assert.ok(temp.subarray(i * CHUNK, (i + 1) * CHUNK - 1).equals(object.chunks[i].subarray(0, CHUNK - 1)), `chunk ${i} on disk as it came`);
-        }
+        // What the taken ones sent reaches the disk, each at its place, while they're all still open.
+        const missing = () => {
+            const temp = fs.readFileSync(path.join(server.tmpDir, uploadId));
+            return Array.from({ length: AT_ONCE }, (_, i) => i).filter((i) => !temp.subarray(i * CHUNK, (i + 1) * CHUNK - 1).equals(object.chunks[i].subarray(0, CHUNK - 1)));
+        };
+        const end = Date.now() + 10_000;
+        while (missing().length > 0 && Date.now() < end) await sleep(100);
+        assert.deepEqual(missing(), [], 'chunks not on disk as they came');
         for (const s of slow.slice(0, AT_ONCE)) s.rest();
         assert.deepEqual((await Promise.all(slow.slice(0, AT_ONCE).map((s) => s.answered))).map((r) => r.status), Array(AT_ONCE).fill(200));
         await sendChunks(server, uploadId, object, AT_ONCE);
