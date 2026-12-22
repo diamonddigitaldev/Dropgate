@@ -218,6 +218,8 @@ test('server:check takes a server\'s address, never a path, another scheme, an a
     await refusesAll(setup, IPC.SERVER_CHECK, page, [
         [number], [number.replaceAll('-', '')], [`https://${number}`], [`${number}/`], [`${number}:443`],
         [secret], [secret.slice(0, -1)], [secret.slice(0, 32)], [`${secret}A`], [`http://${secret}/`], [`${secret.slice(1)}#`],
+        [number.slice(0, -1)], [`${number}7`], [`${number}.`], [`${number},`], [`x@${number}`], [`https://a:b@${number}`], [number.replace('-', '%2D')],
+        [number.replaceAll('-', '\u2013')], [`${secret}.`], [`(${secret})`],
     ], /Expected a server address\./);
 
     for (const [typed, server] of [
@@ -226,6 +228,8 @@ test('server:check takes a server\'s address, never a path, another scheme, an a
         ['localhost:3000', { url: 'localhost:3000', allowInsecure: false }],
         ['http://192.168.1.2:52443', { url: 'http://192.168.1.2:52443', allowInsecure: true }],
         ['a-home-server-of-31-characters-', { url: 'a-home-server-of-31-characters-', allowInsecure: false }],
+        ['http://[2001:1234:5678:9012::1]:52443', { url: 'http://[2001:1234:5678:9012::1]:52443', allowInsecure: true }],
+        ['https://192.168.100.200:52443', { url: 'https://192.168.100.200:52443', allowInsecure: false }],
         ['1234-5678-9012-3456.example.com', { url: '1234-5678-9012-3456.example.com', allowInsecure: false }],
     ]) {
         await setup.main.invoke(IPC.SERVER_CHECK, page, typed);

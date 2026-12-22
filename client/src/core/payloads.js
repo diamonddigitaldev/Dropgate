@@ -214,11 +214,19 @@ function uploadsToStart(request, startable) {
 }
 
 /**
- * Whether a host is an account number, or an invite's secret, whole or cut
- * short, pasted where an address goes. Asked for as a server, it would be in
- * a request's URL and a DNS lookup. Next to no real host is as long with no dot in it.
+ * Whether an address's host is an account number or an invite's secret, whole,
+ * cut short or with something round it, pasted where an address goes. Asked
+ * for as a server, it would be in a request's URL and a DNS lookup. Next to no
+ * real host is as long with no dot in it, and none has a "%".
  */
-const isCredential = (host) => /^\d{16}$/.test(host.replaceAll('-', '')) || /^[a-z0-9_-]{32,}$/i.test(host);
+function isCredential(address) {
+    const host = address.replace(/^https?:\/\//i, '').split(/[/?#]/)[0].split('@').at(-1);
+    if (host.startsWith('[')) return false; // IPv6
+    if (host.includes('%')) return true;
+    const name = host.replace(/:\d*$/, '').replace(/^[^a-z0-9_-]+|[^a-z0-9_-]+$/gi, '');
+    if (name.includes('.')) return false;
+    return /[a-z0-9_-]{32}/i.test(name) || (!/[a-z]/i.test(name) && name.replace(/\D/g, '').length >= 12);
+}
 
 /**
  * server:check: a server's address, as typed: with http:// or https://, or
@@ -228,7 +236,7 @@ const isCredential = (host) => /^\d{16}$/.test(host.replaceAll('-', '')) || /^[a
  */
 function serverAddress(url) {
     const address = typeof url === 'string' ? url.trim() : '';
-    if (isCredential(address.replace(/^https?:\/\//i, '').split(/[/?#:]/)[0])) throw new Error('Expected a server address.');
+    if (isCredential(address)) throw new Error('Expected a server address.');
     // A colon not followed by a digit ends a scheme ("file:", "C:"); "localhost:3000" has a port.
     const scheme = address.match(/^([a-z][a-z0-9+.-]*):(?!\d)/i)?.[1];
     const web = /^https?:\/\/[^/]/i.test(address);
