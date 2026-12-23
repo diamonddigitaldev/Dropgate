@@ -625,7 +625,8 @@ describe("the path's own rules, through the real server", () => {
     }
     const plan = [0, 1000, 2000, 4000, 8000, 15000, 15000, 15000];
     waits.forEach((ms, i) => {
-      expect(ms).toBeGreaterThanOrEqual(Math.floor(plan[i] * 0.8));
+      // The millisecond the clock is moved for a try at once may come off the next wait.
+      expect(ms).toBeGreaterThanOrEqual(Math.floor(plan[i] * 0.8) - 1);
       expect(ms).toBeLessThanOrEqual(Math.ceil(plan[i] * 1.2));
     });
     // The network returns: the next try opens it.

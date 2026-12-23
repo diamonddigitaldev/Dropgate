@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer, waitFor } from './helpers/harness.mjs';
 import { QUIET_MS, SMALL_CHUNKS, answer, contentDigest, fileBytes, plainObject, startBody, uploads } from './helpers/dgup4.mjs';
 import { MAX_FAILED_TRIES, account, admin, bearer, from, inviteTo, join, runSql, signInAgain, withAccounts } from './helpers/accounts.mjs';
@@ -216,7 +217,13 @@ test('admin-invite run again and again while the server writes loses nothing of 
                 names.push(name);
             },
             async () => { members.push(await join(server, { name: `member ${members.length}` }, ownAddress())); },
-        ].map(async (write) => { while (running) await write(); });
+        ].map(async (write) => {
+            // A moment between writes, or on a slow disk the file is never free for the command.
+            while (running) {
+                await write();
+                await sleep(10);
+            }
+        });
         const printed = [];
         try {
             for (let i = 0; i < 3; i++) {

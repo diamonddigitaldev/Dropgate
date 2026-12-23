@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, it, expect } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { webCryptoProvider, type CryptoProvider } from '../src/crypto/index.js';
 import { connectByLink, reconnect, type HelloOptions } from '../src/dgdtp/channel.js';
@@ -237,7 +237,13 @@ describe('a cancel, or an app closing, while reconnecting, over werift through t
     // Played by hand: R, as the receiver made it, finds no transfer room to resume in.
     const R = t.resumeSecret();
     const other = receiverRendezvous({ url: t.url, codeLetters: 2, WebSocket: t.sockets.cls('someone') });
-    await expect(other.join({ roomId: await deriveTransferRoomId(provider, R) })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const roomId = await deriveTransferRoomId(provider, R);
+    // The server ends the room once it sees the sender's socket close, which may be just after the sender has closed it.
+    await vi.waitFor(async () => {
+      const joined = other.join({ roomId });
+      joined.then(({ pipe }) => pipe.close(), () => {});
+      await expect(joined).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }, { timeout: 5000, interval: 100 });
     expect(session(t).resumes).toEqual([]);
   }, 90_000);
 
