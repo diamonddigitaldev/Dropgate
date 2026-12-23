@@ -374,7 +374,7 @@ const closeAfterLongBody = (req, res) => {
 const noRouteAnswered = (err, res) => {
     if (err) log('error', `Unexpected error while answering a request${describeError(err)}.`);
     if (res.headersSent) return res.socket?.destroy();
-    return res.writeHead(err ? 500 : 404).end();
+    return res.writeHead(err ? 500 : 404, { 'Content-Security-Policy': "default-src 'none'", 'X-Content-Type-Options': 'nosniff' }).end();
 };
 
 const uploadDir = path.join(dataDir, 'uploads');
@@ -1393,8 +1393,11 @@ if (enableUpload) {
                     req.off('end', onEnd);
                     req.off('close', onClose);
                     req.off('error', onClose);
-                    // It may be waiting for the disk, and what's left of it is still read, and dropped.
-                    req.resume();
+                    // It may be waiting for the disk, and what's left of it is still read, and dropped. One
+                    // that gave no length isn't: it has no end, and the answer that closes its connection
+                    // can wait behind others the client never reads.
+                    if (declared === undefined) req.pause();
+                    else req.resume();
                     if (!into) return resolve(result);
                     // The file is closed before anything is answered, whatever happened. Only a whole chunk's
                     // writes count: one stopped part-way is let go, and its writes failing on the way says nothing.
