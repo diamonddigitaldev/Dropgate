@@ -5,9 +5,12 @@
 // limiter and the sign-in check have passed the request.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { startServer } from './helpers/harness.mjs';
+import { gzipSync } from 'node:zlib';
+import { startServer, waitFor } from './helpers/harness.mjs';
 import { SMALL_CHUNKS, answer, contentDigest, fileBytes, plainObject, startBody, startUpload, uploads } from './helpers/dgup4.mjs';
 import { account, bearer, from, join, runSql } from './helpers/accounts.mjs';
 
@@ -39,13 +42,19 @@ function open(server, method, route, { length, headers = {} }) {
         const end = text.indexOf('\r\n\r\n');
         if (end === -1) return null;
         const [head, body] = [text.slice(0, end), text.slice(end + 4)];
-        if (!(Buffer.byteLength(body) >= Number(/^content-length: (\d+)/im.exec(head)?.[1]))) return null;
+        const whole = /^transfer-encoding: chunked/im.test(head)
+            ? body.endsWith('0\r\n\r\n')
+            : Buffer.byteLength(body) >= Number(/^content-length: (\d+)/im.exec(head)?.[1]);
+        if (!whole) return null;
         let said = null;
         try { said = JSON.parse(body); } catch { /* A page. */ }
         return { status: Number(text.slice(9, 12)), connection: /^connection: (.+)$/im.exec(head)?.[1].trim(), code: said?.code };
     };
     return {
-        write: (bytes) => socket.write(length === null ? Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]) : bytes),
+        write: (bytes) => new Promise((resolve) => {
+            // Whether all of it went, once it has gone or the connection has.
+            socket.write(length === null ? Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]) : bytes, (err) => resolve(!err));
+        }),
         end: () => { if (length === null) socket.write('0\r\n\r\n'); },
         /** The answer, or what came instead of one. */
         answered: () => new Promise((resolve) => {
@@ -89,7 +98,9 @@ describe('a body the server has no use for', () => {
                     ['PUT', '/api/v4/upload/chunks/0', gone, 404], ['POST', '/api/v4/upload/pause', gone, 404], ['POST', '/api/v4/upload/resume', gone, 404],
                     ['POST', '/api/v4/upload/complete', gone, 404], ['DELETE', '/api/v4/upload', gone, 404], ['GET', '/api/v4/upload', gone, 404],
                     ['POST', '/api/v4/lease/renew', {}, 404], ['POST', '/api/v4/nothing-here', {}, 404], ['POST', '/api/nothing-here', {}, 404],
-                    ['POST', '/upload/chunk', {}, 410], ['POST', '/', {}, 404],
+                    ['POST', '/upload/chunk', {}, 410], ['POST', '/', {}, 404], ['OPTIONS', '/api/v4/uploads', {}, 204], ['OPTIONS', '/', {}, 404],
+                    // A target with no path, which no route or middleware sees.
+                    ['POST', 'foo://a?x', {}, 404],
                 ];
                 for (const [method, route, headers, status] of refused) {
                     for (const type of [{}, JSON_TYPE]) {
@@ -104,6 +115,18 @@ describe('a body the server has no use for', () => {
             }
         });
     }
+
+    test('an Expect the server doesn\'t know is 417, and closes the connection', async () => {
+        const server = await startServer({ env: { ENABLE_UPLOAD: 'true' } });
+        try {
+            for (const length of [100, 1024 * MIB, null]) {
+                const got = await early(server, 'POST', '/api/v4/uploads', { length, headers: { Expect: 'something-else' } });
+                assert.deepEqual([got.status, got.connection], [417, 'close'], String(length));
+            }
+        } finally {
+            await server.stop();
+        }
+    });
 
     test('a request with no body keeps its connection', async () => {
         const server = await startServer({ env: { ENABLE_UPLOAD: 'true' } });
@@ -144,11 +167,8 @@ describe('a chunk\'s body', () => {
 
         const first = open(server, 'PUT', '/api/v4/upload/chunks/0', { length: chunk.length, headers: { 'Dropgate-Upload': uploadId, ...digest } });
         first.write(chunk.subarray(0, 100));
-        // The first is being written once the same chunk again is told to wait.
-        let again;
-        const deadline = Date.now() + ANSWER_WITHIN_MS;
-        do again = await early(server, 'PUT', '/api/v4/upload/chunks/0', { length: chunk.length, headers: { 'Dropgate-Upload': uploadId, ...digest } });
-        while (again.status !== 429 && Date.now() < deadline);
+        await waitFor(() => fs.statSync(path.join(server.tmpDir, uploadId)).size >= 100, { what: 'the first to be on its way' });
+        const again = await early(server, 'PUT', '/api/v4/upload/chunks/0', { length: chunk.length, headers: { 'Dropgate-Upload': uploadId, ...digest } });
         assert.deepEqual(again, { status: 429, connection: 'keep-alive', code: 'RATE_LIMITED' });
         first.write(chunk.subarray(100));
         assert.equal((await first.answered()).status, 200);
@@ -163,6 +183,24 @@ describe('a chunk\'s body', () => {
         request.write(Buffer.from([0]));
         assert.deepEqual(await request.answered(), { status: 400, connection: 'close', code: 'INVALID_CHUNK' });
         assert.equal(await request.closed(), true);
+    });
+
+    test('one whose write to the disk fails part-way is 500, and the rest is still read', async () => {
+        // Longer than a connection holds, so what isn't read can't all be sent.
+        const size = 32 * MIB;
+        const large = await startServer({ env: { ENABLE_UPLOAD: 'true', RATE_LIMIT_MAX_REQUESTS: '0', UPLOAD_CHUNK_SIZE_BYTES: String(size) } });
+        try {
+            const uploadId = await startUpload(large, { encrypted: false, size, files: [{ name: 'lost.bin', size }] });
+            fs.rmSync(path.join(large.tmpDir, uploadId));
+            const bytes = Buffer.alloc(size);
+            const request = open(large, 'PUT', '/api/v4/upload/chunks/0', { length: size, headers: { 'Dropgate-Upload': uploadId, 'Content-Digest': contentDigest(bytes) } });
+            const sent = request.write(bytes);
+            assert.deepEqual(await request.answered(), { status: 500, connection: 'keep-alive', code: 'SERVER_ERROR' });
+            assert.equal(await sent, true, 'all of it was read');
+            request.gone();
+        } finally {
+            await large.stop();
+        }
     });
 
     test('one sent as JSON is its bytes, like any other', async () => {
@@ -224,6 +262,23 @@ describe('a JSON body', () => {
                 request.gone();
             }
         }
+    });
+
+    test('compressed, is read no further than the limit, though its JSON ended before', async () => {
+        const body = gzipSync(JSON.stringify({ number: '1234567890123456' }));
+        const part = Buffer.alloc(MIB);
+        // At once, so that each waits its turn to be checked, with time to read far more.
+        const taken = await Promise.all(Array.from({ length: 8 }, async () => {
+            const request = open(server, 'POST', '/api/v4/account/sign-in', { length: null, headers: { ...JSON_TYPE, 'Content-Encoding': 'gzip', ...ownAddress() } });
+            request.write(body);
+            let sent = 0;
+            while (sent < 256 && await request.write(part)) sent++;
+            assert.equal(await request.closed(), true);
+            return sent;
+        }));
+        // What the connection itself holds is counted too. The answer isn't looked at: a client still
+        // sending when its connection closes can lose it.
+        assert.ok(Math.max(...taken) < 24, `MiB sent: ${taken}`);
     });
 
     test('isn\'t read for a request with no sign-in, or one that can\'t: that\'s the answer, whatever the body says', async () => {
