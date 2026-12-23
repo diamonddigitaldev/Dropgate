@@ -202,56 +202,61 @@ test('Rotate Account Number asks, then shows the new number once, to copy; this 
     expect((await account.signIn(server, next.replaceAll(' ', ''))).status).toBe(201);
 });
 
-test('the web UI and the app signed in to one account: whichever rotates its number stays signed in, and the other is asked to sign in again', async ({ desktop, page, server, secrets }) => {
-    const will = await newAccount(server, secrets, { name: 'Will' });
-    const { window, box } = await launchWith(desktop);
-    await signIn(window, box, will.number);
-    await openHome(page);
-    await signInFromCorner(page, will.number);
+test.describe('from two places at once', () => {
+    // Both are at one address, and between them they may ask more in a minute than the server's limit.
+    test.use({ serverEnv: { ...ACCOUNTS_ON, SERVER_NAME: 'share Space', RATE_LIMIT_MAX_REQUESTS: '0' } });
 
-    // The web UI rotates. The app's next upload asks, and goes ahead with the new number.
-    await openMenu(page);
-    await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
-    await page.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
-    await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
-    const second = (await page.locator('#rotateNumber').inputValue()).replaceAll(' ', '');
-    secrets.addNumber(second);
-    await page.locator('#rotateDone').click();
-    await expect(page.locator('#rotateModal')).toBeHidden();
-    await newUpload(desktop, window, 'After the web UI rotated é.bin', 511);
-    await uploadButton(window).click();
-    await expect(signInDialog(window)).toBeVisible();
-    await expect(uploadStatus(window)).toHaveText('Waiting for your sign-in…');
-    const old = await enter(window, will.number);
-    await expect(old).toContainText('No account has that number.');
-    await expect(await enter(window, second)).toBeHidden();
-    await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+    test('the web UI and the app signed in to one account: whichever rotates its number stays signed in, and the other is asked to sign in again', async ({ desktop, page, server, secrets }) => {
+        const will = await newAccount(server, secrets, { name: 'Will' });
+        const { window, box } = await launchWith(desktop);
+        await signIn(window, box, will.number);
+        await openHome(page);
+        await signInFromCorner(page, will.number);
 
-    // The app rotates. The web UI's next upload asks, and goes ahead with the new number.
-    await openServers(window);
-    await box.getByRole('button', { name: 'Rotate Account Number' }).click();
-    await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
-    const shown = window.getByRole('dialog', { name: 'Your Account Number' });
-    const third = (await shown.getByRole('textbox', { name: 'Account number' }).inputValue()).replaceAll(' ', '');
-    secrets.addNumber(third);
-    await shown.getByRole('button', { name: 'Done' }).click();
-    await expect(shown).toBeHidden();
-    const file = madeUpFile('After the app rotated é.bin', 200_000, 512);
-    secrets.addFiles([file]);
-    await page.locator('#fileInput').setInputFiles([{ name: file.name, mimeType: 'application/octet-stream', buffer: file.buffer }]);
-    await page.locator('#startBtn').click();
-    await expect(webSignInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has ended. Sign in again to carry on.');
-    await enterNumber(page, second);
-    await expect(webSignInDialog(page)).toContainText('No account has that number.');
-    await enterNumber(page, third);
-    await expect(webSignInDialog(page)).toBeHidden();
-    await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
-    secrets.addLink(await page.locator('#shareLink').inputValue());
+        // The web UI rotates. The app's next upload asks, and goes ahead with the new number.
+        await openMenu(page);
+        await page.getByRole('menuitem', { name: 'Rotate Account Number' }).click();
+        await page.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+        await expect(page.locator('#rotateNumber')).toHaveValue(NUMBER_SHOWN);
+        const second = (await page.locator('#rotateNumber').inputValue()).replaceAll(' ', '');
+        secrets.addNumber(second);
+        await page.locator('#rotateDone').click();
+        await expect(page.locator('#rotateModal')).toBeHidden();
+        await newUpload(desktop, window, 'After the web UI rotated é.bin', 511);
+        await uploadButton(window).click();
+        await expect(signInDialog(window)).toBeVisible();
+        await expect(uploadStatus(window)).toHaveText('Waiting for your sign-in…');
+        const old = await enter(window, will.number);
+        await expect(old).toContainText('No account has that number.');
+        await expect(await enter(window, second)).toBeHidden();
+        await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
 
-    // The app's own sign-in outlived its rotation.
-    await newUpload(desktop, window, 'Still signed in é.bin', 513);
-    await uploadButton(window).click();
-    await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+        // The app rotates. The web UI's next upload asks, and goes ahead with the new number.
+        await openServers(window);
+        await box.getByRole('button', { name: 'Rotate Account Number' }).click();
+        await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
+        const shown = window.getByRole('dialog', { name: 'Your Account Number' });
+        const third = (await shown.getByRole('textbox', { name: 'Account number' }).inputValue()).replaceAll(' ', '');
+        secrets.addNumber(third);
+        await shown.getByRole('button', { name: 'Done' }).click();
+        await expect(shown).toBeHidden();
+        const file = madeUpFile('After the app rotated é.bin', 200_000, 512);
+        secrets.addFiles([file]);
+        await page.locator('#fileInput').setInputFiles([{ name: file.name, mimeType: 'application/octet-stream', buffer: file.buffer }]);
+        await page.locator('#startBtn').click();
+        await expect(webSignInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has ended. Sign in again to carry on.');
+        await enterNumber(page, second);
+        await expect(webSignInDialog(page)).toContainText('No account has that number.');
+        await enterNumber(page, third);
+        await expect(webSignInDialog(page)).toBeHidden();
+        await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
+        secrets.addLink(await page.locator('#shareLink').inputValue());
+
+        // The app's own sign-in outlived its rotation.
+        await newUpload(desktop, window, 'Still signed in é.bin', 513);
+        await uploadButton(window).click();
+        await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+    });
 });
 
 test('a new number on its way is always shown: Escape, closing the window and quitting wait for it', async ({ desktop, server, secrets }) => {
