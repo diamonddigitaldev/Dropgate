@@ -34,7 +34,8 @@ function open(server, method, route, { length, headers = {} }) {
     socket.setEncoding('utf8');
     socket.on('data', (part) => { text += part; wake(); });
     // The server closing part-way is what some of these are about.
-    socket.on('error', () => { });
+    let failure = '';
+    socket.on('error', (err) => { failure = ` (${err.code})`; });
     socket.on('close', () => wake());
     const lines = Object.entries({ Host: 'localhost', ...headers, ...(length === null ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': length }) });
     socket.write(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`);
@@ -63,10 +64,16 @@ function open(server, method, route, { length, headers = {} }) {
                 const got = parsed();
                 if (!got && !socket.closed) return;
                 clearTimeout(timer);
-                resolve(got ?? 'closed with no answer');
+                resolve(got ?? `closed with no answer${failure}`);
             };
             wake();
         }),
+        /** The answer to another request, with no body, on the same connection. */
+        next(nextMethod, nextRoute) {
+            text = '';
+            socket.write(`${nextMethod} ${nextRoute} HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+            return this.answered();
+        },
         /** Whether the server closes the connection. */
         closed: () => Promise.race([closed.then(() => true), new Promise((resolve) => { setTimeout(resolve, ANSWER_WITHIN_MS, false).unref(); })]),
         gone: () => socket.destroy(),
@@ -115,6 +122,22 @@ describe('a body the server has no use for', () => {
             }
         });
     }
+
+    test('a target with no path is 404, with the headers that keep an answer from being used as a page', async () => {
+        const server = await startServer();
+        try {
+            const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+            let text = '';
+            socket.setEncoding('utf8').on('data', (part) => { text += part; });
+            socket.write('GET foo://a?x HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+            await new Promise((resolve) => { socket.once('close', resolve); });
+            assert.match(text, /^HTTP\/1\.1 404 /);
+            assert.match(text, /^content-security-policy: default-src 'none'\r$/im);
+            assert.match(text, /^x-content-type-options: nosniff\r$/im);
+        } finally {
+            await server.stop();
+        }
+    });
 
     test('an Expect the server doesn\'t know is 417, and closes the connection', async () => {
         const server = await startServer({ env: { ENABLE_UPLOAD: 'true' } });
@@ -185,21 +208,43 @@ describe('a chunk\'s body', () => {
         assert.equal(await request.closed(), true);
     });
 
-    test('one whose write to the disk fails part-way is 500, and the rest is still read', async () => {
-        // Longer than a connection holds, so what isn't read can't all be sent.
-        const size = 32 * MIB;
-        const large = await startServer({ env: { ENABLE_UPLOAD: 'true', RATE_LIMIT_MAX_REQUESTS: '0', UPLOAD_CHUNK_SIZE_BYTES: String(size) } });
+    test('one whose write to the disk fails part-way is 500, and the rest is read, so the connection still works', async () => {
+        const failing = await startServer({ env: { ENABLE_UPLOAD: 'true' }, failingDisk: true });
         try {
-            const uploadId = await startUpload(large, { encrypted: false, size, files: [{ name: 'lost.bin', size }] });
-            fs.rmSync(path.join(large.tmpDir, uploadId));
+            // Longer than the server holds while it waits for the disk, so it has stopped reading when the write fails.
+            const size = 5 * MIB;
+            const uploadId = await startUpload(failing, { encrypted: false, size, files: [{ name: 'lost.bin', size }] });
             const bytes = Buffer.alloc(size);
-            const request = open(large, 'PUT', '/api/v4/upload/chunks/0', { length: size, headers: { 'Dropgate-Upload': uploadId, 'Content-Digest': contentDigest(bytes) } });
-            const sent = request.write(bytes);
+            const request = open(failing, 'PUT', '/api/v4/upload/chunks/0', { length: size, headers: { 'Dropgate-Upload': uploadId, 'Content-Digest': contentDigest(bytes) } });
+            request.write(bytes);
             assert.deepEqual(await request.answered(), { status: 500, connection: 'keep-alive', code: 'SERVER_ERROR' });
-            assert.equal(await sent, true, 'all of it was read');
+            assert.equal((await request.next('GET', '/api/v4/no-such-route')).status, 404);
             request.gone();
         } finally {
-            await large.stop();
+            await failing.stop();
+        }
+    });
+
+    test('with no length given, is read no further than the chunk\'s while its answer waits behind others', async () => {
+        const uploadId = await startUpload(server, object);
+        const [chunk] = object.chunks;
+        // Its answers are never read, so more of them than a connection holds keep the last from being sent.
+        const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+        socket.on('error', () => { });
+        const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
+        const part = (bytes) => Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]);
+        try {
+            await write('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150));
+            await write(`PUT /api/v4/upload/chunks/0 HTTP/1.1\r\nHost: localhost\r\nDropgate-Upload: ${uploadId}\r\nContent-Digest: ${contentDigest(chunk)}\r\nTransfer-Encoding: chunked\r\n\r\n`);
+            await write(part(chunk));
+            const more = part(Buffer.alloc(MIB));
+            const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
+            let sent = 0;
+            while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
+            // What the connection itself holds is counted too.
+            assert.ok(sent < 24, `MiB sent: ${sent}`);
+        } finally {
+            socket.destroy();
         }
     });
 
