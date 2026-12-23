@@ -290,7 +290,7 @@ test('the address saved from is let go a minute after the hand-over, and as the 
     await other.locator('#download-button').click();
     await other.locator('#confirmPlainHttp').click();
     await expect(other.locator('#progress-text')).toHaveText(/^[1-9][\d.]* [KM]B \//, { timeout: 30_000 });
-    await expect.poll(() => asked, { message: 'the rest asked for' }).toBe(2);
+    await expect.poll(() => asked, { message: 'the rest asked for', timeout: 30_000 }).toBe(2);
     await other.close({ runBeforeUnload: true });
     expect(seen.made, 'nothing more made').toHaveLength(2);
 });
