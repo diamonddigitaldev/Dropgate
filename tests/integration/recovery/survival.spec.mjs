@@ -66,9 +66,9 @@ async function connect(browser, permissions, browserName) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
 }
 
-/** The first time either side's ICE or connection said "failed", or undefined. */
-const firstFailed = () => {
-    const times = ['receiver', 'sender'].flatMap((side) => [pair.first(side, 'ice', 'failed'), pair.first(side, 'connection', 'failed')]).filter((t) => t !== undefined);
+/** The first time either side's ICE or connection (or only those in `names`) said "failed", or undefined. */
+const firstFailed = (names = ['ice', 'connection']) => {
+    const times = ['receiver', 'sender'].flatMap((side) => names.map((name) => pair.first(side, name, 'failed'))).filter((t) => t !== undefined);
     return times.length ? Math.min(...times) : undefined;
 };
 
@@ -134,7 +134,8 @@ test('WebKit keeps the association through 60 s without UDP: disconnected about 
     for (const side of ['receiver', 'sender']) {
         expectWithin(pair.first(side, 'ice', 'disconnected'), 3000, 12_000, `the ${side}'s ICE said disconnected`);
     }
-    expectWithin(pair.first('receiver', 'ice', 'failed') ?? pair.first('sender', 'ice', 'failed'), 12_000, 22_000, 'ICE first said failed');
+    // Either side's: the restarts that follow can put the other's off by about 30 s.
+    expectWithin(firstFailed(['ice']), 12_000, 22_000, 'ICE first said failed');
     expectWithin(firstFailed(), 12_000, 22_000, 'ICE or the connection first said failed');
     await expectKeptAndBack(run);
 });
