@@ -3,7 +3,7 @@
 // where in the file it goes is one of a chunk's.
 const fs = require('node:fs');
 
-const FAILS_AFTER_MS = 300;
+const FAILS_AFTER_MS = 1000;
 
 for (const [name, position] of [['write', 4], ['writev', 2]]) {
     const real = fs[name];
