@@ -280,10 +280,17 @@ test('the address saved from is let go a minute after the hand-over, and as the 
 
     // A tab closed part-way through: nothing handed over, and nothing kept (checked after the test).
     const other = await context.newPage();
+    // Its first piece comes and the rest never do, or a fast machine has the whole file before the tab is closed.
+    let asked = 0;
+    await other.route('**/api/v4/objects/*/content', async (route) => {
+        asked++;
+        if (asked === 1) await route.continue();
+    });
     await other.goto(bigLink);
     await other.locator('#download-button').click();
     await other.locator('#confirmPlainHttp').click();
     await expect(other.locator('#progress-text')).toHaveText(/^[1-9][\d.]* [KM]B \//, { timeout: 30_000 });
+    await expect.poll(() => asked, { message: 'the rest asked for' }).toBe(2);
     await other.close({ runBeforeUnload: true });
     expect(seen.made, 'nothing more made').toHaveLength(2);
 });
