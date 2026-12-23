@@ -708,6 +708,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `410` | A Dropgate 3 API path, or a Dropgate 3 bundle's link ([§13](#13-dropgate-3-clients-and-links)). |
 | `413` | A request body, or an upload, over its size limit. |
 | `416` | A range the server can't send. |
+| `417` | An `Expect` header other than `100-continue`. |
 | `423` | A download waiting for others to end. |
 | `429` | Rate limit exceeded. |
 | `500` | Internal server error. |
@@ -738,7 +739,7 @@ Everything under `/api/` answers any origin (`Access-Control-Allow-Origin: *`), 
 
 No request makes the server read a body of any length.
 
-- **JSON is read by five routes only:** an upload's start (up to 2 MiB), and signing in, redeeming an invite, making an invite and changing an account (up to 1 MiB). It's read after the rate limit and any sign-in check, so a request refused by either gets that answer whatever its body holds. A longer body is `413`, `TOO_LARGE`, as soon as its `Content-Length` or its bytes pass the limit.
+- **JSON is read by five routes only:** an upload's start (up to 2 MiB), and signing in, redeeming an invite, making an invite and changing an account (up to 1 MiB). It's read after the rate limit and any sign-in check, so a request refused by either gets that answer whatever its body holds. A longer body is `413`, `TOO_LARGE`, as soon as its `Content-Length` or its bytes pass the limit. A compressed one is also held to it once unpacked.
 - **Every other route ignores a body,** apart from a chunk's.
 - **A body the server doesn't use is still read, and dropped,** if its `Content-Length` is no longer than one chunk (or 2 MiB, where chunks are shorter). A browser still sending when the connection closes often loses the answer.
 - **With a longer body, or no `Content-Length`,** the answer closes the connection (`Connection: close`). A client still sending may see only a connection error.

@@ -341,7 +341,41 @@ if (enableP2P) {
 const app = express();
 // The HTTP server is made here so the rendezvous can take its WebSocket
 // upgrades on the same port.
-const server = http.createServer(app);
+const server = http.createServer((req, res) => {
+    // Before anything can answer, Express's own middleware included.
+    closeAfterLongBody(req, res);
+    app(req, res, (err) => noRouteAnswered(err, res));
+});
+// Node answers an Expect it doesn't know by itself, and reads all of the body.
+server.on('checkExpectation', (_req, res) => res.writeHead(417, { Connection: 'close' }).end());
+
+const MIB = 1024 * 1024;
+
+// No request makes the server read a body of any length. A client still sending
+// one when its connection closes can lose the answer, so a body no longer than
+// the longest a client of ours sends (a chunk, or an upload's start) is read,
+// and dropped if the request is refused. A longer one, or one that doesn't say
+// its length, has its connection closed with the answer.
+const MAX_JSON_BYTES = MIB;
+// An upload's start carries its sealed file list, up to 1 MiB before base64url.
+const MAX_START_BYTES = 2 * MIB;
+const closeAfterLongBody = (req, res) => {
+    const declared = req.headers['content-length'];
+    const longest = Math.max(uploadChunkSizeBytes + CHUNK_TAG_BYTES, MAX_START_BYTES);
+    const hasBody = declared !== undefined || req.headers['transfer-encoding'] !== undefined;
+    if (hasBody && !(Number(declared) <= longest)) res.setHeader('Connection', 'close');
+};
+
+/**
+ * The answer when no route or handler gave one: to a target with no path, which
+ * Express runs nothing for, or when the last handler itself failed. Express's
+ * own would read all of the body first, and print an error's stack.
+ */
+const noRouteAnswered = (err, res) => {
+    if (err) log('error', `Unexpected error while answering a request${describeError(err)}.`);
+    if (res.headersSent) return res.socket?.destroy();
+    return res.writeHead(err ? 500 : 404).end();
+};
 
 const uploadDir = path.join(dataDir, 'uploads');
 const tmpDir = path.join(uploadDir, 'tmp');
@@ -352,7 +386,6 @@ const storageMarker = path.join(uploadDir, 'dropgate-storage.json');
 const STORAGE_FORMAT = 4;
 
 // Sizes count in 1024s: a MB is 1024 × 1024 bytes, and a GB 1024 MB.
-const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
 
 const cleanupDir = (dirPath) => {
@@ -692,22 +725,6 @@ const API_CORS = {
 };
 app.use('/api', cors(API_CORS));
 
-// No request makes the server read a body of any length. A client still sending
-// one when its connection closes can lose the answer, so a body no longer than
-// the longest a client of ours sends (a chunk, or an upload's start) is read,
-// and dropped if the request is refused. A longer one, or one that doesn't say
-// its length, has its connection closed with the answer.
-const MAX_JSON_BYTES = MIB;
-// An upload's start carries its sealed file list, up to 1 MiB before base64url.
-const MAX_START_BYTES = 2 * MIB;
-const longestBody = () => Math.max(uploadChunkSizeBytes + CHUNK_TAG_BYTES, MAX_START_BYTES);
-app.use((req, res, next) => {
-    const declared = req.get('Content-Length');
-    const hasBody = declared !== undefined || req.get('Transfer-Encoding') !== undefined;
-    if (hasBody && !(Number(declared) <= longestBody())) res.set('Connection', 'close');
-    next();
-});
-
 // No answer under it is cached, one given before a body is read or by the rate
 // limiter included.
 app.use('/api', (_req, res, next) => {
@@ -747,13 +764,15 @@ const readJson = (limit) => {
         const done = (err) => {
             if (answered) return;
             answered = true;
-            req.off('data', count);
             next(err);
         };
         const tooLong = () => done(Object.assign(new Error('The body is too long.'), { status: 413, expose: true }));
+        // Counted until the request is answered: a compressed body can end before what's sent does.
         const count = (part) => {
             read += part.length;
-            if (read > limit) tooLong();
+            if (read <= limit) return;
+            req.pause();
+            tooLong();
         };
         const declared = req.get('Content-Length');
         if (Number(declared) > limit) return tooLong();
@@ -1374,6 +1393,8 @@ if (enableUpload) {
                     req.off('end', onEnd);
                     req.off('close', onClose);
                     req.off('error', onClose);
+                    // It may be waiting for the disk, and what's left of it is still read, and dropped.
+                    req.resume();
                     if (!into) return resolve(result);
                     // The file is closed before anything is answered, whatever happened. Only a whole chunk's
                     // writes count: one stopped part-way is let go, and its writes failing on the way says nothing.
