@@ -40,19 +40,19 @@ describe('errors', () => {
     });
 
     test('a request body that can\'t be read answers 400 INVALID_REQUEST, and one too large 413 TOO_LARGE, uncached and quoting none of it', async () => {
-        for (const route of ['/api/v4/uploads', '/api/v4/upload/complete']) {
-            const unreadable = await fetch(server.baseUrl + route, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"files": zq7BODY',
-            });
-            assert.equal(unreadable.headers.get('cache-control'), 'no-store', route);
-            assert.deepEqual(await jsonAnswer(unreadable), { status: 400, body: { code: 'INVALID_REQUEST', error: "The request couldn't be read." } }, route);
-        }
+        const send = (route, body) => fetch(server.baseUrl + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+        const unreadable = await send('/api/v4/uploads', '{"files": zq7BODY');
+        assert.equal(unreadable.headers.get('cache-control'), 'no-store');
+        assert.deepEqual(await jsonAnswer(unreadable), { status: 400, body: { code: 'INVALID_REQUEST', error: "The request couldn't be read." } });
 
-        const tooLarge = await fetch(`${server.baseUrl}/api/v4/upload/complete`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: 'zq7BODY'.repeat(200_000) }),
-        });
+        const tooLarge = await send('/api/v4/uploads', JSON.stringify({ files: 'zq7BODY'.repeat(400_000) }));
         assert.equal(tooLarge.headers.get('cache-control'), 'no-store');
         assert.deepEqual(await jsonAnswer(tooLarge), { status: 413, body: { code: 'TOO_LARGE', error: 'The request is too large.' } });
+
+        // A route that takes no body doesn't read one, so nothing about it can be wrong.
+        for (const body of ['{"files": zq7BODY', JSON.stringify({ files: 'zq7BODY'.repeat(400_000) })]) {
+            assert.deepEqual(await jsonAnswer(await send('/api/v4/upload/complete', body)), { status: 404, body: { code: 'NOT_FOUND', error: 'The server has no such upload.' } });
+        }
     });
 
     test('an error while answering gives 500 SERVER_ERROR, and the log names the route\'s pattern, never its ID', async () => {

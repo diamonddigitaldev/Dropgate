@@ -691,6 +691,23 @@ const API_CORS = {
     exposedHeaders: ['ETag', 'Content-Range', 'Accept-Ranges', 'Retry-After', 'Content-Length', 'Dropgate-Lease'],
 };
 app.use('/api', cors(API_CORS));
+
+// No request makes the server read a body of any length. A client still sending
+// one when its connection closes can lose the answer, so a body no longer than
+// the longest a client of ours sends (a chunk, or an upload's start) is read,
+// and dropped if the request is refused. A longer one, or one that doesn't say
+// its length, has its connection closed with the answer.
+const MAX_JSON_BYTES = MIB;
+// An upload's start carries its sealed file list, up to 1 MiB before base64url.
+const MAX_START_BYTES = 2 * MIB;
+const longestBody = () => Math.max(uploadChunkSizeBytes + CHUNK_TAG_BYTES, MAX_START_BYTES);
+app.use((req, res, next) => {
+    const declared = req.get('Content-Length');
+    const hasBody = declared !== undefined || req.get('Transfer-Encoding') !== undefined;
+    if (hasBody && !(Number(declared) <= longestBody())) res.set('Connection', 'close');
+    next();
+});
+
 // No answer under it is cached, one given before a body is read or by the rate
 // limiter included.
 app.use('/api', (_req, res, next) => {
@@ -714,10 +731,38 @@ app.use(PEERJS_PATH, cors(API_CORS));
 app.use(PEERJS_PATH, fromDropgate3);
 app.use('/api/file', fromDropgate3);
 app.use('/api/bundle', fromDropgate3);
-// An upload's start carries its sealed file list, up to 1 MiB before base64url.
-const jsonBody = express.json({ limit: '1mb' });
-const uploadStartBody = express.json({ limit: '2mb' });
-app.use((req, res, next) => (req.path === '/api/v4/uploads' ? uploadStartBody : jsonBody)(req, res, next));
+
+/**
+ * Reads a request's JSON body, up to `limit` bytes: only on the routes that take
+ * one, after the rate limiter and the sign-in check. Express's parser reads the
+ * whole of a body over its limit before it says so, so a longer one is refused
+ * here: at once if it says its length, or else as soon as it's past the limit.
+ */
+const readJson = (limit) => {
+    const parse = express.json({ limit });
+    return (req, res, next) => {
+        if (!req.is('json')) return next();
+        let read = 0;
+        let answered = false;
+        const done = (err) => {
+            if (answered) return;
+            answered = true;
+            req.off('data', count);
+            next(err);
+        };
+        const tooLong = () => done(Object.assign(new Error('The body is too long.'), { status: 413, expose: true }));
+        const count = (part) => {
+            read += part.length;
+            if (read > limit) tooLong();
+        };
+        const declared = req.get('Content-Length');
+        if (Number(declared) > limit) return tooLong();
+        if (declared === undefined) req.on('data', count);
+        return parse(req, res, done);
+    };
+};
+const jsonBody = readJson(MAX_JSON_BYTES);
+const uploadStartBody = readJson(MAX_START_BYTES);
 
 // Static assets (after Helmet so headers apply)
 app.use(express.static(path.join(__dirname, 'public')));
@@ -997,25 +1042,29 @@ if (accounts) {
     };
 
     /** A route for the person signed in: `handler` is given the request, their token and their sign-in. */
-    const forSignedIn = (handler) => (req, res) => {
+    const forSignedIn = (handler) => (req, res, next) => {
         const token = bearerToken(req);
         if (token === null) return refuseAccount(res, { refused: 'AUTH_REQUIRED' });
         const signedIn = accounts.session(token);
         if (!signedIn) return refuseAccount(res, { refused: 'AUTH_EXPIRED' });
-        return handler(req, res, token, signedIn);
+        return handler(req, res, token, signedIn, next);
     };
 
     /** A route for an admin: `handler` is given the request and the admin's account ID, once they're known to be one. */
-    const forAdmin = (handler) => forSignedIn((req, res, _token, { role, accountId }) => (
-        role === 'admin' ? handler(req, res, accountId) : refuseAccount(res, { refused: 'AUTH_DENIED' })
+    const forAdmin = (handler) => forSignedIn((req, res, _token, { role, accountId }, next) => (
+        role === 'admin' ? handler(req, res, accountId, next) : refuseAccount(res, { refused: 'AUTH_DENIED' })
     ));
 
+    // An admin's JSON is read only once they're known to be one. The route checks
+    // again after, as a sign-in can end while a body is on its way.
+    const adminJson = [forAdmin((_req, _res, _ownId, next) => next()), jsonBody];
+
     // A wrong, malformed or missing number gets one answer, after the same work.
-    v4Router.post('/account/sign-in', limiter, (req, res) => answerTry(req, res, () => accounts.signIn(req.body?.number), {
+    v4Router.post('/account/sign-in', limiter, jsonBody, (req, res) => answerTry(req, res, () => accounts.signIn(req.body?.number), {
         worked: 'Signed in.', failed: 'Sign-in failed.',
     }));
 
-    v4Router.post('/account/redeem', limiter, (req, res) => answerTry(req, res, () => accounts.redeem(req.body?.invite), {
+    v4Router.post('/account/redeem', limiter, jsonBody, (req, res) => answerTry(req, res, () => accounts.redeem(req.body?.invite), {
         worked: 'Account made from an invite.', failed: 'Invite refused.',
     }));
 
@@ -1044,7 +1093,7 @@ if (accounts) {
     })));
 
     // The only answer that ever holds the invite's secret.
-    v4Router.post('/admin/invites', limiter, forAdmin((req, res) => {
+    v4Router.post('/admin/invites', limiter, adminJson, forAdmin((req, res) => {
         const { role, name } = req.body ?? {};
         const invite = accounts.makeInvite({ role, name });
         if (invite.refused) return refuseAccount(res, invite);
@@ -1058,7 +1107,7 @@ if (accounts) {
         return res.status(204).end();
     }));
 
-    v4Router.patch('/admin/account', limiter, forAdmin((req, res, ownId) => {
+    v4Router.patch('/admin/account', limiter, adminJson, forAdmin((req, res, ownId) => {
         const { name, role, disabled } = req.body ?? {};
         const account = accounts.changeAccount(req.get('Dropgate-Account') ?? '', { name, role, disabled });
         if (account.refused) return refuseAccount(res, { ...account, what: 'account' });
@@ -1150,7 +1199,8 @@ if (enableUpload) {
         return v4Uploads.get(upload.id) === upload ? upload : null;
     };
 
-    v4Router.post('/uploads', limiter, uploadCredential, async (req, res) => {
+    // The sign-in is checked before the body is read, and again after, as it can end while the body is on its way.
+    v4Router.post('/uploads', limiter, uploadCredential, uploadStartBody, uploadCredential, async (req, res) => {
         const body = req.body;
         if (!body || typeof body !== 'object' || Array.isArray(body)) return invalidRequest(res);
         const { encrypted, size, header, meta, files, lifetimeMs, maxDownloads } = body;
@@ -1276,20 +1326,7 @@ if (enableUpload) {
         res.status(201).json({ uploadId: upload.id, chunks, chunkSize: upload.chunkSize, deadline: upload.deadline });
     });
 
-    // A chunk refused for its sign-in or the rate limit is refused before its
-    // body is read. A client still sending one when the connection closes loses
-    // the answer, and it needs AUTH_EXPIRED to sign in again. So a body no longer
-    // than a chunk is read and dropped, and anything else closes the connection.
-    const closeOnLongBody = (req, res, next) => {
-        const declared = Number(req.get('Content-Length'));
-        if (!(declared <= uploadChunkSizeBytes + CHUNK_TAG_BYTES)) res.set('Connection', 'close');
-        next();
-    };
-
-    v4Router.put('/upload/chunks/:index', closeOnLongBody, v4UploadAuth, uploadCredential, async (req, res) => {
-        // An answer before the body is read closes the connection, so the rest
-        // of the body is never read.
-        res.set('Connection', 'close');
+    v4Router.put('/upload/chunks/:index', v4UploadAuth, uploadCredential, async (req, res) => {
         const upload = requestedUpload(req);
         if (!upload) return uploadNotFound(res);
         // Only a chunk sent while paused resumes the upload: one already on its
@@ -1312,7 +1349,6 @@ if (enableUpload) {
             res.set('Retry-After', String(CHUNKS_BUSY_RETRY_SECONDS));
             return res.status(429).json({ code: 'RATE_LIMITED', error: 'Too many chunks at once. Try again shortly.' });
         }
-        res.removeHeader('Connection');
 
         // A chunk the server already holds isn't written again: the same bytes are
         // fine, different bytes are refused. It compares the digests it kept.
@@ -1326,8 +1362,6 @@ if (enableUpload) {
         try {
             // Read no more than the chunk's length, hashing it as it comes: one byte past it, and it's refused.
             body = await new Promise((resolve) => {
-                // A body sent as JSON was read already, and isn't a chunk.
-                if (req.readableEnded) return resolve({ received: 0, digest: null });
                 const hash = crypto.createHash('sha256');
                 const into = held ? null : fs.createWriteStream(upload.tempFilePath, { flags: 'r+', start: offset, highWaterMark: CHUNK_WRITE_BUFFER });
                 let received = 0;
@@ -1380,10 +1414,7 @@ if (enableUpload) {
         // It ended while this chunk was being written, so its file is this chunk's to remove.
         if (gone && !held) fs.rm(upload.tempFilePath, { force: true }, () => { });
         if (body.dropped) return undefined;
-        if (body.tooLong) {
-            res.set('Connection', 'close');
-            return wrongLength();
-        }
+        if (body.tooLong) return wrongLength();
         // A cancelled or ended upload's file is gone, which isn't the server's fault.
         if (gone) return uploadNotFound(res);
         if (body.fileError) throw body.fileError;

@@ -291,8 +291,7 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
         const uploadId = await startUpload(server, object);
         const before = await steadyBufferBytes();
         // Each taken one sends all but its last byte and stays open, as a client that never finishes
-        // would. The rest send only their headers: the server answers them before it reads a body,
-        // then closes the connection, and a body still being sent could lose that answer.
+        // would. The rest send only their headers: the server answers them before it reads a body.
         const slow = [];
         for (let i = 0; i < 8; i++) slow.push(await slowChunk(uploadId, i, object.chunks[i], i < AT_ONCE ? CHUNK - 1 : 0));
         const held = (await steadyBufferBytes()) - before;
@@ -395,8 +394,7 @@ describe('chunks as they come: streamed to their place, a few at once', () => {
         const object = eightChunks();
         const uploadId = await startUpload(server, object);
         const first = await slowChunk(uploadId, 0, object.chunks[0], CHUNK / 2);
-        // The second sends only its headers: the server answers before it reads a body, then
-        // closes the connection, and a body still being sent could lose that answer.
+        // The second sends only its headers: the server answers before it reads a body.
         const second = await slowChunk(uploadId, 0, object.chunks[0], 0);
         const refused = await second.answered;
         assert.deepEqual([refused.status, refused.retryAfter, refused.body?.code], [429, '1', 'RATE_LIMITED']);
