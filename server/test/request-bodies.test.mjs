@@ -96,6 +96,32 @@ async function early(server, method, route, options) {
     return got;
 }
 
+/**
+ * How many MiB of a body with no end the server takes, of at most 128, while the
+ * answer to it waits behind others the client never reads. What the connection
+ * itself holds is counted too. `more` is about a MiB of the body, sent again and again.
+ */
+async function takenBehindOthers(server, method, route, { headers, first, more }) {
+    const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+    socket.on('error', () => { });
+    const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
+    const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
+    const lines = Object.entries({ Host: 'localhost', 'Transfer-Encoding': 'chunked', ...headers });
+    try {
+        // In one write, so the body is on its way before those answers fill the connection.
+        await write(Buffer.concat([
+            Buffer.from('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150)),
+            Buffer.from(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`),
+            first,
+        ]));
+        let sent = 0;
+        while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
+        return sent;
+    } finally {
+        socket.destroy();
+    }
+}
+
 describe('a body the server has no use for', () => {
     // Both of the longest body's two rules: a chunk of the default size, and an
     // upload's start where chunks are shorter than that.
@@ -234,26 +260,10 @@ describe('a chunk\'s body', () => {
     test('with no length given, is read no further than the chunk\'s while its answer waits behind others', async () => {
         const uploadId = await startUpload(server, object);
         const [chunk] = object.chunks;
-        // Its answers are never read, so more of them than a connection holds keep the last from being sent.
-        const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
-        socket.on('error', () => { });
-        const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
-        try {
-            // In one write, so the chunk is on its way before those answers fill the connection.
-            await write(Buffer.concat([
-                Buffer.from('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150)),
-                Buffer.from(`PUT /api/v4/upload/chunks/0 HTTP/1.1\r\nHost: localhost\r\nDropgate-Upload: ${uploadId}\r\nContent-Digest: ${contentDigest(chunk)}\r\nTransfer-Encoding: chunked\r\n\r\n`),
-                inParts(chunk),
-            ]));
-            const more = inParts(Buffer.alloc(MIB));
-            const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
-            let sent = 0;
-            while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
-            // What the connection itself holds is counted too.
-            assert.ok(sent < 24, `MiB sent: ${sent}`);
-        } finally {
-            socket.destroy();
-        }
+        const sent = await takenBehindOthers(server, 'PUT', '/api/v4/upload/chunks/0', {
+            headers: { 'Dropgate-Upload': uploadId, 'Content-Digest': contentDigest(chunk) }, first: inParts(chunk), more: inParts(Buffer.alloc(MIB)),
+        });
+        assert.ok(sent < 24, `MiB sent: ${sent}`);
     });
 
     test('one sent as JSON is its bytes, like any other', async () => {
@@ -332,6 +342,19 @@ describe('a JSON body', () => {
         // What the connection itself holds is counted too. The answer isn't looked at: a client still
         // sending when its connection closes can lose it.
         assert.ok(Math.max(...taken) < 24, `MiB sent: ${taken}`);
+    });
+
+    test('is read no further than the limit while its answer waits behind others, compressed or not', async () => {
+        // Compressed, it's whole blocks that unpack to nothing, all in one part, so only what's sent can be counted.
+        const nothing = Buffer.from([0, 0, 0, 0xff, 0xff]);
+        const onePart = Buffer.from('40000000\r\n');
+        for (const [encoding, first, more] of [
+            [{}, onePart, Buffer.alloc(MIB, ' ')],
+            [{ 'Content-Encoding': 'gzip' }, Buffer.concat([onePart, gzipSync('').subarray(0, 10)]), Buffer.alloc(MIB - (MIB % nothing.length), nothing)],
+        ]) {
+            const sent = await takenBehindOthers(server, 'POST', '/api/v4/account/sign-in', { headers: { ...JSON_TYPE, ...encoding, ...ownAddress() }, first, more });
+            assert.ok(sent < 24, `MiB sent: ${sent} ${JSON.stringify(encoding)}`);
+        }
     });
 
     test('isn\'t read for a request with no sign-in, or one that can\'t: that\'s the answer, whatever the body says', async () => {
