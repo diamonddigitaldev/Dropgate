@@ -20,13 +20,19 @@ const ANSWER_WITHIN_MS = 10_000;
 const JSON_TYPE = { 'Content-Type': 'application/json' };
 const NOT_SENT = randomBytes(32).toString('base64url');
 
+/** Bytes as one part of a body with no length given. */
+const inParts = (bytes) => Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]);
+
 /**
  * A request sent as raw bytes: its headers, and as much of its body as the test
  * writes. `length` is what it says its body's length is; null sends it in parts,
  * with none given. Nothing here ends the body, so an answer is one the server
  * gave without waiting for the rest.
+ *
+ * `first` goes with the headers, in one write. Sent after them, it could reach a
+ * connection the server has answered and closed, and lose the answer.
  */
-function open(server, method, route, { length, headers = {} }) {
+function open(server, method, route, { length, headers = {}, first = Buffer.alloc(0) }) {
     const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
     let text = '';
     let wake = () => { };
@@ -37,8 +43,9 @@ function open(server, method, route, { length, headers = {} }) {
     let failure = '';
     socket.on('error', (err) => { failure = ` (${err.code})`; });
     socket.on('close', () => wake());
+    const framed = (bytes) => (length === null && bytes.length ? inParts(bytes) : bytes);
     const lines = Object.entries({ Host: 'localhost', ...headers, ...(length === null ? { 'Transfer-Encoding': 'chunked' } : { 'Content-Length': length }) });
-    socket.write(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`);
+    socket.write(Buffer.concat([Buffer.from(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`), framed(first)]));
     const parsed = () => {
         const end = text.indexOf('\r\n\r\n');
         if (end === -1) return null;
@@ -54,7 +61,7 @@ function open(server, method, route, { length, headers = {} }) {
     return {
         write: (bytes) => new Promise((resolve) => {
             // Whether all of it went, once it has gone or the connection has.
-            socket.write(length === null ? Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]) : bytes, (err) => resolve(!err));
+            socket.write(framed(bytes), (err) => resolve(!err));
         }),
         end: () => { if (length === null) socket.write('0\r\n\r\n'); },
         /** The answer, or what came instead of one. */
@@ -82,8 +89,7 @@ function open(server, method, route, { length, headers = {} }) {
 
 /** The answer to a request once its headers and the body's first byte are sent, with no more to come. */
 async function early(server, method, route, options) {
-    const request = open(server, method, route, options);
-    request.write(Buffer.from('{'));
+    const request = open(server, method, route, { ...options, first: Buffer.from('{') });
     const got = await request.answered();
     if (got.connection === 'close') assert.equal(await request.closed(), true, `${method} ${route}: the connection closes`);
     request.gone();
@@ -232,12 +238,14 @@ describe('a chunk\'s body', () => {
         const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
         socket.on('error', () => { });
         const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
-        const part = (bytes) => Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]);
         try {
-            await write('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150));
-            await write(`PUT /api/v4/upload/chunks/0 HTTP/1.1\r\nHost: localhost\r\nDropgate-Upload: ${uploadId}\r\nContent-Digest: ${contentDigest(chunk)}\r\nTransfer-Encoding: chunked\r\n\r\n`);
-            await write(part(chunk));
-            const more = part(Buffer.alloc(MIB));
+            // In one write, so the chunk is on its way before those answers fill the connection.
+            await write(Buffer.concat([
+                Buffer.from('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150)),
+                Buffer.from(`PUT /api/v4/upload/chunks/0 HTTP/1.1\r\nHost: localhost\r\nDropgate-Upload: ${uploadId}\r\nContent-Digest: ${contentDigest(chunk)}\r\nTransfer-Encoding: chunked\r\n\r\n`),
+                inParts(chunk),
+            ]));
+            const more = inParts(Buffer.alloc(MIB));
             const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
             let sent = 0;
             while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
