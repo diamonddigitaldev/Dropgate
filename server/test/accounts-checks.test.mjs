@@ -218,7 +218,7 @@ describe('uploads', () => {
         }
     });
 
-    test('a chunk refused for its sign-in or the rate limit keeps the connection for a body no longer than a chunk, and closes it for any other', async () => {
+    test('a chunk refused for its sign-in or the rate limit keeps the connection for a body no longer than an upload may send, and closes it for any other', async () => {
         /** The answer to a chunk's headers and first byte, with the rest of its body never sent. */
         const refused = (to, length, headers = {}) => new Promise((resolve, reject) => {
             const req = http.request(`${to.baseUrl}/api/v4/upload/chunks/0`, {
@@ -231,7 +231,8 @@ describe('uploads', () => {
             req.on('error', reject);
             req.write('x');
         });
-        const longest = Number(SMALL_CHUNKS) + 16;
+        // An upload's start, which is longer than these chunks.
+        const longest = 2 * 1024 * 1024;
         for (const headers of [{}, bearer(madeUp())]) {
             assert.deepEqual(await refused(server, longest, headers), [401, 'keep-alive']);
             assert.deepEqual(await refused(server, longest + 1, headers), [401, 'close']);

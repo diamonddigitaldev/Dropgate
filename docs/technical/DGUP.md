@@ -304,8 +304,8 @@ The body is chunk `index`'s bytes, from 0, exactly its length. `Content-Digest` 
 
 - **The same chunk again,** with the same digest, is `200` and isn't written again, so a retry is always safe. With different bytes it's refused: the server compares the digest it kept.
 - **A chunk sent while the upload is paused resumes it.** One already on its way when the pause came doesn't: it's kept if it all arrives, and the upload stays paused.
-- **The body goes straight to its place** in the upload's temporary file as it comes, hashed on the way, so a chunk is never held whole in memory, and no more than the chunk's length is read. A chunk counts as held only once all of it has come and matches its digest: one cut off part-way, or that doesn't match, isn't held, and its place is written again by the next try. A request it refuses before reading its body closes the connection. The exception is one refused for its sign-in or by the rate limiter, with a `Content-Length` no longer than a chunk: the body is read and dropped, so the client gets the answer.
-- **At most 4 of an upload's chunks are on their way at once,** and one of each index: another is `429` `RATE_LIMITED` with `Retry-After: 1`, before its body is read, and core sends it again after that second.
+- **The body goes straight to its place** in the upload's temporary file as it comes, hashed on the way, so a chunk is never held whole in memory, and no more than the chunk's length is read. A chunk counts as held only once all of it has come and matches its digest: one cut off part-way, or that doesn't match, isn't held, and its place is written again by the next try. The body of a chunk it refuses is dropped ([§12.3](#123-request-bodies)).
+- **At most 4 of an upload's chunks are on their way at once,** and one of each index: another is `429` `RATE_LIMITED` with `Retry-After: 1`, and core sends it again after that second.
 - The core library sends one chunk at a time, in order.
 
 | Status | Code | When |
@@ -664,7 +664,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 
 | Status | Code | When |
 |--------|------|------|
-| `400` | `INVALID_REQUEST` | A request body that can't be read, such as malformed JSON; or a field missing or wrong, starting an upload ([§5.1](#51-start)), making an invite or changing an account ([§3.6](#36-accounts)). |
+| `400` | `INVALID_REQUEST` | A JSON body that can't be read ([§12.3](#123-request-bodies)); or a field missing or wrong, starting an upload ([§5.1](#51-start)), making an invite or changing an account ([§3.6](#36-accounts)). |
 | `400` | `E2EE_DISABLED` | An encrypted upload, with E2EE off. |
 | `400` | `UNSUPPORTED_OBJECT` | An upload whose header isn't version 4's. |
 | `400` | `CHUNK_SIZE_MISMATCH` | An upload whose header's chunk size isn't the server's. |
@@ -685,7 +685,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 | `409` | `LAST_ADMIN` | Disabling, removing or making a user of the only admin that isn't disabled. |
 | `409` | `PAUSE_DISABLED` | A pause of an upload or a download, on a server with pausing off. |
 | `410` | `VERSION_UNSUPPORTED` | A Dropgate 3 API path ([§13](#13-dropgate-3-clients-and-links)): "This server runs Dropgate 4. Update the app to use it." |
-| `413` | `TOO_LARGE` | A JSON request body over its limit (1 MiB, or 2 MiB for an upload's start), or an upload over the maximum upload size. |
+| `413` | `TOO_LARGE` | A JSON request body over its limit ([§12.3](#123-request-bodies)), or an upload over the maximum upload size. |
 | `416` | `RANGE_NOT_SATISFIABLE` | A `Range` the server can't send, with `Content-Range: bytes */<size>` ([§6.4](#64-the-bytes)). |
 | `423` | `DOWNLOADS_BUSY` | A new lease, or the bytes asked for with none, while open leases and counted downloads make the upload's limit, with `Retry-After` ([§6.3](#63-leases-and-counting)). |
 | `429` | `RATE_LIMITED` | Too many requests ([§12.1](#121-rate-limits)), too many of an upload's chunks at once ([§5.2](#52-chunks)), a start from an address with as many uploads in progress as the server allows ([§5.1](#51-start)), or too many failed sign-ins ([§3.6](#36-accounts)). |
@@ -734,6 +734,15 @@ Failed sign-ins have a stricter limit of their own ([§3.6](#36-accounts)). Like
 
 Everything under `/api/` answers any origin (`Access-Control-Allow-Origin: *`), because the desktop app and other integrators call it from their own. No cookie is ever set or sent, so another site has nothing to borrow. A request may send `Content-Type`, `Content-Digest`, `Range`, `If-Range`, `Authorization`, `Dropgate-Upload`, `Dropgate-Lease`, `Dropgate-Manage-Token`, `Dropgate-Account` and `Dropgate-Invite`, and a script may read `ETag`, `Content-Range`, `Accept-Ranges`, `Retry-After`, `Content-Length` and `Dropgate-Lease` from the answer. Dropgate 3's `/upload/` paths answer the same way, so a Dropgate 3 app can read that it needs to update. Pages and the Web UI's files get no CORS headers. Every API answer is `Cache-Control: no-store`.
 
+### 12.3 Request Bodies
+
+No request makes the server read a body of any length.
+
+- **JSON is read by five routes only:** an upload's start (up to 2 MiB), and signing in, redeeming an invite, making an invite and changing an account (up to 1 MiB). It's read after the rate limit and any sign-in check, so a request refused by either gets that answer whatever its body holds. A longer body is `413`, `TOO_LARGE`, as soon as its `Content-Length` or its bytes pass the limit.
+- **Every other route ignores a body,** apart from a chunk's.
+- **A body the server doesn't use is still read, and dropped,** if its `Content-Length` is no longer than one chunk (or 2 MiB, where chunks are shorter). A browser still sending when the connection closes often loses the answer.
+- **With a longer body, or no `Content-Length`,** the answer closes the connection (`Connection: close`). A client still sending may see only a connection error.
+
 ---
 
 ## 13. Dropgate 3 Clients and Links
@@ -754,7 +763,7 @@ Dropgate 4 works with no Dropgate 3 client, link or upload. Each gets a clear "u
 | `GET /<fileId>` | `GET /{id}`, one file or several, over HTTP or HTTPS ([§9.2](#92-the-download-page)) |
 | `GET /api/info` | The same path, with `protocols` ([§3.2](#32-response)) |
 
-- **Dropgate 3's API paths,** everything under `/upload/`, `/api/file/` and `/api/bundle/`, answer `410`, `VERSION_UNSUPPORTED`, "This server runs Dropgate 4. Update the app to use it.", whatever the request sent; its body isn't read. A Dropgate 3 client stops before them anyway, at `/api/info` ([§3.3](#33-compatibility)). The path Dropgate 3 resolved sharing codes at is gone: like any other path under `/api/` that isn't a route, it's `404`, `NOT_FOUND`.
+- **Dropgate 3's API paths,** everything under `/upload/`, `/api/file/` and `/api/bundle/`, answer `410`, `VERSION_UNSUPPORTED`, "This server runs Dropgate 4. Update the app to use it.", whatever the request sent. A Dropgate 3 client stops before them anyway, at `/api/info` ([§3.3](#33-compatibility)). The path Dropgate 3 resolved sharing codes at is gone: like any other path under `/api/` that isn't a route, it's `404`, `NOT_FOUND`.
 - **A Dropgate 3 bundle's link,** `https://<host>/b/<bundleId>`, is always `410`, with a page saying the link was made with an older version and the sender needs to update.
 - **A Dropgate 3 single file's link,** `https://<host>/<fileId>#` and 44 characters of standard base64 ending in `=`, names an upload a Dropgate 4 server never has, so the server answers with its not-found page (`404`). That page reads the `#` part in the browser, sees a Dropgate 3 key, and says the same as the bundle's page; the key is never sent.
 - **A Dropgate 3 server's stored uploads** are deleted as Dropgate 4 starts ([§10.4](#104-a-dropgate-3-servers-leftovers)).
