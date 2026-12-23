@@ -771,6 +771,8 @@ const readJson = (limit) => {
         const count = (part) => {
             read += part.length;
             if (read <= limit) return;
+            // Unpiped too, or the unzipper would start it again.
+            req.unpipe();
             req.pause();
             tooLong();
         };
