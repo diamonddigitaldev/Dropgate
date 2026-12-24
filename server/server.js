@@ -131,7 +131,38 @@ if (enableP2P) {
 const app = express();
 // We create the HTTP server manually so we can attach a PeerServer
 // to the same port/path (fixed mount: /peerjs).
-const server = http.createServer(app);
+// Node would refuse a request with no Host by itself, without waiting its turn.
+const server = http.createServer({ requireHostHeader: false }, (req, res) => {
+    inTurn(req, res, () => {
+        if (req.httpVersion === '1.1' && req.headers.host === undefined) return res.writeHead(400, { Connection: 'close' }).end();
+        return app(req, res);
+    });
+});
+// Node would answer an Expect it doesn't know the same way, and read all of the body.
+server.on('checkExpectation', (req, res) => inTurn(req, res, () => res.writeHead(417, { Connection: 'close' }).end()));
+
+// The most requests that may wait on one connection for the one before them.
+const MAX_WAITING_REQUESTS = 10;
+/** How many requests wait on each connection that has had any. */
+const waitingRequests = new WeakMap();
+/**
+ * Runs `answer` once every earlier request on its connection has been answered,
+ * so a connection has one request worked on at a time. Those still waiting when
+ * it closes are dropped. One more than may wait closes it.
+ */
+const inTurn = (req, res, answer) => {
+    // Node gives an answer its connection's socket when its turn comes.
+    if (res.socket) return answer();
+    const { socket } = req;
+    const waiting = waitingRequests.get(socket) ?? 0;
+    if (waiting >= MAX_WAITING_REQUESTS) return socket.destroy();
+    waitingRequests.set(socket, waiting + 1);
+    res.once('socket', () => {
+        waitingRequests.set(socket, waitingRequests.get(socket) - 1);
+        process.nextTick(() => { if (socket.writable) answer(); });
+    });
+    return undefined;
+};
 
 const uploadDir = path.join(__dirname, 'uploads');
 const tmpDir = path.join(__dirname, 'uploads', 'tmp');
@@ -716,7 +747,7 @@ if (enableUpload) {
         try {
             fs.rmSync(session.tempFilePath, { force: true });
         } catch (e) {
-            log('debug', `Failed to delete temp file during cancellation: ${e.message}`);
+            log('debug', `Failed to delete temp file during cancellation${e.code ? ` (${e.code})` : ''}`);
         }
 
         // Remove from ongoing uploads (releases reservation)
@@ -863,7 +894,7 @@ if (enableUpload) {
                 return res.status(400).json({ error: 'Uploaded rejected. File size does not match expected size.' });
             }
         } catch (e) {
-            log('error', `Could not stat temp file for size check: ${e.message}`);
+            log('error', `Could not stat temp file for size check${e.code ? ` (${e.code})` : ''}`);
             ongoingUploads.delete(uploadId);
             fs.rmSync(uploadInfo.tempFilePath, { force: true }); // Attempt to clean up
             return res.status(500).json({ error: 'Server error during file validation.' });
@@ -1053,8 +1084,15 @@ if (enableUpload) {
             return res.status(404).json({ error: 'File not found.' });
         }
 
-        // Capture size before streaming
-        const fileSize = fs.statSync(fileInfo.path).size;
+        // Capture size before streaming. A file that's gone or unreadable is answered
+        // here, so the failure is logged without the path Node puts in the error.
+        let fileSize;
+        try {
+            fileSize = fs.statSync(fileInfo.path).size;
+        } catch (error) {
+            log('error', `Couldn't read a file being sent${error.code ? ` (${error.code})` : ''}`);
+            return res.status(500).end();
+        }
         res.setHeader('Content-Length', fileSize);
 
         if (!fileInfo.isEncrypted) {
@@ -1062,10 +1100,38 @@ if (enableUpload) {
             res.setHeader('Content-Type', 'application/octet-stream');
         }
 
+        // The client left while the file was looked up, and nothing would say so again.
+        if (req.socket.destroyed) return undefined;
+
         const readStream = fs.createReadStream(fileInfo.path);
+        let completed = false;
+
+        // The client left part-way through. A pipe leaves the file open, so close it.
+        res.on('close', () => {
+            if (!res.writableEnded) readStream.destroy();
+        });
+
+        // A read that fails ends the answer rather than leaving it open.
+        readStream.on('error', (error) => {
+            log('error', `Couldn't read a file being sent${error.code ? ` (${error.code})` : ''}`);
+            if (res.headersSent) {
+                res.destroy();
+            } else if (!res.writableEnded) {
+                // Drop the headers set for the file so the answer isn't waited on for a body.
+                res.removeHeader('Content-Length');
+                res.removeHeader('Content-Disposition');
+                res.status(500).end();
+            }
+        });
+
+        readStream.on('end', () => { completed = true; });
+
         readStream.pipe(res);
 
         readStream.on('close', async () => {
+            // Only a download that was read all the way through counts.
+            if (!completed) return;
+
             // Skip download counting for files that belong to a bundle
             // (bundle download count is tracked separately via /api/bundle/:bundleId/downloaded)
             if (fileInfo.bundleId) {
@@ -1083,14 +1149,14 @@ if (enableUpload) {
                 currentDiskUsage = Math.max(0, currentDiskUsage - fileSize);
 
                 fs.rm(fileInfo.path, { force: true }, () => { });
-                await fileDatabase.delete(fileId);
+                await fileDatabase.delete(fileId).catch((error) => log('error', `Couldn't delete a finished download${error.code ? ` (${error.code})` : ''}`));
                 log('debug', `[${fileInfo.isEncrypted ? 'Encrypted' : 'Simple'}] File data sent and deleted (${newDownloadCount}/${maxDl} downloads).${maxStorageGB !== 0 ? ` Server capacity: ${(currentDiskUsage / 1000 / 1000 / 1000).toFixed(2)} GB / ${maxStorageGB} GB.` : ''}`);
             } else {
                 // Update download count in database
                 await fileDatabase.set(fileId, {
                     ...fileInfo,
                     downloadCount: newDownloadCount,
-                });
+                }).catch((error) => log('error', `Couldn't record a finished download${error.code ? ` (${error.code})` : ''}`));
                 log('debug', `[${fileInfo.isEncrypted ? 'Encrypted' : 'Simple'}] File data sent (${newDownloadCount}/${maxDl === 0 ? 'unlimited' : maxDl} downloads).`);
             }
         });
