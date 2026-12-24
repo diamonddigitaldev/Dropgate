@@ -1992,7 +1992,9 @@ const rendezvous = enableP2P ? createRendezvous({
  * Node hands an upgrade doesn't have. Calls `next` with Express's request and
  * response if it may go on, the response still able to answer it over the
  * socket (detach the socket from it to hand it on); otherwise it has been
- * answered 429, and the socket closed. Once answered, the socket closes.
+ * answered 429, and the socket closed. Once answered, the socket closes. One
+ * sent before an earlier request on its connection is answered isn't taken:
+ * its socket is closed.
  */
 const limitUpgrade = (req, socket, next) => {
     const request = Object.assign(Object.create(app.request), {
@@ -2000,7 +2002,12 @@ const limitUpgrade = (req, socket, next) => {
     });
     const response = new http.ServerResponse(req);
     Object.setPrototypeOf(response, app.response);
-    response.assignSocket(socket);
+    try {
+        // Node gives a socket to one answer at a time.
+        response.assignSocket(socket);
+    } catch {
+        return socket.destroy();
+    }
     response.req = request;
     request.res = response;
     response.setHeader('Connection', 'close');
@@ -2026,6 +2033,9 @@ function destroyOnError() {
 // and an upgrade is answered as any other request (so PeerJS's still gets 410).
 if (enableP2P) server.on('upgrade', (req, socket, head) => {
     socket.on('error', destroyOnError);
+    // A WebSocket's request has no body. Until one has all come, Node 26 gives a
+    // stand-in for the socket, which has no address.
+    if (req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length'] ?? 0) !== 0) return socket.destroy();
     let pathname;
     try {
         ({ pathname } = new URL(req.url, 'http://localhost'));
