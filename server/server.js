@@ -1084,8 +1084,15 @@ if (enableUpload) {
             return res.status(404).json({ error: 'File not found.' });
         }
 
-        // Capture size before streaming
-        const fileSize = fs.statSync(fileInfo.path).size;
+        // Capture size before streaming. A file that's gone or unreadable is answered
+        // here, so the failure is logged without the path Node puts in the error.
+        let fileSize;
+        try {
+            fileSize = fs.statSync(fileInfo.path).size;
+        } catch (error) {
+            log('error', `Couldn't read a file being sent${error.code ? ` (${error.code})` : ''}`);
+            return res.status(500).end();
+        }
         res.setHeader('Content-Length', fileSize);
 
         if (!fileInfo.isEncrypted) {
@@ -1097,9 +1104,34 @@ if (enableUpload) {
         if (req.socket.destroyed) return undefined;
 
         const readStream = fs.createReadStream(fileInfo.path);
+        let completed = false;
+
+        // The client left part-way through. A pipe leaves the file open, so close it.
+        res.on('close', () => {
+            if (!res.writableEnded) readStream.destroy();
+        });
+
+        // A read that fails ends the answer rather than leaving it open.
+        readStream.on('error', (error) => {
+            log('error', `Couldn't read a file being sent${error.code ? ` (${error.code})` : ''}`);
+            if (res.headersSent) {
+                res.destroy();
+            } else if (!res.writableEnded) {
+                // Drop the headers set for the file so the answer isn't waited on for a body.
+                res.removeHeader('Content-Length');
+                res.removeHeader('Content-Disposition');
+                res.status(500).end();
+            }
+        });
+
+        readStream.on('end', () => { completed = true; });
+
         readStream.pipe(res);
 
         readStream.on('close', async () => {
+            // Only a download that was read all the way through counts.
+            if (!completed) return;
+
             // Skip download counting for files that belong to a bundle
             // (bundle download count is tracked separately via /api/bundle/:bundleId/downloaded)
             if (fileInfo.bundleId) {
@@ -1117,14 +1149,14 @@ if (enableUpload) {
                 currentDiskUsage = Math.max(0, currentDiskUsage - fileSize);
 
                 fs.rm(fileInfo.path, { force: true }, () => { });
-                await fileDatabase.delete(fileId);
+                await fileDatabase.delete(fileId).catch((error) => log('error', `Couldn't delete a finished download${error.code ? ` (${error.code})` : ''}`));
                 log('debug', `[${fileInfo.isEncrypted ? 'Encrypted' : 'Simple'}] File data sent and deleted (${newDownloadCount}/${maxDl} downloads).${maxStorageGB !== 0 ? ` Server capacity: ${(currentDiskUsage / 1000 / 1000 / 1000).toFixed(2)} GB / ${maxStorageGB} GB.` : ''}`);
             } else {
                 // Update download count in database
                 await fileDatabase.set(fileId, {
                     ...fileInfo,
                     downloadCount: newDownloadCount,
-                });
+                }).catch((error) => log('error', `Couldn't record a finished download${error.code ? ` (${error.code})` : ''}`));
                 log('debug', `[${fileInfo.isEncrypted ? 'Encrypted' : 'Simple'}] File data sent (${newDownloadCount}/${maxDl === 0 ? 'unlimited' : maxDl} downloads).`);
             }
         });
