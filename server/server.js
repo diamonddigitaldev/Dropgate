@@ -341,13 +341,17 @@ if (enableP2P) {
 const app = express();
 // The HTTP server is made here so the rendezvous can take its WebSocket
 // upgrades on the same port.
-const server = http.createServer((req, res) => {
+// Node would refuse a request with no Host by itself, without waiting its turn.
+const server = http.createServer({ requireHostHeader: false }, (req, res) => {
     // Before anything can answer, Express's own middleware included.
     closeAfterLongBody(req, res);
-    inTurn(req, res, () => app(req, res, (err) => noRouteAnswered(err, res)));
+    inTurn(req, res, () => {
+        if (req.httpVersion === '1.1' && req.headers.host === undefined) return res.writeHead(400, { Connection: 'close' }).end();
+        return app(req, res, (err) => noRouteAnswered(err, res));
+    });
 });
-// Node answers an Expect it doesn't know by itself, and reads all of the body.
-server.on('checkExpectation', (_req, res) => res.writeHead(417, { Connection: 'close' }).end());
+// Node would answer an Expect it doesn't know the same way, and read all of the body.
+server.on('checkExpectation', (req, res) => inTurn(req, res, () => res.writeHead(417, { Connection: 'close' }).end()));
 
 const MIB = 1024 * 1024;
 
@@ -384,7 +388,7 @@ const inTurn = (req, res, answer) => {
     waitingRequests.set(socket, waiting + 1);
     res.once('socket', () => {
         waitingRequests.set(socket, waitingRequests.get(socket) - 1);
-        process.nextTick(answer);
+        process.nextTick(() => { if (socket.writable) answer(); });
     });
     return undefined;
 };
@@ -1420,7 +1424,7 @@ if (enableUpload) {
                     req.off('error', onClose);
                     // It may be waiting for the disk, and what's left of it is still read, and dropped. One
                     // that gave no length isn't: it has no end, and the answer that closes its connection
-                    // can wait behind others the client never reads.
+                    // waits for the file to close.
                     if (declared === undefined) req.pause();
                     else req.resume();
                     if (!into) return resolve(result);

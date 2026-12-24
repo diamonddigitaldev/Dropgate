@@ -755,6 +755,8 @@ No request makes the server read a body of any length.
 
 A connection's requests are answered in order, one at a time. Up to 10 may wait behind the one being answered, and one more closes the connection. Those still waiting when it closes are dropped.
 
+The body of one that waits isn't read until its turn, and the whole request still has to arrive within 5 minutes, or the connection closes. So a client doesn't send a chunk behind a long answer.
+
 ---
 
 ## 13. Dropgate 3 Clients and Links

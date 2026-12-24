@@ -27,7 +27,7 @@ const connection = (server) => new Promise((resolve) => {
     socket.on('error', () => {});
 });
 
-/** Reads this many answers, each with a Content-Length, or those that came whole before the connection closed. */
+/** Reads this many answers, or those that came whole before the connection closed. */
 const readAnswers = (socket, count) => new Promise((resolve) => {
     let held = Buffer.alloc(0);
     const answers = [];
@@ -37,7 +37,8 @@ const readAnswers = (socket, count) => new Promise((resolve) => {
             const end = held.indexOf('\r\n\r\n');
             if (end === -1) return;
             const head = held.toString('latin1', 0, end);
-            const length = Number(/^content-length: (\d+)/im.exec(head)[1]);
+            // One with no length has no body, only the mark that ends it.
+            const length = Number(/^content-length: (\d+)/im.exec(head)?.[1] ?? '0\r\n\r\n'.length);
             if (held.length < end + 4 + length) return;
             answers.push({ status: Number(head.slice(9, 12)), body: held.subarray(end + 4, end + 4 + length) });
             held = held.subarray(end + 4 + length);
@@ -76,13 +77,14 @@ describe('requests sent together on one connection', () => {
         const lease = await takeLease(server, id);
         const socket = await connection(server);
         for (let round = 0; round < 3; round++) {
-            const parts = Array.from({ length: MAX_WAITING - 1 }, (_, i) => [i * 20_000, i * 20_000 + 19_999]);
+            // One fewer after the first round, as its last answer can be read before the server is done with it.
+            const parts = Array.from({ length: MAX_WAITING - (round ? 2 : 1) }, (_, i) => [i * 20_000, i * 20_000 + 19_999]);
             socket.write([
                 request('/api/info'),
                 ...parts.map(([from, to]) => content(id, lease, `Range: bytes=${from}-${to}`)),
                 request('/js/dropgate-core.js'),
             ].join(''));
-            const answers = await readAnswers(socket, MAX_WAITING + 1);
+            const answers = await readAnswers(socket, parts.length + 2);
             assert.deepEqual(answers.map((a) => a.status), [200, ...parts.map(() => 206), 200]);
             assert.equal(JSON.parse(answers[0].body).name, 'Dropgate Server');
             for (const [i, [from, to]] of parts.entries()) assert.ok(answers[i + 1].body.equals(bytes.subarray(from, to + 1)), `part ${i}`);
@@ -104,11 +106,39 @@ describe('requests sent together on one connection', () => {
     });
 
     test(`with more than ${MAX_WAITING} waiting, the connection is closed`, async () => {
-        const socket = await connection(server);
-        socket.write(request('/js/dropgate-core.js').repeat(MAX_WAITING + 2));
-        assert.ok((await readAnswers(socket, MAX_WAITING + 2)).length < MAX_WAITING + 2);
-        await noFilesOpen();
+        for (const [what, asked] of [
+            ['a file', request('/js/dropgate-core.js')], ['no Host', 'GET / HTTP/1.1\r\n\r\n'], ['an unknown Expect', request('/', { headers: ['Expect: zq7'] })],
+        ]) {
+            // Nothing is read, so the first answer is never finished, and only too many waiting can close the connection.
+            const first = content(long, await takeLease(server, long));
+            const socket = await connection(server);
+            socket.write(first + asked.repeat(MAX_WAITING));
+            await waitFor(async () => (await server.openFiles()).length > 0, { what: 'the first answer to start' });
+            for (let i = 0; i < 5; i++) assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
+            assert.equal((await server.openFiles()).length, 1, `${what}: ${MAX_WAITING} may wait`);
+            socket.destroy();
+            await noFilesOpen();
+
+            const over = await connection(server);
+            over.write(first + asked.repeat(MAX_WAITING + 1));
+            over.resume();
+            assert.equal(await Promise.race([new Promise((resolve) => { over.once('close', () => resolve('closed')); }), readAnswers(over, 1)]), 'closed', what);
+            await noFilesOpen();
+        }
         assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
+    });
+
+    test('with no Host, or an Expect the server doesn\'t know, are refused in their turn, and the connection closes', async () => {
+        for (const [asked, status] of [['GET / HTTP/1.1\r\n\r\n', 400], [request('/', { headers: ['Expect: zq7'] }), 417]]) {
+            const socket = await connection(server);
+            socket.write(request('/api/info') + asked + request('/api/info'));
+            const answers = await readAnswers(socket, 3);
+            assert.deepEqual(answers.map((a) => a.status), [200, status]);
+        }
+        // HTTP/1.0 has no Host to leave out.
+        const socket = await connection(server);
+        socket.write('GET /api/info HTTP/1.0\r\n\r\n');
+        assert.deepEqual((await readAnswers(socket, 1)).map((a) => a.status), [200]);
     });
 
     for (const [how, end] of Object.entries(ENDS)) {
