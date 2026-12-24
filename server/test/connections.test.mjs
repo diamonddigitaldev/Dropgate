@@ -122,7 +122,7 @@ describe('requests sent together on one connection', () => {
             const over = await connection(server);
             over.write(first + asked.repeat(MAX_WAITING + 1));
             over.resume();
-            assert.equal(await Promise.race([new Promise((resolve) => { over.once('close', () => resolve('closed')); }), readAnswers(over, 1)]), 'closed', what);
+            assert.equal(await Promise.race([new Promise((resolve) => { over.once('close', () => resolve('closed')); }), readAnswers(over, 1).then(() => 'answered')]), 'closed', what);
             await noFilesOpen();
         }
         assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
