@@ -131,7 +131,38 @@ if (enableP2P) {
 const app = express();
 // We create the HTTP server manually so we can attach a PeerServer
 // to the same port/path (fixed mount: /peerjs).
-const server = http.createServer(app);
+// Node would refuse a request with no Host by itself, without waiting its turn.
+const server = http.createServer({ requireHostHeader: false }, (req, res) => {
+    inTurn(req, res, () => {
+        if (req.httpVersion === '1.1' && req.headers.host === undefined) return res.writeHead(400, { Connection: 'close' }).end();
+        return app(req, res);
+    });
+});
+// Node would answer an Expect it doesn't know the same way, and read all of the body.
+server.on('checkExpectation', (req, res) => inTurn(req, res, () => res.writeHead(417, { Connection: 'close' }).end()));
+
+// The most requests that may wait on one connection for the one before them.
+const MAX_WAITING_REQUESTS = 10;
+/** How many requests wait on each connection that has had any. */
+const waitingRequests = new WeakMap();
+/**
+ * Runs `answer` once every earlier request on its connection has been answered,
+ * so a connection has one request worked on at a time. Those still waiting when
+ * it closes are dropped. One more than may wait closes it.
+ */
+const inTurn = (req, res, answer) => {
+    // Node gives an answer its connection's socket when its turn comes.
+    if (res.socket) return answer();
+    const { socket } = req;
+    const waiting = waitingRequests.get(socket) ?? 0;
+    if (waiting >= MAX_WAITING_REQUESTS) return socket.destroy();
+    waitingRequests.set(socket, waiting + 1);
+    res.once('socket', () => {
+        waitingRequests.set(socket, waitingRequests.get(socket) - 1);
+        process.nextTick(() => { if (socket.writable) answer(); });
+    });
+    return undefined;
+};
 
 const uploadDir = path.join(__dirname, 'uploads');
 const tmpDir = path.join(__dirname, 'uploads', 'tmp');
@@ -1061,6 +1092,9 @@ if (enableUpload) {
             res.setHeader('Content-Disposition', contentDisposition(fileInfo.name));
             res.setHeader('Content-Type', 'application/octet-stream');
         }
+
+        // The client left while the file was looked up, and nothing would say so again.
+        if (req.socket.destroyed) return undefined;
 
         const readStream = fs.createReadStream(fileInfo.path);
         readStream.pipe(res);
