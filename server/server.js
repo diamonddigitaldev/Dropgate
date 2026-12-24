@@ -344,7 +344,7 @@ const app = express();
 const server = http.createServer((req, res) => {
     // Before anything can answer, Express's own middleware included.
     closeAfterLongBody(req, res);
-    app(req, res, (err) => noRouteAnswered(err, res));
+    inTurn(req, res, () => app(req, res, (err) => noRouteAnswered(err, res)));
 });
 // Node answers an Expect it doesn't know by itself, and reads all of the body.
 server.on('checkExpectation', (_req, res) => res.writeHead(417, { Connection: 'close' }).end());
@@ -364,6 +364,29 @@ const closeAfterLongBody = (req, res) => {
     const longest = Math.max(uploadChunkSizeBytes + CHUNK_TAG_BYTES, MAX_START_BYTES);
     const hasBody = declared !== undefined || req.headers['transfer-encoding'] !== undefined;
     if (hasBody && !(Number(declared) <= longest)) res.setHeader('Connection', 'close');
+};
+
+// The most requests that may wait on one connection for the one before them.
+const MAX_WAITING_REQUESTS = 10;
+/** How many requests wait on each connection that has had any. */
+const waitingRequests = new WeakMap();
+/**
+ * Runs `answer` once every earlier request on its connection has been answered,
+ * so a connection has one request worked on at a time. Those still waiting when
+ * it closes are dropped. One more than may wait closes it.
+ */
+const inTurn = (req, res, answer) => {
+    // Node gives an answer its connection's socket when its turn comes.
+    if (res.socket) return answer();
+    const { socket } = req;
+    const waiting = waitingRequests.get(socket) ?? 0;
+    if (waiting >= MAX_WAITING_REQUESTS) return socket.destroy();
+    waitingRequests.set(socket, waiting + 1);
+    res.once('socket', () => {
+        waitingRequests.set(socket, waitingRequests.get(socket) - 1);
+        process.nextTick(answer);
+    });
+    return undefined;
 };
 
 /**
@@ -1764,6 +1787,8 @@ const sendObjectBytes = (req, res, lease, { offset, length, name }) => {
     });
     renewLease(lease);
     if (req.method === 'HEAD') return res.end();
+    // The client left while its upload was looked up, and nothing would say so again.
+    if (req.socket.destroyed) return undefined;
 
     const stream = fs.createReadStream(path.join(objectsDir, lease.objectId), { start: offset + first, end: offset + last });
     const sending = { res, stream };

@@ -100,22 +100,26 @@ async function early(server, method, route, options) {
  * How many MiB of a body with no end the server takes, of at most 128, while the
  * answer to it waits behind others the client never reads. What the connection
  * itself holds is counted too. `more` is about a MiB of the body, sent again and again.
+ * As many answers are ahead of it as may be, each too long for the connection to hold.
  */
 async function takenBehindOthers(server, method, route, { headers, first, more }) {
     const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+    let closed = false;
     socket.on('error', () => { });
+    socket.on('close', () => { closed = true; });
     const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
     const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
     const lines = Object.entries({ Host: 'localhost', 'Transfer-Encoding': 'chunked', ...headers });
     try {
         // In one write, so the body is on its way before those answers fill the connection.
         await write(Buffer.concat([
-            Buffer.from('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150)),
+            Buffer.from('GET /js/dropgate-core.js HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(10)),
             Buffer.from(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`),
             first,
         ]));
         let sent = 0;
         while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
+        assert.equal(closed, false, 'the connection is still open');
         return sent;
     } finally {
         socket.destroy();

@@ -751,6 +751,10 @@ No request makes the server read a body of any length.
 - **A body the server doesn't use is still read, and dropped,** if its `Content-Length` is no longer than one chunk (or 2 MiB, where chunks are shorter). A browser still sending when the connection closes often loses the answer.
 - **With a longer body, or no `Content-Length`,** the answer closes the connection (`Connection: close`). A client still sending may see only a connection error.
 
+### 12.4 Several Requests on One Connection
+
+A connection's requests are answered in order, one at a time. Up to 10 may wait behind the one being answered, and one more closes the connection. Those still waiting when it closes are dropped.
+
 ---
 
 ## 13. Dropgate 3 Clients and Links
