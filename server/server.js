@@ -747,7 +747,7 @@ if (enableUpload) {
         try {
             fs.rmSync(session.tempFilePath, { force: true });
         } catch (e) {
-            log('debug', `Failed to delete temp file during cancellation: ${e.message}`);
+            log('debug', `Failed to delete temp file during cancellation${e.code ? ` (${e.code})` : ''}`);
         }
 
         // Remove from ongoing uploads (releases reservation)
@@ -894,7 +894,7 @@ if (enableUpload) {
                 return res.status(400).json({ error: 'Uploaded rejected. File size does not match expected size.' });
             }
         } catch (e) {
-            log('error', `Could not stat temp file for size check: ${e.message}`);
+            log('error', `Could not stat temp file for size check${e.code ? ` (${e.code})` : ''}`);
             ongoingUploads.delete(uploadId);
             fs.rmSync(uploadInfo.tempFilePath, { force: true }); // Attempt to clean up
             return res.status(500).json({ error: 'Server error during file validation.' });
