@@ -6,9 +6,10 @@
 export const WINDOW_MS = 5_000;
 /** The least time a speed is worked out over. */
 const LEAST_MS = 500;
-/** With nothing new for this long, or for three times the longest gap between pieces, it has stalled. */
-const QUIET_MS = 3_000;
-const QUIET_GAPS = 3;
+/** For this long with nothing new, the speed holds. */
+const HOLD_MS = 3_000;
+/** Under this much of its speed, it has stopped. */
+const STOPPED = 1 / 20;
 /** Progress that comes closer together than this counts as one point. */
 const APART_MS = 200;
 
@@ -16,21 +17,23 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 /**
- * One transfer's average speed over its last few seconds. An upload moves once
- * for each piece it sends, so between two pieces the speed holds.
+ * One transfer's average speed over its last few seconds. Progress comes a
+ * piece at a time, and a piece can be 5 MB: with none for a while, the speed
+ * falls to what it would be if the next one came now, and then to 0. So a
+ * connection that slows down reads as slower, and only one that stops as 0.
  */
 class Speed {
-  /** @type {{ at: number, done: number }[]} */
+  /** Each with the largest piece that came up to it. @type {{ at: number, done: number, piece: number }[]} */
   #points = [];
 
   /** Measures afresh from here, so a pause, or what was already there, isn't counted. */
   restart(done, now) {
-    this.#points = [{ at: now, done }];
+    this.#points = [{ at: now, done, piece: 0 }];
   }
 
   add(done, now) {
     const last = this.#points.at(-1);
-    if (!last || now < last.at || this.#stalled(now)) {
+    if (!last || now < last.at || this.at(now) === 0) {
       this.restart(done, now);
       return;
     }
@@ -40,28 +43,30 @@ class Speed {
       for (const point of this.#points) point.done -= last.done - done;
       return;
     }
+    let piece = done - last.done;
     const before = this.#points.at(-2);
-    if (before && last.at - before.at < APART_MS) this.#points.pop();
-    this.#points.push({ at: now, done });
+    if (before && last.at - before.at < APART_MS) {
+      this.#points.pop();
+      piece = Math.max(piece, last.piece);
+    }
+    this.#points.push({ at: now, done, piece });
     // One point from before the window stays, to measure from.
     while (this.#points.length > 2 && this.#points[1].at <= now - WINDOW_MS) this.#points.shift();
   }
 
-  /** Bytes a second, 0 once it has stalled, or null with nothing measured yet. */
+  /** Bytes a second, 0 once it has stopped, or null with nothing measured yet. */
   at(now) {
-    if (this.#points.length < 2) return null;
-    if (this.#stalled(now)) return 0;
     const first = this.#points[0];
     const last = this.#points.at(-1);
-    const ms = last.at - first.at;
-    return ms < LEAST_MS ? null : ((last.done - first.done) / ms) * 1000;
-  }
-
-  #stalled(now) {
-    if (this.#points.length < 2) return false;
-    let gap = 0;
-    for (let i = 1; i < this.#points.length; i++) gap = Math.max(gap, this.#points[i].at - this.#points[i - 1].at);
-    return now - this.#points.at(-1).at > Math.max(QUIET_MS, gap * QUIET_GAPS);
+    if (this.#points.length < 2 || last.at - first.at < LEAST_MS) return null;
+    const speed = ((last.done - first.done) / (last.at - first.at)) * 1000;
+    const quiet = now - last.at;
+    if (quiet <= HOLD_MS) return speed;
+    // Pieces aren't evenly spaced, so the next has half as long again to come.
+    const piece = Math.max(...this.#points.map((point) => point.piece));
+    const atMost = ((piece * 1.5) / quiet) * 1000;
+    if (atMost >= speed) return speed;
+    return atMost < speed * STOPPED ? 0 : atMost;
   }
 }
 
