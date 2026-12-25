@@ -743,6 +743,14 @@ test('its lines meet the card, every label is on one line on a small phone, and 
 
     for (const width of [320, 360, 375, 390, 1280]) {
         await page.setViewportSize({ width, height: 800 });
+        // Every transfer starts with dashes: the dividers stay put as the first speed and ETA come.
+        const dividers = await box(page).evaluate((el) => [['–', '–'], ['590 KB/s', '00:20']].map(([speed, eta]) => {
+            document.getElementById('stats-speed-label').textContent = 'Download Speed';
+            document.getElementById('stats-speed').textContent = speed;
+            document.getElementById('stats-eta').textContent = eta;
+            return [...el.querySelectorAll('.stats > div')].map((tile) => tile.getBoundingClientRect().left);
+        }));
+        for (const [i, left] of dividers[0].entries()) expect(Math.abs(left - dividers[1][i]), `px tile ${i} moved at ${width}px`).toBeLessThan(0.6);
         for (const tone of ['primary', 'warning', 'danger', 'success', 'secondary']) {
             const gaps = await page.locator('#status-card').evaluate(async (card, border) => {
                 // The longest the tiles can say.
