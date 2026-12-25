@@ -136,6 +136,11 @@ main.stats-away::before {
   .stats {
     grid-template-columns: repeat(3, auto);
   }
+
+  /* Room for a time from the start, so nothing moves sideways as it replaces the dash. */
+  .stats > div:nth-child(2) {
+    min-width: 4rem;
+  }
 }
 
 /* The smallest: a little smaller too. */
