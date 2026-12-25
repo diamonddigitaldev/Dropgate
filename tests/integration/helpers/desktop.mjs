@@ -494,7 +494,7 @@ class Desktop {
 
             const events = run.events();
             const ends = events.filter(({ event }) => event === 'page-answered' || event === 'page-gone');
-            const now = saved ?? run.ended?.at ?? Date.now();
+            const now = run.ended?.at ?? Date.now();
             for (const { at, event, page, renderer, since, ms: length } of events) {
                 if (event === 'main-stopped') lines.push(`  ${ms(at - length)}  main stopped for ${length} ms`);
                 if (event !== 'page-stopped') continue;
@@ -503,7 +503,8 @@ class Desktop {
                     : end ? `stopped, and went without answering ${end.ms} ms later`
                         : `stopped, and still hadn't answered ${now - since} ms later${run.ended && !saved ? ', when the app ended' : ''}`;
                 lines.push(`  ${ms(since)}  ${page} ${how}`);
-                if (!saved) continue;
+                // One that began as the trace was being saved isn't in it.
+                if (!saved || since >= saved) continue;
                 try {
                     // Read once, however many pauses there were.
                     work ??= mainThreadWork(file);

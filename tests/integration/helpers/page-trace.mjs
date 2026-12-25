@@ -75,7 +75,8 @@ export function mainThreadWork(file) {
             for (const [field, bytes] of fields(clocks)) {
                 if (field !== 1) continue;
                 const { 1: id, 2: value, 3: incremental, 4: unit = 1 } = message(bytes);
-                writer.times.set(id, { now: value * unit, incremental, unit });
+                // A clock's ns pass 53 bits after 104 days: to the nearest few ns is enough for a time.
+                writer.times.set(id, { now: Number(value) * unit, incremental, unit });
             }
         }
         if (names) {
@@ -87,9 +88,9 @@ export function mainThreadWork(file) {
         }
         // Its time can be a step from the packet before, so each one counts, an event or not.
         const source = writer.times.get(clock ?? writer.clock);
-        let at = time;
+        let at = Number(time ?? 0);
         if (source) {
-            at = (time ?? 0) * source.unit + (source.incremental ? source.now : 0);
+            at = at * source.unit + (source.incremental ? source.now : 0);
             if (source.incremental) source.now = at;
         }
         if (!event) continue;

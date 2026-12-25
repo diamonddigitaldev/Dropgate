@@ -88,7 +88,7 @@ module.exports = function watchPauses(record) {
         contents.on('dom-ready', () => pages.set(contents, null));
         contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) gone(contents); });
         // A navigation can be cancelled, and the page stay.
-        contents.on('did-stop-loading', () => { if (!pages.has(contents)) pages.set(contents, null); });
+        contents.on('did-stop-loading', () => { if (!pages.has(contents) && !contents.isDestroyed() && !contents.isCrashed()) pages.set(contents, null); });
         contents.on('render-process-gone', () => gone(contents));
         contents.on('destroyed', () => gone(contents));
     });

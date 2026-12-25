@@ -77,9 +77,10 @@ test('a page still stuck as the test ends is reported too, with what it\'s in th
     expect(firstOf(app, 'page-answered', before), 'the page answering before the report').toBeUndefined();
     const part = partOn(report, `+${since - desktop.started} ms  index.html stopped, and still hadn't answered `);
     // The script that stopped it, begun about when it was asked: a trace that stops once it's full would end
-    // in the middle of an earlier script, which looks as if it's still going as the trace is written.
+    // in the middle of an earlier script, which looks as if it's still going as the trace is written. The lower
+    // limit is loose: work is placed early by however long the trace took to stop.
     const [, begun] = /^ +FunctionCall: from \+(\d+) ms, still going$/m.exec(part) ?? [];
-    expect(Number(begun), `when the script it was in the middle of began, in:\n${part}`).toBeGreaterThan(before - desktop.started - 100);
+    expect(Number(begun), `when the script it was in the middle of began, in:\n${part}`).toBeGreaterThan(before - desktop.started - 1_000);
     expect(Number(begun), 'when that script began').toBeLessThan(since - desktop.started + 400);
     fs.rmSync(testInfo.outputPath('run-1.pftrace'));
 
@@ -110,12 +111,13 @@ test('a trace is read with each thread\'s own work and times, though their IDs d
     const MS = 1_000_000;
     const threadOf = (id, name) => [60, [[1, id], [4, [[1, 42], [2, 7], [5, Buffer.from(name)]]]]];
     const event = (on, type, name) => [11, [[9, type], [11, on], ...(name ? [[23, Buffer.from(name)]] : [])]];
-    // One writer, whose clock 64 counts each packet's time from the one before.
+    // One writer, whose clock 64 counts each packet's time from the one before. It gives the machine's own clock too
+    // (6), here one that has been on for 110 days: more ns than a number holds exactly.
     const packet = (...entries) => [1, [[10, 1], ...entries]];
     const step = (ms) => [[58, 64], [8, ms * MS]];
     const file = testInfo.outputPath('made-up.pftrace');
     fs.writeFileSync(file, message([
-        packet([13, 1], [6, [[1, [[1, 64], [2, 1_000 * MS], [3, 1]]]]], threadOf(PAGE, 'CrRendererMain')),
+        packet([13, 1], [6, [[1, [[1, 6], [2, 9_504_000_000_000_001n]]], [1, [[1, 64], [2, 1_000 * MS], [3, 1]]]]], threadOf(PAGE, 'CrRendererMain')),
         packet(threadOf(OTHER, 'Compositor')),
         packet(...step(0), event(PAGE, 1, 'the page\'s work')),
         packet(...step(10), event(OTHER, 1, 'another thread\'s work')),
