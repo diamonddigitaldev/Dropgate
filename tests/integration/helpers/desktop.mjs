@@ -30,8 +30,9 @@
 //
 // When a desktop test doesn't go as expected, its failure says what the test saw
 // (Desktop.report()): what the TLS proxy saw, what reached the server, the app's
-// requests that failed or never finished, what each run's network stack did (its
-// net log, netlog.mjs), and what each run of the app wrote down.
+// requests that failed or never finished, when its pages stopped answering and
+// what they were doing (desktop-pauses.cjs), what each run's network stack did
+// (its net log, netlog.mjs), and what each run of the app wrote down.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -44,6 +45,7 @@ import { _electron as electron } from '@playwright/test';
 import { expect, passed, test as base } from './test.mjs';
 import { lanAddress, NO_LAN_ADDRESS } from './lan.mjs';
 import { describeNetLog, outsideLookups, proxyLookups, proxySettings, requestedUrls } from './netlog.mjs';
+import { mainThreadWork } from './page-trace.mjs';
 import { startTlsProxy } from './tls.mjs';
 
 export { expect };
@@ -243,6 +245,8 @@ class Desktop {
     silentNetwork = false;
     /** The next launch's stand-in for db-ip.com (dbip.mjs), its address: with none, DB-IP's downloads are refused on this machine. */
     dbIp = null;
+    /** How much of its trace the next launch keeps, in KB (desktop-pauses.cjs): null, its own 32 MB. */
+    traceKb = null;
     /** Other addresses the app may ask in this test, each as an origin: by default, only the test's server's and its TLS proxy's. */
     alsoAllowed = [];
     /** The test's server at this machine's LAN address, once a test asks for it (lanUrl), or null. */
@@ -333,6 +337,7 @@ class Desktop {
                 DROPGATE_TEST_LOCATION_DATA: this.locationData,
                 ...(this.dnsServer ? { DROPGATE_TEST_DNS: this.dnsServer } : {}),
                 ...(this.silentNetwork ? { DROPGATE_TEST_NETWORK_SILENT: '1' } : {}),
+                ...(this.traceKb ? { DROPGATE_TEST_TRACE_KB: String(this.traceKb) } : {}),
                 ...(this.dbIp ? { DROPGATE_TEST_DBIP: this.dbIp } : {}),
             }),
             // The TLS proxy's certificate is made up for the test, so the app is told to accept it.
@@ -461,6 +466,40 @@ class Desktop {
     }
 
     /**
+     * When each run's pages, and main, stopped answering, and what the pages'
+     * main threads were doing, for report(). Each run still going has its trace
+     * written to `dir`, so this is asked for before the app is closed, and once.
+     * @param {string} dir
+     */
+    async pauses(dir) {
+        const ms = (at) => `+${Math.round(at - this.started)} ms`;
+        const lines = [];
+        for (const [i, run] of this.runs.entries()) {
+            const file = path.join(dir, `run-${i + 1}.pftrace`);
+            let saved = null;
+            let unsaved = 'the app had quit';
+            if (run.running) {
+                fs.mkdirSync(dir, { recursive: true });
+                const saving = run.app.evaluate((_electron, to) => globalThis.__dropgateSaveTrace(to), file).then(() => null, (err) => err.message.split('\n')[0]);
+                unsaved = await Promise.race([saving, sleep(10_000).then(() => 'main didn\'t answer within 10 s')]);
+                if (!unsaved) saved = Date.now();
+            }
+            lines.push(`  run ${i + 1}: ${saved ? `its trace is ${path.basename(file)}, in the test's results (open it at https://ui.perfetto.dev)` : `no trace (${unsaved})`}`);
+
+            const events = run.events();
+            const answers = events.filter(({ event }) => event === 'page-answered');
+            for (const { at, event, page, renderer, since, ms: length } of events) {
+                if (event === 'main-stopped') lines.push(`  ${ms(at - length)}  main stopped for ${length} ms`);
+                if (event !== 'page-stopped') continue;
+                const answer = answers.find((e) => e.renderer === renderer && e.since === since);
+                lines.push(`  ${ms(since)}  ${page} ${answer ? `stopped for ${answer.ms} ms` : `stopped, and still hadn't answered ${(saved ?? Date.now()) - since} ms later`}`);
+                if (saved) lines.push(...workDuring(file, renderer, { saved, from: since - 250, to: answer ? since + answer.ms : saved }, ms));
+            }
+        }
+        return lines.join('\n') || '  the app wasn\'t launched';
+    }
+
+    /**
      * What a run's network stack did, from its net log, for the test's addresses.
      * @param {DesktopApp} run
      */
@@ -473,16 +512,18 @@ class Desktop {
      * What the test saw, for the message of a test that didn't go as expected,
      * with times in ms from the test's start: what the TLS proxy saw, what reached
      * the server and what it answered, the app's requests that failed or never
-     * finished, what each run's network stack did, what each run of the app wrote
-     * down, and the end of its debug.log. Methods, URLs, statuses, sizes and times
-     * only: never a header or a body.
+     * finished, when its pages stopped answering, what each run's network stack
+     * did, what each run of the app wrote down, and the end of its debug.log.
+     * Methods, URLs, statuses, sizes and times only: never a header or a body.
      *
      * Chromium writes its net log in batches, and finishes it when the app quits,
      * so the fixture closes the app before asking for this. Closing it ends the
-     * requests still going, so what Playwright saw of them is taken first.
+     * requests still going, and a page's work, so what was seen of them is taken
+     * first.
      * @param {string} appRequests - appRequests(), from before the app was closed.
+     * @param {string} pauses - pauses(), from before the app was closed.
      */
-    report(appRequests) {
+    report(appRequests, pauses) {
         const ms = (at) => `+${Math.round(at - this.started)} ms`;
         const section = (heading, describe) => {
             let body;
@@ -513,6 +554,8 @@ class Desktop {
 
         sections.push(`The app's requests that failed or never finished:\n${appRequests}`);
 
+        sections.push(`When the app's pages stopped answering, and what they were doing:\n${pauses}`);
+
         for (const [i, run] of this.runs.entries()) {
             sections.push(section(`What run ${i + 1}'s network stack did (its net log):`, () => this.netLogOf(run)));
         }
@@ -536,6 +579,27 @@ class Desktop {
 
         return sections.join('\n\n');
     }
+}
+
+/**
+ * A page's longer pieces of work while it wasn't answering, from the app's
+ * trace, each inside the one before it, for the report.
+ * @param {string} file - The trace.
+ * @param {number} renderer - The page's process.
+ * @param {{ saved: number, from: number, to: number }} when - When the trace was written, and the pause's own start and end.
+ * @param {(at: number) => string} ms
+ */
+function workDuring(file, renderer, { saved, from, to }, ms) {
+    let work;
+    try {
+        work = mainThreadWork(file, renderer);
+    } catch (err) {
+        return [`    (couldn't read its trace: ${err.message.split('\n')[0]})`];
+    }
+    const long = work.map((piece) => ({ ...piece, from: saved + piece.from, to: piece.to === null ? null : saved + piece.to }))
+        .filter((piece) => piece.from < to && (piece.to ?? saved) > from && (piece.to === null || piece.to - piece.from >= 100));
+    if (!long.length) return ['    (its trace has no long piece of work then)'];
+    return long.slice(0, 40).map((piece) => `    ${'  '.repeat(piece.depth)}${piece.name}: from ${ms(piece.from)}, ${piece.to === null ? 'still going' : `for ${Math.round(piece.to - piece.from)} ms`}`);
 }
 
 /**
@@ -859,6 +923,8 @@ export const test = base.extend({
             const bodyPassed = passed(testInfo);
             expect.soft(desktop.elsewhere, "requests the desktop app made that weren't to the test's server").toEqual([]);
             const appRequests = desktop.appRequests();
+            // Before the app is closed, which would end what a page is doing. Only for a test that has failed by now: a passing one saves nothing.
+            const pauses = testInfo.status === testInfo.expectedStatus ? '  not looked at: the test had passed until the app was closed' : await desktop.pauses(testInfo.outputDir);
             // Quitting finishes each run's net log.
             await close();
             // An error box is what a person sees of an uncaught exception in main: the preload writes each one down instead.
@@ -867,8 +933,8 @@ export const test = base.extend({
             if (bodyPassed) expectNoLookups(desktop);
             if (testInfo.status !== testInfo.expectedStatus) {
                 // A test.fail() test that passed: failing it now would count as the failure it expects, and hide the pass.
-                if (testInfo.expectedStatus === 'failed') console.error(`"${testInfo.title}" passed, though it's expected to fail.\n\n${desktop.report(appRequests)}`);
-                else throw new Error(desktop.report(appRequests));
+                if (testInfo.expectedStatus === 'failed') console.error(`"${testInfo.title}" passed, though it's expected to fail.\n\n${desktop.report(appRequests, pauses)}`);
+                else throw new Error(desktop.report(appRequests, pauses));
             }
         } finally {
             await close();

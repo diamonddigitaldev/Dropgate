@@ -37,6 +37,7 @@
 //   { at, pid, event: 'error-box', title, content }    an error box was shown, such as Electron's for an
 //                                                      uncaught exception in main: never really shown
 //   { at, pid, event: 'exit', code }
+// and when a page, or main, stopped answering (desktop-pauses.cjs).
 //
 // The tray icon is kept in globalThis.__dropgateTray, with its menu, so a test
 // can click its items from main (app.evaluate()). And a test can say whether
@@ -82,6 +83,8 @@ if (!EVENTS) throw new Error('DROPGATE_TEST_EVENTS must name the file to write e
 const real = process.env.DROPGATE_TEST_REAL_CLIPBOARD === '1';
 
 const record = (event) => fs.appendFileSync(EVENTS, `${JSON.stringify({ at: Date.now(), pid: process.pid, ...event })}\n`);
+
+require('./desktop-pauses.cjs')(record);
 
 // The system's Downloads folder, as the app asks for it, is the test's own
 // (DROPGATE_TEST_DOWNLOADS): a test's downloads never land in yours.
