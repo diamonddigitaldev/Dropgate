@@ -70,7 +70,7 @@ describe('the speed', () => {
             assert.notEqual(endsAt, null);
             before = speed;
         }
-        assert.ok(before < 2 * MB, `${before / MB} MB/s after 5 seconds`);
+        assert.ok(before < 3 * MB, `${before / MB} MB/s after 5 seconds`);
         stats.update('a', { done: done + 5 * MB, total, state: 'moving' }, now + 5 * SECOND);
         assert.ok(stats.read(now + 5 * SECOND).speed >= MB);
         stats.update('a', { done: done + 10 * MB, total, state: 'moving' }, now + 10 * SECOND);
@@ -97,14 +97,14 @@ describe('the speed', () => {
             const at = first.now + 4 * SECOND;
             stats.update('a', { done: first.done, total, state: 'moving' }, at);
             assert.equal(stats.read(at).speed, null);
-            const next = run(stats, 'a', { from: first.done, total, bytes: MB, at, ms: 2 * SECOND });
+            const next = run(stats, 'a', { from: first.done, total, bytes: MB, at, ms: 3 * SECOND });
             assert.equal(stats.read(next.now).speed, 2 * MB);
         });
     }
 
     test("doesn't count bytes that were already there", () => {
         const stats = new TransferStats();
-        const { now } = run(stats, 'a', { from: 800 * MB, total: 1_000 * MB, bytes: MB, ms: 2 * SECOND });
+        const { now } = run(stats, 'a', { from: 800 * MB, total: 1_000 * MB, bytes: MB, ms: 3 * SECOND });
         assert.equal(stats.read(now).speed, 2 * MB);
     });
 
@@ -121,25 +121,34 @@ describe('the speed', () => {
         mb: mb / parts,
     }));
 
-    // Every way pieces come. For each: the transfers' pieces, then from and to which second the speed is between which MB/s.
+    const DASH = 'a dash';
+    // Every way pieces come. For each: the transfers' pieces, then from and to which second the speed is between which
+    // MB/s, or that or a dash, or only a dash.
     for (const [what, transfers, expected] of [
-        ['5 MB a second, then nothing', [pieces(21, 1, 5)], [[3, 20.9, 4.5, 5.5], [30, 30, 0, 2.5], [50.5, 90, 0, 0]]],
-        ['5 MB every 2 seconds', [pieces(41, 2, 5)], [[4, 80, 2, 3]]],
-        ['5 MB every 20 seconds', [pieces(6, 20, 5)], [[21, 119, 0.24, 0.26]]],
-        ['5 MB every 40 seconds', [pieces(6, 40, 5)], [[41, 239, 0.12, 0.13]]],
-        ['5 MB every 20 seconds or so', [[0, 14, 40, 58, 80].map((at) => ({ at: at * SECOND, mb: 5 }))], [[15, 95, 0.1, 0.5]]],
-        ['small pieces in bursts 4 seconds apart', [pieces(12, 4, 8, { parts: 101, step: 2 })], [[4.5, 47, 1, 3]]],
-        ['a ZIP of small files, 5 to a piece, 8 seconds apart', [pieces(8, 8, 5, { parts: 5, step: 1 })], [[8.3, 63, 0.5, 0.8]]],
-        ['the same, each burst taking longer', [pieces(8, 8, 5, { parts: 5, step: 30 })], [[8.4, 63, 0.5, 0.8]]],
-        ['small pieces, then nothing', [pieces(51, 0.2, 0.2)], [[2, 10, 0.8, 1.2], [20, 20, 0, 0.1], [40.5, 90, 0, 0]]],
-        ['a short pause, a little more, then nothing', [[...pieces(26, 0.2, 0.2), ...pieces(11, 0.2, 0.2, { from: 9 })]], [[26, 26, 0, 0.1], [41.5, 90, 0, 0]]],
-        ['25 seconds of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 35 })]], [[41, 46, 4.5, 5.5]]],
-        ['a minute of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 70 })]], [[41, 69, 0, 0], [76, 81, 4.5, 5.5]]],
-        ['two pieces together, then nothing', [pieces(1, 1, 10, { parts: 2, step: 100 })], [[31, 90, 0, 0]]],
-        ['one piece, then nothing', [pieces(1, 1, 5)], [[31, 90, 0, 0]]],
+        ['5 MB a second, then nothing', [pieces(21, 1, 5)], [[0, 3, 4.5, 5.5, DASH], [3, 20.9, 4.5, 5.5], [21, 50, 0, 5, DASH], [30, 49, DASH], [50.5, 90, 0, 0]]],
+        ['5 MB every 2 seconds', [pieces(41, 2, 5)], [[0, 4.5, 2, 3, DASH], [4.5, 80, 2, 3]]],
+        ['5 MB every 20 seconds', [pieces(6, 20, 5)], [[0, 21, 0.24, 0.26, DASH], [21, 119, 0.24, 0.26]]],
+        ['5 MB every 40 seconds', [pieces(6, 40, 5)], [[0, 41, 0.12, 0.13, DASH], [41, 239, 0.12, 0.13]]],
+        ['5 MB every 20 seconds or so', [[0, 14, 40, 58, 80].map((at) => ({ at: at * SECOND, mb: 5 }))], [[0, 15, 0.1, 0.5, DASH], [15, 95, 0.1, 0.5]]],
+        ['an upload with its first piece still going', [[{ at: 0, mb: 0 }, ...pieces(4, 40, 5, { from: 40 })]], [[0, 40, DASH], [41, 199, 0.12, 0.13]]],
+        ['an upload whose first piece never lands', [[{ at: 0, mb: 0 }]], [[0, 120, DASH]]],
+        ['small pieces in bursts 4 seconds apart', [pieces(12, 4, 8, { parts: 101, step: 2 })], [[0, 4.5, 1, 3, DASH], [4.5, 47, 1, 3]]],
+        ['a ZIP of small files, 5 to a piece, 8 seconds apart', [pieces(8, 8, 5, { parts: 5, step: 1 })], [[0, 8.3, 0.5, 0.8, DASH], [8.3, 63, 0.5, 0.8]]],
+        ['the same, each burst taking longer', [pieces(8, 8, 5, { parts: 5, step: 30 })], [[0, 8.4, 0.5, 0.8, DASH], [8.4, 63, 0.5, 0.8]]],
+        ['a ZIP of 100 small files to a piece, a second to write, 8 seconds apart', [pieces(8, 8, 5, { parts: 100, step: 10 })], [[0, 9.5, 0.4, 0.9, DASH], [9.5, 63, 0.4, 0.9]]],
+        ['the same, 35 seconds apart', [pieces(6, 35, 5, { parts: 100, step: 10 })], [[0, 36.5, 0.1, 0.2, DASH], [36.5, 209, 0.1, 0.2]]],
+        ['small pieces, then nothing', [pieces(51, 0.2, 0.2)], [[0, 3, 0.8, 1.2, DASH], [3, 10, 0.8, 1.2], [10, 40, 0, 1.2, DASH], [20, 39, DASH], [40.5, 90, 0, 0]]],
+        ['a short pause, a little more, then nothing', [[...pieces(26, 0.2, 0.2), ...pieces(11, 0.2, 0.2, { from: 9 })]], [[0, 41, 0, 1.2, DASH], [26, 40, DASH], [41.5, 90, 0, 0]]],
+        ['8 seconds of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 18 })]], [[18, 21, 4.5, 5.5, DASH], [21, 29, 4.5, 5.5]]],
+        ['25 seconds of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 35 })]], [[35, 38, 4.5, 5.5, DASH], [38, 46, 4.5, 5.5]]],
+        ['a minute of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 70 })]], [[41, 69, 0, 0], [70.2, 73, 4.5, 5.5, DASH], [73, 81, 4.5, 5.5]]],
+        ['a minute of nothing with large pieces far apart, then as before', [[...pieces(5, 10, 5), ...pieces(5, 10, 5, { from: 100 })]], [[71, 99, 0, 0], [100.2, 111, 0.4, 0.6, DASH], [111, 149, 0.4, 0.6]]],
+        ['two pieces together, then nothing', [pieces(1, 1, 10, { parts: 2, step: 100 })], [[0, 90, DASH]]],
+        ['one piece, then nothing', [pieces(1, 1, 5)], [[0, 90, DASH]]],
         ['5 MB/s, then 1 MB/s', [[...pieces(11, 1, 5), ...pieces(5, 5, 5, { from: 15 })]], [[10, 15, 0.8, 5.5], [21, 35, 0.8, 1.2]]],
-        ['1 MB/s, then 5 MB/s', [[...pieces(4, 5, 5), ...pieces(10, 1, 5, { from: 16 })]], [[22, 25, 4.5, 5.5]]],
-        ['two at once, one of them slow', [pieces(6, 20, 5), pieces(600, 0.2, 0.2)], [[21, 119, 1.2, 1.3]]],
+        ['5 MB/s, then a third of 1 MB/s', [[...pieces(11, 1, 5), ...pieces(5, 15, 5, { from: 25 })]], [[10, 41, 0.3, 5.5, DASH], [41, 99, 0.3, 0.4]]],
+        ['1 MB/s, then 5 MB/s', [[...pieces(4, 5, 5), ...pieces(10, 1, 5, { from: 16 })]], [[16, 22, 0.8, 5.5], [22, 25, 4.5, 5.5]]],
+        ['two at once, one of them slow', [pieces(6, 20, 5), pieces(600, 0.2, 0.2)], [[3, 21, 0.9, 1.3], [21, 119, 1.2, 1.3]]],
         ['two at once, one of them stopping', [pieces(21, 1, 5), pieces(401, 0.2, 0.2)], [[10, 20, 5.5, 6.5], [51, 80, 0.8, 1.2]]],
     ]) {
         test(`is right all the way through: ${what}`, () => {
@@ -153,9 +162,10 @@ describe('the speed', () => {
                     stats.update(key, { done: done[key], total: 4_000 * MB, state: 'moving' }, START + at);
                 }
                 const { speed } = stats.read(START + ms);
-                for (const [from, to, least, most] of expected) {
+                for (const [from, to, least, most, or] of expected) {
                     if (ms < from * SECOND || ms > to * SECOND) continue;
-                    assert.ok(speed !== null && speed >= least * MB && speed <= most * MB, `${speed === null ? 'not known' : `${speed / MB} MB/s`} at ${ms / SECOND} seconds`);
+                    const right = speed === null ? least === DASH || or === DASH : speed >= least * MB && speed <= most * MB;
+                    assert.ok(right, `${speed === null ? 'a dash' : `${speed / MB} MB/s`} at ${ms / SECOND} seconds`);
                 }
             }
         });

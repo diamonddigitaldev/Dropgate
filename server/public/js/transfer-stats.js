@@ -4,9 +4,9 @@
 
 /** How far back the average speed looks. */
 export const WINDOW_MS = 5_000;
-/** The least time a speed is worked out over. */
-const LEAST_MS = 500;
-/** With nothing for this long, or twice its longest recent gap, it has stopped. */
+/** The least time a speed is worked out over: less may be no more than one burst. */
+const LEAST_MS = 2_000;
+/** With nothing for this long, it has stopped. */
 const STOPPED_MS = 30_000;
 /** Progress that comes together, within this long, counts as one point. */
 const TOGETHER_MS = 200;
@@ -17,24 +17,28 @@ const DAY = 24 * 60 * MINUTE;
 /**
  * One transfer's average speed over its last few seconds. Progress comes a
  * piece at a time, and a piece can be 5 MB, so a quiet time counts only once
- * it's longer than the gaps between its last pieces. From then on, the average
- * falls by itself.
+ * it's longer than the gaps between its last pieces. When there's too little
+ * to go by, the speed isn't known, rather than a guess.
  */
 class Speed {
   /** What came together is one point: since when, until when, and the bytes by then. @type {{ from: number, at: number, done: number }[]} */
   #points = [];
+  /** The longest gap between two of them. */
+  #longest = 0;
   /** The speed as the last point came. @type {number | null} */
   #before = null;
 
   /** Measures afresh from here, so a pause, or what was already there, isn't counted. */
   restart(done, now) {
     this.#points = [{ from: now, at: now, done }];
+    this.#longest = 0;
+    this.#before = null;
   }
 
   add(done, now) {
     const points = this.#points;
     const last = points.at(-1);
-    if (!last || now < last.at) {
+    if (!last || now < last.at || this.#lost(now)) {
       this.restart(done, now);
       return;
     }
@@ -44,36 +48,42 @@ class Speed {
       for (const point of points) point.done -= last.done - done;
       return;
     }
-    if (now - last.from < TOGETHER_MS) {
+    if (this.#together(last, now)) {
       Object.assign(last, { at: now, done });
       return;
     }
     this.#before = this.at(now);
     points.push({ from: now, at: now, done });
-    this.#forget(now);
+    // The window is kept, and one point from before it to measure from.
+    while (points.length > 2 && points[1].at <= now - WINDOW_MS) points.shift();
+    this.#longest = Math.max(...points.slice(1).map((point, i) => point.at - points[i].at));
   }
 
-  /** Bytes a second, 0 once it has stopped, or null with nothing measured yet. */
+  /** Bytes a second, 0 once it has stopped, or null when it isn't known. */
   at(now) {
-    this.#forget(now);
     const points = this.#points;
-    if (points.length === 0) return null;
-    // More may be coming together with the last, so until then it's as it was.
-    if (points.length > 1 && now - points.at(-1).from < TOGETHER_MS) return this.#before;
+    if (!this.#measured()) return null;
     const first = points[0];
     const last = points.at(-1);
     const quiet = now - last.at;
-    const longest = Math.max(0, ...points.slice(1).map((point, i) => point.at - points[i].at));
-    if (quiet > Math.max(STOPPED_MS, longest * 2)) return 0;
-    const time = last.at - first.at + Math.max(0, quiet - longest);
-    // One point is nothing to measure yet.
-    if (first === last || time < LEAST_MS) return null;
-    return ((last.done - first.done) / time) * 1000;
+    // More may be coming together with the last, so until then it's as it was.
+    if (quiet < TOGETHER_MS && this.#together(last, now)) return this.#before;
+    if (this.#lost(now)) return quiet > STOPPED_MS ? 0 : null;
+    return ((last.done - first.done) / (last.at - first.at + Math.max(0, quiet - this.#longest))) * 1000;
   }
 
-  /** Only the window is kept, and one point from before it to measure from. */
-  #forget(now) {
-    while (this.#points.length > 2 && this.#points[1].at <= now - WINDOW_MS) this.#points.shift();
+  #measured() {
+    return this.#points.length > 1 && this.#points.at(-1).at - this.#points[0].at >= LEAST_MS;
+  }
+
+  /** The longer the gaps between pieces, the longer one may take to be written. */
+  #together(last, now) {
+    return now - last.from < Math.max(TOGETHER_MS, this.#longest / 4);
+  }
+
+  /** Nothing has come for so long that what was measured says nothing about now. */
+  #lost(now) {
+    return this.#measured() && now - this.#points.at(-1).at > Math.max(WINDOW_MS, this.#longest * 2);
   }
 }
 
