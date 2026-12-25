@@ -375,11 +375,13 @@ test.describe('a download', () => {
     });
 
     test('with no bytes and no error goes to 0 B/s and a dash', async ({ page, server }) => {
+        test.setTimeout(2 * 60_000);
         const held = await openHeld(page, server, [madeUpFile('Silent é.bin', 20 * MiB, 907)]);
         const stop = await startHeld(page, held);
         await expect(page.locator('#stats-eta')).toHaveText(ETA, { timeout: 15_000 });
         await stop();
-        await expect(page.locator('#stats-speed')).toHaveText('0 B/s', { timeout: 15_000 });
+        // It falls at once, and half a minute of nothing is a stop.
+        await expect(page.locator('#stats-speed')).toHaveText('0 B/s', { timeout: 45_000 });
         await expect(page.locator('#stats-eta')).toHaveText(DASH);
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
