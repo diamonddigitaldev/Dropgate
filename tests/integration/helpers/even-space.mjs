@@ -16,6 +16,9 @@ function measure(card) {
     const box = card.getBoundingClientRect();
     const style = getComputedStyle(card);
     const inner = { top: box.top + parseFloat(style.borderTopWidth), bottom: box.bottom - parseFloat(style.borderBottomWidth) };
+    // The stats box fills the card's foot, with space of its own: what's above it is measured.
+    const stats = card.querySelector('.stats-box:not([hidden])');
+    if (stats) inner.bottom = stats.getBoundingClientRect().top;
     let top = Infinity;
     let bottom = -Infinity;
     const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -29,7 +32,7 @@ function measure(card) {
         } else {
             continue;
         }
-        if (!shown(el)) continue;
+        if (!shown(el) || stats?.contains(el)) continue;
         while (el !== card && getComputedStyle(el).display === 'inline') el = el.parentElement;
         const at = el.getBoundingClientRect();
         if (!at.height) continue;
