@@ -127,12 +127,15 @@ export class TransferStats {
   read(now) {
     let speed = null;
     let left = 0;
+    let told = true;
     for (const { speed: measured, state, done, total } of this.#running.values()) {
       left += Math.max(0, total - done);
       const own = state === 'moving' ? measured.at(now) : state === 'stalled' ? 0 : null;
       if (own !== null) speed = (speed ?? 0) + own;
+      // When they all end can't be told while one of them has no speed.
+      if (!own && done < total) told = false;
     }
-    if (!speed || !left) {
+    if (!speed || !left || !told) {
       this.#held = null;
       return { speed, endsAt: null };
     }
