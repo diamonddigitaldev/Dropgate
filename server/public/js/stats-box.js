@@ -77,14 +77,15 @@ export function mountStatsBox() {
     if (content.offsetHeight) main.style.setProperty('--stats-height', `${content.offsetHeight}px`);
     hold(top);
   };
-  new ResizeObserver(place).observe(content);
+  const observer = new ResizeObserver(place);
   window.addEventListener('resize', place);
 
   /** Once it has gone all the way back in, it's hidden, and the page is centred as usual. */
   const settle = async () => {
-    // The card says how it ended in the same step, so it's measured after that. If it's
-    // taller now, it goes back to the middle at once, as it does with no box.
-    await null;
+    // The card says how it ended in the same step, so it's measured after that, before the
+    // next frame: measuring at once would hold the page longer as the transfer ends. If the
+    // card is taller now, it goes back to the middle at once, as it does with no box.
+    await new Promise((resolve) => { requestAnimationFrame(resolve); });
     if (open) return;
     hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
     // With reduced motion, or in a browser that can't animate it, there's no slide to wait for.
@@ -99,13 +100,29 @@ export function mountStatsBox() {
     main.style.removeProperty('--stats-hold');
   };
 
+  /** The first time it's laid out takes longest, so that's done once ahead of when it shows, with nothing drawn. */
+  const layOutAhead = () => {
+    if (open || !box.hidden) return;
+    box.hidden = false;
+    void content.offsetHeight;
+    box.hidden = true;
+  };
+
   const show = () => {
     showTimer = null;
     open = true;
-    // Its tiles are measured before they're first painted, by the observer above.
     box.hidden = false;
+    // Its tiles are measured before they're first painted, each time it comes out.
+    observer.unobserve(content);
+    observer.observe(content);
     refresh();
-    main.classList.add('stats-open');
+    // It goes in with no height, and starts to come out a frame later: both at once would
+    // hold a slow device's page for longer.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (open) main.classList.add('stats-open');
+      });
+    });
     refreshTimer = setInterval(refresh, REFRESH_MS);
   };
 
@@ -148,7 +165,10 @@ export function mountStatsBox() {
               el('stats-encryption-icon').className = `material-icons-round stats-icon ${tone}`;
             }
             started.add(key);
-            if (!open) showTimer ??= setTimeout(show, SHOW_AFTER_MS);
+            if (!open && showTimer === null) {
+              showTimer = setTimeout(show, SHOW_AFTER_MS);
+              setTimeout(layOutAhead, SHOW_AFTER_MS / 2);
+            }
           } else if (open && changed && state !== 'finishing') {
             refresh();
           }
