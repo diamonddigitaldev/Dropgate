@@ -503,12 +503,11 @@ class Desktop {
                     : end ? `stopped, and went without answering ${end.ms} ms later`
                         : `stopped, and still hadn't answered ${now - since} ms later${run.ended && !saved ? ', when the app ended' : ''}`;
                 lines.push(`  ${ms(since)}  ${page} ${how}`);
-                // One that began as the trace was being saved isn't in it.
-                if (!saved || since >= saved) continue;
+                if (!saved) continue;
                 try {
-                    // Read once, however many pauses there were.
+                    // Read once, however many pauses there were. A page asked as the trace was being saved may have stopped before that.
                     work ??= mainThreadWork(file);
-                    lines.push(...workDuring(work.get(renderer) ?? [], { saved, from: since - 250, to: end ? since + end.ms : saved }, ms));
+                    lines.push(...workDuring(work.get(renderer) ?? [], { saved, from: Math.min(since, saved) - 250, to: end ? since + end.ms : saved }, ms));
                 } catch (err) {
                     lines.push(`    (couldn't read its trace: ${err.message.split('\n')[0]})`);
                 }
