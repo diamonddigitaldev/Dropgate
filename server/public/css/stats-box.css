@@ -131,10 +131,10 @@ main.stats-away::before {
   }
 }
 
-/* The smallest phones: a little smaller, so every label stays on one line. */
+/* The smallest phones: a little smaller, each tile as wide as it needs, so everything stays on one line. */
 @media (max-width: 374.98px) {
   .stats {
-    grid-template-columns: 1.12fr 0.88fr 1.12fr;
+    grid-template-columns: repeat(3, auto);
   }
 
   .stats > div {
