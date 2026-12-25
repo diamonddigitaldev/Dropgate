@@ -71,6 +71,7 @@ describe('the speed', () => {
             assert.notEqual(endsAt, null);
             before = speed;
         }
+        assert.ok(before < 2 * MB, `${before / MB} MB/s after 5 seconds`);
         stats.update('a', { done: done + 5 * MB, total, state: 'moving' }, now + 5 * SECOND);
         assert.ok(stats.read(now + 5 * SECOND).speed >= MB);
         stats.update('a', { done: done + 10 * MB, total, state: 'moving' }, now + 10 * SECOND);
@@ -93,7 +94,8 @@ describe('the speed', () => {
             const total = 1_000 * MB;
             const first = run(stats, 'a', { total, bytes: 10 * MB, ms: 5 * SECOND });
             stats.update('a', { done: first.done, total, state }, first.now);
-            const at = first.now + 2 * MINUTE;
+            // Short enough that it could pass for a gap between two pieces.
+            const at = first.now + 4 * SECOND;
             stats.update('a', { done: first.done, total, state: 'moving' }, at);
             assert.equal(stats.read(at).speed, null);
             const next = run(stats, 'a', { from: first.done, total, bytes: MB, at, ms: 2 * SECOND });
@@ -124,14 +126,62 @@ describe('the speed', () => {
         assert.equal(stats.read(next.now).speed, 2 * MB);
     });
 
+    test('is 0 when it stops just after it started, and right as soon as it moves again', () => {
+        const stats = new TransferStats();
+        const total = 1_000 * MB;
+        stats.update('a', { done: 5 * MB, total, state: 'moving' }, START);
+        stats.update('a', { done: 10 * MB, total, state: 'moving' }, START + 100);
+        assert.equal(stats.read(START + 2 * SECOND).speed, null);
+        assert.equal(stats.read(START + 4 * SECOND).speed, 0);
+        const next = run(stats, 'a', { from: 15 * MB, total, bytes: 5 * MB, every: SECOND, at: START + MINUTE, ms: SECOND });
+        assert.equal(stats.read(next.now).speed, 5 * MB);
+    });
+
+    test('with large pieces, is 0 ten seconds after the last of one a second, and right as soon as it moves again', () => {
+        const stats = new TransferStats();
+        const total = 1_000 * MB;
+        const { now, done } = run(stats, 'a', { total, bytes: 5 * MB, every: SECOND, ms: 10 * SECOND });
+        assert.notEqual(stats.read(now + 9 * SECOND).speed, 0);
+        assert.deepEqual(stats.read(now + 11 * SECOND), { speed: 0, endsAt: null });
+        const next = run(stats, 'a', { from: done, total, bytes: 5 * MB, every: SECOND, at: now + 25 * SECOND, ms: SECOND });
+        assert.equal(stats.read(next.now).speed, 5 * MB);
+    });
+
+    test('with pieces 20 seconds apart, is 0 a minute after the last', () => {
+        const stats = new TransferStats();
+        const { now } = run(stats, 'a', { total: 500 * MB, bytes: 5 * MB, every: 20 * SECOND, ms: 40 * SECOND });
+        assert.notEqual(stats.read(now + 59 * SECOND).speed, 0);
+        assert.equal(stats.read(now + 61 * SECOND).speed, 0);
+    });
+
+    test('keeps steady when small pieces come in bursts, seconds apart', () => {
+        const stats = new TransferStats();
+        const total = 1_000 * MB;
+        let done = 0;
+        for (let burst = 0; burst < 10; burst++) {
+            // 8 MB in a fifth of a second, every 4 seconds: 2 MB/s.
+            const at = START + burst * 4 * SECOND;
+            for (let i = 0; i <= 200; i += 2) {
+                done += (8 * MB) / 101;
+                stats.update('a', { done, total, state: 'moving' }, at + i);
+            }
+            if (burst < 2) continue;
+            for (let ms = 200; ms < 4 * SECOND; ms += 100) {
+                const { speed } = stats.read(at + ms);
+                assert.ok(speed >= MB && speed <= 4 * MB, `${speed / MB} MB/s, ${ms} ms into burst ${burst}`);
+            }
+        }
+    });
+
     test('is never negative when a piece is sent again', () => {
         const stats = new TransferStats();
         const total = 100 * MB;
         const { now, done } = run(stats, 'a', { total, bytes: MB, ms: 4 * SECOND });
         stats.update('a', { done: done - 5 * MB, total, state: 'moving' }, now + 100);
         assert.equal(stats.read(now + 100).speed, 2 * MB);
-        const next = run(stats, 'a', { from: done - 5 * MB, total, bytes: MB, at: now + 100, ms: SECOND });
-        assert.ok(stats.read(next.now).speed > 1.5 * MB, `${stats.read(next.now).speed}`);
+        const next = run(stats, 'a', { from: done - 5 * MB, total, bytes: MB, at: now + 100, ms: 3 * SECOND });
+        const { speed } = stats.read(next.now);
+        assert.ok(speed > 1.5 * MB && speed < 2.1 * MB, `${speed / MB} MB/s`);
     });
 });
 

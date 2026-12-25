@@ -71,13 +71,11 @@ export function mountStatsBox() {
     return Math.max(0, (room - container.offsetHeight) / 2);
   };
   const hold = (top) => main.style.setProperty('--stats-hold', `${top}px`);
-  const measure = () => {
-    if (content.offsetHeight) main.style.setProperty('--stats-height', `${content.offsetHeight}px`);
-  };
   const place = () => {
     if (!open) return;
-    measure();
-    hold(centred());
+    const top = centred();
+    if (content.offsetHeight) main.style.setProperty('--stats-height', `${content.offsetHeight}px`);
+    hold(top);
   };
   new ResizeObserver(place).observe(content);
   window.addEventListener('resize', place);
@@ -103,12 +101,10 @@ export function mountStatsBox() {
 
   const show = () => {
     showTimer = null;
-    const from = box.hidden;
     open = true;
+    // Its tiles are measured before they're first painted, by the observer above.
     box.hidden = false;
     refresh();
-    measure();
-    if (from) hold(centred());
     main.classList.add('stats-open');
     refreshTimer = setInterval(refresh, REFRESH_MS);
   };
