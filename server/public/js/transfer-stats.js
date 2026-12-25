@@ -6,70 +6,74 @@
 export const WINDOW_MS = 5_000;
 /** The least time a speed is worked out over. */
 const LEAST_MS = 500;
-/** For this long with nothing new, the speed holds. */
-const HOLD_MS = 3_000;
-/** It hasn't stopped until nothing has come for this many of its longest recent gaps, or for the time below. */
-const STOPPED_GAPS = 10;
+/** With nothing for this long, or twice its longest recent gap, it has stopped. */
 const STOPPED_MS = 30_000;
-/** Progress that comes closer together than this counts as one point. */
-const APART_MS = 200;
+/** Progress that comes together, within this long, counts as one point. */
+const TOGETHER_MS = 200;
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 /**
  * One transfer's average speed over its last few seconds. Progress comes a
- * piece at a time, and a piece can be 5 MB, so how long it may be quiet goes by
- * the gaps between its last ones. Past that, the speed falls to what it would
- * be if the next piece came now, and then to 0.
+ * piece at a time, and a piece can be 5 MB, so a quiet time counts only once
+ * it's longer than the gaps between its last pieces. From then on, the average
+ * falls by itself.
  */
 class Speed {
-  /** @type {{ at: number, done: number }[]} */
+  /** What came together is one point: since when, until when, and the bytes by then. @type {{ from: number, at: number, done: number }[]} */
   #points = [];
+  /** The speed as the last point came. @type {number | null} */
+  #before = null;
 
   /** Measures afresh from here, so a pause, or what was already there, isn't counted. */
   restart(done, now) {
-    this.#points = [{ at: now, done }];
+    this.#points = [{ from: now, at: now, done }];
   }
 
   add(done, now) {
-    const last = this.#points.at(-1);
-    // A stop longer than the window isn't averaged in. A shorter one is: it may be how its pieces come.
-    if (!last || now < last.at || (now - last.at > WINDOW_MS && this.at(now) === 0)) {
+    const points = this.#points;
+    const last = points.at(-1);
+    if (!last || now < last.at) {
       this.restart(done, now);
       return;
     }
     if (done === last.done) return;
     // A piece sent again: the count goes back, and the speed doesn't.
     if (done < last.done) {
-      for (const point of this.#points) point.done -= last.done - done;
+      for (const point of points) point.done -= last.done - done;
       return;
     }
-    const before = this.#points.at(-2);
-    if (before && last.at - before.at < APART_MS) this.#points.pop();
-    this.#points.push({ at: now, done });
-    // One point from before the window stays, to measure from.
-    while (this.#points.length > 2 && this.#points[1].at <= now - WINDOW_MS) this.#points.shift();
+    if (now - last.from < TOGETHER_MS) {
+      Object.assign(last, { at: now, done });
+      return;
+    }
+    this.#before = this.at(now);
+    points.push({ from: now, at: now, done });
+    this.#forget(now);
   }
 
   /** Bytes a second, 0 once it has stopped, or null with nothing measured yet. */
   at(now) {
-    if (this.#points.length < 2) return null;
-    const first = this.#points[0];
-    const last = this.#points.at(-1);
-    let gap = 0;
-    let piece = 0;
-    for (let i = 1; i < this.#points.length; i++) {
-      gap = Math.max(gap, this.#points[i].at - this.#points[i - 1].at);
-      piece = Math.max(piece, this.#points[i].done - this.#points[i - 1].done);
-    }
+    this.#forget(now);
+    const points = this.#points;
+    if (points.length === 0) return null;
+    // More may be coming together with the last, so until then it's as it was.
+    if (points.length > 1 && now - points.at(-1).from < TOGETHER_MS) return this.#before;
+    const first = points[0];
+    const last = points.at(-1);
     const quiet = now - last.at;
-    if (quiet > Math.max(HOLD_MS, Math.min(gap * STOPPED_GAPS, STOPPED_MS), gap * 3)) return 0;
-    if (last.at - first.at < LEAST_MS) return null;
-    const speed = ((last.done - first.done) / (last.at - first.at)) * 1000;
-    // Pieces aren't evenly spaced, so the next has half as long again to come.
-    if (quiet <= Math.max(HOLD_MS, gap * 1.5)) return speed;
-    return Math.min(speed, ((piece * 1.5) / quiet) * 1000);
+    const longest = Math.max(0, ...points.slice(1).map((point, i) => point.at - points[i].at));
+    if (quiet > Math.max(STOPPED_MS, longest * 2)) return 0;
+    const time = last.at - first.at + Math.max(0, quiet - longest);
+    // One point is nothing to measure yet.
+    if (first === last || time < LEAST_MS) return null;
+    return ((last.done - first.done) / time) * 1000;
+  }
+
+  /** Only the window is kept, and one point from before it to measure from. */
+  #forget(now) {
+    while (this.#points.length > 2 && this.#points[1].at <= now - WINDOW_MS) this.#points.shift();
   }
 }
 
@@ -142,7 +146,12 @@ const formatsFor = (locale) => ({
   day: new Intl.DateTimeFormat(locale, { weekday: 'short' }),
   time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
 });
-const OWN_FORMATS = formatsFor([]);
+/** The device's own, and its offset from UTC when they were made: it can move to another time zone. */
+let own = { offset: new Date().getTimezoneOffset(), formats: formatsFor([]) };
+const ownFormats = (offset) => {
+  if (offset !== own.offset) own = { offset, formats: formatsFor([]) };
+  return own.formats;
+};
 
 /**
  * When it ends, on the device's own clock, always in 24 hours: "14:32", with
@@ -150,9 +159,9 @@ const OWN_FORMATS = formatsFor([]);
  * more away, "3 Jan".
  */
 export function formatEta(endsAt, now, locale) {
-  const formats = locale ? formatsFor(locale) : OWN_FORMATS;
   const at = new Date(endsAt);
   const today = new Date(now);
+  const formats = locale ? formatsFor(locale) : ownFormats(today.getTimezoneOffset());
   // Counted in UTC, where every day is as long.
   const dayOf = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
   const days = dayOf(at) - dayOf(today);

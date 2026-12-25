@@ -55,7 +55,6 @@ describe('the speed', () => {
         const speed = stats.read(now).speed;
         assert.equal(speed, 0.25 * MB);
         assert.equal(stats.read(now + 19 * SECOND).speed, speed);
-        assert.equal(stats.read(now + 29 * SECOND).speed, speed);
     });
 
     test('falls as an upload slows down, never to 0 while its pieces still come', () => {
@@ -116,62 +115,51 @@ describe('the speed', () => {
         assert.deepEqual(stats.read(now), { speed: 0, endsAt: null });
     });
 
-    test('is 0 once nothing has come for a while, though nothing said so, and is new when it moves again', () => {
-        const stats = new TransferStats();
-        const total = 1_000 * MB;
-        const { now, done } = run(stats, 'a', { total, bytes: 0.1 * MB, every: 10, ms: 5 * SECOND });
-        assert.equal(Math.round(stats.read(now + 2 * SECOND).speed / MB), 10);
-        assert.deepEqual(stats.read(now + 4 * SECOND), { speed: 0, endsAt: null });
-        const next = run(stats, 'a', { from: done, total, bytes: MB, at: now + 30 * SECOND, ms: 2 * SECOND });
-        assert.equal(stats.read(next.now).speed, 2 * MB);
-    });
+    /** `count` pieces of `mb` MB, one each `apart` seconds from `from`; or each in `parts`, `step` ms apart. */
+    const pieces = (count, apart, mb, { from = 0, parts = 1, step = 0 } = {}) => Array.from({ length: count * parts }, (_, i) => ({
+        at: (from + Math.floor(i / parts) * apart) * SECOND + (i % parts) * step,
+        mb: mb / parts,
+    }));
 
-    test('is 0 when it stops just after it started, and right as soon as it moves again', () => {
-        const stats = new TransferStats();
-        const total = 1_000 * MB;
-        stats.update('a', { done: 5 * MB, total, state: 'moving' }, START);
-        stats.update('a', { done: 10 * MB, total, state: 'moving' }, START + 100);
-        assert.equal(stats.read(START + 2 * SECOND).speed, null);
-        assert.equal(stats.read(START + 4 * SECOND).speed, 0);
-        const next = run(stats, 'a', { from: 15 * MB, total, bytes: 5 * MB, every: SECOND, at: START + MINUTE, ms: SECOND });
-        assert.equal(stats.read(next.now).speed, 5 * MB);
-    });
-
-    test('with large pieces, is 0 ten seconds after the last of one a second, and right as soon as it moves again', () => {
-        const stats = new TransferStats();
-        const total = 1_000 * MB;
-        const { now, done } = run(stats, 'a', { total, bytes: 5 * MB, every: SECOND, ms: 10 * SECOND });
-        assert.notEqual(stats.read(now + 9 * SECOND).speed, 0);
-        assert.deepEqual(stats.read(now + 11 * SECOND), { speed: 0, endsAt: null });
-        const next = run(stats, 'a', { from: done, total, bytes: 5 * MB, every: SECOND, at: now + 25 * SECOND, ms: SECOND });
-        assert.equal(stats.read(next.now).speed, 5 * MB);
-    });
-
-    test('with pieces 20 seconds apart, is 0 a minute after the last', () => {
-        const stats = new TransferStats();
-        const { now } = run(stats, 'a', { total: 500 * MB, bytes: 5 * MB, every: 20 * SECOND, ms: 40 * SECOND });
-        assert.notEqual(stats.read(now + 59 * SECOND).speed, 0);
-        assert.equal(stats.read(now + 61 * SECOND).speed, 0);
-    });
-
-    test('keeps steady when small pieces come in bursts, seconds apart', () => {
-        const stats = new TransferStats();
-        const total = 1_000 * MB;
-        let done = 0;
-        for (let burst = 0; burst < 10; burst++) {
-            // 8 MB in a fifth of a second, every 4 seconds: 2 MB/s.
-            const at = START + burst * 4 * SECOND;
-            for (let i = 0; i <= 200; i += 2) {
-                done += (8 * MB) / 101;
-                stats.update('a', { done, total, state: 'moving' }, at + i);
+    // Every way pieces come. For each: the transfers' pieces, then from and to which second the speed is between which MB/s.
+    for (const [what, transfers, expected] of [
+        ['5 MB a second, then nothing', [pieces(21, 1, 5)], [[3, 20.9, 4.5, 5.5], [30, 30, 0, 2.5], [50.5, 90, 0, 0]]],
+        ['5 MB every 2 seconds', [pieces(41, 2, 5)], [[4, 80, 2, 3]]],
+        ['5 MB every 20 seconds', [pieces(6, 20, 5)], [[21, 119, 0.24, 0.26]]],
+        ['5 MB every 40 seconds', [pieces(6, 40, 5)], [[41, 239, 0.12, 0.13]]],
+        ['5 MB every 20 seconds or so', [[0, 14, 40, 58, 80].map((at) => ({ at: at * SECOND, mb: 5 }))], [[15, 95, 0.1, 0.5]]],
+        ['small pieces in bursts 4 seconds apart', [pieces(12, 4, 8, { parts: 101, step: 2 })], [[4.5, 47, 1, 3]]],
+        ['a ZIP of small files, 5 to a piece, 8 seconds apart', [pieces(8, 8, 5, { parts: 5, step: 1 })], [[8.3, 63, 0.5, 0.8]]],
+        ['the same, each burst taking longer', [pieces(8, 8, 5, { parts: 5, step: 30 })], [[8.4, 63, 0.5, 0.8]]],
+        ['small pieces, then nothing', [pieces(51, 0.2, 0.2)], [[2, 10, 0.8, 1.2], [20, 20, 0, 0.1], [40.5, 90, 0, 0]]],
+        ['a short pause, a little more, then nothing', [[...pieces(26, 0.2, 0.2), ...pieces(11, 0.2, 0.2, { from: 9 })]], [[26, 26, 0, 0.1], [41.5, 90, 0, 0]]],
+        ['25 seconds of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 35 })]], [[41, 46, 4.5, 5.5]]],
+        ['a minute of nothing, then as before', [[...pieces(11, 1, 5), ...pieces(12, 1, 5, { from: 70 })]], [[41, 69, 0, 0], [76, 81, 4.5, 5.5]]],
+        ['two pieces together, then nothing', [pieces(1, 1, 10, { parts: 2, step: 100 })], [[31, 90, 0, 0]]],
+        ['one piece, then nothing', [pieces(1, 1, 5)], [[31, 90, 0, 0]]],
+        ['5 MB/s, then 1 MB/s', [[...pieces(11, 1, 5), ...pieces(5, 5, 5, { from: 15 })]], [[10, 15, 0.8, 5.5], [21, 35, 0.8, 1.2]]],
+        ['1 MB/s, then 5 MB/s', [[...pieces(4, 5, 5), ...pieces(10, 1, 5, { from: 16 })]], [[22, 25, 4.5, 5.5]]],
+        ['two at once, one of them slow', [pieces(6, 20, 5), pieces(600, 0.2, 0.2)], [[21, 119, 1.2, 1.3]]],
+        ['two at once, one of them stopping', [pieces(21, 1, 5), pieces(401, 0.2, 0.2)], [[10, 20, 5.5, 6.5], [51, 80, 0.8, 1.2]]],
+    ]) {
+        test(`is right all the way through: ${what}`, () => {
+            const stats = new TransferStats();
+            const done = transfers.map(() => 0);
+            const coming = transfers.flatMap((all, key) => all.map((piece) => ({ ...piece, key }))).sort((a, b) => a.at - b.at);
+            for (let ms = 0; ms <= expected.at(-1)[1] * SECOND; ms += 50) {
+                while (coming.length > 0 && coming[0].at <= ms) {
+                    const { at, mb, key } = coming.shift();
+                    done[key] += mb * MB;
+                    stats.update(key, { done: done[key], total: 4_000 * MB, state: 'moving' }, START + at);
+                }
+                const { speed } = stats.read(START + ms);
+                for (const [from, to, least, most] of expected) {
+                    if (ms < from * SECOND || ms > to * SECOND) continue;
+                    assert.ok(speed !== null && speed >= least * MB && speed <= most * MB, `${speed === null ? 'not known' : `${speed / MB} MB/s`} at ${ms / SECOND} seconds`);
+                }
             }
-            if (burst < 2) continue;
-            for (let ms = 200; ms < 4 * SECOND; ms += 100) {
-                const { speed } = stats.read(at + ms);
-                assert.ok(speed >= MB && speed <= 4 * MB, `${speed / MB} MB/s, ${ms} ms into burst ${burst}`);
-            }
-        }
-    });
+        });
+    }
 
     test('is never negative when a piece is sent again', () => {
         const stats = new TransferStats();
@@ -334,6 +322,15 @@ describe('the ETA as text', () => {
     test("is in the viewer's own time zone", () => {
         assert.equal(eta('Australia/Sydney', '2027-01-13T02:32Z', '2027-01-13T02:00Z'), '13:32');
         assert.equal(eta('America/New_York', '2027-01-13T15:32Z', '2027-01-13T15:00Z'), '10:32');
+    });
+
+    test("follows the device to another time zone, in the device's own language", () => {
+        process.env.TZ = 'UTC';
+        assert.equal(formatEta(Date.parse('2027-01-13T02:32Z'), Date.parse('2027-01-13T02:00Z')), '02:32');
+        process.env.TZ = 'Australia/Sydney';
+        assert.equal(formatEta(Date.parse('2027-01-13T02:32Z'), Date.parse('2027-01-13T02:00Z')), '13:32');
+        process.env.TZ = 'Europe/London';
+        assert.equal(formatEta(Date.parse('2027-01-13T02:32Z'), Date.parse('2027-01-13T02:00Z')), '02:32');
     });
 
     test('has the day from midnight on', () => {
