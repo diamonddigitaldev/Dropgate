@@ -201,8 +201,8 @@ describe('the ETA', () => {
     function estimateMoves(left, off) {
         const stats = withLeft(left);
         const before = stats.read(START).endsAt;
-        // Another transfer's bytes at the same speed push the estimate by exactly their time.
-        stats.update('b', { done: 0, total: (off / SECOND) * MB, state: 'waiting' }, START);
+        // More bytes at the same speed push the estimate by exactly their time.
+        stats.update('a', { done: 10 * MB, total: 10 * MB + ((left + off) / SECOND) * MB, state: 'moving' }, START);
         return { before, after: stats.read(START).endsAt };
     }
 
@@ -270,9 +270,56 @@ describe('several at once', () => {
         const { stats, now } = two();
         stats.read(now);
         stats.update('c', { done: 0, total: 1_000 * MB, state: 'moving' }, now);
-        const { speed, endsAt } = stats.read(now);
-        assert.equal(speed, 3 * MB);
-        assert.equal(endsAt, START + 7 * MINUTE);
+        assert.deepEqual(stats.read(now), { speed: 3 * MB, endsAt: null });
+        // Once its own speed is known too: 1,173 MB left at 4 MB/s, from 14:00:08.
+        const later = now + 3 * SECOND;
+        for (const [key, from, bytes, of] of [['a', 10 * MB, MB, total], ['b', 5 * MB, 0.5 * MB, total], ['c', 0, 0.5 * MB, 1_000 * MB]]) {
+            run(stats, key, { from, total: of, bytes, at: now, ms: 3 * SECOND });
+        }
+        const { speed, endsAt } = stats.read(later + 200);
+        assert.equal(speed, 4 * MB);
+        assert.equal(endsAt, START + 6 * MINUTE);
+    });
+
+    /** Each transfer's pieces, each at a second and of some MB, and the total each is; read once a second. */
+    function* readThrough(transfers, seconds) {
+        const stats = new TransferStats();
+        const done = transfers.map(() => 0);
+        for (let s = 0; s <= seconds; s++) {
+            for (const [key, { pieces, mb }] of transfers.entries()) {
+                for (const piece of pieces.filter(({ at }) => at === s)) {
+                    done[key] += piece.mb * MB;
+                    stats.update(key, { done: done[key], total: mb * MB, state: 'moving' }, START + s * SECOND);
+                }
+            }
+            const now = START + s * SECOND + 500;
+            const left = transfers.reduce((sum, { mb }, key) => sum + mb * MB - done[key], 0);
+            yield { s, left, now, ...stats.read(now) };
+        }
+    }
+    const each = (from, to, apart, mb) => Array.from({ length: Math.floor((to - from) / apart) + 1 }, (_, i) => ({ at: from + i * apart, mb }));
+
+    test('has no ETA while the faster one is quiet, not one hours away', () => {
+        const fast = { mb: 4_000, pieces: [...each(0, 20, 1, 5), ...each(90, 120, 1, 5)] };
+        const slow = { mb: 100, pieces: each(0, 120, 1, 0.1) };
+        for (const { s, now, speed, endsAt } of readThrough([fast, slow], 120)) {
+            if (endsAt !== null) assert.ok(endsAt - now < 60 * MINUTE, `${(endsAt - now) / MINUTE} minutes away at ${s} seconds`);
+            if (s >= 3) assert.notEqual(speed, null, `the other's speed at ${s} seconds`);
+            if (s >= 26 && s < 90) assert.equal(endsAt, null, `at ${s} seconds`);
+            if ((s >= 3 && s <= 20) || s >= 93) assert.notEqual(endsAt, null, `at ${s} seconds`);
+        }
+    });
+
+    test('has no ETA from when a second one starts on a slow link until its speed is known, and then a fair one', () => {
+        // 1 MB/s, all for one and then shared by two.
+        const first = { mb: 300, pieces: [...each(0, 30, 5, 5), ...each(40, 200, 10, 5)] };
+        const second = { mb: 300, pieces: each(35, 200, 10, 5) };
+        for (const { s, left, now, endsAt } of readThrough([first, second], 200)) {
+            if (s >= 35 && s < 45) assert.equal(endsAt, null, `at ${s} seconds`);
+            if (s < 46) continue;
+            const real = (left / MB) * SECOND;
+            assert.ok(endsAt !== null && endsAt - now > real * 0.7 && endsAt - now < real * 1.4, `${endsAt && (endsAt - now) / real} of what it should be at ${s} seconds`);
+        }
     });
 
     test('one that ends takes its speed and its bytes with it', () => {
@@ -283,13 +330,21 @@ describe('several at once', () => {
         assert.equal(endsAt, Math.ceil((now + ((total - b.done) / MB) * SECOND) / MINUTE) * MINUTE);
     });
 
-    test('one reconnecting has no speed, and what it has left still counts', () => {
+    test('has no ETA while one is reconnecting, nor until its speed is known again', () => {
         const { stats, now, a } = two();
         stats.update('a', { done: a.done, total: 1_000 * MB, state: 'waiting' }, now);
-        const { speed, endsAt } = stats.read(now);
-        assert.equal(speed, MB);
-        // 990 MB and 95 MB, at 1 MB/s.
-        assert.equal(endsAt, START + 19 * MINUTE);
+        assert.deepEqual(stats.read(now), { speed: MB, endsAt: null });
+        // It's back 10 seconds on, and the other never stopped.
+        const back = now + 10 * SECOND;
+        const { done } = run(stats, 'b', { from: 5 * MB, total, bytes: 0.5 * MB, at: now, ms: 10 * SECOND });
+        stats.update('a', { done: a.done, total: 1_000 * MB, state: 'moving' }, back);
+        assert.deepEqual(stats.read(back + 300), { speed: MB, endsAt: null });
+        run(stats, 'b', { from: done, total, bytes: 0.5 * MB, at: back, ms: 3 * SECOND });
+        run(stats, 'a', { from: a.done, total: 1_000 * MB, bytes: MB, at: back, ms: 3 * SECOND });
+        // 984 MB and 82 MB left at 3 MB/s, from 14:00:18.
+        const { speed, endsAt } = stats.read(back + 3 * SECOND + 200);
+        assert.equal(speed, 3 * MB);
+        assert.equal(endsAt, START + 7 * MINUTE);
     });
 
     test('all reconnecting leaves neither known', () => {

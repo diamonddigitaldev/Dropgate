@@ -406,6 +406,7 @@ test.describe('several files', () => {
         await expect(row(page, 1)).toHaveText(/[1-9].* \/ 20 MB$/);
         await expect(box(page)).toHaveCount(1);
         await expect(page.locator('#stats-speed')).toHaveText(SPEED);
+        await expect(page.locator('#stats-eta')).toHaveText(ETA, { timeout: 15_000 });
 
         await stopFirst();
         await held.refuse(true);
@@ -418,7 +419,8 @@ test.describe('several files', () => {
         // The card itself says nothing of one file's connection.
         await expect(page.locator('#status-title')).toHaveText('Ready to Download');
         await expect(page.locator('#stats-speed')).toHaveText(SPEED);
-        await expect(page.locator('#stats-eta')).toHaveText(ETA);
+        // When both end can't be told until it's back.
+        await expect(page.locator('#stats-eta')).toHaveText(DASH);
 
         await held.refuse(false);
         await expect.poll(held.count, { timeout: 30_000 }).toBe(3);
@@ -429,6 +431,7 @@ test.describe('several files', () => {
         await held.let(2);
         await expect(row(page, 0)).toHaveText('Download complete.', { timeout: 30_000 });
         await expect(box(page)).toBeVisible();
+        await expect(page.locator('#stats-eta')).toHaveText(ETA, { timeout: 15_000 });
         expect((await frames(page)).filter((f) => !f.open), 'frames with the box not out while one was still going').toEqual([]);
         await stopSecond();
         await held.let(1);
