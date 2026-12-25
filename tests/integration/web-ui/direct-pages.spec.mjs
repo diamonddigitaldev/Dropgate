@@ -90,7 +90,7 @@ async function underWay(page, otherContext, file) {
     // A test that cancels or closes a page never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await receiverSays(receiver, 'Receiving Transfer…');
+    await receiverSays(receiver, 'Receiving…', /^\d+% · Keep this tab open\.$/);
     return { sent, receiver, downloaded };
 }
 
@@ -452,7 +452,7 @@ test("a link that isn't a whole one says so as a transfer's, in red, and offers 
     await expect(page.locator('#code-card')).toBeVisible();
 });
 
-test('a direct send says "Transfer Starting…" while it opens the transfer', async ({ page }) => {
+test('a direct send says "Starting Transfer…" while it opens the transfer', async ({ page }) => {
     // The rendezvous never answers, so the send stays where it starts.
     await page.routeWebSocket('**/api/v4/rendezvous', () => {});
     await page.goto('/');
@@ -460,7 +460,7 @@ test('a direct send says "Transfer Starting…" while it opens the transfer', as
     await page.locator('#modeP2P').click();
     await page.locator('#fileInput').setInputFiles([madeUpFile('Not yet.bin', 1_000, 70)]);
     await page.locator('#startBtn').click();
-    await senderShows(page, 'Transfer Starting…', 'Opening the transfer…');
+    await senderShows(page, 'Starting Transfer…', 'Opening the transfer…');
 });
 
 test('Decline on the receive page: nothing is downloaded, and the sender reads that the receiver declined', async ({ page, otherContext }) => {

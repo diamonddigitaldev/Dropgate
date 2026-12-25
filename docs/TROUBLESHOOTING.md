@@ -55,8 +55,8 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - A chunk reached the server different from what was sent, or a download's bytes weren't what the upload holds. Often proxy buffering, or middleware touching the request or answer body. A proxy must pass the `Content-Digest` header through.
 - Enable `LOG_LEVEL=DEBUG`, retry once, and check where it fails (start vs chunk vs finish).
 
-**"Chunk upload failed. Retrying in …" / "The connection was lost. Reconnecting in …"**
-- The server didn't answer, took too long, or answered `408`, `429` or a `5xx` other than `507`. The upload or the download tries again by itself, waiting a little longer each time, up to 30 seconds, for as long as the server keeps it: 5 minutes after it last heard from it. A download picks up where it stopped, and counts once. Any other error fails at once, since trying again wouldn't change it. See [DGUP §8](./technical/DGUP.md#8-retries).
+**"Reconnecting…" with the time left / "Chunk upload failed. Retrying in …" / "The connection was lost. Reconnecting in …"**
+- The Web UI says the first, on an upload's and a download's page, and the Dropgate Client the others. The server didn't answer, took too long, or answered `408`, `429` or a `5xx` other than `507`. The upload or the download tries again by itself, waiting a little longer each time, up to 30 seconds, for as long as the server keeps it: 5 minutes after it last heard from it. A download picks up where it stopped, and counts once. Any other error fails at once, since trying again wouldn't change it. See [DGUP §8](./technical/DGUP.md#8-retries).
 - If it keeps happening behind a reverse proxy, check the proxy's timeouts and body size limit, and that it passes `Range` and `If-Range` through to the server.
 
 **"The server dropped this paused upload."**
