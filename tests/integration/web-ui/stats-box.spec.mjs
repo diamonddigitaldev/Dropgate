@@ -472,7 +472,7 @@ test.describe('an upload', () => {
         await expect.poll(() => tiles(page)).toEqual([
             ['Upload Speed', expect.stringMatching(SPEED)], ['ETA', expect.stringMatching(ETA)], ['Encryption', 'End-to-End'],
         ]);
-        // Nothing over the box moved as it came out, on a phone's screen, where it needs more room than there was.
+        // Nothing over the box moved as it came out.
         const before = await frames(page);
         const last = before.at(-1);
         expect(last.height).toBeGreaterThan(40);
@@ -591,91 +591,127 @@ test.describe('over plain HTTP from another machine', () => {
 });
 
 test.describe('the slide', () => {
-    /** The box's transition, if it has one running. */
-    const slide = (page) => page.evaluate(() => {
-        const found = document.querySelector('main').getAnimations().find((a) => a.transitionProperty === '--stats-open');
-        return found ? found.effect.getTiming().duration : null;
-    });
+    /**
+     * Stops each slide as it begins, and steps it through its time, so what it
+     * shows at each moment is seen however few frames the machine draws. Then
+     * it plays, or the first stays at `holdFirstAt` ms, with every byte let through.
+     */
+    async function stepThroughSlides(page, holdFirstAt = null) {
+        await page.evaluate((holdAt) => {
+            window.slides = [];
+            const main = document.querySelector('main');
+            const slideNow = () => main.getAnimations().find((a) => a.transitionProperty === '--stats-open');
+            const nextFrame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
+            let wasOpen = false;
+            new MutationObserver(async () => {
+                const open = main.classList.contains('stats-open');
+                if (open === wasOpen) return;
+                wasOpen = open;
+                const slide = slideNow();
+                if (!slide) {
+                    window.slides.push(null);
+                    return;
+                }
+                slide.pause();
+                // By then the box has been measured, and the card says how it ended.
+                await nextFrame();
+                await nextFrame();
+                const ms = slide.effect.getTiming().duration;
+                const box = document.getElementById('stats-box');
+                const steps = [0, 0.1, 0.2, 0.4, 0.6, 0.8, 0.95].map((part) => {
+                    slide.currentTime = ms * part;
+                    return {
+                        height: box.getBoundingClientRect().height,
+                        card: box.parentElement.getBoundingClientRect().height,
+                        bar: document.getElementById('progress-bar').getBoundingClientRect().top,
+                    };
+                });
+                window.slides.push({ ms, full: box.firstElementChild.offsetHeight, steps });
+                if (holdAt !== null && window.slides.length === 1) {
+                    slide.currentTime = holdAt;
+                    for (const answer of window.answers) {
+                        answer.budget = Infinity;
+                        answer.wake();
+                    }
+                    return;
+                }
+                slide.currentTime = 0;
+                slide.play();
+            }).observe(main, { attributes: true, attributeFilter: ['class'] });
+        }, holdFirstAt);
+    }
+    const slides = (page) => page.evaluate(() => window.slides);
+
+    /** Every step is further than the one before, one way. */
+    function expectOneWay(steps, way) {
+        for (let i = 1; i < steps.length; i++) {
+            expect((steps[i].height - steps[i - 1].height) * way, `step ${i}: ${steps.map((s) => s.height.toFixed(1)).join(', ')}`).toBeGreaterThan(0);
+        }
+    }
 
     test('takes 0.3 s each way with motion on, the box and the card as one, and none with it reduced', async ({ page, server }) => {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        // A phone's screen with some room left under the card, and less than the box needs.
+        await page.setViewportSize({ width: 390, height: 720 });
         const held = await openHeld(page, server, [madeUpFile('Sliding é.bin', 30 * MiB, 951)]);
-        await page.evaluate(() => {
-            window.slides = [];
-            document.querySelector('main').addEventListener('transitionrun', (e) => {
-                if (e.propertyName !== '--stats-open') return;
-                window.slides.push(e.target.getAnimations().find((a) => a.transitionProperty === e.propertyName)?.effect.getTiming().duration);
-            });
-        });
-        await watchFrames(page, { title: '#status-title', bar: '#progress-bar' });
+        await stepThroughSlides(page);
         const stop = await startHeld(page, held);
         await out(page);
-        // The progress bar never rests here, so only the slide is waited for.
-        await expect.poll(() => slide(page)).toBeNull();
-        expect(await page.evaluate(() => window.slides)).toEqual([300]);
-        const coming = (await frames(page)).filter((f) => f.height > 0);
-        const full = coming.at(-1).height;
-        expect(coming.some((f) => f.height > 2 && f.height < full - 2), 'frames part-way').toBe(true);
-        for (let i = 1; i < coming.length; i++) expect(coming[i].height, 'it only grows').toBeGreaterThanOrEqual(coming[i - 1].height - 0.1);
+        await expect.poll(async () => (await slides(page)).length).toBe(1);
+        const [coming] = await slides(page);
+        expect(coming.ms).toBe(300);
+        expect(coming.steps[0].height, 'from nothing').toBeLessThan(1);
+        expect(coming.steps.at(-1).height, 'to nearly all of it').toBeGreaterThan(coming.full * 0.9);
+        expectOneWay(coming.steps, 1);
+        const above = await page.evaluate(() => parseFloat(document.querySelector('main').style.getPropertyValue('--stats-hold')));
+        expect(above, 'the room over the card, and as much under it').toBeGreaterThan(5);
+        expect(above, 'the room over the card, and as much under it').toBeLessThan(coming.full - 5);
         // The card is the size it was, and the box: nothing between them, and nothing over the box moves.
-        const plain = coming.at(-1).card - full;
-        for (const f of coming) expect(Math.abs(f.card - f.height - plain), `the card with ${f.height}px of box`).toBeLessThan(1);
-        for (const f of coming) expect(Math.abs(f.tops.bar - coming[0].tops.bar), 'px the bar moved').toBeLessThan(0.6);
+        const [first] = coming.steps;
+        for (const step of coming.steps) {
+            expect(Math.abs((step.card - step.height) - (first.card - first.height)), `the card with ${step.height}px of box`).toBeLessThan(1);
+            expect(Math.abs(step.bar - first.bar), `px the bar moved, with ${step.height}px of box`).toBeLessThan(0.6);
+        }
 
         await stop();
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await expect.poll(async () => (await slides(page)).length).toBe(2);
         await away(page);
-        expect(await page.evaluate(() => window.slides)).toEqual([300, 300]);
+        const [, going] = await slides(page);
+        expect(going.ms).toBe(300);
+        expect(going.steps[0].height, 'from all of it').toBeGreaterThan(going.full - 1);
+        expectOneWay(going.steps, -1);
 
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await openLink(page, held.link);
+        await stepThroughSlides(page);
         const next = await startHeld(page, held);
         await out(page);
-        expect(await slide(page)).toBeNull();
         await next();
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await away(page);
+        expect(await slides(page), 'no slide either way').toEqual([null, null]);
     });
 
     test('turns back from where it is when the transfer ends as it comes out', async ({ page, server }) => {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         const held = await openHeld(page, server, [madeUpFile('Turned back é.bin', 2 * MiB, 952)]);
-        // The rest comes as soon as some of the box is out.
-        await page.evaluate(() => {
-            // The progress bar's transitions come here too.
-            let begun = false;
-            document.querySelector('main').addEventListener('transitionstart', (e) => {
-                if (begun || e.propertyName !== '--stats-open') return;
-                begun = true;
-                const partWay = () => {
-                    if (document.getElementById('stats-box').offsetHeight < 10) {
-                        requestAnimationFrame(partWay);
-                        return;
-                    }
-                    for (const answer of window.answers) {
-                        answer.budget = Infinity;
-                        answer.wake();
-                    }
-                };
-                partWay();
-            });
-        });
-        await watchFrames(page);
+        // The rest comes with some of the box out.
+        await stepThroughSlides(page, 90);
         await page.locator('#download-button').click();
         await expect.poll(held.count).toBe(1);
         await held.let(0, ONE_CHUNK);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await expect.poll(async () => (await slides(page)).length).toBe(2);
         await away(page);
-        const seen = await frames(page);
-        const heights = seen.map((f) => f.height);
-        const top = Math.max(...heights);
-        expect(top).toBeGreaterThan(0);
-        const peak = heights.indexOf(top);
-        // Up, then down, once.
-        for (let i = 1; i <= peak; i++) expect(heights[i]).toBeGreaterThanOrEqual(heights[i - 1] - 0.1);
-        for (let i = peak + 1; i < heights.length; i++) expect(heights[i]).toBeLessThanOrEqual(heights[i - 1] + 0.1);
-        expect(heights.at(-1)).toBe(0);
+        const [coming, going] = await slides(page);
+        const top = going.steps[0].height;
+        // 90 ms of 300 is between these two steps.
+        expect(top, 'where it had got to').toBeGreaterThan(coming.steps[2].height);
+        expect(top, 'where it had got to').toBeLessThan(coming.steps[3].height);
+        expectOneWay(going.steps, -1);
     });
 });
 

@@ -101,7 +101,7 @@ test.describe("a link's page", () => {
         '/vendor/material-icons/round.css', '/vendor/material-icons/material-icons-round.woff2', '/vendor/material-icons/material-icons-round.woff',
         '/vendor/streamsaver/streamsaver.js', '/vendor/bootstrap/bootstrap.min.js', '/js/theme.js', '/js/download-p2p.js', '/js/dropgate-core.js',
         '/js/page-common.js', '/js/status-card.js', '/js/code-input.js', '/js/modals.js', '/js/blob-sink.js', '/assets/icon.png',
-        '/assets/favicon.ico', '/manifest.json',
+        '/assets/favicon.ico', '/manifest.json', '/css/stats-box.css', '/js/stats-box.js', '/js/transfer-stats.js',
     ]);
 
     test('asks nothing of anyone until Connect, even 30 s on, shows nothing of the files, and the sender learns of the receiver only after Connect', async ({ page, otherContext, server }) => {
