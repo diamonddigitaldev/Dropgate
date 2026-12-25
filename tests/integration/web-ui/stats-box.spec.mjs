@@ -8,8 +8,9 @@
 //   in the same step that says how the last one ended.
 // - Nothing over it moves as it comes out, so no button leaves a click.
 // - Its lines meet the card's outline, in every status colour.
-// - A download that loses its connection says "Reconnecting…" and how long is
-//   left, then goes back to what it said before.
+// - A download or an upload that loses its connection says "Reconnecting…" and
+//   how long is left, then goes back to how far it has got.
+// - The line under each card's title says how far it has got, rounded down.
 //
 // A download's bytes are let through by the test (holdDownloads()), so it's as
 // long as the test needs, whatever the machine.
@@ -241,6 +242,19 @@ test.describe('a download', () => {
         await expect(page.locator('#file-encryption')).toHaveText('End-to-End Encrypted');
         await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'primary', 'downloading:');
         await expectEvenSpace(page.locator('#status-card'), 'downloading, with the box out');
+        await expect(page.locator('#status-title')).toHaveText('Downloading…');
+        await expect(page.locator('#status-message')).toHaveText(/^\d+%$/);
+        // Rounded down, on the page and on its tab: 57.6% is 57%.
+        await stop();
+        const far = () => page.locator('#progress-bar').evaluate((el) => parseFloat(el.style.width));
+        await expect.poll(async () => {
+            const part = await far() % 1;
+            if (part < 0.6) await held.let(0, 64 * 1024);
+            return part;
+        }, { message: 'how far past a whole percent it is' }).toBeGreaterThanOrEqual(0.6);
+        const whole = Math.floor(await far());
+        await expect(page.locator('#status-message')).toHaveText(`${whole}%`);
+        await expect(page).toHaveTitle(new RegExp(`^${whole}% - `));
 
         // Every icon in the card is one glyph of the font, not its name in letters.
         const wide = await page.locator('#status-card .material-icons-round:visible').evaluateAll((all) => all
@@ -316,8 +330,8 @@ test.describe('a download', () => {
 
             await held.refuse(false);
             await expect.poll(held.count, { message: 'the next answer', timeout: 30_000 }).toBe(time + 2);
-            await expect(title).toHaveText('Downloading & Decrypting');
-            await expect(message).toHaveText(/^Streaming directly to file… \(\d+%\)$/);
+            await expect(title).toHaveText('Downloading…');
+            await expect(message).toHaveText(/^\d+%$/);
             await expectTone(card, page.locator('#icon-container'), 'primary', 'back again:');
             await expect(page.locator('#icon-container')).toHaveText('download');
             await out(page);
@@ -443,10 +457,13 @@ test.describe('several files', () => {
         const held = await openHeld(page, server, files());
         await page.locator('#download-all-button').click();
         await expect.poll(held.count).toBeGreaterThan(0);
+        const message = page.locator('#status-message');
+        await expect(page.locator('#status-title')).toHaveText('Downloading…');
+        await expect(message).toHaveText(/^Your browser will ask you where to save "dropgate-bundle-[\d-]+\.zip"\.$/);
         const stop = trickleThrough(held, 0, 64 * 1024);
+        // Once it's coming, how far it has got.
+        await expect(message).toHaveText(/^\d+%$/);
         await out(page);
-        const message = await page.locator('#status-message').innerText();
-        expect(message).toMatch(/^Your browser will ask you where to save "dropgate-bundle-/);
         await stop();
         await held.refuse(true);
         await held.drop(0);
@@ -454,8 +471,8 @@ test.describe('several files', () => {
         await expect(page.locator('#status-message')).toHaveText(/^[345]:\d\d left\.$/);
         await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'warning', 'reconnecting:');
         await held.refuse(false);
-        await expect(page.locator('#status-title')).toHaveText('Downloading & Decrypting', { timeout: 30_000 });
-        await expect(page.locator('#status-message')).toHaveText(message);
+        await expect(page.locator('#status-title')).toHaveText('Downloading…', { timeout: 30_000 });
+        await expect(message).toHaveText(/^\d+%$/);
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
         await away(page);
@@ -496,7 +513,8 @@ test.describe('an upload', () => {
         await page.locator('#cancelStandardUpload').click();
         await expect(page.locator('#startBtn')).toBeVisible();
         await away(page);
-        expect(await page.locator('main').evaluate((main) => [main.className, main.style.getPropertyValue('--stats-hold')])).toEqual([expect.not.stringContaining('stats-open'), '']);
+        // It lets go of the page a frame after its card has gone.
+        await expect.poll(() => page.locator('main').evaluate((main) => [main.className, main.style.getPropertyValue('--stats-hold')]), { timeout: 2_000 }).toEqual([expect.not.stringContaining('stats-open'), '']);
 
         await page.unrouteAll({ behavior: 'ignoreErrors' });
         const again = await holdChunks(page, 20);
@@ -509,6 +527,134 @@ test.describe('an upload', () => {
         secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
         await away(page);
         await expectEvenSpace(page.locator('#shareCard'), 'upload complete, after the box');
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+});
+
+test.describe('an upload that loses its connection', () => {
+    test.use({ serverEnv: { ...SERVER, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
+
+    test('says Reconnecting… and what is left through every try, never flickering, and then how far it has got', async ({ page }) => {
+        test.setTimeout(2 * 60_000);
+        await page.goto('/');
+        // Each piece takes 100 ms, until the server can't be reached; one try then gets no answer for a while.
+        let gone = false;
+        let hanging = null;
+        let tries = 0;
+        await page.route('**/api/v4/upload/chunks/*', async (route) => {
+            if (gone) {
+                tries += 1;
+                if (tries === 3) await new Promise((resolve) => { hanging = resolve; });
+                return gone ? route.abort('connectionrefused').catch(() => { }) : route.continue().catch(() => { });
+            }
+            await new Promise((resolve) => { setTimeout(resolve, 100); });
+            return route.continue().catch(() => { });
+        });
+        const title = page.locator('#progressTitle');
+        const line = page.locator('#progressSub');
+        const files = [madeUpFile('Cut off é.bin', 9_000_000, 923), madeUpFile('Cut off too é.bin', 9_000_000, 924)];
+        secretsOf(page).addFiles(files, { storedByServer: false });
+        await expect(page.locator('#securityText')).toHaveText(/^End-to-end encrypted\./);
+        await page.locator('#fileInput').setInputFiles(files);
+        // Everything the card says, in order.
+        await page.evaluate(() => {
+            window.said = [];
+            const [heading, under] = ['progressTitle', 'progressSub'].map((id) => document.getElementById(id));
+            const note = () => {
+                const now = `${heading.textContent} | ${under.textContent}`;
+                if (window.said.at(-1) !== now) window.said.push(now);
+            };
+            new MutationObserver(note).observe(document.getElementById('progressCard'), { subtree: true, childList: true, characterData: true });
+        });
+        await page.locator('#startBtn').click();
+        await expect(title).toHaveText('Uploading…');
+        await expect(line).toHaveText(/^\d+% · File 1 of 2$/);
+        await expect(page.locator('#stats-eta')).toHaveText(ETA, { timeout: 15_000 });
+
+        gone = true;
+        await expect(title).toHaveText('Reconnecting…');
+        await expect(line).toHaveText(/^[45]:\d\d left\.$/);
+        await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'warning', 'reconnecting:');
+        await expect(page.locator('#progressIcon')).toHaveText('sync_problem');
+        await expect.poll(() => tiles(page)).toEqual([['Upload Speed', DASH], ['ETA', DASH], ['Encryption', 'End-to-End']]);
+        await expect(page.locator('#pauseStandardUpload')).toBeEnabled();
+        // The time left goes on counting down while a try waits for its answer.
+        await expect.poll(() => hanging !== null, { message: 'a try with no answer yet', timeout: 30_000 }).toBe(true);
+        const left = async () => {
+            const [, minutes, seconds] = /^(\d):(\d\d) left\.$/.exec(await line.innerText());
+            return Number(minutes) * 60 + Number(seconds);
+        };
+        const before = await left();
+        await expect.poll(left, { timeout: 10_000 }).toBeLessThan(before - 1);
+
+        gone = false;
+        hanging();
+        await expect(title).toHaveText('Uploading…');
+        await expect(line).toHaveText(/^\d+% · File [12] of 2$/);
+        await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'primary', 'back again:');
+        await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 60_000 });
+        secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
+
+        const said = await page.evaluate(() => window.said);
+        const titles = said.map((text) => text.split(' | ')[0]).filter((text, i, all) => text !== all[i - 1]);
+        expect(titles, 'the headings, in order').toEqual(['Uploading…', 'Reconnecting…', 'Uploading…']);
+        expect(said.filter((text) => /failed|Retrying/i.test(text))).toEqual([]);
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
+    test('as it finishes says Reconnecting… too, but not for one lost and back before that', async ({ page }) => {
+        await page.goto('/');
+        const upload = '**/api/v4/upload/';
+        // Its one piece is lost once and comes back; then the finish takes a while, is lost twice, and is answered.
+        let pieces = 0;
+        await page.route(`${upload}chunks/*`, (route) => {
+            pieces += 1;
+            return pieces === 1 ? route.abort('connectionrefused') : route.continue();
+        });
+        let finishes = 0;
+        await page.route(`${upload}complete`, async (route) => {
+            finishes += 1;
+            if (finishes === 1) await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+            return finishes <= 2 ? route.abort('connectionrefused') : route.continue();
+        });
+        await page.evaluate(() => {
+            window.said = [];
+            const [heading, under] = ['progressTitle', 'progressSub'].map((id) => document.getElementById(id));
+            new MutationObserver(() => {
+                const now = `${heading.textContent} | ${under.textContent.replace(/^\d:\d\d /, '')}`;
+                if (window.said.at(-1) !== now) window.said.push(now);
+            }).observe(document.getElementById('progressCard'), { subtree: true, childList: true, characterData: true });
+        });
+        await startUpload(page, madeUpFile('Cut off last é.bin', 20_000, 926));
+        await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 60_000 });
+        secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
+        const said = await page.evaluate(() => window.said);
+        expect(said.filter((text) => /failed|Retrying/i.test(text))).toEqual([]);
+        const steps = said.filter((text) => /^Reconnecting|Finalising/.test(text));
+        expect(steps).toEqual(['Reconnecting… | left.', 'Uploading… | Finalising upload…', 'Reconnecting… | left.']);
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
+    test('and is paused meanwhile says Paused, and once resumed how far it has got', async ({ page }) => {
+        await page.goto('/');
+        let gone = false;
+        await page.route('**/api/v4/upload/chunks/*', async (route) => {
+            await new Promise((resolve) => { setTimeout(resolve, 100); });
+            return gone ? route.abort('connectionrefused').catch(() => { }) : route.continue().catch(() => { });
+        });
+        await startUpload(page, madeUpFile('Cut off and paused é.bin', 6_000_000, 925));
+        await expect(page.locator('#progressSub')).toHaveText(/^[1-9]\d*%$/);
+        gone = true;
+        await expect(page.locator('#progressTitle')).toHaveText('Reconnecting…');
+        await page.locator('#pauseStandardUpload').click();
+        await expect(page.locator('#progressTitle')).toHaveText('Upload Paused');
+        await expect(page.locator('#progressSub')).toHaveText(/^Paused\. Kept until .+\.$/);
+        gone = false;
+        await page.locator('#resumeStandardUpload').click();
+        await expect(page.locator('#progressTitle')).toHaveText('Uploading…');
+        await expect(page.locator('#progressSub')).toHaveText(/^\d+%$/);
+        await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 60_000 });
+        secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
         await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
 });
@@ -555,6 +701,57 @@ test.describe('a direct transfer', () => {
         await away(receiver);
         await away(page);
         await expectEvenSpace(page.locator('#shareCard'), 'the sender, complete, after the box');
+    });
+
+    test('that stalls says so after how far it has got, in yellow, on the page whose device is stuck', async ({ page, otherContext }) => {
+        test.setTimeout(3 * 60_000);
+        // The receiver's saving, and the sender's reading, each stop while the test says so.
+        for (const context of [page.context(), otherContext]) {
+            await context.addInitScript(() => {
+                window.stuck = false;
+                const free = async () => { while (window.stuck) await new Promise((resolve) => { setTimeout(resolve, 100); }); };
+                const { write } = WritableStreamDefaultWriter.prototype;
+                WritableStreamDefaultWriter.prototype.write = async function held(chunk) {
+                    await free();
+                    return write.call(this, chunk);
+                };
+                const { close } = WritableStreamDefaultWriter.prototype;
+                WritableStreamDefaultWriter.prototype.close = async function held() {
+                    while (window.stuckAtTheEnd) await new Promise((resolve) => { setTimeout(resolve, 100); });
+                    return close.call(this);
+                };
+                const { arrayBuffer } = Blob.prototype;
+                Blob.prototype.arrayBuffer = async function held() {
+                    await free();
+                    return arrayBuffer.call(this);
+                };
+            });
+        }
+        const receiver = await underWay(page, otherContext, 933);
+        await receiver.evaluate(() => { window.stuckAtTheEnd = true; });
+        const sides = [
+            { side: receiver, title: 'Receiving…', heading: '#title', line: '#message', card: '#status-card', icon: '#icon-container' },
+            { side: page, title: 'Sending…', heading: '#progressTitle', line: '#progressSub', card: '#progressCard', icon: '#progressIcon' },
+        ];
+        for (const { side, title, heading, line, card, icon } of sides) {
+            await expect(side.locator(heading)).toHaveText(title);
+            await expect(side.locator(line)).toHaveText(/^\d+% · Keep this tab open\.$/);
+            await expectTone(side.locator(card), side.locator(icon), 'primary', `${title}:`);
+            await side.evaluate(() => { window.stuck = true; });
+            await expect(side.locator(line)).toHaveText(/^\d+% · Stalled$/, { timeout: 45_000 });
+            await expect(side.locator(heading)).toHaveText(title);
+            await expectTone(side.locator(card), side.locator(icon), 'warning', `${title} stalled:`);
+            await expect(side.getByText('Stalled')).toHaveCount(1);
+            await side.evaluate(() => { window.stuck = false; });
+            await expect(side.locator(line)).toHaveText(/^\d+% · Keep this tab open\.$/);
+        }
+        // Its last step too, once every byte is in.
+        await expect(receiver.locator('#message')).toHaveText('100% · Stalled', { timeout: 75_000 });
+        await expectTone(receiver.locator('#status-card'), receiver.locator('#icon-container'), 'warning', 'stalled at the end:');
+        await receiver.evaluate(() => { window.stuckAtTheEnd = false; });
+        await expect(receiver.locator('#title')).toHaveText('Transfer Complete', { timeout: 60_000 });
+        await expect(receiver.locator('#message')).toHaveText('Handed to your browser. Check your downloads.');
+        await expect(page.locator('#shareTitle')).toHaveText('Transfer Complete', { timeout: 30_000 });
     });
 
     test('cancelled by its receiver: it goes on both pages', async ({ page, otherContext }) => {

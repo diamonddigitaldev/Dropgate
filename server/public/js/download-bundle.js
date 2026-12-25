@@ -2,7 +2,7 @@ import { DropgateError, filenames } from './dropgate-core.js';
 import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
 import { followDownload } from './follow-download.js';
 import { askBeforePlainHttp } from './modals.js';
-import { bundleZipName, canStream, countOf, saveStream } from './page-common.js';
+import { bundleZipName, canStream, countOf, saveStream, wholePercent } from './page-common.js';
 import { setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
 
 // The download page's half for an upload of several files. Every download it
@@ -303,12 +303,16 @@ async function downloadAllAsZip() {
 
   // Core's snapshots never name a file, so the name comes from this page's own list.
   const zipName = bundleZipName();
-  const title = bundleState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
-  const message = canStream() ? `Your browser will ask you where to save "${zipName}".` : '';
+  const title = 'Downloading…';
+  // Until its first bytes, what the browser is about to ask; then how far it has got.
+  const asks = canStream() ? `Your browser will ask you where to save "${zipName}".` : '';
+  let message = asks;
   const follow = followDownload(statsBox.track({ speedLabel: 'Download Speed', encrypted: bundleState.isEncrypted }), {
     progress({ percent, processedBytes, totalBytes, fileIndex }) {
       progressBar.style.width = `${percent}%`;
       progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
+      message = totalBytes && (processedBytes > 0 || !asks) ? wholePercent(percent) : asks;
+      statusMessage.textContent = message;
       if (Number.isInteger(fileIndex) && bundleState.filenames[fileIndex] !== undefined) {
         progressFileName.textContent = bundleState.filenames[fileIndex];
       }

@@ -2,7 +2,7 @@ import { COULDNT_KEEP, TOO_LARGE, couldntKeep, handOver, keepInMemory } from './
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { DropgateError, codes, filenames } from './dropgate-core.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
-import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, saveStream, showServerVersion } from './page-common.js';
+import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, saveStream, showServerVersion, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
 import { setStatusEnded, setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
@@ -100,7 +100,7 @@ const tidy = (text) => String(text ?? '').replace(/\.\.\.$/, '…');
 const originalTitle = document.title;
 const setTitleProgress = (percent, paused) => {
   if (paused) document.title = `Paused - ${originalTitle}`;
-  else if (percent > 1 && percent < 100) document.title = `${Math.floor(percent)}% - ${originalTitle}`;
+  else if (percent > 1 && percent < 100) document.title = `${wholePercent(percent)} - ${originalTitle}`;
   else document.title = originalTitle;
 };
 
@@ -232,7 +232,7 @@ async function receive(by, { retry } = {}) {
     showEnded({ status: 'failed', error: err }, { retry });
     return;
   }
-  // `kept`: what arrives, kept in memory over plain HTTP, and `name`, what it's handed to the browser as.
+  // `kept`: what arrives, kept in memory over plain HTTP. `name`: what it's saved or handed over as.
   const transfer = { handle, offer: null, declined: false, files: 0, retry, kept: null, name: '', counted: statsBox.track({ speedLabel: 'Transfer Speed' }) };
   current = transfer;
 
@@ -258,7 +258,7 @@ async function receive(by, { retry } = {}) {
   transfer.counted.end();
   if (current !== transfer) return;
   current = null;
-  showEnded(outcome, { declined: transfer.declined, retry, files: transfer.files });
+  showEnded(outcome, { declined: transfer.declined, retry, files: transfer.files, name: transfer.name });
 }
 
 /**
@@ -351,10 +351,10 @@ async function download(transfer) {
   const { offer, handle } = transfer;
   const several = offer.files.length > 1;
   const name = several ? bundleZipName() : filenames.sanitize(offer.files[0].name);
+  transfer.name = name;
   let sink;
   if (plainHttp) {
     transfer.kept = keepInMemory();
-    transfer.name = name;
     sink = transfer.kept.sink;
   } else {
     try {
@@ -409,9 +409,9 @@ function render(snapshot) {
   } else {
     // Stalled, nothing has come for a while: a warning, in yellow.
     const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;
-    showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving Transfer…', message: status === 'finalising' ? tidy(text) : 'Keep this tab open until the transfer completes.' });
+    const message = status === 'finalising' && !stalled ? tidy(text) : `${wholePercent(percent)} · ${stalled ? 'Stalled' : 'Keep this tab open.'}`;
+    showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving…', message });
   }
-  setText(elMeta, stalled ? 'Stalled' : '');
   // A pause made while reconnecting, said under the time left: it holds once the connection is back.
   const note = reconnecting ? pauseWords(pausedBy) : '';
   setText(elPauseNote, note);
@@ -448,7 +448,7 @@ async function pauseOrResume(transfer, action) {
 }
 
 /** How it ended, in core's words. */
-function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
+function showEnded(outcome, { declined = false, retry, files = 0, name = '' } = {}) {
   reconnectTimer(false);
   hideSteps();
   setTitleProgress(0, false);
@@ -457,7 +457,9 @@ function showEnded(outcome, { declined = false, retry, files = 0 } = {}) {
       // Kept in memory and handed over: the browser saves it, not the page.
       setStatusSuccess({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Handed Over', message: "Check your browser's downloads." });
     } else {
-      const message = outcome.value.assurance === 'handed-off' ? 'Handed to your browser. Check your downloads.' : 'Download complete.';
+      // Handed to the browser's own downloads, whether it's on the disk yet isn't known here.
+      const saved = files > 1 ? `All ${countOf(files, 'file')} saved as "${name}".` : `Saved as "${name}".`;
+      const message = outcome.value.assurance === 'handed-off' ? 'Handed to your browser. Check your downloads.' : saved;
       setStatusSuccess({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, title: 'Transfer Complete', message });
     }
     show(elProgress, true);

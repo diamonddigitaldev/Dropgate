@@ -13,7 +13,8 @@
 //   browser's own downloads, StreamSaver), and the page's one button for each
 //   step ("Start Upload", "Start Download", "Download All as ZIP"), where the
 //   desktop app has one on each upload's card. So are a tab's title ("42% -
-//   Dropgate", the number first, as a narrow tab shows it) and a link from an
+//   Dropgate", the number first, as a narrow tab shows it), how far an upload
+//   has got ("42%", under a title that says "Uploading…"), and a link from an
 //   older version, which the server can't open and the app can't download.
 // - The Web UI's own words keep the house's rules, as the desktop app's do
 //   (copy.test.mjs): a one-character ellipsis, a capital after a colon, Title
@@ -115,7 +116,6 @@ const PAIRS = [
     { what: "a prompt's no", text: 'Cancel', desktop: 'kit', web: 'views/pages/index.ejs' },
     // An upload under way.
     { what: 'an upload starting', text: 'Starting…', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
-    { what: 'an upload under way', text: `Uploading ${X}%${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'which file of several is going', text: ` · File ${X} of ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'an upload paused', text: `Paused. Kept until ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'Pause', text: 'Pause', desktop: 'renderer.js', web: 'views/pages/index.ejs' },

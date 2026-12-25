@@ -1,7 +1,7 @@
 import { DropgateError, filenames } from './dropgate-core.js';
 import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
-import { canStream, copyToClipboard, formatBytes, pageClient, saveStream } from './page-common.js';
+import { canStream, copyToClipboard, formatBytes, pageClient, saveStream, wholePercent } from './page-common.js';
 import { showBundle } from './download-bundle.js';
 import { followDownload } from './follow-download.js';
 import { mountStatsBox } from './stats-box.js';
@@ -40,7 +40,7 @@ const originalTitle = document.title;
 
 const updateTitleProgress = (percent) => {
   if (percent > 1 && percent < 100) {
-    document.title = `${Math.floor(percent)}% - ${originalTitle}`;
+    document.title = `${wholePercent(percent)} - ${originalTitle}`;
   } else {
     document.title = originalTitle;
   }
@@ -115,17 +115,15 @@ async function startDownload() {
   }
 
   const streaming = canStream();
-  const title = downloadState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
-  let message = streaming ? 'Streaming directly to file…' : '';
+  const title = 'Downloading…';
+  let message = '';
   const follow = followDownload(statsBox.track({ speedLabel: 'Download Speed', encrypted: downloadState.isEncrypted }), {
     progress({ percent, processedBytes, totalBytes }) {
-      updateTitleProgress(Math.round(percent));
+      updateTitleProgress(percent);
       progressBar.style.width = `${percent}%`;
       progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-      if (!streaming) return;
-      message = totalBytes
-        ? `Streaming directly to file… (${Math.round(percent)}%)`
-        : `Streaming directly to file… (${formatBytes(processedBytes)})`;
+      // With no size known, there's no percentage: the bytes below say it.
+      message = totalBytes ? wholePercent(percent) : '';
       statusMessage.textContent = message;
     },
     reconnecting(left) {
