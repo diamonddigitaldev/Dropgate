@@ -3,7 +3,8 @@ import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { DropgateError, codes, filenames } from './dropgate-core.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
 import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, saveStream, showServerVersion } from './page-common.js';
-import { setStatusEnded, setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
+import { directState, mountStatsBox } from './stats-box.js';
+import { setStatusEnded, setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
 // A direct transfer's receive page, /p2p. What it receives is after the #,
 // which a browser never sends: a link's secret (43 characters), or a code
@@ -88,6 +89,7 @@ const client = pageClient();
 let current = null;
 let versionShown = false;
 const reconnectTimer = everySecond();
+const statsBox = mountStatsBox();
 
 const show = (el, shown) => { el.hidden = !shown; };
 const setText = (el, text) => { el.textContent = text; };
@@ -231,7 +233,7 @@ async function receive(by, { retry } = {}) {
     return;
   }
   // `kept`: what arrives, kept in memory over plain HTTP, and `name`, what it's handed to the browser as.
-  const transfer = { handle, offer: null, declined: false, files: 0, retry, kept: null, name: '' };
+  const transfer = { handle, offer: null, declined: false, files: 0, retry, kept: null, name: '', counted: statsBox.track({ speedLabel: 'Transfer Speed' }) };
   current = transfer;
 
   elCancel.onclick = () => {
@@ -253,6 +255,7 @@ async function receive(by, { retry } = {}) {
 
   let outcome = await handle.result;
   if (transfer.kept) outcome = await handOverKept(transfer, outcome);
+  transfer.counted.end();
   if (current !== transfer) return;
   current = null;
   showEnded(outcome, { declined: transfer.declined, retry, files: transfer.files });
@@ -393,6 +396,7 @@ function render(snapshot) {
   setText(elBytes, `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`);
   const paused = status === 'paused';
   setTitleProgress(percent, paused);
+  current?.counted.update({ done: processedBytes, total: totalBytes, state: directState(snapshot) });
 
   if (paused) {
     // Who paused it, and with a pause limit, when it ends.
@@ -401,7 +405,7 @@ function render(snapshot) {
   } else if (reconnecting) {
     const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
     const message = peerAway ? `Waiting for the sender to come back. ${left}` : left;
-    updateStatusCard({ card, iconContainer, status: StatusType.WARNING, icon: 'sync_problem', titleEl: elTitle, messageEl: elMsg, title: 'Reconnecting…', message: message.trim() });
+    setStatusReconnecting({ card, iconContainer, titleEl: elTitle, messageEl: elMsg, message: message.trim() });
   } else {
     // Stalled, nothing has come for a while: a warning, in yellow.
     const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;

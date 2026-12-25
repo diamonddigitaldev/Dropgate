@@ -43,11 +43,3 @@
 #transfer-actions:not(:has(> :not([hidden]))) {
   display: none !important;
 }
-
-/* Info statements (trust, encryption, how-it-works) */
-#trust-statement,
-#encryption-statement,
-#how-it-works {
-  font-size: 0.9rem;
-  opacity: 0.85;
-}

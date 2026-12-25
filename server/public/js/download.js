@@ -3,7 +3,9 @@ import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
 import { canStream, copyToClipboard, formatBytes, pageClient, saveStream } from './page-common.js';
 import { showBundle } from './download-bundle.js';
-import { setStatusError, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
+import { followDownload } from './follow-download.js';
+import { mountStatsBox } from './stats-box.js';
+import { setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
 
 const statusTitle = document.getElementById('status-title');
 const statusMessage = document.getElementById('status-message');
@@ -18,13 +20,12 @@ const progressBar = document.getElementById('progress-bar');
 const progressText = document.getElementById('progress-text');
 const iconContainer = document.getElementById('icon-container');
 const card = document.getElementById('status-card');
-const trustStatement = document.getElementById('trust-statement');
-const encryptionStatement = document.getElementById('encryption-statement');
 const tooLargeActions = document.getElementById('too-large-actions');
 const copyLinkButton = document.getElementById('copy-link-button');
 const copyLinkStatus = document.getElementById('copy-link-status');
 
 const client = pageClient();
+const statsBox = mountStatsBox();
 
 const downloadState = {
   id: null,
@@ -86,12 +87,7 @@ async function startDownload() {
   progressText.textContent = 'Starting…';
   downloadButton.disabled = true;
 
-  updateStatusCard({
-    card,
-    iconContainer,
-    status: StatusType.PRIMARY,
-    icon: downloadState.isEncrypted ? Icons.DOWNLOAD_ENCRYPTED : Icons.DOWNLOAD,
-  });
+  updateStatusCard({ card, iconContainer, status: StatusType.PRIMARY, icon: Icons.DOWNLOAD });
 
   // For plain files in non-secure context, the browser downloads the file
   // itself, under a lease the page takes first: the lease is in that one URL,
@@ -118,15 +114,27 @@ async function startDownload() {
     return;
   }
 
-  const showProgress = ({ percent, processedBytes, totalBytes }, streaming) => {
-    updateTitleProgress(Math.round(percent));
-    progressBar.style.width = `${percent}%`;
-    progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-    if (!streaming) return;
-    statusMessage.textContent = totalBytes
-      ? `Streaming directly to file… (${Math.round(percent)}%)`
-      : `Streaming directly to file… (${formatBytes(processedBytes)})`;
-  };
+  const streaming = canStream();
+  const title = downloadState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
+  let message = streaming ? 'Streaming directly to file…' : '';
+  const follow = followDownload(statsBox.track({ speedLabel: 'Download Speed', encrypted: downloadState.isEncrypted }), {
+    progress({ percent, processedBytes, totalBytes }) {
+      updateTitleProgress(Math.round(percent));
+      progressBar.style.width = `${percent}%`;
+      progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
+      if (!streaming) return;
+      message = totalBytes
+        ? `Streaming directly to file… (${Math.round(percent)}%)`
+        : `Streaming directly to file… (${formatBytes(processedBytes)})`;
+      statusMessage.textContent = message;
+    },
+    reconnecting(left) {
+      setStatusReconnecting({ card, iconContainer, titleEl: statusTitle, messageEl: statusMessage, message: left });
+    },
+    back() {
+      updateStatusCard({ card, iconContainer, titleEl: statusTitle, messageEl: statusMessage, status: StatusType.PRIMARY, icon: Icons.DOWNLOAD, title, message });
+    },
+  });
   const start = (sink) => client.hosted.download({
     id: downloadState.id,
     secret: downloadState.secret,
@@ -135,16 +143,17 @@ async function startDownload() {
   });
 
   try {
-    statusTitle.textContent = downloadState.isEncrypted ? 'Downloading & Decrypting' : 'Downloading';
+    statusTitle.textContent = title;
+    statusMessage.textContent = message;
 
-    if (canStream()) {
+    if (streaming) {
       // The file's writer is the download's sink: core writes each piece to it,
       // closes it once the whole file is in, and aborts it if the download fails.
-      statusMessage.textContent = 'Streaming directly to file…';
       const download = start(saveStream(downloadState.fileName).getWriter());
-      download.subscribe((snapshot) => showProgress(snapshot, true));
+      download.subscribe(follow.snapshot);
       const outcome = await download.result;
       if (outcome.status !== 'completed') throw outcome.error ?? new Error('Download cancelled.');
+      follow.stop();
       resetTitleProgress();
       progressBar.style.width = '100%';
       setStatusSuccess({
@@ -159,8 +168,8 @@ async function startDownload() {
     }
 
     // No way to write to disk as it comes: kept in memory, then handed to the browser.
-    statusMessage.textContent = '';
-    await downloadIntoMemory(start, downloadState.fileName, (snapshot) => showProgress(snapshot, false));
+    await downloadIntoMemory(start, downloadState.fileName, follow.snapshot);
+    follow.stop();
     resetTitleProgress();
     progressBar.style.width = '100%';
     setStatusSuccess({
@@ -173,6 +182,7 @@ async function startDownload() {
     });
   } catch (error) {
     if (error) console.error(error);
+    follow.stop();
     resetTitleProgress();
     progressContainer.style.display = 'none';
     if (DropgateError.is(error, 'RECEIVE_TOO_LARGE')) {
@@ -244,8 +254,6 @@ async function loadMetadata() {
       // Only an encrypted file needs the secret.
       if (DropgateError.is(error, 'KEY_REQUIRED')) {
         fileEncryptionEl.textContent = 'End-to-End Encrypted';
-        trustStatement.style.display = 'block';
-        encryptionStatement.style.display = 'block';
         showError('Download Key Missing', 'This link has no key. Check that the whole link was copied.');
         return;
       }
@@ -256,7 +264,7 @@ async function loadMetadata() {
     // Downloads into memory have a most this page can take (core's receive limit); others don't.
     const limit = metadata.encrypted && !canStream() ? client.receiveLimit : null;
     if (metadata.files.length > 1) {
-      showBundle({ id, opened, format: formatBytes, takeLease, limit });
+      showBundle({ id, opened, format: formatBytes, takeLease, limit, statsBox });
       return;
     }
     // One file is downloaded on its own lease, released as soon as it's saved, so
@@ -272,9 +280,6 @@ async function loadMetadata() {
     fileSizeEl.textContent = formatBytes(file.size);
     fileNameEl.textContent = downloadState.fileName || 'Unknown';
     fileDetails.style.display = 'block';
-
-    trustStatement.style.display = 'block';
-    if (metadata.encrypted) encryptionStatement.style.display = 'block';
 
     // Too large to keep in memory: said now, before anything is downloaded.
     if (limit !== null && file.size > limit) {
