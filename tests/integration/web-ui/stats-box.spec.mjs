@@ -653,11 +653,20 @@ test.describe('the slide', () => {
 
     test('takes 0.3 s each way with motion on, the box and the card as one, and none with it reduced', async ({ page, server }) => {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
-        // A phone's screen with some room left under the card, and less than the box needs.
         await page.setViewportSize({ width: 390, height: 720 });
         const held = await openHeld(page, server, [madeUpFile('Sliding é.bin', 30 * MiB, 951)]);
         await stepThroughSlides(page);
-        const stop = await startHeld(page, held);
+        await page.locator('#download-button').click();
+        await expect.poll(held.count, { message: 'the answer with its bytes' }).toBe(1);
+        await expect(page.locator('#progress-text')).toBeVisible();
+        // A screen with some room left under the card, and less than the box needs, whatever the page's font.
+        const content = await page.evaluate(() => {
+            const { paddingTop, paddingBottom } = getComputedStyle(document.body);
+            return document.querySelector('main .container-main').offsetHeight + document.querySelector('.footer').offsetHeight
+                + parseFloat(paddingTop) + parseFloat(paddingBottom);
+        });
+        await page.setViewportSize({ width: 390, height: Math.ceil(content) + 50 });
+        const stop = trickleThrough(held, 0, 64 * 1024);
         await out(page);
         await expect.poll(async () => (await slides(page)).length).toBe(1);
         const [coming] = await slides(page);
@@ -732,7 +741,7 @@ test('its lines meet the card, every label is on one line on a small phone, and 
         focusable: el.querySelectorAll('a, button, input, [tabindex]').length,
     }))).toEqual({ order: true, icons: true, live: false, focusable: 0 });
 
-    for (const width of [320, 375, 1280]) {
+    for (const width of [320, 360, 375, 390, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         for (const tone of ['primary', 'warning', 'danger', 'success', 'secondary']) {
             const gaps = await page.locator('#status-card').evaluate(async (card, border) => {
