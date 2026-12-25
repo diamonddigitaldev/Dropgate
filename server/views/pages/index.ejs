@@ -4,6 +4,7 @@
 <head>
   <%- include('../partials/head-meta') %>
     <link rel="stylesheet" href="/css/index.css" />
+    <link rel="stylesheet" href="/css/stats-box.css" />
     <link rel="stylesheet" href="/css/code-input.css" />
     <link rel="stylesheet" href="/css/tooltips.css" />
 
@@ -171,6 +172,7 @@
             <button class="btn btn-secondary mt-3" id="cancelStandardUpload" type="button" style="display: none;">Cancel</button>
             <button class="btn btn-secondary mt-3" id="cancelP2PSend" type="button" style="display: none;">Cancel</button>
           </div>
+          <%- include('../partials/stats-box') %>
         </div>
 
         <div id="p2pWaitCard" class="card shadow-sm mt-4 border border-primary" hidden>
