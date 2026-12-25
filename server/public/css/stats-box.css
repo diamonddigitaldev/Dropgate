@@ -131,12 +131,15 @@ main.stats-away::before {
   }
 }
 
-/* The smallest phones: a little smaller, each tile as wide as it needs, so everything stays on one line. */
-@media (max-width: 374.98px) {
+/* Narrow phones: each tile is as wide as it needs, so everything stays on one line in any font. */
+@media (max-width: 389.98px) {
   .stats {
     grid-template-columns: repeat(3, auto);
   }
+}
 
+/* The smallest: a little smaller too. */
+@media (max-width: 374.98px) {
   .stats > div {
     padding-inline: 0.1rem;
   }
