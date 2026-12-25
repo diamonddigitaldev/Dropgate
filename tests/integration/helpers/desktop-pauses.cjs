@@ -9,9 +9,11 @@
 //   { at, pid, event: 'page-stopped', page, renderer, since }  a page hasn't answered for STOPPED_MS:
 //                                                              its file, its process, and when it was asked
 //   { at, pid, event: 'page-answered', page, renderer, since, ms }  it answered, that long after
+//   { at, pid, event: 'page-gone', page, renderer, since, ms }  or it went, that long after: closed, crashed or navigated
 //   { at, pid, event: 'main-stopped', ms }                     main itself did nothing for that long
 // A pause can have begun up to 250 ms before the page was asked, so it may be
-// that much longer than ms.
+// that much longer than ms. One that began while main was late to ask is counted
+// from when main was back.
 //
 // The trace is Chromium's own, kept in memory with only its latest part, and
 // written to disk only when a test asks (globalThis.__dropgateSaveTrace).
@@ -31,6 +33,13 @@ module.exports = function watchPauses(record) {
     /** Each page being asked, by its web contents: what it was last asked, until it answers. */
     const pages = new Map();
 
+    /** Write down how a pause that was told of ended. */
+    function over(asked, event) {
+        if (!asked?.told) return;
+        const { page, renderer, since } = asked;
+        record({ event, page, renderer, since, ms: Date.now() - since });
+    }
+
     function ask(contents) {
         const asked = { page: path.basename(new URL(contents.getURL()).pathname), renderer: contents.getOSProcessId(), since: Date.now(), told: false };
         pages.set(contents, asked);
@@ -38,10 +47,15 @@ module.exports = function watchPauses(record) {
             // Asked again since (main had stopped), or gone.
             if (pages.get(contents) !== asked) return;
             pages.set(contents, null);
-            const { page, renderer, since, told } = asked;
-            if (answered && told) record({ event: 'page-answered', page, renderer, since, ms: Date.now() - since });
+            over(asked, answered ? 'page-answered' : 'page-gone');
         };
         contents.mainFrame.executeJavaScript('0').then(() => done(true), () => done(false));
+    }
+
+    /** A page is going, or its process has gone: what it was asked may never be answered. */
+    function gone(contents) {
+        over(pages.get(contents), 'page-gone');
+        pages.delete(contents);
     }
 
     let last = Date.now();
@@ -52,9 +66,14 @@ module.exports = function watchPauses(record) {
         if (late > STOPPED_MS) record({ event: 'main-stopped', ms: late });
         for (const [contents, asked] of pages) {
             if (contents.isDestroyed()) {
-                pages.delete(contents);
+                gone(contents);
             } else if (!asked) {
-                ask(contents);
+                try {
+                    ask(contents);
+                } catch {
+                    // Its frame is being replaced: it's asked at the next turn.
+                    pages.set(contents, null);
+                }
             } else if (late > ASK_MS && !asked.told) {
                 // Main was the one that stopped: the page's answer may be waiting for it.
                 asked.since = now;
@@ -67,11 +86,11 @@ module.exports = function watchPauses(record) {
 
     app.on('web-contents-created', (_event, contents) => {
         contents.on('dom-ready', () => pages.set(contents, null));
-        // Its page is going, or its process has gone: what it was asked may never be answered.
-        const gone = () => pages.delete(contents);
-        contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) gone(); });
-        contents.on('render-process-gone', gone);
-        contents.on('destroyed', gone);
+        contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) gone(contents); });
+        // A navigation can be cancelled, and the page stay.
+        contents.on('did-stop-loading', () => { if (!pages.has(contents)) pages.set(contents, null); });
+        contents.on('render-process-gone', () => gone(contents));
+        contents.on('destroyed', () => gone(contents));
     });
 
     const tracing = app.whenReady().then(() => contentTracing.startRecording({
@@ -83,9 +102,11 @@ module.exports = function watchPauses(record) {
     }));
     // Said when the trace is asked for, below.
     tracing.catch(() => {});
-    /** End the trace and write it to a file. It can be done once in each run of the app. */
+    /** End the trace, write it to a file, and say when it ended. It can be done once in each run of the app. */
     globalThis.__dropgateSaveTrace = async (file) => {
         await tracing;
+        const at = Date.now();
         await contentTracing.stopRecording(file);
+        return at;
     };
 };

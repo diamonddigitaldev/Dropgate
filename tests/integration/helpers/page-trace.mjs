@@ -5,18 +5,20 @@
 // whole trace at https://ui.perfetto.dev, which reads it in the browser.
 import fs from 'node:fs';
 
-/** Each field of a protobuf message: its number, and its value (a number, or the bytes of anything longer). */
+/** Each field of a protobuf message: its number, and its value (a number, a BigInt past 53 bits, or the bytes of anything longer). */
 function* fields(bytes) {
     let at = 0;
-    // Precise to 53 bits: enough for a time in ns, and to tell two IDs apart.
+    // Exact, past 53 bits too: the IDs of one process's threads can differ in only their last bits.
     const varint = () => {
+        const start = at;
         let value = 0;
         for (let scale = 1; at < bytes.length; scale *= 128) {
             const byte = bytes[at++];
             value += (byte & 127) * scale;
             if (byte < 128) break;
         }
-        return value;
+        if (Number.isSafeInteger(value)) return value;
+        return bytes.subarray(start, at).reduceRight((sum, byte) => (sum << 7n) | BigInt(byte & 127), 0n);
     };
     while (at < bytes.length) {
         const key = varint();
@@ -38,14 +40,13 @@ const END = 2;
 const RESTARTS = 1;
 
 /**
- * The work on a process's main thread, as the trace has it: each piece's name,
+ * The work on each page's main thread, as the trace has it: each piece's name,
  * how deep it is inside others, and when it began and ended, in ms from the
  * trace's last event (so 0 or less). A piece still going has no end.
  * @param {string} file
- * @param {number} pid - The page's process.
- * @returns {{ name: string, depth: number, from: number, to: number | null }[]}
+ * @returns {Map<number, { name: string, depth: number, from: number, to: number | null }[]>} By the page's process.
  */
-export function mainThreadWork(file, pid) {
+export function mainThreadWork(file) {
     // Each writer (a thread, as a rule) numbers its names and times by itself.
     const writers = new Map();
     const threads = new Map();
@@ -53,6 +54,13 @@ export function mainThreadWork(file, pid) {
     let last = 0;
     for (const [, packet] of fields(fs.readFileSync(file))) {
         const { 6: clocks, 8: time, 10: writerId, 11: event, 12: names, 13: flags = 0, 58: clock, 59: defaults, 60: track } = message(packet);
+        if (track) {
+            const { 1: id, 4: thread } = message(track);
+            if (thread) {
+                const { 1: process, 5: name } = message(thread);
+                threads.set(id, { process, name: String(name ?? '') });
+            }
+        }
         // The writer's names and times start again.
         if (flags & RESTARTS) writers.set(writerId, { names: new Map(), track: undefined, clock: undefined, times: new Map() });
         const writer = writers.get(writerId);
@@ -77,35 +85,34 @@ export function mainThreadWork(file, pid) {
                 writer.names.set(id, String(name));
             }
         }
-        if (track) {
-            const { 1: id, 4: thread } = message(track);
-            if (thread) {
-                const { 1: process, 5: name } = message(thread);
-                threads.set(id, { process, name: String(name ?? '') });
-            }
-        }
-        if (!event) continue;
-        const { 9: type, 10: nameId, 11: on = writer.track, 23: ownName } = message(event);
+        // Its time can be a step from the packet before, so each one counts, an event or not.
         const source = writer.times.get(clock ?? writer.clock);
         let at = time;
         if (source) {
             at = (time ?? 0) * source.unit + (source.incremental ? source.now : 0);
             if (source.incremental) source.now = at;
         }
+        if (!event) continue;
+        const { 9: type, 10: nameId, 11: on = writer.track, 23: ownName } = message(event);
         last = Math.max(last, at);
         if (type === BEGIN || type === END) events.push({ on, type, at, name: ownName ? String(ownName) : writer.names.get(nameId) ?? 'unnamed' });
     }
-    const work = [];
-    const open = [];
+    const work = new Map();
+    const open = new Map();
     for (const { on, type, at, name } of events) {
         const thread = threads.get(on);
-        if (thread?.process !== pid || thread.name !== 'CrRendererMain') continue;
+        if (thread?.name !== 'CrRendererMain') continue;
+        if (!work.has(thread.process)) {
+            work.set(thread.process, []);
+            open.set(thread.process, []);
+        }
+        const inside = open.get(thread.process);
         const ms = (at - last) / 1e6;
         if (type === BEGIN) {
-            const piece = { name, depth: open.length, from: ms, to: null };
-            open.push(piece);
-            work.push(piece);
-        } else if (open.length) open.pop().to = ms;
+            const piece = { name, depth: inside.length, from: ms, to: null };
+            inside.push(piece);
+            work.get(thread.process).push(piece);
+        } else if (inside.length) inside.pop().to = ms;
     }
     return work;
 }

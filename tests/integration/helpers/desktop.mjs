@@ -135,7 +135,7 @@ export class DesktopApp {
         this.app = app;
         this.eventsFile = eventsFile;
         this.netLog = netLog;
-        /** How its process ended, once it has: { code, signal }. */
+        /** How its process ended, once it has, and when: { code, signal, at }. */
         this.ended = null;
         /** The end of what it wrote to stderr, but D-Bus's complaints: a crash's own lines are there. */
         this.stderr = [];
@@ -143,7 +143,7 @@ export class DesktopApp {
         /** Kept, as Playwright no longer gives it once the app has quit. */
         this.child = child;
         child.once('exit', (code, signal) => {
-            this.ended = { code, signal };
+            this.ended = { code, signal, at: Date.now() };
         });
         child.stderr?.on('data', (chunk) => {
             const lines = String(chunk).split(/\r?\n/).filter((line) => line.trim() && !/dbus\/(bus|object_proxy)\.cc/.test(line));
@@ -478,22 +478,39 @@ class Desktop {
             const file = path.join(dir, `run-${i + 1}.pftrace`);
             let saved = null;
             let unsaved = 'the app had quit';
+            let work = null;
             if (run.running) {
                 fs.mkdirSync(dir, { recursive: true });
-                const saving = run.app.evaluate((_electron, to) => globalThis.__dropgateSaveTrace(to), file).then(() => null, (err) => err.message.split('\n')[0]);
-                unsaved = await Promise.race([saving, sleep(10_000).then(() => 'main didn\'t answer within 10 s')]);
-                if (!unsaved) saved = Date.now();
+                try {
+                    saved = await Promise.race([
+                        run.app.evaluate((_electron, to) => globalThis.__dropgateSaveTrace(to), file),
+                        sleep(10_000).then(() => { throw new Error('main didn\'t answer within 10 s'); }),
+                    ]);
+                } catch (err) {
+                    unsaved = err.message.split('\n')[0];
+                }
             }
             lines.push(`  run ${i + 1}: ${saved ? `its trace is ${path.basename(file)}, in the test's results (open it at https://ui.perfetto.dev)` : `no trace (${unsaved})`}`);
 
             const events = run.events();
-            const answers = events.filter(({ event }) => event === 'page-answered');
+            const ends = events.filter(({ event }) => event === 'page-answered' || event === 'page-gone');
+            const now = saved ?? run.ended?.at ?? Date.now();
             for (const { at, event, page, renderer, since, ms: length } of events) {
                 if (event === 'main-stopped') lines.push(`  ${ms(at - length)}  main stopped for ${length} ms`);
                 if (event !== 'page-stopped') continue;
-                const answer = answers.find((e) => e.renderer === renderer && e.since === since);
-                lines.push(`  ${ms(since)}  ${page} ${answer ? `stopped for ${answer.ms} ms` : `stopped, and still hadn't answered ${(saved ?? Date.now()) - since} ms later`}`);
-                if (saved) lines.push(...workDuring(file, renderer, { saved, from: since - 250, to: answer ? since + answer.ms : saved }, ms));
+                const end = ends.find((e) => e.renderer === renderer && e.since === since);
+                const how = end?.event === 'page-answered' ? `stopped for ${end.ms} ms`
+                    : end ? `stopped, and went without answering ${end.ms} ms later`
+                        : `stopped, and still hadn't answered ${now - since} ms later${run.ended && !saved ? ', when the app ended' : ''}`;
+                lines.push(`  ${ms(since)}  ${page} ${how}`);
+                if (!saved) continue;
+                try {
+                    // Read once, however many pauses there were.
+                    work ??= mainThreadWork(file);
+                    lines.push(...workDuring(work.get(renderer) ?? [], { saved, from: since - 250, to: end ? since + end.ms : saved }, ms));
+                } catch (err) {
+                    lines.push(`    (couldn't read its trace: ${err.message.split('\n')[0]})`);
+                }
             }
         }
         return lines.join('\n') || '  the app wasn\'t launched';
@@ -584,21 +601,14 @@ class Desktop {
 /**
  * A page's longer pieces of work while it wasn't answering, from the app's
  * trace, each inside the one before it, for the report.
- * @param {string} file - The trace.
- * @param {number} renderer - The page's process.
- * @param {{ saved: number, from: number, to: number }} when - When the trace was written, and the pause's own start and end.
+ * @param {{ name: string, depth: number, from: number, to: number | null }[]} work - The page's work, from the trace.
+ * @param {{ saved: number, from: number, to: number }} when - When the trace ended, and the pause's own start and end.
  * @param {(at: number) => string} ms
  */
-function workDuring(file, renderer, { saved, from, to }, ms) {
-    let work;
-    try {
-        work = mainThreadWork(file, renderer);
-    } catch (err) {
-        return [`    (couldn't read its trace: ${err.message.split('\n')[0]})`];
-    }
+function workDuring(work, { saved, from, to }, ms) {
     const long = work.map((piece) => ({ ...piece, from: saved + piece.from, to: piece.to === null ? null : saved + piece.to }))
         .filter((piece) => piece.from < to && (piece.to ?? saved) > from && (piece.to === null || piece.to - piece.from >= 100));
-    if (!long.length) return ['    (its trace has no long piece of work then)'];
+    if (!long.length) return ['    (its trace has no long piece of work then: there was none, or newer events have taken its place)'];
     return long.slice(0, 40).map((piece) => `    ${'  '.repeat(piece.depth)}${piece.name}: from ${ms(piece.from)}, ${piece.to === null ? 'still going' : `for ${Math.round(piece.to - piece.from)} ms`}`);
 }
 
@@ -924,7 +934,8 @@ export const test = base.extend({
             expect.soft(desktop.elsewhere, "requests the desktop app made that weren't to the test's server").toEqual([]);
             const appRequests = desktop.appRequests();
             // Before the app is closed, which would end what a page is doing. Only for a test that has failed by now: a passing one saves nothing.
-            const pauses = testInfo.status === testInfo.expectedStatus ? '  not looked at: the test had passed until the app was closed' : await desktop.pauses(testInfo.outputDir);
+            const pauses = testInfo.status === testInfo.expectedStatus ? '  not looked at: the test had passed until the app was closed'
+                : await desktop.pauses(testInfo.outputDir).catch((err) => `  (couldn't look: ${err.message.split('\n')[0]})`);
             // Quitting finishes each run's net log.
             await close();
             // An error box is what a person sees of an uncaught exception in main: the preload writes each one down instead.
