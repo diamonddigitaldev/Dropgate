@@ -145,14 +145,20 @@ export function mountStatsBox() {
     track({ speedLabel, encrypted = true }) {
       const key = {};
       let state = null;
+      let before = 0;
       let ended = false;
       return {
-        /** @param {{ done: number, total: number, state: 'moving' | 'stalled' | 'waiting' | 'finishing' }} progress */
+        /**
+         * @param {{ done: number, total: number, state: 'moving' | 'stalled' | 'waiting' | 'finishing', since?: number }} progress -
+         * `since`: moving again, and what has come since the last report took from then.
+         */
         update(progress) {
           if (ended) return;
           const { done, total } = progress;
           // Until it has moved, it's still starting.
           if (!started.has(key) && progress.state !== 'moving') return;
+          if (progress.since !== undefined) stats.update(key, { done: before, total, state: 'moving' }, progress.since);
+          before = done;
           stats.update(key, { done, total, state: progress.state === 'finishing' ? 'waiting' : progress.state }, Date.now());
           const changed = state !== progress.state;
           state = progress.state;

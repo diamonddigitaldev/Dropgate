@@ -534,6 +534,9 @@ test.describe('an upload', () => {
 test.describe('an upload that loses its connection', () => {
     test.use({ serverEnv: { ...SERVER, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
 
+    /** While `gone()`, the server gives the page no answer to whether it's there. */
+    const unanswered = (page, gone) => page.route('**/api/info', (route) => (gone() ? route.abort('connectionrefused') : route.continue()).catch(() => { }));
+
     test('says Reconnecting… and what is left through every try, never flickering, and then how far it has got', async ({ page }) => {
         test.setTimeout(2 * 60_000);
         await page.goto('/');
@@ -550,6 +553,7 @@ test.describe('an upload that loses its connection', () => {
             await new Promise((resolve) => { setTimeout(resolve, 100); });
             return route.continue().catch(() => { });
         });
+        await unanswered(page, () => gone);
         const title = page.locator('#progressTitle');
         const line = page.locator('#progressSub');
         const files = [madeUpFile('Cut off é.bin', 9_000_000, 923), madeUpFile('Cut off too é.bin', 9_000_000, 924)];
@@ -602,6 +606,70 @@ test.describe('an upload that loses its connection', () => {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
 
+    test('says it goes on once the server answers, with its lost piece still being sent, and its speed as soon as that is taken', async ({ page }) => {
+        test.setTimeout(2 * 60_000);
+        await page.goto('/');
+        let gone = false;
+        let tries = 0;
+        let slow = null;
+        let after = null;
+        let began = 0;
+        await page.route('**/api/v4/upload/chunks/*', async (route) => {
+            if (gone) {
+                tries += 1;
+                return route.abort('connectionrefused').catch(() => { });
+            }
+            if (tries === 0) await new Promise((resolve) => { setTimeout(resolve, 100); });
+            // Back on a slow link: the lost piece takes until it's let go, and so does the one after.
+            else if (!slow) {
+                began = Date.now();
+                await new Promise((resolve) => { slow = resolve; });
+            } else if (!after) await new Promise((resolve) => { after = resolve; });
+            return route.continue().catch(() => { });
+        });
+        await unanswered(page, () => gone);
+        const title = page.locator('#progressTitle');
+        await startUpload(page, madeUpFile('Cut off, slow é.bin', 6 * MiB, 927));
+        await expect(page.locator('#stats-encryption')).toBeVisible({ timeout: 15_000 });
+        await page.evaluate(() => {
+            const heading = document.getElementById('progressTitle');
+            window.said = [heading.textContent];
+            new MutationObserver(() => {
+                if (window.said.at(-1) !== heading.textContent) window.said.push(heading.textContent);
+            }).observe(heading, { childList: true, characterData: true, subtree: true });
+        });
+
+        gone = true;
+        await expect(title).toHaveText('Reconnecting…');
+        // Tries that fail again change nothing.
+        await expect.poll(() => tries, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+        await expect(title).toHaveText('Reconnecting…');
+        gone = false;
+        await expect.poll(() => slow !== null, { message: 'the lost piece being sent again', timeout: 30_000 }).toBe(true);
+        await expect(title).toHaveText('Uploading…');
+        await expect(page.locator('#progressSub')).toHaveText(/^\d+%$/);
+        await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'primary', 'the server answers:');
+        // Nothing has been taken yet, so there's no speed to tell.
+        await page.waitForTimeout(3_000);
+        expect(await tiles(page)).toEqual([['Upload Speed', DASH], ['ETA', DASH], ['Encryption', 'End-to-End']]);
+        expect(await page.evaluate(() => window.said)).toEqual(['Uploading…', 'Reconnecting…', 'Uploading…']);
+
+        slow();
+        await expect.poll(() => after !== null, { message: 'the next piece' }).toBe(true);
+        const took = (Date.now() - began) / 1000;
+        await expect(page.locator('#stats-speed')).toHaveText(SPEED, { timeout: 5_000 });
+        await expect(page.locator('#stats-eta')).toHaveText(ETA);
+        const [, number, unit] = /^([\d.]+) (KB|MB)\/s$/.exec(await page.locator('#stats-speed').innerText());
+        const speed = Number(number) * (unit === 'MB' ? MiB : 1024);
+        // One piece, in the time it took: never more, though it may be a little less by now.
+        expect(speed).toBeLessThan((65_536 / took) * 1.15);
+        expect(speed).toBeGreaterThan((65_536 / took) * 0.5);
+        after();
+        await page.locator('#cancelStandardUpload').click();
+        await expect(page.locator('#startBtn')).toBeVisible();
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
     test('as it finishes says Reconnecting… too, but not for one lost and back before that', async ({ page }) => {
         await page.goto('/');
         const upload = '**/api/v4/upload/';
@@ -642,6 +710,7 @@ test.describe('an upload that loses its connection', () => {
             await new Promise((resolve) => { setTimeout(resolve, 100); });
             return gone ? route.abort('connectionrefused').catch(() => { }) : route.continue().catch(() => { });
         });
+        await unanswered(page, () => gone);
         await startUpload(page, madeUpFile('Cut off and paused é.bin', 6_000_000, 925));
         await expect(page.locator('#progressSub')).toHaveText(/^[1-9]\d*%$/);
         gone = true;
