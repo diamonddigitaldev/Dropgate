@@ -27,7 +27,6 @@ const BORDERS = Object.values(StatusType).map((status) => `border-${status}`);
 export const Icons = {
   // Download states
   DOWNLOAD: 'download',
-  DOWNLOAD_ENCRYPTED: 'shield_lock',
 
   // P2P states
   SYNC: 'sync_alt',
@@ -42,6 +41,7 @@ export const Icons = {
   SUCCESS: 'check_circle',
   ERROR: 'error',
   WARNING: 'warning',
+  RECONNECTING: 'sync_problem',
 };
 
 /**
@@ -181,6 +181,28 @@ export function setStatusWarning({
     status: StatusType.WARNING,
     icon,
     title,
+    message,
+  });
+}
+
+/**
+ * Set status card to reconnecting state, with how long is left
+ */
+export function setStatusReconnecting({
+  card,
+  iconContainer,
+  titleEl,
+  messageEl,
+  message = '',
+}) {
+  updateStatusCard({
+    card,
+    iconContainer,
+    titleEl,
+    messageEl,
+    status: StatusType.WARNING,
+    icon: Icons.RECONNECTING,
+    title: 'Reconnecting…',
     message,
   });
 }

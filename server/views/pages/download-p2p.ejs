@@ -4,6 +4,7 @@
 <head>
   <%- include('../partials/head-meta') %>
   <link rel="stylesheet" href="/css/download-common.css" />
+  <link rel="stylesheet" href="/css/stats-box.css" />
   <link rel="stylesheet" href="/css/code-input.css" />
 
   <script src="/vendor/streamsaver/streamsaver.js"></script>
@@ -42,6 +43,10 @@
               <div class="col-md-6">
                 <div id="file-size-label" class="file-label">File size</div>
                 <div class="file-value" id="file-size"></div>
+              </div>
+              <div class="col-md-6">
+                <div class="file-label">Encryption</div>
+                <div class="file-value">End-to-End Encrypted</div>
               </div>
             </div>
 
@@ -83,6 +88,7 @@
             <button id="receive-more-button" class="btn btn-secondary" type="button" hidden>Receive More Files</button>
           </div>
         </div>
+        <%- include('../partials/stats-box') %>
       </div>
 
       <%# A bare /p2p, or a code that didn't connect: the code entry. %>
@@ -91,11 +97,6 @@
           <h2 class="h5 fw-semibold mb-3">Enter Sharing Code</h2>
           <%- include('../partials/code-entry') %>
         </div>
-      </div>
-
-      <div id="how-it-works" class="text-body-secondary mt-4">
-        <strong>How does this work?</strong><br>
-        <p class="mb-0">Your browser connects straight to the sender. The server never sees the files.</p>
       </div>
     </div>
   </main>

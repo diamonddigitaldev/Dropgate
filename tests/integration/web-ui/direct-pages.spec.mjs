@@ -90,7 +90,7 @@ async function underWay(page, otherContext, file) {
     // A test that cancels or closes a page never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await receiverSays(receiver, 'Receiving Transfer…');
+    await receiverSays(receiver, 'Receiving…', /^\d+% · Keep this tab open\.$/);
     return { sent, receiver, downloaded };
 }
 
@@ -101,7 +101,7 @@ test.describe("a link's page", () => {
         '/vendor/material-icons/round.css', '/vendor/material-icons/material-icons-round.woff2', '/vendor/material-icons/material-icons-round.woff',
         '/vendor/streamsaver/streamsaver.js', '/vendor/bootstrap/bootstrap.min.js', '/js/theme.js', '/js/download-p2p.js', '/js/dropgate-core.js',
         '/js/page-common.js', '/js/status-card.js', '/js/code-input.js', '/js/modals.js', '/js/blob-sink.js', '/assets/icon.png',
-        '/assets/favicon.ico', '/manifest.json',
+        '/assets/favicon.ico', '/manifest.json', '/css/stats-box.css', '/js/stats-box.js', '/js/transfer-stats.js',
     ]);
 
     test('asks nothing of anyone until Connect, even 30 s on, shows nothing of the files, and the sender learns of the receiver only after Connect', async ({ page, otherContext, server }) => {
@@ -452,7 +452,7 @@ test("a link that isn't a whole one says so as a transfer's, in red, and offers 
     await expect(page.locator('#code-card')).toBeVisible();
 });
 
-test('a direct send says "Transfer Starting…" while it opens the transfer', async ({ page }) => {
+test('a direct send says "Starting Transfer…" while it opens the transfer', async ({ page }) => {
     // The rendezvous never answers, so the send stays where it starts.
     await page.routeWebSocket('**/api/v4/rendezvous', () => {});
     await page.goto('/');
@@ -460,7 +460,7 @@ test('a direct send says "Transfer Starting…" while it opens the transfer', as
     await page.locator('#modeP2P').click();
     await page.locator('#fileInput').setInputFiles([madeUpFile('Not yet.bin', 1_000, 70)]);
     await page.locator('#startBtn').click();
-    await senderShows(page, 'Transfer Starting…', 'Opening the transfer…');
+    await senderShows(page, 'Starting Transfer…', 'Opening the transfer…');
 });
 
 test('Decline on the receive page: nothing is downloaded, and the sender reads that the receiver declined', async ({ page, otherContext }) => {

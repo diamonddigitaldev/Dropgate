@@ -23,31 +23,24 @@
   margin-top: 1.25rem;
 }
 
+/* With nothing to say, the download page's line keeps its height, so nothing
+   under it moves as it's filled. */
+#status-message:empty::before {
+  content: "\200b";
+}
+
 .progress-info {
   font-size: 0.875rem;
   margin-top: 0.5rem;
 }
 
 /* Nothing empty or hidden keeps room at the bottom of the status card, so its
-   space below matches its space above. The direct page's #meta keeps its line
-   only while Pause, Resume or Cancel is under it, so "Stalled" moves nothing. */
+   space below matches its space above. */
 #progress-file-name:empty,
 #meta:empty {
   display: none;
 }
 
-#meta:empty:has(+ #transfer-actions > :not([hidden])) {
-  display: block;
-}
-
 #transfer-actions:not(:has(> :not([hidden]))) {
   display: none !important;
-}
-
-/* Info statements (trust, encryption, how-it-works) */
-#trust-statement,
-#encryption-statement,
-#how-it-works {
-  font-size: 0.9rem;
-  opacity: 0.85;
 }

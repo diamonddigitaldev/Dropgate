@@ -13,7 +13,8 @@
 //   browser's own downloads, StreamSaver), and the page's one button for each
 //   step ("Start Upload", "Start Download", "Download All as ZIP"), where the
 //   desktop app has one on each upload's card. So are a tab's title ("42% -
-//   Dropgate", the number first, as a narrow tab shows it) and a link from an
+//   Dropgate", the number first, as a narrow tab shows it), how far an upload
+//   has got ("42%", under a title that says "Uploading…"), and a link from an
 //   older version, which the server can't open and the app can't download.
 // - The Web UI's own words keep the house's rules, as the desktop app's do
 //   (copy.test.mjs): a one-character ellipsis, a capital after a colon, Title
@@ -115,7 +116,6 @@ const PAIRS = [
     { what: "a prompt's no", text: 'Cancel', desktop: 'kit', web: 'views/pages/index.ejs' },
     // An upload under way.
     { what: 'an upload starting', text: 'Starting…', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
-    { what: 'an upload under way', text: `Uploading ${X}%${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'which file of several is going', text: ` · File ${X} of ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'an upload paused', text: `Paused. Kept until ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'Pause', text: 'Pause', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
@@ -159,10 +159,10 @@ function mismatches(pairs, words) {
 }
 
 test('the checks read every script and page of the Web UI\'s own, with their words: its EJS read as a browser shows it', () => {
-    assert.deepEqual(webSources().sort(), ['public/js/account.js', 'public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
-        'public/js/status-card.js', 'public/js/theme.js', 'public/js/tooltips.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
+    assert.deepEqual(webSources().sort(), ['public/js/account.js', 'public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/follow-download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
+        'public/js/stats-box.js', 'public/js/status-card.js', 'public/js/theme.js', 'public/js/tooltips.js', 'public/js/transfer-stats.js', 'public/js/upload-connection.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
         'views/pages/index.ejs', 'views/pages/older-version.ejs', 'views/partials/account-dialogs.ejs', 'views/partials/accounts-view-dialogs.ejs', 'views/partials/accounts-view.ejs', 'views/partials/code-entry.ejs', 'views/partials/footer.ejs', 'views/partials/head-meta.ejs', 'views/partials/header.ejs', 'views/partials/insecure-banner.ejs', 'views/partials/older-version.ejs',
-        'views/partials/plain-http-warning.ejs', 'views/scripts/accounts-view.js']);
+        'views/partials/plain-http-warning.ejs', 'views/partials/stats-box.ejs', 'views/scripts/accounts-view.js']);
     assert.deepEqual(pageText('<p class="a">Drag &amp; Drop <%# a comment %>Files Here</p><%- include(\'x\') %><b title="It&#39;s">x</b>').map(({ text }) => text),
         ['Drag & Drop Files Here', 'x', "It's"]);
     assert.ok(realWords('desktop', 'kit').has('Select Files'), "the kit's page script is read");

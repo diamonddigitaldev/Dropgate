@@ -1,7 +1,9 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
-import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp } from './page-common.js';
+import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, wholePercent } from './page-common.js';
+import { directState, mountStatsBox } from './stats-box.js';
+import { followConnection } from './upload-connection.js';
 import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
 
 const $ = (id) => document.getElementById(id);
@@ -116,7 +118,7 @@ let currentTransferProgress = null; // { percent, doneBytes, totalBytes }
 
 const updateTitleProgress = (percent) => {
   if (percent > 1 && percent < 100) {
-    document.title = `${Math.floor(percent)}% - ${originalTitle}`;
+    document.title = `${wholePercent(percent)} - ${originalTitle}`;
   } else {
     document.title = originalTitle;
   }
@@ -141,8 +143,9 @@ document.addEventListener('visibilitychange', () => {
 
 // On a server with accounts, an upload or a direct send asks the page's sign-in (account.js).
 const coreClient = pageClient({ auth: accountAuth });
-/** Counts a direct send's time left down while it's reconnecting. */
+/** Counts the time left down while an upload or a direct send is reconnecting. */
 const reconnectTimer = everySecond();
+const statsBox = mountStatsBox();
 
 // The desktop app's words, wherever the two say the same thing, and its copy
 // rules (client/test/webui-wording.test.mjs checks both).
@@ -273,6 +276,9 @@ function paintPanels() {
   const which = away ? null : panelShown;
   setHidden(els.panels, which !== 'main');
   setHidden(els.progressCard, which !== 'progress');
+  // How it ended has a card of its own, and the stats box goes back in from there.
+  if (panelShown === 'progress') statsBox.moveTo(els.progressCard);
+  else if (panelShown === 'share') statsBox.moveTo(els.shareCard);
   setHidden(els.p2pWaitCard, which !== 'p2pwait');
   setHidden(els.shareCard, which !== 'share');
   setHidden(els.tagline, away);
@@ -284,6 +290,7 @@ function paintPanels() {
 function setAway(on) {
   away = on;
   paintPanels();
+  statsBox.setAway(on);
 }
 
 function updateFileUI() {
@@ -916,8 +923,9 @@ async function startStandardUpload() {
   const lifetimeMs = lifetimeMsFromUI();
   els.tagline.textContent = 'Standard Upload';
 
-  showProgress({ title: 'Uploading', sub: 'Starting…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'cloud_upload', iconColor: 'text-primary' });
+  showProgress({ title: 'Uploading…', sub: 'Starting…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'cloud_upload', iconColor: 'text-primary' });
 
+  const counted = statsBox.track({ speedLabel: 'Upload Speed', encrypted: encrypt });
   try {
     const upload = coreClient.hosted.upload({
       files,
@@ -928,20 +936,25 @@ async function startStandardUpload() {
 
     // Where the upload is, as the desktop app's card says it: while its chunks
     // go, how far, and with several files, which of how many; otherwise core's step.
-    upload.subscribe((snapshot) => {
+    const connection = followConnection({ ask: serverAnswers, changed: () => render(upload.snapshot) });
+    const render = (snapshot) => {
       const { phase, text, percent, fileIndex, status, deadline } = snapshot;
       const p = (typeof percent === 'number') ? percent : 0;
       const paused = status === 'paused';
+      const { reconnecting, since } = connection.follow(snapshot);
+      reconnectTimer(reconnecting, () => render(upload.snapshot));
       let sub = tidy(text || phase) || 'Starting…';
-      if (phase === 'chunk' && typeof percent === 'number') {
+      if (reconnecting) {
+        sub = `${formatTimeLeft(deadline)} left.`;
+      } else if (['chunk', 'retry-wait', 'retry'].includes(phase) && typeof percent === 'number') {
         const of = files.length > 1 && Number.isInteger(fileIndex) ? ` · File ${fileIndex + 1} of ${files.length}` : '';
-        sub = `Uploading ${Math.floor(percent)}%${of}`;
+        sub = `${wholePercent(percent)}${of}`;
       }
       // Paused, the server holds the upload until its deadline, and nothing resumes it but Resume.
       if (paused && text === 'Paused.' && deadline) sub = `Paused. Kept until ${formatDeadline(deadline)}.`;
-      const view = paused
-        ? { title: 'Upload Paused', icon: 'pause_circle', iconColor: 'text-warning' }
-        : { title: 'Uploading', icon: 'cloud_upload', iconColor: 'text-primary' };
+      let view = { title: 'Uploading…', icon: 'cloud_upload', iconColor: 'text-primary' };
+      if (paused) view = { title: 'Upload Paused', icon: 'pause_circle', iconColor: 'text-warning' };
+      else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning' };
 
       // Update title and store progress for visibility handler
       if (paused) document.title = `Paused - ${originalTitle}`;
@@ -963,7 +976,9 @@ async function startStandardUpload() {
         totalBytes: totalSize,
       });
       showPauseControls(snapshot);
-    });
+      counted.update({ done: snapshot.processedBytes ?? 0, total: totalSize, state: uploadState(snapshot), since });
+    };
+    upload.subscribe(render);
 
     // Store the upload and show cancel button
     state.upload = upload;
@@ -983,16 +998,19 @@ async function startStandardUpload() {
     resetTitleProgress();
 
     if (outcome.status === 'completed') {
-      showProgress({ title: 'Uploading', sub: encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', percent: 100, doneBytes: totalSize, totalBytes: totalSize, icon: 'cloud_upload' });
+      showProgress({ title: 'Uploading…', sub: encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', percent: 100, doneBytes: totalSize, totalBytes: totalSize, icon: 'cloud_upload' });
       // The manage token, for this page's Delete: in its memory only.
       const { id, manageToken } = outcome.value;
       state.uploaded = { id, manageToken, name: nameOf(files) };
       showShare({ link: outcome.value.downloadUrl });
+      counted.end();
     } else if (outcome.status === 'cancelled') {
       showToast('Upload cancelled.', 'warning');
       resetToMain();
+      counted.end({ cut: true });
     } else {
       showUploadFailed(outcome.error, totalSize);
+      counted.end();
     }
   } catch (err) {
     // Only an upload that never started gets here, such as one with no files.
@@ -1001,7 +1019,24 @@ async function startStandardUpload() {
     state.upload = null;
     resetTitleProgress();
     showUploadFailed(err, totalSize);
+    counted.end();
   }
+}
+
+/** Whether the server answers now. An answer of its own is enough, whatever it says; a proxy with no server behind it gives a 5xx. */
+async function serverAnswers(signal) {
+  try {
+    const res = await fetch('/api/info', { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal });
+    return res.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+/** An upload's state for the stats box: a piece is on its way, or it's paused, being sent again, or finishing. */
+function uploadState({ status, phase, deadline }) {
+  if (status === 'uploading' && phase === 'chunk' && deadline === null) return 'moving';
+  return status === 'completing' || status === 'completed' ? 'finishing' : 'waiting';
 }
 
 /** Whether the server lets an upload pause: its pause length is 0 when the operator has turned pausing off. */
@@ -1112,7 +1147,7 @@ function showDirectProgress(snapshot) {
   const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled, canPause, peerAway } = snapshot;
   const paused = status === 'paused';
   const reconnecting = status === 'reconnecting';
-  let sub = 'Keep this tab open until the transfer completes.';
+  let sub = `${wholePercent(percent)} · ${stalled ? 'Stalled' : 'Keep this tab open.'}`;
   if (paused) {
     // Who paused it, and with a pause limit, when it ends.
     sub = deadline ? `${text} The transfer ends at ${formatDeadline(deadline)} unless it's resumed.` : text;
@@ -1122,9 +1157,8 @@ function showDirectProgress(snapshot) {
   } else if (status === 'finalising') {
     sub = tidy(text);
   }
-  if (stalled) sub = `Stalled. ${sub}`;
   // Blue while it goes; yellow paused, reconnecting or stalled. A pause made while reconnecting is said under the time left.
-  let view = { title: 'Sending Transfer…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };
+  let view = { title: 'Sending…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };
   if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-warning' };
   else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning', note: pauseWords(pausedBy) };
 
@@ -1203,7 +1237,7 @@ async function startP2PSendFlow() {
   const files = [...state.files];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
   els.tagline.textContent = 'Direct Transfer (P2P)';
-  showProgress({ title: 'Transfer Starting…', sub: 'Opening the transfer…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'sync_alt', iconColor: 'text-primary' });
+  showProgress({ title: 'Starting Transfer…', sub: 'Opening the transfer…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'sync_alt', iconColor: 'text-primary' });
   hidePauseControls();
 
   let send;
@@ -1225,19 +1259,26 @@ async function startP2PSendFlow() {
   els.resumeStandardUpload.onclick = () => directPauseOrResume(send, 'resume');
 
   const shown = { code: null, note: '', spent: false, offered: false };
+  const counted = statsBox.track({ speedLabel: 'Transfer Speed' });
   const render = (snapshot) => {
     if (state.direct !== send) return;
     // While reconnecting, the time left counts down.
     reconnectTimer(snapshot.status === 'reconnecting', () => render(send.snapshot));
     if (['waiting', 'connecting', 'offered'].includes(snapshot.status)) showDirectWaiting(send, snapshot, shown);
-    else if (['transferring', 'paused', 'reconnecting', 'finalising'].includes(snapshot.status)) showDirectProgress(snapshot);
+    else if (['transferring', 'paused', 'reconnecting', 'finalising'].includes(snapshot.status)) {
+      showDirectProgress(snapshot);
+      counted.update({ done: snapshot.processedBytes, total: snapshot.totalBytes, state: directState(snapshot) });
+    }
   };
   send.subscribe(render);
   render(send.snapshot);
 
   const outcome = await send.result;
   reconnectTimer(false);
-  if (state.direct !== send) return;
+  if (state.direct !== send) {
+    counted.end({ cut: true });
+    return;
+  }
   state.direct = null;
   els.cancelP2PSend.style.display = 'none';
   hidePauseControls();
@@ -1250,6 +1291,7 @@ async function startP2PSendFlow() {
   } else if (outcome.status === 'cancelled' && outcome.cancellation.by !== 'peer') {
     showToast('Transfer cancelled.', 'warning');
     resetToMain();
+    counted.end({ cut: true });
   } else if (outcome.status === 'cancelled') {
     const declined = outcome.cancellation.declined === true;
     showDirectEnd({ icon: 'cancel', color: 'text-secondary', title: declined ? 'Transfer Declined' : 'Transfer Cancelled', sub: text });
@@ -1257,6 +1299,7 @@ async function startP2PSendFlow() {
     console.error(outcome.error);
     showDirectEnd({ icon: 'error', color: 'text-danger', title: 'Transfer Failed', sub: failureReason(outcome.error, 'The transfer stopped.') });
   }
+  counted.end();
 }
 
 function wireUI() {
