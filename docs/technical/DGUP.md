@@ -606,6 +606,13 @@ The Web UI's upload, of one file or several, has **Pause** beside **Cancel** whi
 - **Nothing resumes by itself.** Still paused at the deadline, the upload ends, and the card says "The server dropped this paused upload."
 - **What a pause holds is in the page's memory only,** as an upload's state always is: nothing in storage or a URL. Closing or reloading the page ends the upload; the server drops it at its deadline.
 
+### 9.5 An Upload That Loses Its Connection
+
+While it can't reach the server, the Web UI's upload says "Reconnecting…" with the time left until the server drops it.
+
+- **The server answering ends it,** not a new try starting. A chunk is answered only once the server has all of it, so as each try starts, the page also asks for `HEAD /api/info`, and again every 5 seconds until it's answered or the try ends. Any answer but a `5xx` will do. It carries nothing of the upload.
+- **If the chunk then fails again,** it says "Reconnecting…" until the server has taken the chunk, so it doesn't switch back and forth.
+
 ---
 
 ## 10. Storage and Lifecycle

@@ -3,6 +3,7 @@ import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
 import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
+import { followConnection } from './upload-connection.js';
 import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
 
 const $ = (id) => document.getElementById(id);
@@ -935,13 +936,12 @@ async function startStandardUpload() {
 
     // Where the upload is, as the desktop app's card says it: while its chunks
     // go, how far, and with several files, which of how many; otherwise core's step.
-    let lastPieceDeadline = null;
+    const connection = followConnection({ ask: serverAnswers, changed: () => render(upload.snapshot) });
     const render = (snapshot) => {
       const { phase, text, percent, fileIndex, status, deadline } = snapshot;
-      if (status === 'uploading') lastPieceDeadline = deadline;
       const p = (typeof percent === 'number') ? percent : 0;
       const paused = status === 'paused';
-      const reconnecting = uploadReconnecting(snapshot, lastPieceDeadline);
+      const { reconnecting, since } = connection.follow(snapshot);
       reconnectTimer(reconnecting, () => render(upload.snapshot));
       let sub = tidy(text || phase) || 'Starting…';
       if (reconnecting) {
@@ -976,7 +976,7 @@ async function startStandardUpload() {
         totalBytes: totalSize,
       });
       showPauseControls(snapshot);
-      counted.update({ done: snapshot.processedBytes ?? 0, total: totalSize, state: uploadState(snapshot) });
+      counted.update({ done: snapshot.processedBytes ?? 0, total: totalSize, state: uploadState(snapshot), since });
     };
     upload.subscribe(render);
 
@@ -1023,21 +1023,19 @@ async function startStandardUpload() {
   }
 }
 
-/**
- * Whether an upload has lost its connection. While it's uploading, core gives
- * a deadline only then, from the first failed try until the next piece starts.
- * (A paused upload has a deadline too.) While it's finishing, one left from
- * its last piece, which the server has answered since, says nothing: only a new one does.
- */
-function uploadReconnecting({ status, deadline }, lastPieceDeadline = null) {
-  if (deadline === null) return false;
-  return status === 'uploading' || (status === 'completing' && deadline !== lastPieceDeadline);
+/** Whether the server answers now. An answer of its own is enough, whatever it says; a proxy with no server behind it gives a 5xx. */
+async function serverAnswers(signal) {
+  try {
+    const res = await fetch('/api/info', { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal });
+    return res.status < 500;
+  } catch {
+    return false;
+  }
 }
 
-/** An upload's state for the stats box: a piece is on its way, or it's paused, reconnecting, or finishing. */
-function uploadState(snapshot) {
-  const { status, phase } = snapshot;
-  if (status === 'uploading' && phase === 'chunk' && !uploadReconnecting(snapshot)) return 'moving';
+/** An upload's state for the stats box: a piece is on its way, or it's paused, being sent again, or finishing. */
+function uploadState({ status, phase, deadline }) {
+  if (status === 'uploading' && phase === 'chunk' && deadline === null) return 'moving';
   return status === 'completing' || status === 'completed' ? 'finishing' : 'waiting';
 }
 
