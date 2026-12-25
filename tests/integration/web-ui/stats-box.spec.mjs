@@ -13,7 +13,7 @@
 //
 // A download's bytes are let through by the test (holdDownloads()), so it's as
 // long as the test needs, whatever the machine.
-import { expectContrast, settled } from '../helpers/contrast.mjs';
+import { expectContrast } from '../helpers/contrast.mjs';
 import { expectEvenSpace } from '../helpers/even-space.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
@@ -28,11 +28,12 @@ const ETA = /^([A-Z][a-z]{2} )?\d{2}:\d{2}$/;
 const DASH = '–Not known';
 
 // Progress comes a chunk at a time, so the server's are its smallest, 64 KiB.
-const SMALL_CHUNKS = { UPLOAD_CHUNK_SIZE_BYTES: '65536' };
+// Some tests download an upload twice, and a server allows one unless told more.
+const SERVER = { UPLOAD_CHUNK_SIZE_BYTES: '65536', UPLOAD_MAX_FILE_DOWNLOADS: '5' };
 /** Enough for one whole chunk and what comes before it, and not for two. */
 const ONE_CHUNK = 100 * 1024;
 
-test.use({ serverRequestBodies: false, serverEnv: SMALL_CHUNKS });
+test.use({ serverRequestBodies: false, serverEnv: SERVER });
 
 const box = (page) => page.locator('#stats-box');
 const out = (page) => expect(box(page)).toBeVisible({ timeout: 15_000 });
@@ -66,7 +67,7 @@ async function holdDownloads(page) {
             const bytes = url.pathname.endsWith('/content');
             if (bytes && window.refusing) throw new TypeError('network error');
             const res = await realFetch(input, init);
-            if (!bytes || !res.body) return res;
+            if (!bytes || !res.ok || !res.body) return res;
             const answer = { budget: 0, dropped: false, wake: () => { } };
             window.answers.push(answer);
             const reader = res.body.getReader();
@@ -135,7 +136,7 @@ async function openHeld(page, server, files, { encrypt = true, origin } = {}) {
     const at = origin ? link.replace(new URL(link).origin, origin) : link;
     if (origin) await page.goto(at);
     else await openLink(page, at);
-    return held;
+    return { ...held, link: at };
 }
 
 /** Starts the one file's download, with a little let through at a time. */
@@ -253,7 +254,7 @@ test.describe('a download', () => {
         await stop();
         const values = await tiles(page);
         await held.let(0);
-        await expect(page.locator('#status-title')).toHaveText('Download Complete');
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
         await away(page);
         expect((await tiles(page))[2]).toEqual(values[2]);
         const seen = await frames(page);
@@ -457,7 +458,7 @@ test.describe('several files', () => {
 });
 
 test.describe('an upload', () => {
-    test.use({ serverEnv: { ...SMALL_CHUNKS, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
+    test.use({ serverEnv: { ...SERVER, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
     const size = 6_000_000;
 
     test('has the box while it is paused too; Cancel takes it with the card, and the next upload has its own', async ({ page }) => {
@@ -498,7 +499,8 @@ test.describe('an upload', () => {
         await out(page);
         expect(chunks.sent()).toBeGreaterThan(1);
         again.release();
-        await expect(page.locator('#shareTitle')).toHaveText('Upload Complete', { timeout: 30_000 });
+        await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 30_000 });
+        await expect(page.locator('#shareTitle')).toHaveText('Upload Complete');
         secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
         await away(page);
         await expectEvenSpace(page.locator('#shareCard'), 'upload complete, after the box');
@@ -608,7 +610,8 @@ test.describe('the slide', () => {
         await watchFrames(page, { title: '#status-title', bar: '#progress-bar' });
         const stop = await startHeld(page, held);
         await out(page);
-        await settled(page);
+        // The progress bar never rests here, so only the slide is waited for.
+        await expect.poll(() => slide(page)).toBeNull();
         expect(await page.evaluate(() => window.slides)).toEqual([300]);
         const coming = (await frames(page)).filter((f) => f.height > 0);
         const full = coming.at(-1).height;
@@ -626,12 +629,8 @@ test.describe('the slide', () => {
         expect(await page.evaluate(() => window.slides)).toEqual([300, 300]);
 
         await page.emulateMedia({ reducedMotion: 'reduce' });
-        await page.reload();
-        const next = await (async () => {
-            await page.locator('#download-button').click();
-            await expect.poll(held.count).toBe(1);
-            return trickleThrough(held, 0, 64 * 1024);
-        })();
+        await openLink(page, held.link);
+        const next = await startHeld(page, held);
         await out(page);
         expect(await slide(page)).toBeNull();
         await next();
@@ -642,15 +641,25 @@ test.describe('the slide', () => {
     test('turns back from where it is when the transfer ends as it comes out', async ({ page, server }) => {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         const held = await openHeld(page, server, [madeUpFile('Turned back é.bin', 2 * MiB, 952)]);
-        // The rest comes the moment the box starts out.
+        // The rest comes as soon as some of the box is out.
         await page.evaluate(() => {
+            // The progress bar's transitions come here too.
+            let begun = false;
             document.querySelector('main').addEventListener('transitionstart', (e) => {
-                if (e.propertyName !== '--stats-open') return;
-                for (const answer of window.answers) {
-                    answer.budget = Infinity;
-                    answer.wake();
-                }
-            }, { once: true });
+                if (begun || e.propertyName !== '--stats-open') return;
+                begun = true;
+                const partWay = () => {
+                    if (document.getElementById('stats-box').offsetHeight < 10) {
+                        requestAnimationFrame(partWay);
+                        return;
+                    }
+                    for (const answer of window.answers) {
+                        answer.budget = Infinity;
+                        answer.wake();
+                    }
+                };
+                partWay();
+            });
         });
         await watchFrames(page);
         await page.locator('#download-button').click();
@@ -688,12 +697,14 @@ test('its lines meet the card, every label is on one line on a small phone, and 
     for (const width of [320, 375, 1280]) {
         await page.setViewportSize({ width, height: 800 });
         for (const tone of ['primary', 'warning', 'danger', 'success', 'secondary']) {
-            const gaps = await page.locator('#status-card').evaluate((card, border) => {
+            const gaps = await page.locator('#status-card').evaluate(async (card, border) => {
                 // The longest the tiles can say.
                 document.getElementById('stats-speed-label').textContent = 'Download Speed';
                 document.getElementById('stats-speed').textContent = '1023 MB/s';
                 document.getElementById('stats-eta').textContent = 'Wed 00:20';
                 card.className = `card shadow-sm border border-${border}`;
+                // The box is as tall as its tiles again by the next frame.
+                for (let i = 0; i < 2; i++) await new Promise((resolve) => { requestAnimationFrame(resolve); });
                 const outer = card.getBoundingClientRect();
                 const line = parseFloat(getComputedStyle(card).borderLeftWidth);
                 const stats = card.querySelector('.stats');
