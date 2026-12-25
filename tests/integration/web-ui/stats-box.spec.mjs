@@ -27,7 +27,12 @@ const SPEED = /^\d+(\.\d)? (B|KB|MB|GB)\/s$/;
 const ETA = /^([A-Z][a-z]{2} )?\d{2}:\d{2}$/;
 const DASH = '–Not known';
 
-test.use({ serverRequestBodies: false });
+// Progress comes a chunk at a time, so the server's are its smallest, 64 KiB.
+const SMALL_CHUNKS = { UPLOAD_CHUNK_SIZE_BYTES: '65536' };
+/** Enough for one whole chunk and what comes before it, and not for two. */
+const ONE_CHUNK = 100 * 1024;
+
+test.use({ serverRequestBodies: false, serverEnv: SMALL_CHUNKS });
 
 const box = (page) => page.locator('#stats-box');
 const out = (page) => expect(box(page)).toBeVisible({ timeout: 15_000 });
@@ -153,14 +158,15 @@ const letAll = (page) => page.evaluate(() => {
     setInterval(go, 50);
 });
 
-/** Holds an upload's chunks after the first `through`, until `release()`. */
+/** Lets an upload's first `through` chunks go a little apart, and holds the rest until `release()`. */
 async function holdChunks(page, through) {
     let sent = 0;
     const waiting = [];
     let open = false;
     await page.route('**/api/v4/upload/chunks/*', (route) => {
         sent += 1;
-        if (open || sent <= through) return route.continue();
+        if (open) return route.continue();
+        if (sent <= through) return new Promise((resolve) => { setTimeout(() => resolve(route.continue().catch(() => { })), 100); });
         return new Promise((resolve) => { waiting.push(() => resolve(route.continue().catch(() => { }))); });
     });
     return {
@@ -358,7 +364,7 @@ test.describe('a download', () => {
         await page.locator('#download-button').click();
         await expect.poll(held.count).toBe(before + 1);
         await away(page);
-        await held.let(before, 64 * 1024);
+        await held.let(before, ONE_CHUNK);
         await out(page);
         // One report so far: neither is known, and nothing of the old try is left.
         expect((await tiles(page)).slice(0, 2)).toEqual([['Download Speed', DASH], ['ETA', DASH]]);
@@ -451,14 +457,14 @@ test.describe('several files', () => {
 });
 
 test.describe('an upload', () => {
-    test.use({ serverEnv: { UPLOAD_MAX_PAUSE_MINUTES: '30' } });
-    const size = 18_000_000;
+    test.use({ serverEnv: { ...SMALL_CHUNKS, UPLOAD_MAX_PAUSE_MINUTES: '30' } });
+    const size = 6_000_000;
 
     test('has the box while it is paused too; Cancel takes it with the card, and the next upload has its own', async ({ page }) => {
         await page.setViewportSize({ width: 375, height: 667 });
         await page.goto('/');
         await away(page);
-        const chunks = await holdChunks(page, 2);
+        const chunks = await holdChunks(page, 60);
         await startUpload(page, madeUpFile('Sent é.bin', size, 921));
         await watchFrames(page, { icon: '#progressIcon', pause: '#pauseStandardUpload', cancel: '#cancelStandardUpload' });
         await out(page);
@@ -487,7 +493,7 @@ test.describe('an upload', () => {
         expect(await page.locator('main').evaluate((main) => [main.className, main.style.getPropertyValue('--stats-hold')])).toEqual([expect.not.stringContaining('stats-open'), '']);
 
         await page.unrouteAll({ behavior: 'ignoreErrors' });
-        const again = await holdChunks(page, 1);
+        const again = await holdChunks(page, 20);
         await startUpload(page, madeUpFile('Sent again é.bin', size, 922));
         await out(page);
         expect(chunks.sent()).toBeGreaterThan(1);
@@ -649,7 +655,7 @@ test.describe('the slide', () => {
         await watchFrames(page);
         await page.locator('#download-button').click();
         await expect.poll(held.count).toBe(1);
-        await held.let(0, 64 * 1024);
+        await held.let(0, ONE_CHUNK);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
         await away(page);
         const seen = await frames(page);

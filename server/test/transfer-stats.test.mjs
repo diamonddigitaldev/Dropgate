@@ -55,7 +55,26 @@ describe('the speed', () => {
         const speed = stats.read(now).speed;
         assert.equal(speed, 0.25 * MB);
         assert.equal(stats.read(now + 19 * SECOND).speed, speed);
-        assert.equal(stats.read(now + 40 * SECOND).speed, speed);
+        assert.equal(stats.read(now + 29 * SECOND).speed, speed);
+    });
+
+    test('falls as an upload slows down, never to 0 while its pieces still come', () => {
+        const stats = new TransferStats();
+        const total = 500 * MB;
+        const { now, done } = run(stats, 'a', { total, bytes: 5 * MB, every: SECOND, ms: 10 * SECOND });
+        assert.equal(stats.read(now).speed, 5 * MB);
+        // At 1 MB/s from here, the next piece takes 5 seconds.
+        let before = Infinity;
+        for (let ms = 0; ms <= 5 * SECOND; ms += 500) {
+            const { speed, endsAt } = stats.read(now + ms);
+            assert.ok(speed >= MB && speed <= before, `${speed} after ${ms} ms`);
+            assert.notEqual(endsAt, null);
+            before = speed;
+        }
+        stats.update('a', { done: done + 5 * MB, total, state: 'moving' }, now + 5 * SECOND);
+        assert.ok(stats.read(now + 5 * SECOND).speed >= MB);
+        stats.update('a', { done: done + 10 * MB, total, state: 'moving' }, now + 10 * SECOND);
+        assert.equal(stats.read(now + 10 * SECOND).speed, MB);
     });
 
     test("isn't known until something has been measured", () => {
@@ -98,8 +117,8 @@ describe('the speed', () => {
     test('is 0 once nothing has come for a while, though nothing said so, and is new when it moves again', () => {
         const stats = new TransferStats();
         const total = 1_000 * MB;
-        const { now, done } = run(stats, 'a', { total, bytes: 10 * MB, ms: 5 * SECOND });
-        assert.equal(stats.read(now + 2 * SECOND).speed, 20 * MB);
+        const { now, done } = run(stats, 'a', { total, bytes: 0.1 * MB, every: 10, ms: 5 * SECOND });
+        assert.equal(Math.round(stats.read(now + 2 * SECOND).speed / MB), 10);
         assert.deepEqual(stats.read(now + 4 * SECOND), { speed: 0, endsAt: null });
         const next = run(stats, 'a', { from: done, total, bytes: MB, at: now + 30 * SECOND, ms: 2 * SECOND });
         assert.equal(stats.read(next.now).speed, 2 * MB);
