@@ -410,6 +410,18 @@ jobs:
         if: runner.os == 'Windows'
         run: npx playwright test --project=desktop --workers=1
 
+      # A failed test's trace of what the app's pages were doing, kept for a week.
+      # It holds only the tests' made-up files and this machine's addresses.
+      # Open one at https://ui.perfetto.dev.
+      - name: Keep the failed tests' results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-test-results-${{ matrix.os }}
+          path: tests/integration/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
   server-image:
     name: Server image
     runs-on: ubuntu-latest
