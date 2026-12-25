@@ -16892,7 +16892,8 @@ var DropgateClient = class {
               const wait = busyFor;
               busyFor = null;
               waited = true;
-              progress({ text: "Someone is downloading this right now." });
+              reconnecting = false;
+              progress({ text: "Someone is downloading this right now.", deadline: null });
               await sleep(wait, downloadSignal);
               continue;
             }

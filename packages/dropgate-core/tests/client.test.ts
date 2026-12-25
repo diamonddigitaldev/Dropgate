@@ -1047,6 +1047,35 @@ describe('Hosted download into a sink', () => {
     expect(seen.filter((s) => s.text === 'Someone is downloading this right now.').map((s) => s.canPause), "it can't pause while it has no lease").toEqual([false, false]);
   });
 
+  it('told someone else is downloading after a lost connection, it no longer says it is reconnecting, and says so again if the connection is lost again', async () => {
+    const server = fakeServer();
+    const answers = ['lost', 'busy', 'busy', 'lost'];
+    server.answer(CONTENT, async (init) => {
+      const next = answers.shift();
+      if (next === 'lost') throw new TypeError('fetch failed');
+      if (next === 'busy') {
+        return new Response(JSON.stringify({ code: 'DOWNLOADS_BUSY', error: 'Someone is downloading this right now. Try again shortly.' }), {
+          status: 423, headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
+        });
+      }
+      return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+    });
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink(), retry: { backoffMs: 10 } });
+    const seen: DownloadSnapshot[] = [];
+    download.subscribe((snapshot) => seen.push(snapshot));
+    expect((await download.result).status).toBe('completed');
+
+    // What it said, in order, each with whether it gave a deadline.
+    const said: string[] = [];
+    for (const { text, deadline } of seen) {
+      const what = text.startsWith('The connection was lost.') ? 'lost' : text === 'Someone is downloading this right now.' ? 'busy' : null;
+      const line = what && `${what}, ${deadline === null ? 'no deadline' : 'a deadline'}`;
+      if (line && said.at(-1) !== line) said.push(line);
+    }
+    expect(said).toEqual(['lost, a deadline', 'busy, no deadline', 'lost, a deadline']);
+    expect(download.snapshot.deadline, 'none once it has completed').toBeNull();
+  });
+
   it('after waiting longer than 5 minutes for a place, it still reconnects: each 423 is the server answering', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
