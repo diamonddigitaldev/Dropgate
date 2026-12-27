@@ -1352,7 +1352,16 @@ describe('every end in the table: exactly one outcome on each side, and at most 
     await sleep(50);
     expect(ends).toEqual(["CODE_MISMATCH: Someone entered the wrong code. Here's a new one."]);
     expect(run.sender.state).toBe('waiting');
-    run.sender.cancel();
+    // The next code comes, then lapses with nobody trying it: the one after it follows no try.
+    const { sender, rendezvous } = run;
+    const told: Array<string | null> = [];
+    sender.onChange(() => told.push(sender.lastCodeTry));
+    rendezvous.newCode('CD');
+    expect(sender.lastCodeTry).toBe('wrong');
+    rendezvous.newCode();
+    rendezvous.newCode('EF');
+    expect([sender.lastCodeTry, sender.room.codeState, told]).toEqual([null, 'ready', [null]]);
+    sender.cancel();
   });
 
   it('a security fault: SECURITY_POLICY_MISMATCH on both sides, once, with no CLOSE', async () => {

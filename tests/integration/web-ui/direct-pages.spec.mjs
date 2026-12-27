@@ -466,7 +466,12 @@ test("a right code whose connection is lost before the offer isn't called wrong:
     await openReceivePage(receiver, `${server.baseUrl}/p2p#${sent.code}`);
     await receiver.waitForFunction(() => window.__reachedTheOffer === true);
     await expect(page.locator('#p2pWaitTitle')).toHaveText('Connecting…');
+    // Someone else connects by the link meanwhile, and leaves too: that isn't how the code's try ended.
+    const byLink = await otherContext.newPage();
+    await openDirectLink(byLink, sent.link);
+    await expect(page.locator('#p2pWaitSub')).toHaveText('Connected. Waiting for them to accept.', { timeout: 30_000 });
     await receiver.close();
+    await byLink.close();
 
     await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…', { timeout: 30_000 });
     const fresh = await nextCode(page, sent.code);

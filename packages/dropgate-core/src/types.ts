@@ -788,11 +788,14 @@ export interface DirectSendSnapshot extends DirectSnapshot {
   /** Whether there's a code to show: `ready`, `unavailable` while none is free (or the next is coming), `off`. */
   code: DirectCodeState;
   /**
-   * How many tries by code have failed because the code was wrong. A code is
-   * used once, whatever became of the try, so a new code alone doesn't mean
-   * the last one was typed wrong: this going up does.
+   * How the last try by code ended: the code was `wrong`; its connection
+   * `failed`, whether or not the code had been checked; or the receiver
+   * `connected`, and may have left since. `null` before the first, while one
+   * is connecting, and once a code has lapsed with nobody trying it (this
+   * device was asleep, say). A code is used once however the try ends, so a
+   * new code alone doesn't mean the last one was typed wrong.
    */
-  wrongCodes: number;
+  lastCodeTry: 'wrong' | 'failed' | 'connected' | null;
 }
 
 /**

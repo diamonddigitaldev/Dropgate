@@ -149,6 +149,11 @@ export class MockRendezvous {
     },
   };
 
+  /** The rendezvous gives the only room another code's locator, or takes its code back (undefined). */
+  newCode(locator?: string): void {
+    [...this.#rooms.values()][0].news?.code(locator);
+  }
+
   /** Whether the sender closed its room. */
   senderClosed = false;
 

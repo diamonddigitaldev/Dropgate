@@ -1035,13 +1035,19 @@ function showUploadFailed(err, totalSize) {
   showToast(`Upload failed: ${reason}`, 'danger');
 }
 
+/** What the sender is told with a new code, by how the last one's try ended. */
+const CODE_TRY_NOTES = {
+  wrong: "Someone entered the wrong code. Here's a new one.",
+  failed: "The connection failed. Here's a new code.",
+};
+
 /**
  * The direct send's wait card: the code (large) and the link, while it waits
  * for a receiver; the line under it says what's happening.
  */
 function showDirectWaiting(send, snapshot, shown) {
   showPanels('p2pwait');
-  const { status, text, code: codeState, wrongCodes } = snapshot;
+  const { status, text, code: codeState, lastCodeTry } = snapshot;
   const waiting = status === 'waiting';
   const connected = status === 'offered';
   const { link, code } = send.share();
@@ -1059,19 +1065,12 @@ function showDirectWaiting(send, snapshot, shown) {
 
   // A code once tried, right or wrong, is spent, and never shown again; core
   // asks for the next at once, so it can come while that try is still
-  // connecting. How the try ended is known only once the send is waiting
-  // again: core counts the wrong codes, a receiver who connected and left
-  // before accepting needs no note, and any other lost its connection. With
-  // none free, the link works. A note stays until the code changes again.
-  if (shown.code && code !== shown.code && !shown.spent) {
-    shown.spent = true;
-    shown.offered = false;
-  }
-  if (connected) shown.offered = true;
+  // connecting. How the try ended is known once the send is waiting again; a
+  // receiver who connected and left before accepting needs no note. With none
+  // free, the link works. A note stays until the code changes again.
+  if (shown.code && code !== shown.code) shown.spent = true;
   if (shown.spent && waiting && code) {
-    if (wrongCodes > shown.wrongCodes) shown.note = "Someone entered the wrong code. Here's a new one.";
-    else shown.note = shown.offered ? '' : "The connection failed. Here's a new code.";
-    shown.wrongCodes = wrongCodes;
+    shown.note = CODE_TRY_NOTES[lastCodeTry] ?? '';
     shown.spent = false;
     shown.code = code;
   } else if (code && !shown.code) {
@@ -1207,7 +1206,7 @@ async function startP2PSendFlow() {
   els.pauseStandardUpload.onclick = () => directPauseOrResume(send, 'pause');
   els.resumeStandardUpload.onclick = () => directPauseOrResume(send, 'resume');
 
-  const shown = { code: null, note: '', spent: false, offered: false, wrongCodes: 0 };
+  const shown = { code: null, note: '', spent: false };
   const counted = statsBox.track({ speedLabel: 'Transfer Speed' });
   const render = (snapshot) => {
     if (state.direct !== send) return;

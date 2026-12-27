@@ -9076,7 +9076,7 @@ pass_fn = function(deliver) {
   if (__privateGet(this, _target)) deliver(__privateGet(this, _target));
   else __privateGet(this, _early).push(deliver);
 };
-var _provider7, _secret, _roomNonce3, _rendezvous, _letters, _codeWanted, _code, _bound, _incoming, _waiting2, _listeners, _attemptIds, _ended2, _SenderRoom_instances, notify_fn, attempt_fn, newCode_fn, forgetCode_fn, end_fn, takeAttemptId_fn;
+var _provider7, _secret, _roomNonce3, _rendezvous, _letters, _codeWanted, _code, _bound, _incoming, _waiting2, _listeners, _codeLapsed, _attemptIds, _ended2, _SenderRoom_instances, notify_fn, attempt_fn, newCode_fn, forgetCode_fn, end_fn, takeAttemptId_fn;
 var SenderRoom = class {
   /** @internal openRoom() makes these. */
   constructor(provider, secret, roomNonce, options = {}) {
@@ -9093,6 +9093,7 @@ var SenderRoom = class {
     __privateAdd(this, _incoming, []);
     __privateAdd(this, _waiting2, []);
     __privateAdd(this, _listeners, /* @__PURE__ */ new Set());
+    __privateAdd(this, _codeLapsed, false);
     /** Every attempt ID the room has taken, in any mode: one seen again is refused before any key is made. */
     __privateAdd(this, _attemptIds, /* @__PURE__ */ new Set());
     __privateAdd(this, _ended2);
@@ -9126,6 +9127,10 @@ var SenderRoom = class {
   get codeState() {
     if (!__privateGet(this, _codeWanted)) return "off";
     return __privateGet(this, _code) ? "ready" : "unavailable";
+  }
+  /** Whether the last code to go went untried: the rendezvous took it back, as when the sender was asleep and couldn't renew it. */
+  get codeLapsed() {
+    return __privateGet(this, _codeLapsed);
   }
   /** Calls `listener` whenever `code` changes. Returns a function that stops it. */
   onCodeChange(listener) {
@@ -9283,6 +9288,7 @@ _bound = new WeakMap();
 _incoming = new WeakMap();
 _waiting2 = new WeakMap();
 _listeners = new WeakMap();
+_codeLapsed = new WeakMap();
 _attemptIds = new WeakMap();
 _ended2 = new WeakMap();
 _SenderRoom_instances = new WeakSet();
@@ -9302,6 +9308,7 @@ attempt_fn = function(attempt) {
   if (attempt.by === "code") {
     __privateGet(this, _bound).set(attempt, __privateGet(this, _code));
     __privateSet(this, _code, void 0);
+    __privateSet(this, _codeLapsed, false);
     __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
   }
   const waiter = __privateGet(this, _waiting2).shift();
@@ -9311,6 +9318,7 @@ attempt_fn = function(attempt) {
 /** The rendezvous gave a new locator (or none for now): a new password is drawn for it here. */
 newCode_fn = function(locator) {
   if (__privateGet(this, _ended2) || !__privateGet(this, _codeWanted)) return;
+  if (__privateGet(this, _code)) __privateSet(this, _codeLapsed, true);
   __privateMethod(this, _SenderRoom_instances, forgetCode_fn).call(this, false);
   if (locator !== void 0) {
     try {
@@ -14190,7 +14198,7 @@ function closeOnFinish(outcome) {
 var MAX_LINK_ATTEMPTS_AT_ONCE = 4;
 var MAX_CODE_ATTEMPTS_AT_ONCE = 1;
 var MAX_ATTEMPTS_AT_ONCE = { link: MAX_LINK_ATTEMPTS_AT_ONCE, code: MAX_CODE_ATTEMPTS_AT_ONCE };
-var _options3, _sessions, _listeners4, _attemptListeners, _done2, _ending, _chosen, _state4, _ended8, _connecting, _wrongCodes, _DirectSender_instances, settleWaiting_fn, takeAttempts_fn, take_fn6, tellAttempt_fn, setState_fn2, finish_fn2;
+var _options3, _sessions, _listeners4, _attemptListeners, _done2, _ending, _chosen, _state4, _ended8, _connecting, _lastCodeTry, _DirectSender_instances, settleWaiting_fn, takeAttempts_fn, take_fn6, setCodeTry_fn, tellAttempt_fn, setState_fn2, finish_fn2;
 var DirectSender = class {
   /** @internal sendDirect() makes these. */
   constructor(provider, options, room, made) {
@@ -14221,7 +14229,7 @@ var DirectSender = class {
     __privateAdd(this, _ended8, false);
     /** Receivers' attempts still being set up (signalling, the handshake), by the way they came: a resume comes as a link does. */
     __privateAdd(this, _connecting, { link: 0, code: 0 });
-    __privateAdd(this, _wrongCodes, 0);
+    __privateAdd(this, _lastCodeTry, null);
     this.provider = provider;
     __privateSet(this, _options3, options);
     this.files = Object.freeze([...options.files]);
@@ -14236,6 +14244,9 @@ var DirectSender = class {
     this.peer = options.peer;
     this.hello = options.hello;
     this.room = room;
+    room.onCodeChange(() => {
+      if (room.codeLapsed) __privateMethod(this, _DirectSender_instances, setCodeTry_fn).call(this, null);
+    });
     void __privateMethod(this, _DirectSender_instances, takeAttempts_fn).call(this);
   }
   /** Where the send stands. */
@@ -14266,9 +14277,9 @@ var DirectSender = class {
   get peerStatus() {
     return __privateGet(this, _chosen)?.peerStatus;
   }
-  /** How many tries by code have failed because the code was wrong. */
-  get wrongCodes() {
-    return __privateGet(this, _wrongCodes);
+  /** How the last try by code ended: null before the first, while one is being set up, and once a code has lapsed untried. */
+  get lastCodeTry() {
+    return __privateGet(this, _lastCodeTry);
   }
   /** Whether a receiver has accepted: from then on the room takes no one else. */
   get chosen() {
@@ -14300,7 +14311,7 @@ var DirectSender = class {
   }
   /**
    * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
-   * `peerStatus` or `progress` changes. Returns a function that stops it.
+   * `peerStatus`, `progress` or `lastCodeTry` changes. Returns a function that stops it.
    */
   onChange(listener) {
     return __privateGet(this, _listeners4).add(listener);
@@ -14384,7 +14395,7 @@ _chosen = new WeakMap();
 _state4 = new WeakMap();
 _ended8 = new WeakMap();
 _connecting = new WeakMap();
-_wrongCodes = new WeakMap();
+_lastCodeTry = new WeakMap();
 _DirectSender_instances = new WeakSet();
 /** With no receiver offered and none chosen: `connecting` while an attempt is being set up, else `waiting`. */
 settleWaiting_fn = function() {
@@ -14415,19 +14426,21 @@ takeAttempts_fn = async function() {
 take_fn6 = async function(attempt, path) {
   let channel;
   __privateGet(this, _connecting)[path] += 1;
+  if (path === "code") __privateMethod(this, _DirectSender_instances, setCodeTry_fn).call(this, null);
   __privateMethod(this, _DirectSender_instances, settleWaiting_fn).call(this);
   try {
     channel = await this.room.accept(attempt, { peer: __privateGet(this, _options3).peer(), hello: __privateGet(this, _options3).hello, timers: this.timers });
   } catch (err) {
     __privateGet(this, _connecting)[path] -= 1;
     if (!__privateGet(this, _ended8)) {
-      if (DropgateError.is(err, "CODE_MISMATCH")) __privateSet(this, _wrongCodes, __privateGet(this, _wrongCodes) + 1);
+      if (path === "code") __privateMethod(this, _DirectSender_instances, setCodeTry_fn).call(this, DropgateError.is(err, "CODE_MISMATCH") ? "wrong" : "failed");
       __privateMethod(this, _DirectSender_instances, tellAttempt_fn).call(this, toDropgateError(err));
       __privateMethod(this, _DirectSender_instances, settleWaiting_fn).call(this);
     }
     return;
   }
   __privateGet(this, _connecting)[path] -= 1;
+  if (path === "code") __privateMethod(this, _DirectSender_instances, setCodeTry_fn).call(this, "connected");
   if (__privateGet(this, _ended8) || __privateGet(this, _chosen)) {
     channel.close();
     return;
@@ -14436,6 +14449,11 @@ take_fn6 = async function(attempt, path) {
   __privateGet(this, _sessions).add(session);
   session.start();
   __privateMethod(this, _DirectSender_instances, setState_fn2).call(this, "offered");
+};
+setCodeTry_fn = function(ended) {
+  if (__privateGet(this, _lastCodeTry) === ended || __privateGet(this, _ended8)) return;
+  __privateSet(this, _lastCodeTry, ended);
+  __privateGet(this, _listeners4).notify();
 };
 tellAttempt_fn = function(err) {
   for (const listener of [...__privateGet(this, _attemptListeners)]) {
@@ -14756,7 +14774,7 @@ function sendHandle(host, scope, sender, count, closeForApp) {
       status,
       text: runningText("sender", status, pausedBy, sender.peerAway),
       code: sender.room.codeState,
-      wrongCodes: sender.wrongCodes,
+      lastCodeTry: sender.lastCodeTry,
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
       totalBytes,

@@ -169,7 +169,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     await expect(failed.offer()).rejects.toMatchObject({ code: 'CODE_MISMATCH' });
     await until(() => send.snapshot.code === 'ready' && send.share().code !== first, 'a new code');
     await until(() => send.snapshot.status === 'waiting', 'the send waiting again');
-    expect(send.snapshot.wrongCodes).toBe(1);
+    expect(send.snapshot.lastCodeTry).toBe('wrong');
     expect(codeStates.some((c) => c.state === 'unavailable' && c.shared === null)).toBe(true);
     for (const c of codeStates) expect(c.state === 'ready').toBe(c.shared !== null);
     const receive = await clientOf(server).direct.receive({ code: send.share().code as string });
@@ -177,7 +177,7 @@ describe('client.direct on handles, through the real server over werift', () => 
     expect(`${said(await receive.result)} / ${said(await send.result)}`).toBe('completed, saved / completed, saved');
   }, 60_000);
 
-  it("the right code, then the connection lost before the offer: the sender gets a new code, and wrongCodes stays 0, as it does for a receiver who connects and leaves", async () => {
+  it("the right code, then the connection lost before the offer: the sender gets a new code and lastCodeTry is failed, never wrong; connected for a receiver who then leaves", async () => {
     const send = await clientOf(server).direct.send({ files: memoryFile('a.bin', patterned(10, 6)) });
     const seen = recorded<DirectSendSnapshot>(send);
     // Its receiver never gets as far as an offer, then goes.
@@ -196,10 +196,17 @@ describe('client.direct on handles, through the real server over werift', () => 
       if (RTCPeerConnection === Peer) break;
       await until(() => send.snapshot.status === 'waiting' && send.snapshot.code === 'ready', 'the send waiting again, with a new code');
       expect(send.share().code).not.toBe(code);
+      expect(send.snapshot.lastCodeTry).toBe('failed');
       code = send.share().code as string;
     }
     expect(statuses(seen).slice(0, 5)).toEqual(['waiting', 'connecting', 'waiting', 'connecting', 'offered']);
-    expect(new Set(seen.map((s) => s.wrongCodes))).toEqual(new Set([0]));
+    await until(() => send.snapshot.status === 'waiting', 'the send waiting once more');
+    // Null while each try is connecting.
+    expect(seen.map((s) => s.lastCodeTry).filter((s, i, all) => i === 0 || all[i - 1] !== s)).toEqual([null, 'failed', null, 'connected']);
+    // A receiver by link changes nothing of it.
+    const byLink = await clientOf(server).direct.receive({ link: send.share().link as string });
+    await byLink.offer();
+    expect(send.snapshot.lastCodeTry).toBe('connected');
     send.cancel();
     await send.result;
   }, 60_000);
