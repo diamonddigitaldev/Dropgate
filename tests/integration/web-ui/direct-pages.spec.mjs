@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, recordPeerConnections, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
+import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, recordPeerConnections, sendDirectFromHomePage, slowWrites, statsBoxOut, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
 import { openRoom } from '../../../server/test/helpers/rendezvous.mjs';
 
 test.use({ localStun: true });
@@ -90,7 +90,7 @@ async function underWay(page, otherContext, file) {
     // A test that cancels or closes a page never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await receiverSays(receiver, 'Receiving Transfer…');
+    await receiverSays(receiver, 'Receiving…', /^\d+% Complete · Keep this tab open\.$/);
     return { sent, receiver, downloaded };
 }
 
@@ -101,7 +101,7 @@ test.describe("a link's page", () => {
         '/vendor/material-icons/round.css', '/vendor/material-icons/material-icons-round.woff2', '/vendor/material-icons/material-icons-round.woff',
         '/vendor/streamsaver/streamsaver.js', '/vendor/bootstrap/bootstrap.min.js', '/js/theme.js', '/js/download-p2p.js', '/js/dropgate-core.js',
         '/js/page-common.js', '/js/status-card.js', '/js/code-input.js', '/js/modals.js', '/js/blob-sink.js', '/assets/icon.png',
-        '/assets/favicon.ico', '/manifest.json',
+        '/assets/favicon.ico', '/manifest.json', '/css/stats-box.css', '/js/stats-box.js', '/js/transfer-stats.js',
     ]);
 
     test('asks nothing of anyone until Connect, even 30 s on, shows nothing of the files, and the sender learns of the receiver only after Connect', async ({ page, otherContext, server }) => {
@@ -329,10 +329,15 @@ test.describe('while it runs', () => {
         await slowWrites(otherContext, 300);
     });
 
+    // Up to 4 MiB is on its way past what's written, and still arrives after a pause. A slow machine can take 3 s
+    // or more (10 MiB) to reach a button, and what it's for needs some of the file still to be sent.
+    const PART_WAY = 32 * MiB;
+
     test('Pause and Resume from each page: both stop, each says who paused, and the file still arrives whole', async ({ page, otherContext }) => {
-        const file = madeUpFile('Paused both ways.bin', 12 * MiB, 45);
+        const file = madeUpFile('Paused both ways.bin', PART_WAY, 45);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
 
+        await statsBoxOut(receiver);
         await receiver.locator('#pause-button').click();
         await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
         await senderShows(page, 'Transfer Paused', 'The recipient paused the transfer.');
@@ -342,6 +347,7 @@ test.describe('while it runs', () => {
         await expect(page.locator('#resumeStandardUpload')).toBeHidden();
         await expect(page.locator('#pauseStandardUpload')).toBeVisible();
 
+        await statsBoxOut(page);
         await page.locator('#pauseStandardUpload').click();
         await senderShows(page, 'Transfer Paused', 'Paused by both of you.');
         await receiverSays(receiver, 'Transfer Paused', 'Paused by both of you.');
@@ -367,8 +373,9 @@ test.describe('while it runs', () => {
     // transferred stream, unless something keeps the worker busy.
     test('paused for 45 s, the download still takes the rest once resumed', async ({ page, otherContext }) => {
         test.setTimeout(120_000);
-        const file = madeUpFile('Paused a while.bin', 8 * MiB, 48);
+        const file = madeUpFile('Paused a while.bin', PART_WAY, 48);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
+        await statsBoxOut(receiver);
         await receiver.locator('#pause-button').click();
         await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
         await new Promise((resolve) => setTimeout(resolve, 45_000));
@@ -380,7 +387,8 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the sending page: the receiver reads that the sender cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', 8 * MiB, 46));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', PART_WAY, 46));
+        await statsBoxOut(page);
         await page.locator('#cancelP2PSend').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'The sender cancelled the transfer.');
         await receivesMore(receiver);
@@ -389,7 +397,8 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the receive page: the sender reads that the receiver cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', 8 * MiB, 47));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', PART_WAY, 47));
+        await statsBoxOut(receiver);
         await receiver.locator('#cancel-button').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'You cancelled the transfer.');
         await senderEnded(page, 'Transfer Cancelled', 'The recipient cancelled the transfer.');
@@ -452,7 +461,7 @@ test("a link that isn't a whole one says so as a transfer's, in red, and offers 
     await expect(page.locator('#code-card')).toBeVisible();
 });
 
-test('a direct send says "Transfer Starting…" while it opens the transfer', async ({ page }) => {
+test('a direct send says "Starting Transfer…" while it opens the transfer', async ({ page }) => {
     // The rendezvous never answers, so the send stays where it starts.
     await page.routeWebSocket('**/api/v4/rendezvous', () => {});
     await page.goto('/');
@@ -460,7 +469,7 @@ test('a direct send says "Transfer Starting…" while it opens the transfer', as
     await page.locator('#modeP2P').click();
     await page.locator('#fileInput').setInputFiles([madeUpFile('Not yet.bin', 1_000, 70)]);
     await page.locator('#startBtn').click();
-    await senderShows(page, 'Transfer Starting…', 'Opening the transfer…');
+    await senderShows(page, 'Starting Transfer…', 'Opening the transfer…');
 });
 
 test('Decline on the receive page: nothing is downloaded, and the sender reads that the receiver declined', async ({ page, otherContext }) => {

@@ -2059,7 +2059,9 @@ export class DropgateClient {
               const wait = busyFor;
               busyFor = null;
               waited = true;
-              progress({ text: 'Someone is downloading this right now.' });
+              // The server answered, so a connection lost before that is back.
+              reconnecting = false;
+              progress({ text: 'Someone is downloading this right now.', deadline: null });
               await sleep(wait, downloadSignal);
               continue;
             }

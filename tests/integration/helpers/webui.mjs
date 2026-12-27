@@ -80,6 +80,18 @@ export async function slowWrites(context, ms) {
 }
 
 /**
+ * Waits for the stats box to come out of the card of what's transferring, a
+ * second after it starts moving. The card goes up as it does (at once, as the
+ * tests ask for reduced motion), so a click on one of its buttons aimed just
+ * before then lands under it.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function statsBoxOut(page) {
+    // Looked for at each frame: what follows needs the transfer still going.
+    await page.waitForFunction(() => document.querySelector('main').classList.contains('stats-open'), null, { timeout: 15_000 });
+}
+
+/**
  * Open a share link as a fresh page load, and return the response. An encrypted
  * upload's link carries its key after a #, and going to it again while it's
  * already open would only move to that fragment, without loading the page. So
@@ -674,15 +686,15 @@ export async function describePeers(pages) {
  * deleted upload). Every page's cards follow it.
  */
 export const TONE_OF_TITLE = Object.freeze({
-    Uploading: 'primary',
+    'Uploading…': 'primary',
     'Upload Paused': 'warning',
     'Upload Failed': 'danger',
     'Upload Complete': 'success',
     'Upload Deleted': 'secondary',
-    'Transfer Starting…': 'primary',
+    'Starting Transfer…': 'primary',
     'Connecting…': 'primary',
-    'Sending Transfer…': 'primary',
-    'Receiving Transfer…': 'primary',
+    'Sending…': 'primary',
+    'Receiving…': 'primary',
     'Transfer Paused': 'warning',
     'Reconnecting…': 'warning',
     'Transfer Failed': 'danger',
@@ -692,8 +704,7 @@ export const TONE_OF_TITLE = Object.freeze({
     'Transfer Handed Over': 'success',
     'Transfer Too Large': 'danger',
     'Transfer Link Invalid': 'danger',
-    Downloading: 'primary',
-    'Downloading & Decrypting': 'primary',
+    'Downloading…': 'primary',
     'Download Failed': 'danger',
     'Download Complete': 'success',
     'Download Started': 'success',

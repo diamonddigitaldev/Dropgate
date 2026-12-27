@@ -187,6 +187,19 @@ export function formatBytes(bytes) {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[i]}`;
 }
 
+/** How far something has got: "64%", always rounded down, so 100% is all of it. */
+export const wholePercent = (percent) => `${Math.floor(percent)}%`;
+
+/**
+ * How far something has got, as a card says it: "64% complete.", or with more
+ * after it, "64% Complete · File 2 of 3".
+ * @param {number} percent
+ * @param {string} [more]
+ */
+export const percentComplete = (percent, more) => (more
+  ? `${wholePercent(percent)} Complete · ${more}`
+  : `${wholePercent(percent)} complete.`);
+
 /**
  * A count with its word, as the desktop app says it (electron-kit's countOf):
  * "1 folder", "3 folders", "18,000 files".

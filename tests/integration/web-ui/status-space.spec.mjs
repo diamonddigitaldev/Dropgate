@@ -6,7 +6,7 @@ import { expectEvenSpace } from '../helpers/even-space.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { download, openDirectLink, openLink, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, openDirectLink, openLink, sendDirectFromHomePage, statsBoxOut, uploadFromHomePage } from '../helpers/webui.mjs';
 
 for (const colorScheme of ['light', 'dark']) {
     test.describe(`in the ${colorScheme} theme`, () => {
@@ -64,6 +64,7 @@ for (const colorScheme of ['light', 'dark']) {
             await expect.poll(() => sent, { message: 'the second chunk should be on its way' }).toBe(2);
             await expectEvenSpace(page.locator('#progressCard'), 'uploading');
 
+            await statsBoxOut(page);
             await page.locator('#pauseStandardUpload').click();
             await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
             await expectEvenSpace(page.locator('#progressCard'), 'upload paused');

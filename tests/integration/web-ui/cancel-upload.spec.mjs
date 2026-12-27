@@ -4,6 +4,7 @@
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
+import { statsBoxOut } from '../helpers/webui.mjs';
 
 // Three 5 MiB chunks.
 const SIZE = 12_000_000;
@@ -27,6 +28,7 @@ test('cancelling an upload part-way says it was cancelled, goes back to the star
 
     await expect(page.locator('#cancelStandardUpload')).toBeVisible();
     await expect.poll(() => chunks, { message: 'the second chunk should be on its way' }).toBe(2);
+    await statsBoxOut(page);
     await page.locator('#cancelStandardUpload').click();
 
     await expect(page.locator('#toast-host')).toContainText(/upload cancelled/i);

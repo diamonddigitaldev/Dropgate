@@ -8,7 +8,7 @@
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { sendDirectFromHomePage, statsBoxOut, uploadFromHomePage } from '../helpers/webui.mjs';
 
 /** The server's requests as `METHOD /path`. */
 const routes = (server) => server.requests().map((r) => `${r.method} ${new URL(r.url, server.baseUrl).pathname}`);
@@ -164,6 +164,7 @@ test('without a modal, Escape leaves an upload under way on its card', async ({ 
     await expect(page.locator('#progressCard')).toBeVisible();
     await expect(page.locator('#progressTitle')).toHaveText(/uploading/i);
     await expect(page.locator('#cancelStandardUpload')).toBeVisible();
+    await statsBoxOut(page);
     await page.locator('#cancelStandardUpload').click();
     await expect(page.locator('#startBtn')).toBeVisible();
 });

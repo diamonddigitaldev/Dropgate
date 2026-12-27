@@ -117,6 +117,7 @@ On Windows, the uninstaller deletes `Location Data` whether or not **Also remove
 | Data | Stored? | Where | Why | When Created | When Deleted |
 |------|---------|-------|-----|--------------|--------------|
 | **Server capabilities** | Transiently | JavaScript memory | Cached `/api/info` response for the current page session. | On connection test. | On page unload. |
+| **Whether the server answers** | Transiently | JavaScript memory | An upload that has lost its connection asks for `HEAD /api/info` as it tries again, to say when it's back. The request carries nothing of the upload ([DGUP §9.5](./DGUP.md#95-an-upload-that-loses-its-connection)). | As each try starts. | As the next chunk is taken, or on page unload. |
 | **File references** | Transiently | JavaScript memory (`File` objects) | The user's selected files, held in memory for upload. | On file selection. | On page unload or upload completion. |
 | **Transfer progress** | Transiently | JavaScript memory | Percentage, bytes transferred, etc. | During upload/P2P transfer. | On page unload or transfer completion. |
 | **A direct transfer's recovery state** (the resume secret and the rest of [§3.5](#35-direct-transfers)'s table) | Transiently | JavaScript memory | To bring back a connection that drops after acceptance. | At acceptance. | When the transfer ends, or up to the reconnect window after (§3.5); on page unload. A reload can't carry a transfer on. |
