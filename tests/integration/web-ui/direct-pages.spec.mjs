@@ -523,6 +523,45 @@ test("a code that lapses with none free after a wrong one: the wrong-code note g
     await expect(note).toBeHidden();
 });
 
+test("the moment without a code after a try says nothing; only once 2 seconds pass with none does the page say no code is free", async ({ page, otherContext, server }) => {
+    // The server's answer with the next code waits here until the test lets it go, and the page's clock moves only as the test says.
+    const CODE_IS = 0x82;
+    const held = [];
+    let holding = false;
+    await page.routeWebSocket('**/api/v4/rendezvous', (ws) => {
+        const toServer = ws.connectToServer();
+        toServer.onMessage((message) => {
+            if (holding && message[0] === CODE_IS) held.push(() => ws.send(message));
+            else ws.send(message);
+        });
+    });
+    await page.clock.install();
+    const sent = await sendDirectFromHomePage(page, [madeUpFile('between codes.bin', 1000, 59)]);
+    holding = true;
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+
+    const wrong = `${sent.code.slice(0, -1)}${(Number(sent.code.at(-1)) + 1) % 10}`;
+    const guesser = await otherContext.newPage();
+    secretsOf(guesser).addCode(wrong);
+    await openReceivePage(guesser, `${server.baseUrl}/p2p#${wrong}`);
+    await receiverSays(guesser, 'Transfer Failed');
+    await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…');
+    await expect(page.locator('#p2pWaitSub')).toHaveText('Share this link:');
+    await expect.poll(() => held.length).toBe(1);
+
+    const note = page.locator('#p2pCodeNote');
+    expect(await note.isVisible(), 'a note as the wait starts').toBe(false);
+    await page.clock.runFor(1900);
+    expect(await note.isVisible(), 'a note after 1.9 s').toBe(false);
+    await page.clock.runFor(200);
+    await expect(note).toHaveText('No code is free yet. Share the link, or wait for a code.');
+
+    holding = false;
+    held[0]();
+    await nextCode(page, sent.code);
+    await expect(note).toHaveText("Someone entered the wrong code. Here's a new one.");
+});
+
 test("a link that isn't a whole one says so as a transfer's, in red, and offers the code boxes", async ({ page }) => {
     await page.goto('/p2p#not-a-whole-link');
     await expect(page.locator('#title')).toHaveText('Transfer Link Invalid');
