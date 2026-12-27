@@ -1,7 +1,7 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
-import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, wholePercent } from './page-common.js';
+import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, startInView, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
 import { followConnection } from './upload-connection.js';
 import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
@@ -1394,6 +1394,9 @@ function wireUI() {
       resetToMain();
     }
   });
+
+  startInView(els.shareLink);
+  startInView(els.p2pLink);
 
   // Share actions
   els.copyShare?.addEventListener('click', () => copyWithTick(els.copyShare, els.shareLink.value).then(() => showToast('Link copied.', 'success')));

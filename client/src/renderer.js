@@ -61,6 +61,8 @@
 // External IPs it's let show, opening the details (what's known, the country
 // warning, Check Again and Network Settings).
 
+import { startInView } from './links.js';
+
 const api = window.electronAPI;
 const kitApi = window.kitAPI;
 
@@ -579,6 +581,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 entry.linkRow.className = 'form-control form-control-sm selectable card-link';
                 entry.linkRow.readOnly = true;
                 entry.linkRow.setAttribute('aria-label', 'Link');
+                startInView(entry.linkRow);
             }
             if (entry.linkRow) entry.linkRow.value = view.link ?? '';
             const bar = ['running', 'paused'].includes(view.state);
@@ -1584,6 +1587,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             input.readOnly = true;
             input.value = value;
             input.setAttribute('aria-label', label);
+            startInView(input);
             let untick = null;
             const copy = iconButton('content_copy', copyLabel, async () => {
                 await copyIt();

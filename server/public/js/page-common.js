@@ -125,6 +125,31 @@ export async function copyWithTick(button, value) {
   }, COPIED_MS));
 }
 
+/**
+ * Keeps the start of a read-only link box in view when it's focused. A box
+ * filled by script has its cursor after the last character, and focusing it
+ * scrolls there. The end can still be scrolled to, and the link selected.
+ * @param {HTMLInputElement} box
+ */
+export function startInView(box) {
+  const settle = () => {
+    const end = box.value.length;
+    // The browser scrolls to where the selection ends. A cursor nobody placed
+    // goes to the start; the whole link, which Tab selects, stays selected, backwards.
+    if (box.selectionEnd === end && [0, end].includes(box.selectionStart)) {
+      box.setSelectionRange(0, end - box.selectionStart, 'backward');
+    }
+    box.scrollLeft = 0;
+  };
+  box.addEventListener('focus', () => {
+    settle();
+    // Tab's selection, and Safari's scrolling, can come after the focus.
+    setTimeout(settle);
+  });
+  // Firefox and Safari leave a box where it was scrolled to.
+  box.addEventListener('blur', () => { box.scrollLeft = 0; });
+}
+
 function copyFromTextBox(value) {
   // In the open modal, if there is one, which takes the focus back from
   // anything outside it, and nothing would be selected.
