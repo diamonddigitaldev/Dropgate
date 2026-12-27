@@ -466,7 +466,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return [{ label: 'Cancel', variant: 'outline-danger', onClick: () => api.cancelTransfer(id).catch(() => {}) }];
                 case 'done':
                     return [
-                        { label: 'Copy Link', onClick: () => copyLink(view) },
+                        { label: 'Copy Link', onClick: () => copyLink(view.link) },
                         // While the transfer window holds its manage token: from its end until it's removed.
                         ...(view.canDelete ? [{ label: 'Delete', variant: 'outline-danger', onClick: (button) => deleteUpload(button, view) }] : []),
                     ];
@@ -537,14 +537,28 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        /** Copied by main, kept out of the clipboard's history and sync: the link holds the key. */
-        async function copyLink(view) {
+        /** Copied by main, kept out of the clipboard's history and sync: the link holds the key. Gives whether it was. */
+        async function copyLink(link) {
             try {
-                await api.copyLink(view.link);
-                kit.ui.toast('Link copied.', { type: 'success' });
+                await api.copyLink(link);
             } catch {
                 kit.ui.toast("Couldn't copy the link.", { type: 'danger' });
+                return false;
             }
+            kit.ui.toast('Link copied.', { type: 'success' });
+            return true;
+        }
+
+        /** An account's new number, copied by main as a link is. */
+        async function copyNumber(number) {
+            try {
+                await api.copyNumber(number);
+            } catch {
+                kit.ui.toast("Couldn't copy the number.", { type: 'danger' });
+                return false;
+            }
+            kit.ui.toast('Number copied.', { type: 'success' });
+            return true;
         }
 
         /** Draw a transfer as main says it is now, on Upload or on Download. */
@@ -1591,7 +1605,40 @@ document.addEventListener('DOMContentLoaded', async () => {
             }, 500), { once: true });
         }
 
-        /** A box with something to copy, shown this once, and its Copy, which ticks. */
+        /**
+         * Show the toasts over a dialog while it's open. A modal dialog is over
+         * everything outside it, which can't be pressed or read aloud meanwhile,
+         * so their host goes in the dialog. It moves only while the dialog is
+         * still, as one that moves would take the toasts with it: in once it has
+         * opened, and out as it starts to close, before it leaves the page.
+         */
+        function toastsOver({ element: over }) {
+            const host = document.getElementById('toast-host');
+            // moveBefore() keeps a toast already showing as it is. It has been read aloud, so moving it doesn't have it read again.
+            const move = (parent, read) => {
+                for (const note of read) {
+                    note.removeAttribute('role');
+                    note.setAttribute('aria-live', 'off');
+                }
+                parent.moveBefore(host, null);
+            };
+            const closing = () => !over.open || over.classList.contains('leaving');
+            over.addEventListener('toggle', async () => {
+                // One that comes as the dialog opens can't have been read yet: moving it in reads it.
+                const read = [...host.children];
+                await Promise.allSettled(over.getAnimations().map(({ finished }) => finished));
+                if (closing()) return;
+                move(over, read);
+                const watch = new MutationObserver(() => {
+                    if (!closing()) return;
+                    watch.disconnect();
+                    move(document.body, host.children);
+                });
+                watch.observe(over, { attributeFilter: ['class', 'open'] });
+            }, { once: true });
+        }
+
+        /** A box with something to copy, shown this once, and its Copy, which ticks once `copyIt` says it's copied. */
         function copyBox(value, label, copyLabel, copyIt) {
             const input = element('input', 'form-control selectable');
             input.type = 'text';
@@ -1601,7 +1648,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             startInView(input);
             let untick = null;
             const copy = iconButton('content_copy', copyLabel, async () => {
-                await copyIt();
+                if (!(await copyIt())) return;
                 clearTimeout(untick);
                 copy.replaceChildren(glyph('check'));
                 untick = setTimeout(() => copy.replaceChildren(glyph('content_copy')), 1_500);
@@ -1872,7 +1919,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** An account's new number, once, to copy or write down. */
         async function showNumber(number) {
-            const { group, input } = copyBox(number.replace(/(\d{4})(?=\d)/g, '$1 '), 'Account number', 'Copy Number', () => api.copyNumber(number));
+            const { group, input } = copyBox(number.replace(/(\d{4})(?=\d)/g, '$1 '), 'Account number', 'Copy Number', () => copyNumber(number));
             input.classList.add('number-box');
             const dialog = kit.ui.dialog({
                 title: 'Your Account Number',
@@ -1882,6 +1929,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
             // Until then, main keeps the window open for it.
             holdAtFirst(dialog, true, () => api.numberShown().catch(() => {}));
+            toastsOver(dialog);
             await dialog.closed;
             input.value = '';
         }
@@ -2232,7 +2280,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Invite Ready: a new invite's link, once, to copy, or show as a QR code, and send. */
         async function showInvite(link) {
-            const { group, input } = copyBox(link, 'Invite link', 'Copy Link', () => api.copyLink(link));
+            const { group, input } = copyBox(link, 'Invite link', 'Copy Link', () => copyLink(link));
             group.append(qrButton(() => link));
             const dialog = kit.ui.dialog({
                 title: 'Invite Ready',
@@ -2241,6 +2289,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 actions: [{ label: 'Done', value: true, variant: 'primary' }],
             });
             holdAtFirst(dialog, true);
+            toastsOver(dialog);
             await dialog.closed;
             input.value = '';
         }

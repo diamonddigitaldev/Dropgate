@@ -1,7 +1,8 @@
 import { messageOf, mountAccountsView, setBusy, signInEnded } from './account.js';
 import { DropgateError } from './dropgate-core.js';
 import { closeModal, keepShown, showModal } from './modals.js';
-import { copyWithTick, countOf, startInView } from './page-common.js';
+import { countOf, startInView } from './page-common.js';
+import { copyLink } from './toasts.js';
 
 // The home page's Accounts view: an admin's list of the server's accounts and
 // waiting invites, opened from the account menu, with New Invite, Rename
@@ -472,7 +473,7 @@ onSubmit($('renameForm'), rename);
 onSubmit($('inviteNewForm'), makeInvite);
 $('removeGo').addEventListener('click', () => void remove());
 startInView($('inviteReadyLink'));
-$('inviteReadyCopy').addEventListener('click', () => copyWithTick($('inviteReadyCopy'), $('inviteReadyLink').value).then(() => page.toast('Link copied.', 'success')));
+$('inviteReadyCopy').addEventListener('click', () => copyLink($('inviteReadyCopy'), $('inviteReadyLink').value));
 $('inviteReadyQr').addEventListener('click', () => void showInviteQr());
 for (const modalEl of [$('renameModal'), $('removeModal'), $('inviteNewModal')]) {
   modalEl.addEventListener('hide.bs.modal', (e) => { if (busy) e.preventDefault(); });

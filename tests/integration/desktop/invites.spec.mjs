@@ -32,6 +32,37 @@ async function redeem(window, invite) {
     return dialog;
 }
 
+/**
+ * Press Copy in a dialog: a toast says so over the dialog, where it can be
+ * pressed, in a live region that was in the dialog before it, so it's read
+ * aloud. Closing the dialog leaves it showing, for the page to have back.
+ */
+async function copyIn(window, dialog, copy, said, type = 'success') {
+    const host = window.locator('#toast-host');
+    await expect(dialog.locator('#toast-host'), 'the toasts, in the dialog before one shows').toHaveAttribute('aria-live', 'polite');
+    await press(dialog, copy);
+    // One that can't be copied is given up on after 5 s.
+    const toast = host.locator(`.toast-${type}`).filter({ hasText: said });
+    await expect(toast).toHaveCount(1, { timeout: 10_000 });
+    await expect.poll(() => toast.evaluate((el) => {
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }), { message: 'what a press on the toast reaches is the toast' }).toBe(true);
+    // The button ticks only for what was copied.
+    await expect(dialog.getByRole('button', { name: copy, exact: true })).toHaveText(type === 'success' ? 'check' : 'content_copy');
+}
+
+/** Close a dialog that has the toasts: they go back to the page, one showing still there, once, and not read aloud again. */
+async function closeWithToast(window, dialog, said) {
+    await press(dialog, 'Done');
+    await expect(dialog).toBeHidden();
+    const toast = window.locator('body > #toast-host .toast-note');
+    await expect(toast).toHaveCount(1);
+    await expect(toast.locator('.toast-body')).toHaveText(said);
+    await expect(toast).toHaveAttribute('aria-live', 'off');
+    await expect(toast).not.toHaveAttribute('role');
+}
+
 /** Your Account Number: the number shown, noted as a secret, copied, and closed. */
 async function takeNumber(app, window, secrets) {
     const dialog = window.getByRole('dialog', { name: 'Your Account Number' });
@@ -39,10 +70,9 @@ async function takeNumber(app, window, secrets) {
     await expect(box).toHaveValue(NUMBER_SHOWN);
     const number = (await box.inputValue()).replaceAll(' ', '');
     secrets.addNumber(number);
-    await press(dialog, 'Copy Number');
+    await copyIn(window, dialog, 'Copy Number', 'Number copied.');
     await expect.poll(() => app.eventsOf('clipboard').at(-1)?.text.replaceAll(' ', '')).toBe(number);
-    await press(dialog, 'Done');
-    await expect(dialog).toBeHidden();
+    await closeWithToast(window, dialog, 'Number copied.');
     return number;
 }
 
@@ -216,9 +246,9 @@ test('an admin manages accounts and invites with the web admin page off', async 
     const link = await ready.getByRole('textbox', { name: 'Invite link' }).inputValue();
     secrets.addInvite(link);
     expect(link.startsWith(`${desktop.serverUrl}/invite#`)).toBe(true);
-    await press(ready, 'Copy Link');
+    await copyIn(window, ready, 'Copy Link', 'Link copied.');
     await expect.poll(() => app.eventsOf('clipboard').at(-1)?.text).toBe(link);
-    await press(ready, 'Done');
+    await closeWithToast(window, ready, 'Link copied.');
     await expect(problem(window), 'what went wrong before').toBeHidden();
     await expect(row(window, 'Invites', 'Ada')).toContainText('AdminEnds in 7 days');
     await expect(row(window, 'Accounts', 'Sam'), 'the list, not asked for again').toBeVisible();
@@ -259,6 +289,35 @@ test('an admin manages accounts and invites with the web admin page off', async 
     expect(await window.evaluate(() => document.documentElement.outerHTML.includes('Samira')), 'a name left in the page').toBe(false);
     await app.quit();
     expect(heldIn(desktop.profile, { texts: ['Samira', 'Sam', link.split('#')[1]].filter((text) => text.length > 3), bytes: [] }), 'kept in the profile').toEqual([]);
+});
+
+test("a new number, or an invite's link, that can't be copied is said not to be, over its dialog", async ({ desktop, server, secrets }) => {
+    desktop.copyDelayMs = 'never';
+    const invite = await newInvite(server, secrets, { name: 'Ada', role: 'admin' });
+    const { window, box } = await launchWith(desktop);
+    await press(box, 'Redeem Invite');
+    await redeem(window, `${desktop.serverUrl}/invite#${invite}`);
+    const numberShown = window.getByRole('dialog', { name: 'Your Account Number' });
+    // A toast that comes before the dialog has the toasts stays the one it was, over the dialog.
+    await window.evaluate(() => { window.before = window.kit.ui.toast('Before it.', { type: 'danger', timeout: 0 }).element; });
+    const before = numberShown.locator('.toast-note');
+    await expect(before).toHaveCount(1);
+    await expect(before).toHaveAttribute('aria-live', 'off');
+    await expect(before).not.toHaveAttribute('role');
+    expect(await before.evaluate((el) => ({ same: el === window.before, running: el.getAnimations().length })), 'the same toast, not shown afresh').toEqual({ same: true, running: 0 });
+    await before.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(before).toHaveCount(0);
+    secrets.addNumber((await numberShown.getByRole('textbox', { name: 'Account number' }).inputValue()).replaceAll(' ', ''));
+    await copyIn(window, numberShown, 'Copy Number', "Couldn't copy the number.", 'danger');
+    await closeWithToast(window, numberShown, "Couldn't copy the number.");
+
+    await press(box, 'Manage Accounts');
+    await press(manageDialog(window), 'New Invite');
+    await press(window.getByRole('dialog', { name: 'New Invite' }), 'Make Invite');
+    const ready = window.getByRole('dialog', { name: 'Invite Ready' });
+    secrets.addInvite(await ready.getByRole('textbox', { name: 'Invite link' }).inputValue());
+    await copyIn(window, ready, 'Copy Link', "Couldn't copy the link.", 'danger');
+    await closeWithToast(window, ready, "Couldn't copy the link.");
 });
 
 test('Manage Accounts asks to sign in again once the sign-in has ended, and closes for an admin made a user or removed', async ({ desktop, server, secrets }) => {

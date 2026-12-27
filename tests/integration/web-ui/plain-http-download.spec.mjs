@@ -115,9 +115,23 @@ test('a file of exactly the limit asks first, is kept in memory and handed over 
     await expect(page.locator('#file-name')).toHaveText(over.name);
     await expect(page.locator('#file-encryption')).toHaveText('End-to-End Encrypted');
     await expectTooLarge(page);
+    // Said by a toast, as every Copy is, in a live region there before it.
+    const host = page.locator('#toast-host');
+    await expect(host).toHaveAttribute('role', 'status');
+    await expect(host).toHaveAttribute('aria-live', 'polite');
+    await expect(host).toBeEmpty();
     await page.locator('#copy-link-button').click();
-    await expect(page.locator('#copy-link-status')).toHaveText('Link copied.');
+    const toast = host.locator('.toast-success');
+    await expect(toast.locator('.toast-body')).toHaveText('Link copied.');
+    await expect(toast, 'its look, which its own stylesheet gives it').toHaveCSS('background-color', 'rgb(25, 135, 84)');
+    await expect(host).toHaveCSS('position', 'fixed');
+    await expect(page.locator('#status-card').getByText('Link copied.'), 'a line of the card').toHaveCount(0);
     expect(seen.copied, 'the link copied, with its key').toEqual([overLink]);
+    // One the browser refuses is said not to be copied. There's no clipboard API here to refuse it first.
+    await page.evaluate(() => { document.execCommand = () => false; });
+    await page.locator('#copy-link-button').click();
+    await expect(host.locator('.toast-danger .toast-body')).toHaveText("Couldn't copy the link.");
+    await expect(toast, 'the toasts that say it was').toHaveCount(1);
     expect(byteRequests(server), 'requests for its bytes').toEqual([]);
 
     // Exactly the limit: asked first, then kept in memory and handed over.

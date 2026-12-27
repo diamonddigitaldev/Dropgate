@@ -1,6 +1,7 @@
 import { DropgateError } from './dropgate-core.js';
 import { askBeforePlainHttp, keepShown, showModal } from './modals.js';
-import { copyWithTick, countOf } from './page-common.js';
+import { countOf } from './page-common.js';
+import { copyNumber } from './toasts.js';
 
 // The home page's account, on a server with accounts on: the corner's Sign In
 // or menu, the Sign In, Redeem Invite and Rotate Account Number dialogs, the
@@ -477,10 +478,6 @@ function wireInviteView() {
     settle(session ? { token: session.token } : null);
   });
   $('newNumberCopy').addEventListener('click', () => copyNumber($('newNumberCopy'), $('newNumber').value));
-}
-
-function copyNumber(button, value) {
-  return copyWithTick(button, value).then(() => toast('Number copied.', 'success'));
 }
 
 // -- Rotate Account Number -----------------------------------------------------

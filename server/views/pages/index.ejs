@@ -4,6 +4,7 @@
 <head>
   <%- include('../partials/head-meta') %>
     <link rel="stylesheet" href="/css/index.css" />
+    <link rel="stylesheet" href="/css/toasts.css" />
     <link rel="stylesheet" href="/css/stats-box.css" />
     <link rel="stylesheet" href="/css/code-input.css" />
     <link rel="stylesheet" href="/css/tooltips.css" />
@@ -347,8 +348,7 @@
 
   <%- include('../partials/footer') %>
 
-  <%# Toasts: a polite live region; a danger toast is an alert of its own. %>
-  <div id="toast-host" class="toast-host" role="status" aria-live="polite"></div>
+  <%- include('../partials/toasts') %>
 </body>
 
 </html>

@@ -1,11 +1,12 @@
 import { DropgateError, filenames } from './dropgate-core.js';
 import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
-import { canStream, copyToClipboard, formatBytes, pageClient, percentComplete, saveStream, wholePercent } from './page-common.js';
+import { canStream, formatBytes, pageClient, percentComplete, saveStream, wholePercent } from './page-common.js';
 import { showBundle } from './download-bundle.js';
 import { followDownload } from './follow-download.js';
 import { mountStatsBox } from './stats-box.js';
 import { setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
+import { copyLink } from './toasts.js';
 
 const statusTitle = document.getElementById('status-title');
 const statusMessage = document.getElementById('status-message');
@@ -22,7 +23,6 @@ const iconContainer = document.getElementById('icon-container');
 const card = document.getElementById('status-card');
 const tooLargeActions = document.getElementById('too-large-actions');
 const copyLinkButton = document.getElementById('copy-link-button');
-const copyLinkStatus = document.getElementById('copy-link-status');
 
 const client = pageClient();
 const statsBox = mountStatsBox();
@@ -72,10 +72,7 @@ function showTooLarge() {
   tooLargeActions.hidden = false;
 }
 
-copyLinkButton.addEventListener('click', async () => {
-  await copyToClipboard(window.location.href);
-  copyLinkStatus.textContent = 'Link copied.';
-});
+copyLinkButton.addEventListener('click', () => copyLink(copyLinkButton, window.location.href));
 
 async function startDownload() {
   // Over plain HTTP from another machine, it asks first. Cancel leaves the page as it was.
