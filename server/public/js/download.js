@@ -1,7 +1,7 @@
 import { DropgateError, filenames } from './dropgate-core.js';
 import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
-import { canStream, copyToClipboard, formatBytes, pageClient, saveStream, wholePercent } from './page-common.js';
+import { canStream, copyToClipboard, formatBytes, pageClient, percentComplete, saveStream, wholePercent } from './page-common.js';
 import { showBundle } from './download-bundle.js';
 import { followDownload } from './follow-download.js';
 import { mountStatsBox } from './stats-box.js';
@@ -123,7 +123,7 @@ async function startDownload() {
       progressBar.style.width = `${percent}%`;
       progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
       // With no size known, there's no percentage: the bytes below say it.
-      message = totalBytes ? wholePercent(percent) : '';
+      message = totalBytes ? percentComplete(percent) : '';
       statusMessage.textContent = message;
     },
     reconnecting(left) {

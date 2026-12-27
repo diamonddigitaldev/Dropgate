@@ -2,7 +2,7 @@ import { COULDNT_KEEP, TOO_LARGE, couldntKeep, handOver, keepInMemory } from './
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { DropgateError, codes, filenames } from './dropgate-core.js';
 import { askBeforePlainHttp, escapeClosesModals } from './modals.js';
-import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, saveStream, showServerVersion, wholePercent } from './page-common.js';
+import { bundleZipName, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, saveStream, showServerVersion, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
 import { setStatusEnded, setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard, clearStatusBorder } from './status-card.js';
 
@@ -409,7 +409,7 @@ function render(snapshot) {
   } else {
     // Stalled, nothing has come for a while: a warning, in yellow.
     const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;
-    const message = status === 'finalising' && !stalled ? tidy(text) : `${wholePercent(percent)} · ${stalled ? 'Stalled' : 'Keep this tab open.'}`;
+    const message = status === 'finalising' && !stalled ? tidy(text) : percentComplete(percent, stalled ? 'Stalled' : 'Keep this tab open.');
     showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving…', message });
   }
   // A pause made while reconnecting, said under the time left: it holds once the connection is back.

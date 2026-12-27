@@ -1,16 +1,15 @@
 /* The stats box, in the bottom of a transfer's card (stats-box.js).
 
    --stats-open goes from 0 to 1, and everything that moves is worked out from
-   it: the box's height, the card's margin under it and the room at the foot of
-   the page. They can't drift apart, and turning back part-way has no jump. */
+   it. They can't drift apart, and turning back part-way has no jump. */
 @property --stats-open {
   syntax: "<number>";
   inherits: true;
   initial-value: 0;
 }
 
-/* The content is centred between two equal spaces. While the box is out, the
-   space above stays as it was (--stats-hold), so nothing over the box moves. */
+/* The content is centred between two equal spaces, so as the box takes its
+   height the card glides to stay in the middle. */
 main {
   --stats-open: 0;
   --stats-height: 0px;
@@ -30,12 +29,35 @@ main::after {
   flex: 1 1 0;
 }
 
-main::before {
+/* A page scrolled to its end as the box goes keeps the room it left (stats-box.js). */
+main::after {
+  min-height: max(0px, var(--stats-keep, 0px) - var(--stats-out));
+}
+
+/* Held still: the space above stays as it was (--stats-hold), so nothing over
+   the box moves, and the card grows without the page counting it. */
+main.stats-still::before {
   min-height: var(--stats-hold, 0px);
 }
 
-main::after {
-  min-height: var(--stats-out);
+main.stats-still::after {
+  min-height: max(var(--stats-keep, 0px), var(--stats-out));
+}
+
+main.stats-still .card:has(> .stats-box:not([hidden])) {
+  margin-bottom: calc(-1 * var(--stats-out));
+}
+
+/* Every number stops here, so a frame of it doesn't restyle the rest of
+   the page: a list of files can have thousands of rows. */
+.container-main > :not(.card),
+.card > :not(.stats-box),
+.stats-box > * {
+  --stats-open: 0;
+  --stats-out: 0px;
+  --stats-height: 0px;
+  --stats-hold: 0px;
+  --stats-keep: 0px;
 }
 
 main.stats-cut:not(.stats-open),
@@ -47,7 +69,8 @@ main.stats-away {
   --stats-open: 0;
 }
 
-main.stats-away::before {
+main.stats-away::before,
+main.stats-away::after {
   min-height: 0;
 }
 
@@ -57,18 +80,16 @@ main.stats-away::before {
   opacity: var(--stats-open);
 }
 
-/* The card grows without the page counting it, unless another card is under it. */
-.card:has(> .stats-box:not([hidden])) {
-  margin-bottom: calc(-1 * var(--stats-out));
-}
-
-.card:has(> .stats-box:not([hidden])):has(~ .card:not([hidden])) {
-  margin-bottom: 0;
-}
-
 /* The status colour fades to the next, at the slide's pace. */
 .card:has(> .stats-box) {
   transition: border-color 300ms ease;
+}
+
+/* On the smallest phones "64% Complete · Keep this tab open." takes two lines,
+   broken evenly so no word is left alone. */
+#progressSub,
+#message {
+  text-wrap: balance;
 }
 
 /* The tiles reach the card's outline on both sides, and the card's own corners

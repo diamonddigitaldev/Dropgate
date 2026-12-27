@@ -5,9 +5,11 @@ import { TransferStats, encryptionOf, formatEta } from './transfer-stats.js';
 // in the bottom of the card that shows it. It comes out a second after the
 // first transfer starts moving, and goes as soon as the last one ends.
 //
-// The page is centred, so a card that grew would push its own buttons up as
-// someone clicks them. Instead the card's top stays where it is and the box
-// comes out below it (stats-box.css): only what's under the card makes room.
+// The page is centred, so the card glides up a little as the box comes out, and
+// back as it goes: the two are one movement (stats-box.css). A file downloaded
+// from a list is `still` instead: the card's top stays where it is and only
+// what's under it makes room, so the next file's button doesn't move from
+// under a click.
 
 /**
  * A direct transfer's state for its count, from core's snapshot: both the
@@ -64,30 +66,75 @@ export function mountStatsBox() {
     write('stats-eta', endsAt === null ? null : formatEta(endsAt, now));
   };
 
-  /** How far down the page's content sits when it's centred, without the box. */
+  /** Whether the card's top is held as the box moves, rather than gliding: set as it comes out. */
+  const isStill = () => main.classList.contains('stats-still');
+  /** The space over the page's content when it's centred, without the box: below 0 when it's taller than the screen. */
   const centred = () => {
     const { paddingTop, paddingBottom } = getComputedStyle(document.body);
     const room = document.body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) - footer.offsetHeight;
-    return Math.max(0, (room - container.offsetHeight) / 2);
+    // Held still, the box takes no room of its own.
+    const height = container.offsetHeight - (isStill() ? 0 : box.offsetHeight);
+    return (room - height) / 2;
   };
-  const hold = (top) => main.style.setProperty('--stats-hold', `${top}px`);
+  const hold = (top) => main.style.setProperty('--stats-hold', `${Math.max(0, top)}px`);
   const place = () => {
     if (!open) return;
-    const top = centred();
+    const top = isStill() ? centred() : null;
     if (content.offsetHeight) main.style.setProperty('--stats-height', `${content.offsetHeight}px`);
-    hold(top);
+    if (top !== null) hold(top);
   };
   const observer = new ResizeObserver(place);
-  window.addEventListener('resize', place);
+
+  // A page taller than the screen can be scrolled to its end as the box goes. The browser would
+  // pull it down by the box's height, so that much room is kept under the card (--stats-keep)
+  // until it's scrolled out of sight.
+  const viewport = document.documentElement;
+  /** Whether the page is scrolled at all, noted as it is: asking as a transfer ends would lay the page out. */
+  let scrolled = window.scrollY > 0;
+  const kept = () => parseFloat(main.style.getPropertyValue('--stats-keep')) || 0;
+  const keep = (px) => main.style.setProperty('--stats-keep', `${px}px`);
+  const letGo = () => {
+    main.style.removeProperty('--stats-keep');
+    keptObserver.disconnect();
+  };
+  /** Keeps the room the page needs to stay where it's scrolled to. More than enough is kept as it's called, so nothing has moved yet. */
+  const keepRoom = () => {
+    const needed = centred() > 0 ? 0 : window.scrollY + viewport.clientHeight - (viewport.scrollHeight - kept());
+    if (needed <= 0) {
+      letGo();
+      return;
+    }
+    keep(needed);
+    keptObserver.observe(container);
+  };
+  /** Lets it go once it's out of sight, or what's on the page now fits without it. */
+  const checkKept = () => {
+    if (!kept() || !box.hidden) return;
+    if (centred() > 0 || window.scrollY + viewport.clientHeight <= viewport.scrollHeight - kept()) letGo();
+  };
+  const keptObserver = new ResizeObserver(checkKept);
+  window.addEventListener('scroll', () => {
+    scrolled = window.scrollY > 0;
+    checkKept();
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    place();
+    checkKept();
+  });
 
   /** Once it has gone all the way back in, it's hidden, and the page is centred as usual. */
-  const settle = async () => {
+  const settle = async ({ cut }) => {
+    const still = isStill();
+    const keeps = scrolled && !still && !cut;
+    // Enough that the page can't be cut short before it's measured.
+    if (keeps) keep(window.innerHeight);
     // The card says how it ended in the same step, so it's measured after that, before the
-    // next frame: measuring at once would hold the page longer as the transfer ends. If the
-    // card is taller now, it goes back to the middle at once, as it does with no box.
+    // next frame: measuring at once would hold the page longer as the transfer ends. If a
+    // still card is taller now, it goes back to the middle at once, as it does with no box.
     await new Promise((resolve) => { requestAnimationFrame(resolve); });
+    if (keeps) keepRoom();
     if (open) return;
-    hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
+    if (still) hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
     // With reduced motion, or in a browser that can't animate it, there's no slide to wait for.
     const slide = main.getAnimations?.().find((a) => a.transitionProperty === '--stats-open');
     try {
@@ -97,7 +144,9 @@ export function mountStatsBox() {
     }
     if (open) return;
     box.hidden = true;
+    main.classList.remove('stats-still');
     main.style.removeProperty('--stats-hold');
+    checkKept();
   };
 
   /** The first time it's laid out takes longest, so that's done once ahead of when it shows, with nothing drawn. */
@@ -111,6 +160,8 @@ export function mountStatsBox() {
   const show = () => {
     showTimer = null;
     open = true;
+    // On its way back in, it comes out again as it was.
+    if (box.hidden) main.classList.toggle('stats-still', [...started].some((key) => key.still));
     box.hidden = false;
     // Its tiles are measured before they're first painted, each time it comes out.
     observer.unobserve(content);
@@ -134,16 +185,17 @@ export function mountStatsBox() {
     clearInterval(refreshTimer);
     main.classList.toggle('stats-cut', cut);
     main.classList.remove('stats-open');
-    void settle();
+    void settle({ cut });
   };
 
   return {
     /**
      * Counts one transfer in, until its `end()`.
-     * @param {{ speedLabel: string, encrypted?: boolean }} what - `encrypted` is end-to-end.
+     * @param {{ speedLabel: string, encrypted?: boolean, still?: boolean }} what - `encrypted` is
+     * end-to-end; `still` holds the card's top as the box moves.
      */
-    track({ speedLabel, encrypted = true }) {
-      const key = {};
+    track({ speedLabel, encrypted = true, still = false }) {
+      const key = { still };
       let state = null;
       let before = 0;
       let ended = false;

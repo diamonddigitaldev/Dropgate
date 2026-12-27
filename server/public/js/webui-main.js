@@ -1,7 +1,7 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
-import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, plainHttp, wholePercent } from './page-common.js';
+import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
 import { followConnection } from './upload-connection.js';
 import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
@@ -947,8 +947,8 @@ async function startStandardUpload() {
       if (reconnecting) {
         sub = `${formatTimeLeft(deadline)} left.`;
       } else if (['chunk', 'retry-wait', 'retry'].includes(phase) && typeof percent === 'number') {
-        const of = files.length > 1 && Number.isInteger(fileIndex) ? ` · File ${fileIndex + 1} of ${files.length}` : '';
-        sub = `${wholePercent(percent)}${of}`;
+        const of = files.length > 1 && Number.isInteger(fileIndex) ? `File ${fileIndex + 1} of ${files.length}` : '';
+        sub = percentComplete(percent, of);
       }
       // Paused, the server holds the upload until its deadline, and nothing resumes it but Resume.
       if (paused && text === 'Paused.' && deadline) sub = `Paused. Kept until ${formatDeadline(deadline)}.`;
@@ -1147,7 +1147,7 @@ function showDirectProgress(snapshot) {
   const { status, text, percent, processedBytes, totalBytes, pausedBy, deadline, stalled, canPause, peerAway } = snapshot;
   const paused = status === 'paused';
   const reconnecting = status === 'reconnecting';
-  let sub = `${wholePercent(percent)} · ${stalled ? 'Stalled' : 'Keep this tab open.'}`;
+  let sub = percentComplete(percent, stalled ? 'Stalled' : 'Keep this tab open.');
   if (paused) {
     // Who paused it, and with a pause limit, when it ends.
     sub = deadline ? `${text} The transfer ends at ${formatDeadline(deadline)} unless it's resumed.` : text;

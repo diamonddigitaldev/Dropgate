@@ -170,8 +170,8 @@ async function bothReconnecting(sender, receiver, most = 120) {
 
 /** Back on both pages: the words they show while the transfer runs, nothing extra. */
 async function bothBack(sender, receiver) {
-    await receiverSays(receiver, 'Receiving…', /^\d+% · Keep this tab open\.$/, 45_000);
-    await senderSays(sender, 'Sending…', /^\d+% · Keep this tab open\.$/, 45_000);
+    await receiverSays(receiver, 'Receiving…', /^\d+% Complete · Keep this tab open\.$/, 45_000);
+    await senderSays(sender, 'Sending…', /^\d+% Complete · Keep this tab open\.$/, 45_000);
 }
 
 /** The bytes the download saved, once it's complete, with its name. */

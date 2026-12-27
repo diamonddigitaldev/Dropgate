@@ -2,7 +2,7 @@ import { DropgateError, filenames } from './dropgate-core.js';
 import { COULDNT_KEEP, couldntKeep, downloadIntoMemory, TOO_LARGE } from './blob-sink.js';
 import { followDownload } from './follow-download.js';
 import { askBeforePlainHttp } from './modals.js';
-import { bundleZipName, canStream, countOf, saveStream, wholePercent } from './page-common.js';
+import { bundleZipName, canStream, countOf, percentComplete, saveStream } from './page-common.js';
 import { setStatusError, setStatusReconnecting, setStatusSuccess, StatusType, Icons, updateStatusCard } from './status-card.js';
 
 // The download page's half for an upload of several files. Every download it
@@ -214,7 +214,8 @@ async function downloadSingleFile(index, dlBtn) {
     fileProgressText?.classList.toggle('text-warning-emphasis', lost);
   };
   fileProgressText?.classList.remove('text-danger-emphasis', 'text-success-emphasis');
-  const follow = followDownload(statsBox.track({ speedLabel: 'Download Speed', encrypted: bundleState.isEncrypted }), {
+  // Its button is one of a list's: the card stays still, so the next one's doesn't move from under a click.
+  const follow = followDownload(statsBox.track({ speedLabel: 'Download Speed', encrypted: bundleState.isEncrypted, still: true }), {
     progress({ percent, processedBytes, totalBytes }) {
       if (fileProgressBar) fileProgressBar.style.width = `${percent}%`;
       if (fileProgressText) fileProgressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
@@ -311,7 +312,7 @@ async function downloadAllAsZip() {
     progress({ percent, processedBytes, totalBytes, fileIndex }) {
       progressBar.style.width = `${percent}%`;
       progressText.textContent = `${formatBytes(processedBytes)} / ${formatBytes(totalBytes)}`;
-      message = totalBytes && (processedBytes > 0 || !asks) ? wholePercent(percent) : asks;
+      message = totalBytes && (processedBytes > 0 || !asks) ? percentComplete(percent) : asks;
       statusMessage.textContent = message;
       if (Number.isInteger(fileIndex) && bundleState.filenames[fileIndex] !== undefined) {
         progressFileName.textContent = bundleState.filenames[fileIndex];

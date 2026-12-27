@@ -90,7 +90,7 @@ async function underWay(page, otherContext, file) {
     // A test that cancels or closes a page never gets it.
     downloaded.catch(() => undefined);
     await receiver.locator('#download-button').click();
-    await receiverSays(receiver, 'Receiving…', /^\d+% · Keep this tab open\.$/);
+    await receiverSays(receiver, 'Receiving…', /^\d+% Complete · Keep this tab open\.$/);
     return { sent, receiver, downloaded };
 }
 

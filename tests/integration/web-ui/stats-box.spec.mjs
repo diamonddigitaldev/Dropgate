@@ -6,11 +6,14 @@
 //   download, a ZIP and both sides of a direct transfer. A shorter one never
 //   shows it. It stays while the transfer is paused or reconnecting, and goes
 //   in the same step that says how the last one ended.
-// - Nothing over it moves as it comes out, so no button leaves a click.
+// - The card glides to stay in the middle of the page as the box comes out and
+//   goes, everything in it as one. A file downloaded from a list moves nothing,
+//   so the next file's button doesn't leave a click.
 // - Its lines meet the card's outline, in every status colour.
 // - A download or an upload that loses its connection says "Reconnecting…" and
 //   how long is left, then goes back to how far it has got.
-// - The line under each card's title says how far it has got, rounded down.
+// - The line under each card's title says how far it has got, rounded down:
+//   "64% complete.", or "64% Complete · File 2 of 3".
 //
 // A download's bytes are let through by the test (holdDownloads()), so it's as
 // long as the test needs, whatever the machine.
@@ -187,6 +190,25 @@ async function startUpload(page, file) {
     await page.locator('#startBtn').click();
 }
 
+/** Nothing of the box is left in how the page is laid out. */
+const expectLetGo = (page) => expect.poll(() => page.locator('main').evaluate((main) => ({
+    held: ['--stats-hold', '--stats-keep'].map((name) => main.style.getPropertyValue(name)),
+    states: [...main.classList].filter((name) => ['stats-open', 'stats-still'].includes(name)),
+})), { timeout: 2_000 }).toEqual({ held: ['', ''], states: [] });
+
+/** The page's content is in the middle of the room it has, or from the top of it when there isn't enough. */
+async function expectCentred(page, what) {
+    await expect(async () => {
+        const { above, below } = await page.evaluate(() => {
+            const main = document.querySelector('main').getBoundingClientRect();
+            const content = document.querySelector('main .container-main').getBoundingClientRect();
+            const card = document.getElementById('stats-box').parentElement.getBoundingClientRect();
+            return { above: content.top - main.top, below: main.bottom - Math.max(content.bottom, card.bottom) };
+        });
+        expect(Math.abs(above - below), `${what}: ${above}px above, ${below}px below`).toBeLessThan(1);
+    }).toPass({ timeout: 2_000 });
+}
+
 /**
  * Notes, at every frame from now, how far out the box is, the card's title and
  * where `watched` are, for frames() to give.
@@ -243,7 +265,7 @@ test.describe('a download', () => {
         await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'primary', 'downloading:');
         await expectEvenSpace(page.locator('#status-card'), 'downloading, with the box out');
         await expect(page.locator('#status-title')).toHaveText('Downloading…');
-        await expect(page.locator('#status-message')).toHaveText(/^\d+%$/);
+        await expect(page.locator('#status-message')).toHaveText(/^\d+% complete\.$/);
         // Rounded down, on the page and on its tab: 57.6% is 57%.
         await stop();
         const far = () => page.locator('#progress-bar').evaluate((el) => parseFloat(el.style.width));
@@ -253,7 +275,7 @@ test.describe('a download', () => {
             return part;
         }, { message: 'how far past a whole percent it is' }).toBeGreaterThanOrEqual(0.6);
         const whole = Math.floor(await far());
-        await expect(page.locator('#status-message')).toHaveText(`${whole}%`);
+        await expect(page.locator('#status-message')).toHaveText(`${whole}% complete.`);
         await expect(page).toHaveTitle(new RegExp(`^${whole}% - `));
 
         // Every icon in the card is one glyph of the font, not its name in letters.
@@ -277,7 +299,7 @@ test.describe('a download', () => {
         expect(seen.some((f) => f.height > 40)).toBe(true);
         const began = seen.find((f) => f.title.startsWith('Downloading')).at;
         expect(seen.find((f) => f.height > 0).at - began, 'ms from the start to the box').toBeGreaterThan(2_400);
-        expect(await page.locator('main').evaluate((main) => main.style.getPropertyValue('--stats-hold')), 'nothing left holding the page').toBe('');
+        await expectLetGo(page);
     });
 
     test('that is over within the second never shows it', async ({ page, server }) => {
@@ -331,7 +353,7 @@ test.describe('a download', () => {
             await held.refuse(false);
             await expect.poll(held.count, { message: 'the next answer', timeout: 30_000 }).toBe(time + 2);
             await expect(title).toHaveText('Downloading…');
-            await expect(message).toHaveText(/^\d+%$/);
+            await expect(message).toHaveText(/^\d+% complete\.$/);
             await expectTone(card, page.locator('#icon-container'), 'primary', 'back again:');
             await expect(page.locator('#icon-container')).toHaveText('download');
             await out(page);
@@ -462,7 +484,7 @@ test.describe('several files', () => {
         await expect(message).toHaveText(/^Your browser will ask you where to save "dropgate-bundle-[\d-]+\.zip"\.$/);
         const stop = trickleThrough(held, 0, 64 * 1024);
         // Once it's coming, how far it has got.
-        await expect(message).toHaveText(/^\d+%$/);
+        await expect(message).toHaveText(/^\d+% complete\.$/);
         await out(page);
         await stop();
         await held.refuse(true);
@@ -472,7 +494,7 @@ test.describe('several files', () => {
         await expectTone(page.locator('#status-card'), page.locator('#icon-container'), 'warning', 'reconnecting:');
         await held.refuse(false);
         await expect(page.locator('#status-title')).toHaveText('Downloading…', { timeout: 30_000 });
-        await expect(message).toHaveText(/^\d+%$/);
+        await expect(message).toHaveText(/^\d+% complete\.$/);
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
         await away(page);
@@ -494,15 +516,18 @@ test.describe('an upload', () => {
         await expect.poll(() => tiles(page)).toEqual([
             ['Upload Speed', expect.stringMatching(SPEED)], ['ETA', expect.stringMatching(ETA)], ['Encryption', 'End-to-End'],
         ]);
-        // Nothing over the box moved as it came out.
+        // Everything over the box moved up as one as it came out, and only up, to the middle again.
         const before = await frames(page);
         const last = before.at(-1);
         expect(last.height).toBeGreaterThan(40);
         const shown = before.slice(before.findIndex((f) => f.height > 0) - 5);
-        for (const [name, top] of Object.entries(last.tops)) {
-            const moved = Math.max(...shown.map((f) => Math.abs(f.tops[name] - top)));
-            expect(moved, `px ${name} moved as the box came out`).toBeLessThan(0.6);
+        for (const name of Object.keys(last.tops)) {
+            const moved = shown.map((f) => shown[0].tops[name] - f.tops[name]);
+            for (let i = 1; i < shown.length; i++) expect(moved[i] - moved[i - 1], `px ${name} moved up in frame ${i}`).toBeGreaterThan(-0.6);
+            for (const [i, f] of shown.entries()) expect(Math.abs(moved[i] - (shown[0].tops.icon - f.tops.icon)), `px ${name} moved from the icon in frame ${i}`).toBeLessThan(0.6);
+            expect(Math.abs(moved.at(-1) - last.height / 2), `px ${name} moved from half the box`).toBeLessThan(1);
         }
+        await expectCentred(page, 'uploading, with the box out');
         expect(shown.every((f) => f.wide <= 0 && f.scrolled === 0), 'the page scrolls by itself, or sideways').toBe(true);
 
         await page.locator('#pauseStandardUpload').click();
@@ -514,7 +539,7 @@ test.describe('an upload', () => {
         await expect(page.locator('#startBtn')).toBeVisible();
         await away(page);
         // It lets go of the page a frame after its card has gone.
-        await expect.poll(() => page.locator('main').evaluate((main) => [main.className, main.style.getPropertyValue('--stats-hold')]), { timeout: 2_000 }).toEqual([expect.not.stringContaining('stats-open'), '']);
+        await expectLetGo(page);
 
         await page.unrouteAll({ behavior: 'ignoreErrors' });
         const again = await holdChunks(page, 20);
@@ -572,7 +597,7 @@ test.describe('an upload that loses its connection', () => {
         });
         await page.locator('#startBtn').click();
         await expect(title).toHaveText('Uploading…');
-        await expect(line).toHaveText(/^\d+% · File 1 of 2$/);
+        await expect(line).toHaveText(/^\d+% Complete · File 1 of 2$/);
         await expect(page.locator('#stats-eta')).toHaveText(ETA, { timeout: 15_000 });
 
         gone = true;
@@ -594,7 +619,7 @@ test.describe('an upload that loses its connection', () => {
         gone = false;
         hanging();
         await expect(title).toHaveText('Uploading…');
-        await expect(line).toHaveText(/^\d+% · File [12] of 2$/);
+        await expect(line).toHaveText(/^\d+% Complete · File [12] of 2$/);
         await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'primary', 'back again:');
         await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 60_000 });
         secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
@@ -647,7 +672,7 @@ test.describe('an upload that loses its connection', () => {
         gone = false;
         await expect.poll(() => slow !== null, { message: 'the lost piece being sent again', timeout: 30_000 }).toBe(true);
         await expect(title).toHaveText('Uploading…');
-        await expect(page.locator('#progressSub')).toHaveText(/^\d+%$/);
+        await expect(page.locator('#progressSub')).toHaveText(/^\d+% complete\.$/);
         await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'primary', 'the server answers:');
         // Nothing has been taken yet, so there's no speed to tell.
         await page.waitForTimeout(3_000);
@@ -712,7 +737,7 @@ test.describe('an upload that loses its connection', () => {
         });
         await unanswered(page, () => gone);
         await startUpload(page, madeUpFile('Cut off and paused é.bin', 6_000_000, 925));
-        await expect(page.locator('#progressSub')).toHaveText(/^[1-9]\d*%$/);
+        await expect(page.locator('#progressSub')).toHaveText(/^[1-9]\d*% complete\.$/);
         gone = true;
         await expect(page.locator('#progressTitle')).toHaveText('Reconnecting…');
         await page.locator('#pauseStandardUpload').click();
@@ -721,7 +746,7 @@ test.describe('an upload that loses its connection', () => {
         gone = false;
         await page.locator('#resumeStandardUpload').click();
         await expect(page.locator('#progressTitle')).toHaveText('Uploading…');
-        await expect(page.locator('#progressSub')).toHaveText(/^\d+%$/);
+        await expect(page.locator('#progressSub')).toHaveText(/^\d+% complete\.$/);
         await expect(page.locator('#shareLink')).toHaveValue(/^http/, { timeout: 60_000 });
         secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
         await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -754,6 +779,7 @@ test.describe('a direct transfer', () => {
         const receiver = await underWay(page, otherContext, 931);
         for (const side of [page, receiver]) {
             await out(side);
+            await expectCentred(side, 'a direct transfer, with the box out');
             await expect.poll(() => tiles(side), { timeout: 15_000 }).toEqual([
                 ['Transfer Speed', expect.stringMatching(SPEED)], ['ETA', expect.stringMatching(ETA)], ['Encryption', 'End-to-End'],
             ]);
@@ -804,18 +830,18 @@ test.describe('a direct transfer', () => {
         ];
         for (const { side, title, heading, line, card, icon } of sides) {
             await expect(side.locator(heading)).toHaveText(title);
-            await expect(side.locator(line)).toHaveText(/^\d+% · Keep this tab open\.$/);
+            await expect(side.locator(line)).toHaveText(/^\d+% Complete · Keep this tab open\.$/);
             await expectTone(side.locator(card), side.locator(icon), 'primary', `${title}:`);
             await side.evaluate(() => { window.stuck = true; });
-            await expect(side.locator(line)).toHaveText(/^\d+% · Stalled$/, { timeout: 45_000 });
+            await expect(side.locator(line)).toHaveText(/^\d+% Complete · Stalled$/, { timeout: 45_000 });
             await expect(side.locator(heading)).toHaveText(title);
             await expectTone(side.locator(card), side.locator(icon), 'warning', `${title} stalled:`);
             await expect(side.getByText('Stalled')).toHaveCount(1);
             await side.evaluate(() => { window.stuck = false; });
-            await expect(side.locator(line)).toHaveText(/^\d+% · Keep this tab open\.$/);
+            await expect(side.locator(line)).toHaveText(/^\d+% Complete · Keep this tab open\.$/);
         }
         // Its last step too, once every byte is in.
-        await expect(receiver.locator('#message')).toHaveText('100% · Stalled', { timeout: 75_000 });
+        await expect(receiver.locator('#message')).toHaveText('100% Complete · Stalled', { timeout: 75_000 });
         await expectTone(receiver.locator('#status-card'), receiver.locator('#icon-container'), 'warning', 'stalled at the end:');
         await receiver.evaluate(() => { window.stuckAtTheEnd = false; });
         await expect(receiver.locator('#title')).toHaveText('Transfer Complete', { timeout: 60_000 });
@@ -871,6 +897,7 @@ test.describe('the slide', () => {
         await page.evaluate((holdAt) => {
             window.slides = [];
             const main = document.querySelector('main');
+            const content = main.querySelector('.container-main');
             const slideNow = () => main.getAnimations().find((a) => a.transitionProperty === '--stats-open');
             const nextFrame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
             let wasOpen = false;
@@ -895,6 +922,8 @@ test.describe('the slide', () => {
                         height: box.getBoundingClientRect().height,
                         card: box.parentElement.getBoundingClientRect().height,
                         bar: document.getElementById('progress-bar').getBoundingClientRect().top,
+                        above: content.getBoundingClientRect().top - main.getBoundingClientRect().top,
+                        below: main.getBoundingClientRect().bottom - Math.max(content.getBoundingClientRect().bottom, box.parentElement.getBoundingClientRect().bottom),
                     };
                 });
                 window.slides.push({ ms, full: box.firstElementChild.offsetHeight, steps });
@@ -943,14 +972,16 @@ test.describe('the slide', () => {
         expect(coming.steps[0].height, 'from nothing').toBeLessThan(1);
         expect(coming.steps.at(-1).height, 'to nearly all of it').toBeGreaterThan(coming.full * 0.9);
         expectOneWay(coming.steps, 1);
-        const above = await page.evaluate(() => parseFloat(document.querySelector('main').style.getPropertyValue('--stats-hold')));
-        expect(above, 'the room over the card, and as much under it').toBeGreaterThan(5);
-        expect(above, 'the room over the card, and as much under it').toBeLessThan(coming.full - 5);
-        // The card is the size it was, and the box: nothing between them, and nothing over the box moves.
         const [first] = coming.steps;
+        expect(first.above, 'the room over the card, and as much under it').toBeGreaterThan(5);
+        expect(first.above, 'the room over the card, and as much under it').toBeLessThan(coming.full - 5);
+        // The card is the size it was, and the box: nothing between them. It goes up by half the
+        // box, until there's no room left over it, and everything over the box goes with it.
         for (const step of coming.steps) {
             expect(Math.abs((step.card - step.height) - (first.card - first.height)), `the card with ${step.height}px of box`).toBeLessThan(1);
-            expect(Math.abs(step.bar - first.bar), `px the bar moved, with ${step.height}px of box`).toBeLessThan(0.6);
+            const up = Math.min(first.above, (step.height - first.height) / 2);
+            expect(Math.abs((first.above - step.above) - up), `px the card is from where it should be, with ${step.height}px of box`).toBeLessThan(1);
+            expect(Math.abs((first.bar - step.bar) - (first.above - step.above)), `px the bar moved from the card, with ${step.height}px of box`).toBeLessThan(0.6);
         }
 
         await stop();
@@ -962,6 +993,9 @@ test.describe('the slide', () => {
         expect(going.ms).toBe(300);
         expect(going.steps[0].height, 'from all of it').toBeGreaterThan(going.full - 1);
         expectOneWay(going.steps, -1);
+        for (const step of going.steps) expect(Math.abs(step.above - step.below), `px off the middle, with ${step.height}px of box`).toBeLessThan(1);
+        await expectCentred(page, 'complete');
+        await expectLetGo(page);
 
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await openLink(page, held.link);
@@ -972,6 +1006,7 @@ test.describe('the slide', () => {
         await letAll(page);
         await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
         await away(page);
+        await expectCentred(page, 'complete, with motion reduced');
         expect(await slides(page), 'no slide either way').toEqual([null, null]);
     });
 
@@ -992,6 +1027,146 @@ test.describe('the slide', () => {
         expect(top, 'where it had got to').toBeGreaterThan(coming.steps[2].height);
         expect(top, 'where it had got to').toBeLessThan(coming.steps[3].height);
         expectOneWay(going.steps, -1);
+    });
+});
+
+test.describe('the card', () => {
+    const three = () => [971, 972, 973].map((seed) => madeUpFile(`Listed ${seed} é.bin`, 4 * MiB, seed));
+    /** Where an element is on the page, and how far down the page is scrolled. */
+    const topOf = (page, selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+
+    test('is in the middle of every size of screen with the box out, as it changes size, and after', async ({ page, server }) => {
+        const held = await openHeld(page, server, [madeUpFile('Centred é.bin', 30 * MiB, 970)]);
+        const stop = await startHeld(page, held);
+        await out(page);
+        for (const [width, height] of [[390, 844], [768, 1024], [1440, 780], [2560, 1300], [1280, 700]]) {
+            await page.setViewportSize({ width, height });
+            await expectCentred(page, `${width} by ${height}, with the box out`);
+        }
+        // Too short for the card: it starts at the top, and all of it can be scrolled to.
+        for (const [width, height] of [[320, 480], [1280, 400]]) {
+            await page.setViewportSize({ width, height });
+            await expect.poll(() => page.evaluate(() => {
+                const main = document.querySelector('main').getBoundingClientRect();
+                const content = document.querySelector('main .container-main').getBoundingClientRect();
+                const card = document.getElementById('status-card').getBoundingClientRect();
+                return Math.round(Math.max(content.top - main.top, card.bottom - main.bottom));
+            }), { message: `${width} by ${height}: px over or under the card` }).toBe(0);
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+        await stop();
+        await letAll(page);
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await away(page);
+        await expectCentred(page, 'complete');
+        await expectLetGo(page);
+    });
+
+    test('stays still while one file of a list downloads, so no button moves, and glides for the ZIP', async ({ page, server }) => {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.setViewportSize({ width: 1280, height: 1100 });
+        const held = await openHeld(page, server, three());
+        await page.locator('#toggle-file-list').click();
+        await page.locator('#file-item-0 button').click();
+        await expect.poll(held.count).toBe(1);
+        // Its row has its progress now.
+        await held.let(0, ONE_CHUNK);
+        await expect(page.locator('#file-progress-text-0')).toHaveText(/ \/ 4\.0 MB$/);
+        await watchFrames(page, { title: '#status-title', next: '#file-item-1 button', all: '#download-all-button' });
+        const stop = trickleThrough(held, 0, 64 * 1024);
+        await out(page);
+        await expect.poll(async () => (await frames(page)).at(-1).height).toBeGreaterThan(80);
+        await stop();
+        await held.let(0);
+        await expect(page.locator('#file-progress-text-0')).toHaveText('Download complete.', { timeout: 30_000 });
+        await away(page);
+        const seen = await frames(page);
+        for (const name of ['title', 'next', 'all']) {
+            const tops = seen.map((f) => f.tops[name]);
+            expect(Math.max(...tops) - Math.min(...tops), `px ${name} moved as the box came and went`).toBeLessThan(0.6);
+        }
+        await expectCentred(page, 'one file downloaded');
+        await expectLetGo(page);
+
+        await page.locator('#download-all-button').click();
+        await expect.poll(held.count).toBeGreaterThan(1);
+        await expect(page.locator('#progress-container')).toBeVisible();
+        const before = await topOf(page, '#status-card');
+        const zip = await held.count() - 1;
+        await held.let(zip, ONE_CHUNK);
+        await out(page);
+        await expect.poll(async () => before - await topOf(page, '#status-card'), { message: 'px the card went up' }).toBeGreaterThan(40);
+        await expectCentred(page, 'the ZIP, with the box out');
+        // The slide's numbers don't reach the list, or each frame would work out every row of it again.
+        expect(await page.locator('#file-item-2').evaluate((row) => getComputedStyle(row).getPropertyValue('--stats-open').trim())).toBe('0');
+        await letAll(page);
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await away(page);
+        await expectCentred(page, 'the ZIP, complete');
+    });
+
+    test('on a page scrolled to its end, goes without moving the page', async ({ page, server }) => {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const held = await openHeld(page, server, [madeUpFile('Scrolled é.bin', 30 * MiB, 974)]);
+        // Wide enough that what it says as it ends takes no more lines than before.
+        await page.setViewportSize({ width: 700, height: 300 });
+        const stop = await startHeld(page, held);
+        await out(page);
+        await expect.poll(() => box(page).evaluate((el) => el.offsetHeight - el.firstElementChild.offsetHeight)).toBe(0);
+        await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+        const at = await page.evaluate(() => window.scrollY);
+        expect(at, 'px the page is scrolled').toBeGreaterThan(100);
+        await watchFrames(page, { bytes: '#progress-text' });
+        await stop();
+        await letAll(page);
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await away(page);
+        const seen = await frames(page);
+        const tops = seen.map((f) => f.tops.bytes);
+        expect(Math.max(...tops) - Math.min(...tops), 'px what is on the screen moved').toBeLessThan(1);
+        expect(seen.filter((f) => Math.abs(f.scrolled - at) > 1).map((f) => f.scrolled), 'frames with the page scrolled elsewhere').toEqual([]);
+        // The room it left under the card goes once it's out of sight.
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await expectLetGo(page);
+    });
+
+    test('says how far it has got on one line on a small phone, and evenly on two when it must', async ({ page, server }) => {
+        const { link } = await uploadWithCore(server, [madeUpFile('Fits é.bin', 1000, 979)]);
+        secretsOf(page).addLink(link);
+        await page.setViewportSize({ width: 320, height: 568 });
+        const LONG = 'Keep this tab open.';
+        for (const [url, line, more] of [
+            ['/', '#progressSub', ['', 'File 32 of 38', 'Stalled', LONG]], ['/p2p', '#message', ['Stalled', LONG]], [link, '#status-message', ['']],
+        ]) {
+            await page.goto(url);
+            if (url === link) await expect(page.locator('#download-button')).toBeVisible();
+            for (const width of [320, 360]) {
+                await page.setViewportSize({ width, height: 568 });
+                const said = await page.locator(line).evaluate(async (el, all) => {
+                    const { percentComplete } = await import('/js/page-common.js');
+                    el.closest('.card').hidden = false;
+                    return all.map((text) => {
+                        el.textContent = percentComplete(100, text);
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        const rows = new Map();
+                        for (const { top, left, right } of range.getClientRects()) {
+                            const row = rows.get(Math.round(top)) ?? { left, right };
+                            rows.set(Math.round(top), { left: Math.min(row.left, left), right: Math.max(row.right, right) });
+                        }
+                        return { text: el.textContent, widths: [...rows.values()].map((row) => row.right - row.left), wide: el.scrollWidth > el.clientWidth };
+                    });
+                }, more);
+                for (const { text, widths, wide } of said) {
+                    expect(wide, `${text} at ${width}px runs over`).toBe(false);
+                    if (!text.endsWith(LONG)) expect(widths, `the lines of ${text} at ${width}px`).toHaveLength(1);
+                    else {
+                        expect(widths.length, `the lines of ${text} at ${width}px`).toBeLessThanOrEqual(2);
+                        if (widths.length === 2) expect(Math.min(...widths) / Math.max(...widths), `${text}: how even its two lines are`).toBeGreaterThan(0.5);
+                    }
+                }
+            }
+        }
     });
 });
 
