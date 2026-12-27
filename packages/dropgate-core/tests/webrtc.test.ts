@@ -9,7 +9,7 @@ import { deriveAttemptKeys } from '../src/dgdtp/keys.js';
 import { sdpFingerprint } from '../src/dgdtp/prologue.js';
 import { signalChannel, type SignalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
 import {
-  DATA_CHANNEL_LABEL, LOW_WATER_BYTES, WRITABLE_POLL_MS, webRtcPeer, type RtcPeerConnectionClass,
+  DATA_CHANNEL_ID, DATA_CHANNEL_LABEL, LOW_WATER_BYTES, WRITABLE_POLL_MS, webRtcPeer, type RtcPeerConnectionClass,
 } from '../src/dgdtp/webrtc.js';
 import { hex } from './helpers/cpace-vectors.js';
 import { MockRendezvous, pipePair } from './helpers/fake-channel.js';
@@ -48,56 +48,27 @@ interface Side {
 }
 
 /**
- * A peer connection whose incoming data channel does what Chromium's sometimes does: open, and once `sends` messages
- * have gone, `connecting` again, its send() throwing, then `open` with the event fired again. It lasts until 20 ms
- * after the adapter first reads it, so something is always sent into it.
+ * A peer connection that does to every channel the other side opens what Chromium does to some: it fires `open`, then
+ * reads `connecting` until it's closed, and its send() throws, though the connection is up and its messages come.
  */
-function flickering(flicker: { sends: number; read: number; refused: number }): RtcPeerConnectionClass {
-  return class extends LoopbackPeerConnection {
-    constructor(config: ConstructorParameters<typeof LoopbackPeerConnection>[0]) {
-      super(config);
-      this.addEventListener('datachannel', ({ channel }: { channel: WeriftDataChannel }) => {
-        let state: string = channel.readyState;
-        let connecting = false;
-        let sent = 0;
-        const opens: Array<(event: unknown) => void> = [];
-        const add = channel.addEventListener.bind(channel) as (type: string, listener: (event: unknown) => void) => void;
-        channel.addEventListener = ((type: string, listener: (event: unknown) => void) => {
-          if (type === 'open') opens.push(listener);
-          add(type, listener);
-        }) as typeof channel.addEventListener;
-        const start = () => { connecting = true; };
-        Object.defineProperty(channel, 'readyState', {
-          set: (value: string) => { state = value; },
-          get: () => {
-            if (!connecting || state !== 'open') return state;
-            if (flicker.read++ === 0) {
-              setTimeout(() => {
-                connecting = false;
-                for (const listener of [...opens]) listener({});
-              }, 20);
-            }
-            return 'connecting';
-          },
-        });
-        const send = channel.send.bind(channel);
-        channel.send = (data) => {
-          if (connecting) {
-            flicker.refused++;
-            throw new Error("InvalidStateError: RTCDataChannel.readyState is not 'open'");
-          }
-          send(data);
-          if (++sent === flicker.sends) start();
-        };
-        // From the start: as soon as the adapter has seen it open.
-        if (flicker.sends === 0) {
-          if (state === 'open') queueMicrotask(start);
-          else add('open', () => queueMicrotask(start));
-        }
-      });
-    }
-  } as unknown as RtcPeerConnectionClass;
-}
+const StuckIncoming = class extends LoopbackPeerConnection {
+  constructor(config: ConstructorParameters<typeof LoopbackPeerConnection>[0]) {
+    super(config);
+    this.addEventListener('datachannel', ({ channel }: { channel: WeriftDataChannel }) => {
+      let state: string = channel.readyState;
+      let opened = false;
+      channel.addEventListener('open', () => queueMicrotask(() => { opened = true; }));
+      if (state === 'open') queueMicrotask(() => { opened = true; });
+      const read = () => (opened && state === 'open' ? 'connecting' : state);
+      Object.defineProperty(channel, 'readyState', { set: (value: string) => { state = value; }, get: read });
+      const send = channel.send.bind(channel);
+      channel.send = (data) => {
+        if (read() !== 'open') throw new Error("InvalidStateError: RTCDataChannel.readyState is not 'open'");
+        send(data);
+      };
+    });
+  }
+} as unknown as RtcPeerConnectionClass;
 
 /** A werift peer for `role`, through the adapter, watched. */
 function side(role: 'receiver' | 'sender', RTCPeerConnection = Loopback): Side {
@@ -142,13 +113,13 @@ interface Run {
 }
 
 /** One attempt by link or code, werift on both sides, through the mock rendezvous. */
-async function run(how: 'link' | 'code', senderClass = Loopback): Promise<Run> {
+async function run(how: 'link' | 'code', RTCPeerConnection = Loopback): Promise<Run> {
   const rendezvous = new MockRendezvous();
   const r = watching(provider);
   const s = watching(provider);
   const room = await openRoom(s.provider, { rendezvous: rendezvous.sender, code: how === 'code' });
-  const receiver = side('receiver');
-  const sender = side('sender', senderClass);
+  const receiver = side('receiver', RTCPeerConnection);
+  const sender = side('sender', RTCPeerConnection);
   const accepted = rendezvous.nextAttempt().then((attempt) => room.accept(attempt, { peer: sender.peer }));
   const connected = how === 'link'
     ? connectByLink(r.provider, { rendezvous: rendezvous.receiver, secret: room.linkSecret() as Uint8Array, peer: receiver.peer })
@@ -267,24 +238,15 @@ describe('the secure channel over werift, Node to Node, real DTLS on loopback', 
     sender.close();
   });
 
-  it.each([
-    ['as the set-up starts', 0],
-    ['after the first handshake message', 1],
-    ['after the second message', 2],
-    ['after the third message', 3],
-  ])("the sender's channel reading connecting again for a moment %s, as Chromium's can: both sides come up, and every record arrives in order", async (_when, sends) => {
-    const flicker = { refused: 0, read: 0, sends };
-    const r = await run('link', flickering(flicker));
+  it.each(['link', 'code'] as const)('by %s, where a channel the other side opens sticks at connecting, as Chromium can leave one: both sides come up, and records cross each way', async (how) => {
+    const r = await run(how, StuckIncoming);
     expect(outcomes(r)).toBe('up / up');
     const { receiver, sender } = up(r);
-    const records = [random(100), random(65519), random(1)];
-    for (const record of records) await sender.send(record);
-    for (const record of records) expect(hex(await within(receiver.receive(), 10000, 'a record'))).toBe(hex(record));
-    await receiver.send(Uint8Array.of(9));
-    expect([...await sender.receive()]).toEqual([9]);
-    // It did read connecting as something was sent, and nothing was sent into it.
-    expect(flicker.read).toBeGreaterThan(0);
-    expect(flicker.refused).toBe(0);
+    for (const [from, to] of [[sender, receiver], [receiver, sender]]) {
+      const record = random(65519);
+      await from.send(record);
+      expect(hex(await within(to.receive(), 10000, 'a record'))).toBe(hex(record));
+    }
     receiver.close();
     sender.close();
   });
@@ -395,9 +357,11 @@ async function backToBack(room: SenderRoom) {
   const facingSender = new LoopbackPeerConnection();
   candidates(facingReceiver, 'receiver');
   candidates(facingSender, 'sender');
-  const toSenderChannel = facingSender.createDataChannel('dgdtp/4', { ordered: true });
-  wire('sender', toSenderChannel, () => facingReceiver.channel);
-  facingReceiver.addEventListener('datachannel', (event: { channel: WeriftDataChannel }) => wire('receiver', event.channel, () => toSenderChannel));
+  const ends = { ordered: true, negotiated: true, id: DATA_CHANNEL_ID };
+  const toSenderChannel = facingSender.createDataChannel(DATA_CHANNEL_LABEL, ends);
+  const toReceiverChannel = facingReceiver.createDataChannel(DATA_CHANNEL_LABEL, ends);
+  wire('sender', toSenderChannel, () => toReceiverChannel);
+  wire('receiver', toReceiverChannel, () => toSenderChannel);
 
   const fromReceiver = async () => {
     for (;;) {
@@ -551,8 +515,8 @@ class StandInPeerConnection extends StandInChannel {
     StandInPeerConnection.made.push(this);
   }
 
-  createDataChannel(label: string, options: { ordered: boolean }): StandInChannel {
-    const channel = new StandInChannel(label, options.ordered);
+  createDataChannel(label: string, options: unknown): StandInChannel {
+    const channel = new StandInChannel(label);
     this.channels.push({ channel, options });
     return channel;
   }
@@ -604,16 +568,29 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(() => webRtcPeer({ RTCPeerConnection: StandIn, role: 'both' as never })).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
   });
 
-  it('the receiver makes the one data channel, dgdtp/4, ordered, as ArrayBuffers, its low-water mark 256 KiB; the sender makes none', () => {
-    const { pc } = standIn('receiver');
-    expect(pc.channels).toHaveLength(1);
-    const [{ channel, options }] = pc.channels;
-    expect([channel.label, options]).toEqual([DATA_CHANNEL_LABEL, { ordered: true }]);
-    expect(DATA_CHANNEL_LABEL).toBe('dgdtp/4');
-    expect([channel.binaryType, channel.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
+  it('each side makes its own end of the one data channel, agreed beforehand: dgdtp/4, ID 0, ordered, as ArrayBuffers, its low-water mark 256 KiB; the receiver at once, the sender once it has the offer, and neither twice', async () => {
+    const receiver = standIn('receiver');
+    const sender = standIn('sender');
+    expect([receiver.pc.channels.length, sender.pc.channels.length]).toEqual([1, 0]);
+    // An ICE restart brings another description each way.
+    for (let i = 0; i < 2; i++) {
+      await sender.peer.setRemoteDescription({ type: 'offer', sdp: 'v=0' });
+      await receiver.peer.setRemoteDescription({ type: 'answer', sdp: 'v=0' });
+    }
+    for (const { pc } of [receiver, sender]) {
+      expect(pc.channels).toHaveLength(1);
+      const [{ channel, options }] = pc.channels;
+      expect([channel.label, options]).toEqual([DATA_CHANNEL_LABEL, { ordered: true, negotiated: true, id: DATA_CHANNEL_ID }]);
+      expect([channel.binaryType, channel.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
+    }
+    expect([DATA_CHANNEL_LABEL, DATA_CHANNEL_ID]).toEqual(['dgdtp/4', 0]);
+    // Closed before the offer: none is made.
+    const closed = standIn('sender');
+    closed.peer.close();
+    await closed.peer.setRemoteDescription({ type: 'offer', sdp: 'v=0' });
+    expect(closed.pc.channels).toHaveLength(0);
     expect(LOW_WATER_BYTES).toBe(262144);
     expect(WRITABLE_POLL_MS).toBe(10);
-    expect(standIn('sender').pc.channels).toHaveLength(0);
   });
 
   it('ICE servers: none unless given, and copies of those given', () => {
@@ -669,22 +646,29 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(pc.calls).toEqual([['candidate', c], ['candidate']]);
   });
 
-  it('the sender takes the first ordered dgdtp/4 channel the receiver opens, and closes any other', async () => {
-    const { peer, pc } = standIn('sender');
-    const other = new StandInChannel('chat');
-    const unordered = new StandInChannel(DATA_CHANNEL_LABEL, false);
-    const ours = new StandInChannel(DATA_CHANNEL_LABEL);
-    const second = new StandInChannel(DATA_CHANNEL_LABEL);
-    for (const channel of [other, unordered]) pc.emit('datachannel', { channel });
-    pc.emit('datachannel', {});
-    ours.readyState = 'open';
-    pc.emit('datachannel', { channel: ours });
-    pc.emit('datachannel', { channel: second });
-    expect([other.closes, unordered.closes, ours.closes, second.closes]).toEqual([1, 1, 0, 1]);
+  it('a channel the other side opens itself is closed, whatever its name, and never used', async () => {
+    for (const role of ['receiver', 'sender'] as const) {
+      const { peer, pc } = standIn(role);
+      await peer.setRemoteDescription({ type: role === 'sender' ? 'offer' : 'answer', sdp: 'v=0' });
+      const [ours, theirs, other] = [pc.channels[0].channel, new StandInChannel(DATA_CHANNEL_LABEL), new StandInChannel('chat')];
+      theirs.readyState = 'open';
+      for (const channel of [theirs, other]) pc.emit('datachannel', { channel });
+      pc.emit('datachannel', {});
+      expect([theirs.closes, other.closes, ours.closes]).toEqual([1, 1, 0]);
+      ours.open();
+      (await peer.dataChannel()).send(Uint8Array.of(1));
+      expect([ours.sent, theirs.sent]).toEqual([[Uint8Array.of(1)], []]);
+    }
+  });
+
+  it('a message that comes before the channel says it is open is kept, and read first', async () => {
+    const { peer, pc } = standIn('receiver');
+    const { channel } = pc.channels[0];
+    channel.emit('message', { data: Uint8Array.of(1) });
+    channel.open();
+    channel.emit('message', { data: Uint8Array.of(2) });
     const pipe = await peer.dataChannel();
-    expect([ours.binaryType, ours.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
-    pipe.send(Uint8Array.of(1));
-    expect(ours.sent).toEqual([Uint8Array.of(1)]);
+    expect([[...await pipe.receive()], [...await pipe.receive()]]).toEqual([[1], [2]]);
   });
 
   it("dataChannel() once open: its max-message-size the SCTP transport's, RFC 8841's 65,536 when there's none", async () => {
@@ -754,58 +738,6 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(() => closing.pipe.send(Uint8Array.of(1))).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
     expect(closing.channel.sent).toHaveLength(0);
     await expect(closing.pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
-  });
-
-  it('a channel that reads connecting again once open: what is sent is copied and held, in order, until it opens again, and writable() waits for it', async () => {
-    const { channel, pipe } = await openPipe();
-    channel.readyState = 'connecting';
-    channel.failSend = true;
-    const message = Uint8Array.of(1);
-    pipe.send(message);
-    message[0] = 99;
-    pipe.send(Uint8Array.of(2));
-    expect(() => pipe.send(new Uint8Array(262145))).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
-    let room = false;
-    const writable = pipe.writable().then(() => { room = true; });
-    await new Promise((resolve) => setTimeout(resolve, 3 * WRITABLE_POLL_MS));
-    expect(room).toBe(false);
-    expect(channel.sent).toHaveLength(0);
-    // Open, its event not yet fired: what's sent now still goes after what was held.
-    channel.readyState = 'open';
-    channel.failSend = false;
-    pipe.send(Uint8Array.of(3));
-    expect(channel.sent).toHaveLength(0);
-    channel.emit('open');
-    await writable;
-    pipe.send(Uint8Array.of(4));
-    expect(channel.sent.map((m) => [...m])).toEqual([[1], [2], [3], [4]]);
-    // Nothing goes twice.
-    channel.emit('open');
-    expect(channel.sent).toHaveLength(4);
-  });
-
-  it('a channel that reads connecting again, then ends: CONNECTION_LOST as for any other, and nothing held is sent', async () => {
-    for (const end of ['the channel closing', 'the connection closing', 'this side closing', 'the channel refusing'] as const) {
-      const { peer, pc, channel, pipe } = await openPipe();
-      channel.readyState = 'connecting';
-      pipe.send(Uint8Array.of(1));
-      const waiting = pipe.writable();
-      const next = pipe.receive();
-      if (end === 'the channel closing') {
-        channel.readyState = 'closing';
-        expect(() => pipe.send(Uint8Array.of(2)), end).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
-        channel.readyState = 'closed';
-        channel.emit('close');
-      } else if (end === 'the connection closing') pc.state('new', 'closed');
-      else if (end === 'this side closing') peer.close();
-      else channel.failSend = true;
-      channel.readyState = 'open';
-      channel.emit('open');
-      await expect(waiting, end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
-      await expect(next, end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
-      expect(() => pipe.send(Uint8Array.of(3)), end).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
-      expect(channel.sent, end).toHaveLength(0);
-    }
   });
 
   it('writable(): at once at or under 256 KiB; above it, on bufferedamountlow, or by looking every 10 ms when no event comes', async () => {

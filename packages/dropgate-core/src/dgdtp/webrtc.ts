@@ -6,9 +6,14 @@ import type { DataChannelPipe, IceCandidate, PeerConnection, PeerState, SessionD
 // or node-datachannel's). It gives SDP as strings, trickles ICE candidates as
 // they're found, and opens one data channel as the channel's MessagePipe.
 //
-//   - The receiver makes the one data channel, `dgdtp/4`, ordered and fully
-//     reliable (no partial reliability), before its offer; the sender takes
-//     the first channel of that name the receiver opens, and closes any other.
+//   - Each side makes its own end of the one data channel, `dgdtp/4`: agreed
+//     beforehand (`negotiated`, ID 0), ordered and fully reliable (no partial
+//     reliability). The receiver makes it before its offer, the sender once it
+//     has the offer. A channel the other side opens itself is closed.
+//   - It isn't left to the receiver to open one for the sender to take, since
+//     Chromium can fire `open` on a channel that came that way, then give its
+//     state as `connecting` until it's closed: its send() throws, though the
+//     connection is up. A channel a page makes itself doesn't do that.
 //   - Messages are bytes: binaryType 'arraybuffer', each message copied as it
 //     arrives. Anything else (text) is passed on as an empty message, which
 //     every reader refuses as a fault: a DGDTP peer only ever sends bytes.
@@ -18,9 +23,6 @@ import type { DataChannelPipe, IceCandidate, PeerConnection, PeerState, SessionD
 //   - writable() resolves once the channel's buffer is at or under 256 KiB:
 //     on bufferedamountlow, and by looking every 10 ms while it waits, since
 //     some implementations (werift) never fire the event.
-//   - Chromium can say the sender's channel is open, go back to `connecting`
-//     for a moment, then fire `open` again, and its send() throws meanwhile.
-//     What's sent then is held, in order, until that second `open`.
 //   - Only the data channel or the peer connection closing ends the pipe:
 //     CONNECTION_LOST. ICE or the connection saying `failed` doesn't, once the
 //     data channel is open: most stacks keep the association through it, and
@@ -36,6 +38,9 @@ import type { DataChannelPipe, IceCandidate, PeerConnection, PeerState, SessionD
 
 /** The one data channel's label. */
 export const DATA_CHANNEL_LABEL = 'dgdtp/4';
+
+/** The one data channel's ID, the same on both sides, as neither tells the other of it. */
+export const DATA_CHANNEL_ID = 0;
 
 /** writable() resolves once the data channel's buffer is at or under this many bytes. */
 export const LOW_WATER_BYTES = 256 * 1024;
@@ -63,8 +68,6 @@ interface RtcEventTarget {
 
 /** What this needs of an RTCDataChannel. */
 export interface RtcDataChannelLike extends RtcEventTarget {
-  readonly label: string;
-  readonly ordered?: boolean;
   readonly readyState: string;
   readonly bufferedAmount: number;
   bufferedAmountLowThreshold: number;
@@ -80,7 +83,7 @@ export interface RtcPeerConnectionLike extends RtcEventTarget {
   readonly signalingState?: string;
   readonly sctp?: { readonly maxMessageSize: number } | null;
   restartIce?(): void;
-  createDataChannel(label: string, options: { ordered: boolean }): RtcDataChannelLike;
+  createDataChannel(label: string, options: { ordered: boolean; negotiated: boolean; id: number }): RtcDataChannelLike;
   createOffer(): Promise<{ sdp?: string | null }>;
   createAnswer(): Promise<{ sdp?: string | null }>;
   setLocalDescription(description: SessionDescription): Promise<unknown>;
@@ -94,7 +97,7 @@ export type RtcPeerConnectionClass = new (configuration: { iceServers: RtcIceSer
 
 export interface WebRtcPeerOptions {
   RTCPeerConnection: RtcPeerConnectionClass;
-  /** The receiver makes the offer and the data channel; the sender answers. */
+  /** The receiver makes the offer; the sender answers. */
   role: 'receiver' | 'sender';
   /** The ICE servers to use (STUN): none if not given. */
   iceServers?: readonly RtcIceServer[];
@@ -123,8 +126,6 @@ class DataPipe implements DataChannelPipe {
   readonly #queue: Uint8Array[] = [];
   readonly #readers: Array<{ resolve: (message: Uint8Array) => void; reject: (err: unknown) => void }> = [];
   readonly #writers: Array<{ resolve: () => void; reject: (err: unknown) => void }> = [];
-  /** Sent while the channel said `connecting` again: they go, in order, once it's open. */
-  readonly #held: Uint8Array[] = [];
   #poll: ReturnType<typeof setInterval> | undefined;
   /** Closed by this side: nothing more is taken. */
   #closed = false;
@@ -133,21 +134,18 @@ class DataPipe implements DataChannelPipe {
   readonly #onMessage = (event: unknown) => this.#deliver((event as { data?: unknown } | undefined)?.data);
   readonly #onLow = () => this.#checkWritable();
 
-  constructor(channel: RtcDataChannelLike, maxMessageBytes: number) {
+  /** `early`: what came before the channel said it was open, if anything. */
+  constructor(channel: RtcDataChannelLike, maxMessageBytes: number, early: readonly unknown[]) {
     this.#channel = channel;
     this.maxMessageBytes = maxMessageBytes;
+    for (const data of early) this.#deliver(data);
     channel.addEventListener('message', this.#onMessage);
   }
 
   send(message: Uint8Array): void {
-    const state = this.#channel.readyState;
-    if (this.#closed || this.#gone || (state !== 'open' && state !== 'connecting')) throw lost();
+    if (this.#closed || this.#gone || this.#channel.readyState !== 'open') throw lost();
     if (message.byteLength > this.maxMessageBytes) {
       throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `The data channel takes at most ${this.maxMessageBytes} bytes a message.` });
-    }
-    if (state === 'connecting' || this.#held.length > 0) {
-      this.#held.push(new Uint8Array(message));
-      return;
     }
     try {
       this.#channel.send(message);
@@ -165,7 +163,7 @@ class DataPipe implements DataChannelPipe {
 
   writable(): Promise<void> {
     if (this.#closed || this.#gone) return Promise.reject(lost());
-    if (this.#hasRoom()) return Promise.resolve();
+    if (this.#channel.bufferedAmount <= LOW_WATER_BYTES) return Promise.resolve();
     return new Promise((resolve, reject) => {
       this.#writers.push({ resolve, reject });
       if (this.#writers.length === 1) {
@@ -201,24 +199,8 @@ class DataPipe implements DataChannelPipe {
     else this.#queue.push(message);
   }
 
-  /** The channel fired `open` again: everything held goes, before anything sent after it. */
-  openAgain(): void {
-    try {
-      for (const message of this.#held) this.#channel.send(message);
-    } catch {
-      this.gone();
-      return;
-    }
-    this.#held.length = 0;
-    this.#checkWritable();
-  }
-
-  #hasRoom(): boolean {
-    return this.#held.length === 0 && this.#channel.bufferedAmount <= LOW_WATER_BYTES;
-  }
-
   #checkWritable(): void {
-    if (!this.#hasRoom()) return;
+    if (this.#channel.bufferedAmount > LOW_WATER_BYTES) return;
     this.#stopWaiting();
     for (const writer of this.#writers.splice(0)) writer.resolve();
   }
@@ -234,7 +216,6 @@ class DataPipe implements DataChannelPipe {
     this.#stopWaiting();
     for (const reader of this.#readers.splice(0)) reader.reject(lost());
     for (const writer of this.#writers.splice(0)) writer.reject(lost());
-    this.#held.length = 0;
     this.#channel.removeEventListener('message', this.#onMessage);
   }
 }
@@ -262,24 +243,15 @@ class WebRtcPeer implements PeerConnection {
     pc.addEventListener('icecandidate', (event) => this.#candidate((event as { candidate?: unknown } | undefined)?.candidate));
     pc.addEventListener('iceconnectionstatechange', () => this.#state());
     pc.addEventListener('connectionstatechange', () => this.#state());
-    if (role === 'receiver') {
-      this.#take(pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true }));
-    } else {
-      pc.addEventListener('datachannel', (event) => {
-        const channel = (event as { channel?: RtcDataChannelLike } | undefined)?.channel;
-        if (!channel) return;
-        if (this.#channel || channel.label !== DATA_CHANNEL_LABEL || channel.ordered === false) {
-          // Only the one ordered dgdtp/4 channel is used.
-          try {
-            channel.close();
-          } catch {
-            // Gone already.
-          }
-          return;
-        }
-        this.#take(channel);
-      });
-    }
+    pc.addEventListener('datachannel', (event) => {
+      // Only the channel both sides made is used.
+      try {
+        (event as { channel?: RtcDataChannelLike } | undefined)?.channel?.close();
+      } catch {
+        // Gone already.
+      }
+    });
+    if (role === 'receiver') this.#makeChannel();
   }
 
   async createOffer(): Promise<string> {
@@ -296,6 +268,8 @@ class WebRtcPeer implements PeerConnection {
 
   async setRemoteDescription(description: SessionDescription): Promise<void> {
     await this.#pc.setRemoteDescription(description);
+    // The sender's end: a library that negotiates by itself (node-datachannel) would make an offer of its own for one made sooner.
+    if (!this.#channel && !this.#ended) this.#makeChannel();
   }
 
   async addIceCandidate(candidate: IceCandidate | null): Promise<void> {
@@ -373,15 +347,19 @@ class WebRtcPeer implements PeerConnection {
     else this.#early.push(candidate);
   }
 
-  /** The one data channel: bytes, the low-water mark set, and the pipe made once it opens. */
-  #take(channel: RtcDataChannelLike): void {
+  /** This side's end of the one data channel: bytes, the low-water mark set, and the pipe made once it opens. */
+  #makeChannel(): void {
+    const channel = this.#pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true, negotiated: true, id: DATA_CHANNEL_ID });
     this.#channel = channel;
+    const early: unknown[] = [];
+    const keep = (event: unknown) => early.push((event as { data?: unknown } | undefined)?.data);
+    channel.addEventListener('message', keep);
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = LOW_WATER_BYTES;
     const open = () => {
-      if (this.#pipe) this.#pipe.openAgain();
+      channel.removeEventListener('message', keep);
       if (this.#ended || this.#pipe) return;
-      this.#pipe = new DataPipe(channel, this.#maxMessageBytes());
+      this.#pipe = new DataPipe(channel, this.#maxMessageBytes(), early);
       this.#opened.resolve(this.#pipe);
     };
     channel.addEventListener('open', open);

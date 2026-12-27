@@ -406,10 +406,9 @@ The engine's tests run it over the channel in memory, with the test playing eith
 
 All of these are built: the connection itself, the rendezvous's rooms and codes, core's client for the rendezvous, and the engine that sends one transfer. Core runs the secure channel over a W3C `RTCPeerConnection` (the browser's own, or one an integrator passes in for Node).
 
-- **The data channel:** the receiver makes the one data channel, `dgdtp/4`, ordered and fully reliable, carrying bytes only; anything else on it is refused as a fault. The fingerprints come from the real SDP each device applied.
+- **The data channel:** each device makes its own end of the one data channel, `dgdtp/4`, agreed beforehand (`negotiated`, ID 0), ordered and fully reliable, carrying bytes only; anything else on it is refused as a fault. The receiver makes its end before its offer, the sender once it has the offer, and a channel the other device opens itself is closed. Neither opens a channel for the other to take, because Chromium can leave one that came that way unable to send, though the connection is up. The fingerprints come from the real SDP each device applied.
 - **Record size:** a device's largest record is the smaller of 65,535 bytes and its data channel's max-message-size. A data channel that can't take 16,384 bytes ends the attempt with `CAPABILITY_UNSUPPORTED`. Each device says its own in its hello ([§4.8](#48-bind-and-the-out-of-band-close)), and both send records no larger than the smaller of the two.
 - **Backpressure:** a device sends no more while over 256 KiB waits in the data channel's buffer, going on once it drains, whether or not the `bufferedamountlow` event comes.
-- **A channel that opens twice:** Chromium can say the sender's data channel is open, then `connecting` for a moment, then open again, and refuses what's sent meanwhile. The sender holds it and sends it, in order, once the channel is open again. A channel that's closing or closed still ends the connection.
 - **Ends:** before the data channel opens, ICE or the connection failing ends the attempt with `CONNECTION_LOST`. Once it's open, only the data channel or the peer connection closing ends the connection: `CONNECTION_LOST` before acceptance, and from acceptance a resume takes over ([§16](#16-recovery)). ICE or the connection saying `failed` doesn't end it, since most WebRTC stacks keep the association through it.
 - **The set-up's time:** an attempt's data channel must open within 30 seconds of the attempt starting (ICE), its handshake finish within 15 seconds of that, and the whole set-up, a code's exchange included, within 90 seconds. Running out ends that attempt `TIMED_OUT`, "Couldn't connect to the other device.", with everything it opened closed; a receiver can try again, and the sender's room goes on. A frame the rendezvous drops shows up this way, never as success.
 
@@ -477,6 +476,7 @@ Dropgate 4's direct transfers work with nothing of Dropgate 3's, and each part o
 | `NOISE_REKEY_INTERVAL` | 65,536 | Records under one key, each way. |
 | `MAX_GENERATION` | 2⁶⁴ − 1 | The last generation. |
 | `DATA_CHANNEL_LABEL` | `dgdtp/4` | The one data channel's name. |
+| `DATA_CHANNEL_ID` | 0 | Its ID, the same on both devices. |
 | `MIN_RECORD_BYTES` | 16,384 | A data channel that can't take a record of this size isn't used. |
 | `LOW_WATER_BYTES` | 262,144 | A device sends no more while more than this waits in the data channel's buffer. |
 | `RENDEZVOUS_PATH` | `/api/v4/rendezvous` | The rendezvous's one path on a server. |
