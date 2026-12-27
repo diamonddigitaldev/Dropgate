@@ -321,6 +321,13 @@ select:disabled {
   margin-bottom: 0.25rem;
 }
 
+/* On a phone the title is right under the corner, not beside it. */
+@media (max-width: 575.98px) {
+  .acct-bar {
+    margin-bottom: 1rem;
+  }
+}
+
 .acct-menu {
   position: relative;
 }

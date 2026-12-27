@@ -33,9 +33,11 @@ main {
 
 /* A page opened over plain HTTP from another machine says so under its lead
    line, above its card, in the warning tone, on every page (page-common.js).
-   Bootstrap's warning shades meet AA in both themes. */
+   Bootstrap's warning shades meet AA in both themes. Its space above is the
+   lead line's own where there is one, as the two margins overlap; where the
+   lead line is hidden (an invite, a new number, Accounts), it's under the title. */
 .insecure-banner {
-  margin: 0 auto 1.5rem;
+  margin: 1.5rem auto;
   padding: 0.5rem 1rem;
   border-radius: 0.5rem;
   text-align: center;
