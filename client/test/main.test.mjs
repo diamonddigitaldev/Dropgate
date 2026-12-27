@@ -272,7 +272,7 @@ test('the shell and the shared parts are the kit\'s: no modal, drop zone, progre
         assert.ok(!html.includes(markup), `index.html has ${markup}`);
     }
     // But for the one rule that makes text level with the icon beside it, which changes no height.
-    const [level] = css.match(/[^{}]*\.kit-dialog-title > span,[^{}]*\{[^}]*\}/) ?? [];
+    const [level] = css.match(/[^{}]*\.kit-dialog-title > span:not\(\.material-icons-round\),[^{}]*\{[^}]*\}/) ?? [];
     assert.deepEqual([...level.matchAll(/^\s+([a-z-]+):/gm)].map(([, property]) => property), ['text-box', 'padding-block']);
     for (const selector of ['.nav-rail', '.nav-item', '.app-frame', '.app-header', '.kit-', '.toast', '.modal', '.progress']) {
         assert.ok(!css.replace(level, '').includes(selector), `styles.css must not restyle ${selector}`);
