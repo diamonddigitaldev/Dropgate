@@ -9,7 +9,8 @@ import { TransferStats, encryptionOf, formatEta } from './transfer-stats.js';
 // back as it goes: the two are one movement (stats-box.css). A file downloaded
 // from a list is `still` instead: the card's top stays where it is and only
 // what's under it makes room, so the next file's button doesn't move from
-// under a click.
+// under a click. One that starts with the card already up leaves it there, even
+// once the box has gone, until the window or the list changes size.
 
 /**
  * A direct transfer's state for its count, from core's snapshot: both the
@@ -68,6 +69,8 @@ export function mountStatsBox() {
 
   /** Whether the card's top is held as the box moves, rather than gliding: set as it comes out. */
   const isStill = () => main.classList.contains('stats-still');
+  /** Whether it's held where a glide had taken it, over the middle. */
+  const isUp = () => main.classList.contains('stats-up');
   /** The space over the page's content when it's centred, without the box: below 0 when it's taller than the screen. */
   const centred = () => {
     const { paddingTop, paddingBottom } = getComputedStyle(document.body);
@@ -79,11 +82,34 @@ export function mountStatsBox() {
   const hold = (top) => main.style.setProperty('--stats-hold', `${Math.max(0, top)}px`);
   const place = () => {
     if (!open) return;
-    const top = isStill() ? centred() : null;
+    const top = isStill() && !isUp() ? centred() : null;
     if (content.offsetHeight) main.style.setProperty('--stats-height', `${content.offsetHeight}px`);
     if (top !== null) hold(top);
   };
   const observer = new ResizeObserver(place);
+  const letDown = () => {
+    if (!isUp()) return;
+    upObserver.disconnect();
+    main.classList.remove('stats-up');
+    if (open) {
+      place();
+      return;
+    }
+    if (!box.hidden) return;
+    main.classList.remove('stats-still');
+    main.style.removeProperty('--stats-hold');
+  };
+  // Closing the list leaves a much shorter card, which goes to the middle at once. A line more or less doesn't.
+  const upObserver = new ResizeObserver(() => {
+    if (centred() - parseFloat(main.style.getPropertyValue('--stats-hold')) > content.offsetHeight + 60) letDown();
+  });
+  /** Holds the card where it is now, whether it has glided all the way or not. */
+  const holdUp = () => {
+    if (isStill()) return;
+    hold(container.getBoundingClientRect().top - main.getBoundingClientRect().top);
+    main.classList.add('stats-still', 'stats-up');
+    upObserver.observe(container);
+  };
 
   // A page taller than the screen can be scrolled to its end as the box goes. The browser would
   // pull it down by the box's height, so that much room is kept under the card (--stats-keep)
@@ -91,6 +117,8 @@ export function mountStatsBox() {
   const viewport = document.documentElement;
   /** Whether the page is scrolled at all, noted as it is: asking as a transfer ends would lay the page out. */
   let scrolled = window.scrollY > 0;
+  /** How much of the page can be seen: on Android the root's own height leaves out what a hidden address bar gives. */
+  const seen = () => Math.max(viewport.clientHeight, window.innerHeight);
   const kept = () => parseFloat(main.style.getPropertyValue('--stats-keep')) || 0;
   const keep = (px) => main.style.setProperty('--stats-keep', `${px}px`);
   const letGo = () => {
@@ -99,7 +127,7 @@ export function mountStatsBox() {
   };
   /** Keeps the room the page needs to stay where it's scrolled to. More than enough is kept as it's called, so nothing has moved yet. */
   const keepRoom = () => {
-    const needed = centred() > 0 ? 0 : window.scrollY + viewport.clientHeight - (viewport.scrollHeight - kept());
+    const needed = centred() > 0 ? 0 : window.scrollY + seen() - (viewport.scrollHeight - kept());
     if (needed <= 0) {
       letGo();
       return;
@@ -107,10 +135,10 @@ export function mountStatsBox() {
     keep(needed);
     keptObserver.observe(container);
   };
-  /** Lets it go once it's out of sight, or what's on the page now fits without it. */
+  /** Lets it go once the footer would come back out of sight, or the page is at its top or now fits without it. */
   const checkKept = () => {
     if (!kept() || !box.hidden) return;
-    if (centred() > 0 || window.scrollY + viewport.clientHeight <= viewport.scrollHeight - kept()) letGo();
+    if (centred() > 0 || window.scrollY <= 0 || footer.getBoundingClientRect().top - kept() >= seen()) letGo();
   };
   const keptObserver = new ResizeObserver(checkKept);
   window.addEventListener('scroll', () => {
@@ -118,14 +146,17 @@ export function mountStatsBox() {
     checkKept();
   }, { passive: true });
   window.addEventListener('resize', () => {
+    letDown();
     place();
     checkKept();
   });
 
   /** Once it has gone all the way back in, it's hidden, and the page is centred as usual. */
+  let closes = 0;
   const settle = async ({ cut }) => {
-    const still = isStill();
-    const keeps = scrolled && !still && !cut;
+    closes += 1;
+    const mine = closes;
+    const keeps = scrolled && !cut && !main.classList.contains('stats-away');
     // Enough that the page can't be cut short before it's measured.
     if (keeps) keep(window.innerHeight);
     // The card says how it ended in the same step, so it's measured after that, before the
@@ -134,18 +165,20 @@ export function mountStatsBox() {
     await new Promise((resolve) => { requestAnimationFrame(resolve); });
     if (keeps) keepRoom();
     if (open) return;
-    if (still) hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
+    if (isStill() && !isUp()) hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
     // With reduced motion, or in a browser that can't animate it, there's no slide to wait for.
     const slide = main.getAnimations?.().find((a) => a.transitionProperty === '--stats-open');
     try {
       await slide?.finished;
     } catch {
-      return; // It turned back.
+      // It turned back, or another view was opened, which stops the slide.
     }
-    if (open) return;
+    if (open || mine !== closes) return;
     box.hidden = true;
-    main.classList.remove('stats-still');
-    main.style.removeProperty('--stats-hold');
+    if (!isUp()) {
+      main.classList.remove('stats-still');
+      main.style.removeProperty('--stats-hold');
+    }
     checkKept();
   };
 
@@ -160,8 +193,8 @@ export function mountStatsBox() {
   const show = () => {
     showTimer = null;
     open = true;
-    // On its way back in, it comes out again as it was.
-    if (box.hidden) main.classList.toggle('stats-still', [...started].some((key) => key.still));
+    // On its way back in, it comes out again as it was. A card held up is where a glide would take it.
+    if (box.hidden && !isUp()) main.classList.toggle('stats-still', [...started].some((key) => key.still));
     box.hidden = false;
     // Its tiles are measured before they're first painted, each time it comes out.
     observer.unobserve(content);
@@ -227,6 +260,7 @@ export function mountStatsBox() {
               showTimer = setTimeout(show, SHOW_AFTER_MS);
               setTimeout(layOutAhead, SHOW_AFTER_MS / 2);
             }
+            if (open && still) holdUp();
           } else if (open && changed && state !== 'finishing') {
             refresh();
           }
@@ -251,6 +285,7 @@ export function mountStatsBox() {
     /** While another view has the page's cards hidden, the page keeps no room for the box. */
     setAway(away) {
       main.classList.toggle('stats-away', away);
+      if (away) letGo();
       if (!away) place();
     },
   };

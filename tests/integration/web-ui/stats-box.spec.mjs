@@ -193,7 +193,7 @@ async function startUpload(page, file) {
 /** Nothing of the box is left in how the page is laid out. */
 const expectLetGo = (page) => expect.poll(() => page.locator('main').evaluate((main) => ({
     held: ['--stats-hold', '--stats-keep'].map((name) => main.style.getPropertyValue(name)),
-    states: [...main.classList].filter((name) => ['stats-open', 'stats-still'].includes(name)),
+    states: [...main.classList].filter((name) => ['stats-open', 'stats-still', 'stats-up'].includes(name)),
 })), { timeout: 2_000 }).toEqual({ held: ['', ''], states: [] });
 
 /** The page's content is in the middle of the room it has, or from the top of it when there isn't enough. */
@@ -1050,8 +1050,8 @@ test.describe('the card', () => {
                 const main = document.querySelector('main').getBoundingClientRect();
                 const content = document.querySelector('main .container-main').getBoundingClientRect();
                 const card = document.getElementById('status-card').getBoundingClientRect();
-                return Math.round(Math.max(content.top - main.top, card.bottom - main.bottom));
-            }), { message: `${width} by ${height}: px over or under the card` }).toBe(0);
+                return [content.top - main.top, main.bottom - card.bottom].map((px) => Math.abs(Math.round(px)));
+            }), { message: `${width} by ${height}: px over and under the card` }).toEqual([0, 0]);
         }
         await page.setViewportSize({ width: 390, height: 844 });
         await stop();
@@ -1125,9 +1125,98 @@ test.describe('the card', () => {
         const tops = seen.map((f) => f.tops.bytes);
         expect(Math.max(...tops) - Math.min(...tops), 'px what is on the screen moved').toBeLessThan(1);
         expect(seen.filter((f) => Math.abs(f.scrolled - at) > 1).map((f) => f.scrolled), 'frames with the page scrolled elsewhere').toEqual([]);
-        // The room it left under the card goes once it's out of sight.
-        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        // The room it left under the card goes once that can't be seen: up a little at a time,
+        // the footer never comes up the screen.
+        const footer = await page.evaluate(async () => {
+            const foot = document.querySelector('.footer');
+            const jumps = [];
+            for (let last = foot.getBoundingClientRect().top; window.scrollY > 0;) {
+                window.scrollTo({ top: Math.max(0, window.scrollY - 10), behavior: 'instant' });
+                for (let i = 0; i < 2; i++) await new Promise((resolve) => { requestAnimationFrame(resolve); });
+                const top = foot.getBoundingClientRect().top;
+                if (top < last && top < window.innerHeight && window.scrollY > 0) jumps.push(last - top);
+                last = top;
+            }
+            return jumps;
+        });
+        expect(footer, 'px the footer came up the screen').toEqual([]);
         await expectLetGo(page);
+    });
+
+    test('stays where it is for a file of a list started with the ZIP under way, and once both are over', async ({ page, server }) => {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.setViewportSize({ width: 1280, height: 1100 });
+        const held = await openHeld(page, server, three());
+        await page.locator('#toggle-file-list').click();
+        await page.locator('#download-all-button').click();
+        await expect.poll(held.count).toBeGreaterThan(0);
+        await held.let(0, ONE_CHUNK);
+        await out(page);
+        await expect.poll(() => box(page).evaluate((el) => el.offsetHeight - el.firstElementChild.offsetHeight)).toBe(0);
+        await expectCentred(page, 'the ZIP, with the box out');
+        const before = await held.count();
+        const heightOf = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().height);
+        const [top, row] = [await topOf(page, '#status-card'), await heightOf('#file-item-0')];
+        await page.locator('#file-item-0 button').click();
+        await expect.poll(held.count).toBe(before + 1);
+        await held.let(before, ONE_CHUNK);
+        await expect(page.locator('#file-progress-text-0')).toHaveText(/ \/ 4\.0 MB$/);
+        // Its row opens for its progress, and the card's in the middle with that.
+        const opened = await heightOf('#file-item-0') - row;
+        expect(Math.abs(top - await topOf(page, '#status-card') - opened / 2), 'px the card moved but for its row').toBeLessThan(1);
+        // The ZIP ends first, and the box waits for the file.
+        await page.evaluate((file) => {
+            window.zip = setInterval(() => {
+                for (const [i, answer] of window.answers.entries()) {
+                    if (i === file) continue;
+                    answer.budget = Infinity;
+                    answer.wake();
+                }
+            }, 50);
+        }, before);
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await page.evaluate(() => clearInterval(window.zip));
+        await expect(box(page)).toBeVisible();
+        await watchFrames(page, { card: '#status-card', next: '#file-item-1 button' });
+        await held.let(before);
+        await expect(page.locator('#file-progress-text-0')).toHaveText('Download complete.', { timeout: 30_000 });
+        await away(page);
+        // The next one finds the card there, and leaves it there.
+        const again = await held.count();
+        await page.locator('#file-item-0 button').click();
+        await expect.poll(held.count).toBe(again + 1);
+        await held.let(again, ONE_CHUNK);
+        await out(page);
+        await held.let(again);
+        await expect(page.locator('#file-progress-text-0')).toHaveText('Download complete.', { timeout: 30_000 });
+        await away(page);
+        for (const name of ['card', 'next']) {
+            const tops = (await frames(page)).map((f) => f.tops[name]);
+            expect(Math.max(...tops) - Math.min(...tops), `px ${name} moved`).toBeLessThan(0.6);
+        }
+        // A new size, and it's in the middle again.
+        await page.setViewportSize({ width: 1200, height: 1100 });
+        await expectCentred(page, 'after a resize');
+        await expectLetGo(page);
+    });
+
+    test('with its list scrolled to the end, goes without moving the buttons there', async ({ page, server }) => {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const held = await openHeld(page, server, three());
+        await page.locator('#toggle-file-list').click();
+        await page.setViewportSize({ width: 700, height: 300 });
+        await page.locator('#file-item-0 button').click();
+        await expect.poll(held.count).toBe(1);
+        await held.let(0, ONE_CHUNK);
+        await out(page);
+        await expect.poll(() => box(page).evaluate((el) => el.offsetHeight - el.firstElementChild.offsetHeight)).toBe(0);
+        await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+        await watchFrames(page, { last: '#file-item-2 button' });
+        await held.let(0);
+        await expect(page.locator('#file-progress-text-0')).toHaveText('Download complete.', { timeout: 30_000 });
+        await away(page);
+        const tops = (await frames(page)).map((f) => f.tops.last);
+        expect(Math.max(...tops) - Math.min(...tops), 'px the last button moved').toBeLessThan(1);
     });
 
     test('says how far it has got on one line on a small phone, and evenly on two when it must', async ({ page, server }) => {

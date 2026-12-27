@@ -40,6 +40,11 @@ main.stats-still::before {
   min-height: var(--stats-hold, 0px);
 }
 
+/* Held where a glide had taken it, over the middle. */
+main.stats-up::before {
+  flex-grow: 0;
+}
+
 main.stats-still::after {
   min-height: max(var(--stats-keep, 0px), var(--stats-out));
 }
