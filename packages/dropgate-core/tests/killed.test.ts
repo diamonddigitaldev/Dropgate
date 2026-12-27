@@ -19,6 +19,10 @@ import { startServer } from '../../../server/test/helpers/harness.mjs';
 // position is ever written. The other side, here, reconnects for its window
 // and ends RECOVERY_EXHAUSTED. CI builds core before its tests; locally, run
 // npm run build first.
+//
+// Once in thousands of connections node-datachannel 0.33.7 loses one as it's
+// made (libdatachannel's issue 1657, fixed in its 0.24.7): the child then ends
+// by itself with CONNECTION_LOST, before anything has moved.
 
 const MiB = 1048576;
 const CHILD = fileURLToPath(new URL('./fixtures/killed-child.mjs', import.meta.url));
@@ -34,12 +38,32 @@ const filesUnder = (dir: string) => readdirSync(dir, { recursive: true, withFile
   .filter((entry) => !entry.isDirectory())
   .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1));
 
-/** The child, its folder, and each line of JSON it has printed. */
-function child(args: string[]): { process: ChildProcess; folder: string; lines: Array<{ link?: string; moved?: number }> } {
+/** What the child prints, a line of JSON at a time. */
+interface Line {
+  link?: string;
+  moved?: number;
+  status?: string;
+}
+
+interface Child {
+  process: ChildProcess;
+  folder: string;
+  lines: Line[];
+  /** Whether it has ended by itself: it never should, so nothing more is coming. */
+  ended(): boolean;
+  /** Whether it's still running, its last line and what it wrote to stderr, for a failure's message. */
+  about(): string;
+}
+
+/** The child, its folder, each line of JSON it has printed, and how it's getting on. */
+function child(args: string[]): Child {
   const folder = mkdtempSync(join(tmpdir(), 'dropgate-killed-'));
   const env = { ...process.env, TMP: folder, TEMP: folder, TMPDIR: folder, HOME: folder, USERPROFILE: folder, APPDATA: folder, LOCALAPPDATA: folder, XDG_CACHE_HOME: folder };
   const proc = spawn(process.execPath, [CHILD, ...args], { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const lines: Array<{ link?: string; moved?: number }> = [];
+  const started = Date.now();
+  const lines: Line[] = [];
+  let exit: string | undefined;
+  let stderr = '';
   let buffered = '';
   proc.stdout?.on('data', (chunk: Buffer) => {
     buffered += chunk.toString('utf8');
@@ -47,14 +71,24 @@ function child(args: string[]): { process: ChildProcess; folder: string; lines: 
     buffered = parts.pop() ?? '';
     for (const part of parts) if (part.trim()) lines.push(JSON.parse(part));
   });
-  return { process: proc, folder, lines };
+  proc.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+  proc.once('error', (err) => { exit = `couldn't be started: ${err.message}`; });
+  // 'close', not 'exit': by then everything it wrote has been read.
+  proc.once('close', (code, signal) => { exit ??= `ended after ${Date.now() - started} ms (code ${code}, signal ${signal})`; });
+  const about = () => [
+    `The child process ${exit ?? `is still running after ${Date.now() - started} ms`}.`,
+    `Its last line: ${JSON.stringify(lines.at(-1)) ?? 'none'}.`,
+    `Its stderr: ${stderr.trim() || 'empty'}`,
+  ].join('\n');
+  return { process: proc, folder, lines, ended: () => exit !== undefined, about };
 }
 
-/** `check` true within `ms`, polled. */
-async function until(check: () => boolean, what: string, ms = 30_000): Promise<void> {
+/** `check` true within `ms`, polled. Fails as soon as the child has ended, and says how both sides were. */
+async function until(check: () => boolean, what: string, from: Child, here: () => unknown, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`);
+    const why = from.ended() ? 'Gave up waiting for' : Date.now() > end ? 'Timed out waiting for' : undefined;
+    if (why) throw new Error(`${why} ${what}.\n${from.about()}\nThis side: ${JSON.stringify(here())}`);
     await new Promise((resolve) => { setTimeout(resolve, 50); });
   }
 }
@@ -84,14 +118,14 @@ describe('a direct transfer killed part-way, through the real server', () => {
   it("the sender's process killed mid-transfer: nothing written in its folders, and the receiver ends RECOVERY_EXHAUSTED", async () => {
     const sender = child(['send', server.baseUrl]);
     try {
-      await until(() => sender.lines.some((line) => line.link), 'the link');
+      await until(() => sender.lines.some((line) => line.link), 'the link', sender, () => 'not started');
       const link = sender.lines.find((line) => line.link)?.link as string;
       const receive = await new DropgateClient(options()).direct.receive({ link });
       await receive.offer();
       const sink = new MemorySink();
       sink.holdWrite = () => new Promise((resolve) => { setTimeout(resolve, 20); });
       await receive.accept({ sink });
-      await until(() => sink.writes >= 2, 'the file arriving');
+      await until(() => sink.writes >= 2, 'the file arriving', sender, () => receive.snapshot);
       await kill(sender.process);
       const result = await receive.result;
       expect(result.status === 'failed' && result.error.code).toBe('RECOVERY_EXHAUSTED');
@@ -106,7 +140,7 @@ describe('a direct transfer killed part-way, through the real server', () => {
     const send = await new DropgateClient(options()).direct.send({ files: memoryFile('a.bin', new Uint8Array(64 * MiB)) });
     const receiver = child(['receive', server.baseUrl, send.share().link as string]);
     try {
-      await until(() => receiver.lines.some((line) => (line.moved ?? 0) >= 2 * MiB), 'the file arriving');
+      await until(() => receiver.lines.some((line) => (line.moved ?? 0) >= 2 * MiB), 'the file arriving', receiver, () => send.snapshot);
       await kill(receiver.process);
       const result = await send.result;
       expect(result.status === 'failed' && result.error.code).toBe('RECOVERY_EXHAUSTED');
