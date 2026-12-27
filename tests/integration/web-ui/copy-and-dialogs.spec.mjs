@@ -5,6 +5,7 @@
 // - A borderless dialog's title sits 16px from what's under it.
 import { madeUpFile } from '../helpers/files.mjs';
 import { ACCOUNTS_ON, openHome } from '../helpers/accounts.mjs';
+import { expectTicked, watchCopy } from '../helpers/copy-press.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { DIRECT_LINK, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
 
@@ -17,18 +18,16 @@ async function recordCopies(page) {
 }
 
 /**
- * Press a Copy button: its icon is a tick, still is 1 s on, and is the copy
- * icon again by 3 s; its name stays the same; the toast says so.
+ * Press a Copy button: its icon is a tick for 1.5 s, then the copy icon
+ * again; its name stays the same; the toast says so.
  */
 async function expectTick(page, button, link) {
     await expect(button).toHaveText('content_copy');
-    await button.click();
-    await expect(button).toHaveText('check');
     await expect(button).toHaveAccessibleName('Copy Link');
+    await watchCopy(button);
+    await button.click();
     await expect(page.locator('#toast-host .toast-body').last()).toHaveText('Link copied.');
-    await page.waitForTimeout(1_000);
-    await expect(button, 'the tick, 1 s on').toHaveText('check', { timeout: 100 });
-    await expect(button).toHaveText('content_copy', { timeout: 2_000 });
+    await expectTicked(button, 'Copy Link');
     expect(await page.evaluate(() => window.copied)).toEqual([link]);
 }
 

@@ -4,6 +4,7 @@
 // plain-http-download.spec.mjs.
 import { madeUpFile } from '../helpers/files.mjs';
 import { ACCOUNTS_ON, newInvite, openMenu } from '../helpers/accounts.mjs';
+import { iconsSeen, NEW_TOAST, watchCopy } from '../helpers/copy-press.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
 
@@ -15,17 +16,18 @@ const refuseCopies = (page) => page.addInitScript(() => {
 });
 
 async function expectRefused(page, button, said) {
-    const toasts = page.locator('#toast-host .toast-note');
-    const before = await toasts.count();
+    const toasts = page.locator(`#toast-host ${NEW_TOAST}`);
     await page.evaluate(() => { window.tries = []; });
+    await watchCopy(button);
     await button.click();
-    await expect(toasts).toHaveCount(before + 1);
+    await expect(toasts).toHaveCount(1);
     await expect(toasts.last()).toHaveClass(/\btoast-danger\b/);
     await expect(toasts.last().locator('.toast-body')).toHaveText(said);
-    await expect(button, 'no tick').toHaveText('content_copy');
+    expect(await iconsSeen(button), 'no tick, at any time').toEqual([]);
+    await expect(button).toHaveText('content_copy');
     expect(await page.evaluate(() => window.tries), 'what was tried').toEqual(['clipboard', 'copy']);
     await toasts.last().getByRole('button', { name: 'Dismiss' }).click();
-    await expect(toasts).toHaveCount(before);
+    await expect(toasts).toHaveCount(0);
 }
 
 test("an upload's link that can't be copied is said not to be", async ({ page }) => {

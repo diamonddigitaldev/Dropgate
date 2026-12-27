@@ -7,6 +7,7 @@
 // The plain-HTTP server is the test's server at this machine's LAN address.
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { ACCOUNTS_ON, account, newAccount, newInvite, NUMBER_SHOWN, redeemRequests, secretsInPage, withAccounts } from '../helpers/accounts.mjs';
+import { iconsSeen, NEW_TOAST, watchCopy } from '../helpers/copy-press.mjs';
 import { addServerDialog, expect, openServers, plainHttpQuestion, savedServers, serverRows, test } from '../helpers/desktop.mjs';
 import { accountBox, endSignIns, enter, hold, launchWith, NO_KEYRING, requestsTo, signIn, signInDialog } from '../helpers/desktop-accounts.mjs';
 import { heldIn } from '../helpers/profile.mjs';
@@ -40,23 +41,26 @@ async function redeem(window, invite) {
 async function copyIn(window, dialog, copy, said, type = 'success') {
     const host = window.locator('#toast-host');
     await expect(dialog.locator('#toast-host'), 'the toasts, in the dialog before one shows').toHaveAttribute('aria-live', 'polite');
-    await press(dialog, copy);
+    const button = dialog.getByRole('button', { name: copy, exact: true });
+    await watchCopy(button);
+    await button.click();
     // One that can't be copied is given up on after 5 s.
-    const toast = host.locator(`.toast-${type}`).filter({ hasText: said });
+    const toast = host.locator(`${NEW_TOAST}.toast-${type}`).filter({ hasText: said });
     await expect(toast).toHaveCount(1, { timeout: 10_000 });
     await expect.poll(() => toast.evaluate((el) => {
         const { left, top, width, height } = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
     }), { message: 'what a press on the toast reaches is the toast' }).toBe(true);
-    // The button ticks only for what was copied.
-    await expect(dialog.getByRole('button', { name: copy, exact: true })).toHaveText(type === 'success' ? 'check' : 'content_copy');
+    // The button ticks only for what was copied. By now the tick may have gone again.
+    if (type === 'success') await expect.poll(async () => (await iconsSeen(button))[0], { message: 'the first icon Copy showed' }).toBe('check');
+    else expect(await iconsSeen(button), 'no tick, at any time').toEqual([]);
 }
 
 /** Close a dialog that has the toasts: they go back to the page, one showing still there, once, and not read aloud again. */
 async function closeWithToast(window, dialog, said) {
     await press(dialog, 'Done');
     await expect(dialog).toBeHidden();
-    const toast = window.locator('body > #toast-host .toast-note');
+    const toast = window.locator(`body > #toast-host ${NEW_TOAST}`);
     await expect(toast).toHaveCount(1);
     await expect(toast.locator('.toast-body')).toHaveText(said);
     await expect(toast).toHaveAttribute('aria-live', 'off');

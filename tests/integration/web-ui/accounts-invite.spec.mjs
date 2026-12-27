@@ -18,6 +18,7 @@
 import { madeUpFile } from '../helpers/files.mjs';
 import { account, ACCOUNTS_ON, firstAdminPath, holdStep, newAccount, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
+import { expectTicked, watchCopy } from '../helpers/copy-press.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
 test.use({ serverEnv: ACCOUNTS_ON });
@@ -77,10 +78,10 @@ test('an invite opens the invite view, which leaves the address bar at once, and
 
     // Copy: a tick for 1.5 s, with the toast.
     const copy = card.getByRole('button', { name: 'Copy Number' });
+    await watchCopy(copy);
     await copy.click();
-    await expect(copy).toHaveText('check');
     await expect(page.locator('#toast-host .toast-body').last()).toHaveText('Number copied.');
-    await expect(copy).toHaveText('content_copy', { timeout: 3_000 });
+    await expectTicked(copy, 'Copy Number');
     if (await page.evaluate(() => Boolean(navigator.clipboard))) expect(await page.evaluate(() => window.copied)).toEqual([number]);
 
     // Continue: the home page, signed in.
