@@ -326,6 +326,9 @@ const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
 let quitting = false;
 let readyToQuit = false;
 
+// Copies the clipboard hasn't finished taking, each settling once it has, or couldn't, or after TRANSFERS.QUIT_WAIT_MS: quitting waits for them.
+const copies = new Set();
+
 // The power-save blocker's ID while anything runs.
 let powerBlocker = null;
 
@@ -424,7 +427,10 @@ function watchWindow(win) {
         setImmediate(() => {
             // A server asked for a sign-in or told of a sign-out answers first.
             const close = () => {
-                if (appWindows.size === 0 && !going()) host?.close();
+                if (appWindows.size > 0 || going()) return;
+                // Closing the transfer window quits the app: a link just copied comes first (settle()).
+                if (copies.size > 0) settle();
+                else host?.close();
             };
             if (appWindows.size === 0 && !going() && host?.busy) host.quit().finally(close);
             else close();
@@ -691,7 +697,8 @@ function tokensLost(ids) {
  * window closing with nothing going, the OS. Nothing new starts; anything
  * the transfer window never had is dropped; the transfer window cancels what
  * runs there, each server told, and then the app quits, with nothing of any
- * transfer kept. Whatever ended unseen is told of first. While an account's
+ * transfer kept. A link just copied is on the clipboard first: with no window,
+ * the app quits as its upload ends. Whatever ended unseen is told of first. While an account's
  * new number is still to be shown it doesn't quit, as its window doesn't close.
  */
 function beforeQuit(event) {
@@ -709,12 +716,12 @@ function beforeQuit(event) {
     // Running transfers are cancelled there, finished uploads' manage tokens
     // and downloads' links forgotten; then, once the file service has exited
     // (holding no partial file open), the partial folder is emptied. A
-    // sign-in just made or gone is written first too, for as long again at most.
-    if (host?.busy || host?.keeping || signIns.writing) {
+    // sign-in just made or gone is written first too, and a copy finished, for as long again at most.
+    if (host?.busy || host?.keeping || signIns.writing || copies.size > 0) {
         event.preventDefault();
         Promise.allSettled([host?.quit()]).then(async () => {
-            // After it, as a sign-in still being made is there only then.
-            await Promise.race([signIns.written(), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
+            // After it, as a sign-in still being made, or an upload just finished, is there only then.
+            await Promise.race([Promise.all([signIns.written(), ...copies]), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
             readyToQuit = true;
             await host?.close();
             emptyPartials();
@@ -1178,10 +1185,11 @@ async function deleteUpload(id) {
  * sign in. Windows' clipboard history and cloud clipboard, and the apps
  * that watch the clipboard, skip what carries these formats (Microsoft's
  * "Cloud Clipboard and Clipboard History Formats"); KDE's Klipper skips what
- * carries its password manager hint. It's all written at once.
+ * carries its password manager hint. It's all written at once. Quitting waits
+ * for it, up to a limit (settle(), beforeQuit()).
  * @param {string} text
  */
-function copyPrivately(text) {
+async function copyPrivately(text) {
     const raw = (format) => `electron application/osclipboard;format="${format}"`;
     const item = { 'text/plain': text };
     if (process.platform === 'win32') {
@@ -1192,7 +1200,11 @@ function copyPrivately(text) {
     } else if (process.platform === 'linux') {
         item[raw('x-kde-passwordManagerHint')] = new Blob(['secret']);
     }
-    return clipboard.write([new ClipboardItem(item)]);
+    const written = clipboard.write([new ClipboardItem(item)]);
+    const limit = new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS));
+    const copy = Promise.race([written.catch(() => {}), limit]).then(() => copies.delete(copy));
+    copies.add(copy);
+    return written;
 }
 
 /**
@@ -1373,10 +1385,16 @@ function endShare(share) {
 /**
  * Once nothing is going: an app with no window (a launch made only for
  * sharing) quits, as one always has, and so does one whose window was closed
- * to the tray, as it would have when it closed.
+ * to the tray, as it would have when it closed. A link just copied reaches the
+ * clipboard first, and what arrives meanwhile, such as another share, goes
+ * ahead: the app isn't quitting yet.
  */
 function settle() {
     if (quitting || going()) return;
+    if (copies.size > 0) {
+        Promise.all(copies).then(settle);
+        return;
+    }
     const main = mainWindow();
     if (appWindows.size === 0) {
         kit.log.info('Background task complete, quitting app');
