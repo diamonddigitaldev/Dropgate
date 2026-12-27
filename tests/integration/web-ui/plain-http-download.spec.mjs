@@ -20,6 +20,7 @@
 //   browser, once.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { NEW_TOAST, watchCopy } from '../helpers/copy-press.mjs';
 import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { expectNothingStored, secretsOf } from '../helpers/privacy.mjs';
@@ -133,9 +134,10 @@ test('a file of exactly the limit asks first, is kept in memory and handed over 
     expect(seen.copied, 'the link copied, with its key').toEqual([overLink]);
     // One the browser refuses is said not to be copied. There's no clipboard API here to refuse it first.
     await page.evaluate(() => { document.execCommand = () => false; });
+    await watchCopy(page.locator('#copy-link-button'));
     await page.locator('#copy-link-button').click();
-    await expect(host.locator('.toast-danger .toast-body')).toHaveText("Couldn't copy the link.");
-    await expect(toast, 'the toasts that say it was').toHaveCount(1);
+    await expect(host.locator(`${NEW_TOAST}.toast-danger .toast-body`)).toHaveText("Couldn't copy the link.");
+    await expect(host.locator(NEW_TOAST), 'no toast but that one, such as one that says it was').toHaveCount(1);
     expect(byteRequests(server), 'requests for its bytes').toEqual([]);
 
     // Exactly the limit: asked first, then kept in memory and handed over.
