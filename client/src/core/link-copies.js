@@ -11,14 +11,14 @@
 // upload's ID, and a copy the person makes meanwhile replaces it. Kept apart
 // from Electron, so the client's tests can run it.
 
-const MODIFIERS = ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'];
+const NOT_PLAIN = ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'ContextMenu', 'Paste'];
 
 /**
- * Whether a key press is just a key, not a shortcut's nor the start of one:
- * it may be about to paste what the person copied elsewhere.
+ * Whether a key press is just a key, not a shortcut's nor the start of one,
+ * nor the menu's: it may be about to paste what the person copied elsewhere.
  * @param {{ key: string, control: boolean, shift: boolean, alt: boolean, meta: boolean }} input - Electron's before-input-event's.
  */
-const isPlainKey = ({ key, control, shift, alt, meta }) => !(control || shift || alt || meta || MODIFIERS.includes(key));
+const isPlainKey = ({ key, control, shift, alt, meta }) => !(control || shift || alt || meta || NOT_PLAIN.includes(key));
 
 class LinkCopies {
     #copy;
@@ -48,15 +48,21 @@ class LinkCopies {
     /**
      * An upload finished: copy its link.
      * @param {string} id
-     * @param {boolean} canWait - Whether the window can still be opened for it.
-     * @returns {Promise<'copied' | 'later' | 'failed'>} 'later': it's copied once it can be. One that a newer copy replaced isn't, so it has failed.
+     * @param {() => boolean} canWait - Whether, now that it couldn't be, the window can still be opened for it.
+     * @returns {Promise<'copied' | 'later' | 'failed' | 'replaced'>} 'later': it's copied once it can be. 'replaced': it couldn't be, but something newer was being copied by then.
      */
     async finished(id, canWait) {
         const turn = this.replaced();
         if ((!this.#needsPress || this.#pressed) && await this.#try(this.#linkOf(id))) return 'copied';
-        if (!canWait || turn !== this.#turn) return 'failed';
+        if (turn !== this.#turn) return 'replaced';
+        if (!canWait()) return 'failed';
         this.#due = id;
         return 'later';
+    }
+
+    /** Whether this upload's link is still to be copied. */
+    waiting(id) {
+        return this.#due === id;
     }
 
     /** Something newer is being copied: a link kept for later no longer is. */

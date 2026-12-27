@@ -16,7 +16,7 @@ const NOUN = Object.freeze({ upload: ['Upload', 'Uploads'], download: ['Download
 
 /**
  * The one notification for transfers that ended together, or null for none.
- * @param {{ kind: 'upload' | 'download', status: 'success' | 'error' | 'cancelled', error?: string, link?: 'copied' | 'later' | 'failed' }[]} ends - `link`: a finished upload's, as LinkCopies answers.
+ * @param {{ kind: 'upload' | 'download', status: 'success' | 'error' | 'cancelled', error?: string, link?: 'copied' | 'later' | 'failed' | 'replaced' }[]} ends - `link`: a finished upload's, as LinkCopies answers.
  * @returns {{ title: string, body: string } | null}
  */
 function endNotice(ends) {
@@ -32,14 +32,14 @@ function endNotice(ends) {
     if (told.length === 1) {
         if (succeeded === 0) return { title: `${one} Failed`, body: told[0].error || 'Something unexpected went wrong.' };
         return told[0].kind === 'upload'
-            ? { title: `${one} Successful`, body: { copied: 'Link copied to clipboard.', later: `Open ${APP_NAME} to copy the link.`, failed: "The link couldn't be copied." }[linked.link] }
+            ? { title: `${one} Successful`, body: { copied: 'Link copied to clipboard.', later: `Open ${APP_NAME} to copy the link.` }[linked.link] ?? "The link couldn't be copied." }
             : { title: `${one} Successful`, body: "It's saved in its folder." };
     }
     if (succeeded === 0) {
         return { title: `${told.length} ${several} Failed`, body: kinds.has('download') ? 'None of them finished.' : `None of them finished, so there's no link.` };
     }
     const latest = linked
-        ? { copied: ' The latest link is copied to the clipboard.', later: ` Open ${APP_NAME} to copy the latest link.`, failed: " The latest link couldn't be copied." }[linked.link]
+        ? { copied: ' The latest link is copied to the clipboard.', later: ` Open ${APP_NAME} to copy the latest link.` }[linked.link] ?? " The latest link couldn't be copied."
         : '';
     if (failed === 0) return { title: `${told.length} ${several} Finished`, body: linked ? latest.trim() : 'Each is saved in its folder.' };
     return { title: `${told.length} ${several} Finished`, body: `${succeeded} succeeded, ${failed} failed.${latest}` };

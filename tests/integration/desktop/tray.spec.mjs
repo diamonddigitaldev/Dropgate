@@ -164,6 +164,24 @@ test("quitting with a link still to be copied doesn't say to open the app for it
     expect(endings(app).map(({ body }) => body)).toEqual(["The link couldn't be copied."]);
 });
 
+test('a link copied before its upload is told of is said to be copied', async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', "Wayland is Linux's");
+    desktop.wayland = true;
+    const { app, window } = await startUpload(desktop, madeUpFile('Going on é.bin', SIZE, 95));
+    await focus(app, false);
+    await closeWindow(app, window);
+    const small = madeUpFile('Copied in time é.bin', 40_000, 96);
+    desktop.secrets.addFiles([small]);
+    // The second launch opens the window again.
+    await shareWhileOpen(desktop, window, desktop.addFile(small));
+    await expect.poll(() => app.eventsOf('upload-finished').length, { message: 'uploads finished' }).toBe(1);
+    await uploadCard(window).locator('.kit-card-name').first().click();
+    await expect.poll(() => app.eventsOf('clipboard').length, { message: 'links copied' }).toBe(1);
+    desktop.secrets.addLink(app.eventsOf('clipboard')[0].text);
+    expect(endings(app), 'told of yet, with one still going').toEqual([]);
+    await expect.poll(() => endings(app).map(({ body }) => body), { message: 'told of', timeout: 10_000 }).toEqual(['Link copied to clipboard.']);
+});
+
 test("with the window open, a link that can't be copied is said not to be", async ({ desktop }) => {
     desktop.copyDelayMs = 'never';
     const { app, window, chunks } = await startUpload(desktop, madeUpFile('Not copied é.bin', SIZE, 94));

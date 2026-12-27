@@ -339,7 +339,11 @@ const onWayland = process.platform === 'linux' && app.commandLine.getSwitchValue
 const linkCopies = new LinkCopies({
     copy: copyPrivately,
     linkOf: (id) => transfers.get(id)?.link,
-    copied: (id, copied) => sendTo(mainWindow(), IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied } }),
+    copied: (id, copied) => {
+        // Not told of yet, it's told of as it is now.
+        for (const end of ends) if (end.id === id) end.link = copied ? 'copied' : 'failed';
+        sendTo(mainWindow(), IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied } });
+    },
     needsPress: onWayland,
 });
 
@@ -1359,13 +1363,14 @@ function finishUpload(result, upload) {
 
     if (result.status === 'success') {
         // Told of once it's known whether its link was copied. One that wasn't waits for the window to be opened from the tray, or on Wayland for a press in it.
-        const canWait = Boolean(main) && !(ofShare && main === askWindow) && (onWayland || (staysInTray() && !main.isVisible()));
+        const stays = Boolean(main) && !(ofShare && main === askWindow);
+        const canWait = () => stays && !main.isDestroyed() && (onWayland || (staysInTray() && !main.isVisible()));
         const order = ++endCount;
         telling += 1;
         waitFor(linkCopies.finished(id, canWait).then((link) => {
             telling -= 1;
-            if (link !== 'later') sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied: link === 'copied' } });
-            if (!watching) ends.push({ kind: 'upload', status: 'success', link, order });
+            if (link === 'copied' || link === 'failed') sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied: link === 'copied' } });
+            if (!watching) ends.push({ kind: 'upload', status: 'success', id, link, order });
             tellOfEnds();
         }));
     } else if (result.status === 'cancelled') {
@@ -1419,8 +1424,9 @@ function tellOfEnds() {
 function flushEnds() {
     clearTimeout(endsTimer);
     endsTimer = null;
-    // Quitting, there's no opening the app for a link any more.
-    const notice = endNotice(ends.sort((a, b) => a.order - b.order).map((end) => (quitting && end.link === 'later' ? { ...end, link: 'failed' } : end)));
+    // Quitting, there's no opening the app for a link any more; nor is there once something else was copied.
+    for (const end of ends) if (end.link === 'later' && (quitting || !linkCopies.waiting(end.id))) end.link = 'failed';
+    const notice = endNotice(ends.sort((a, b) => a.order - b.order));
     ends = [];
     if (notice) showNotification(notice.title, notice.body);
 }

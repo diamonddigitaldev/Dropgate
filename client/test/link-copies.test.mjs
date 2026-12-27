@@ -26,7 +26,7 @@ function setUp({ needsPress = false } = {}) {
 
 test('a link is copied as its upload finishes, and only then said to be', async () => {
     const { copies, tried, told } = setUp();
-    assert.equal(await copies.finished('a', true), 'copied');
+    assert.equal(await copies.finished('a', () => true), 'copied');
     await copies.opened();
     await copies.pressed();
     assert.deepEqual(tried, ['https://dropgate.test/a#key'], 'copied once');
@@ -36,11 +36,11 @@ test('a link is copied as its upload finishes, and only then said to be', async 
 test("one that couldn't be copied is copied as the window is next opened, or has failed if it can't be opened", async () => {
     const made = setUp();
     made.refuse = true;
-    assert.equal(await made.copies.finished('a', false), 'failed');
+    assert.equal(await made.copies.finished('a', () => false), 'failed');
     await made.copies.opened();
     assert.equal(made.tried.length, 1, 'with no window to open, it was tried once');
 
-    assert.equal(await made.copies.finished('b', true), 'later');
+    assert.equal(await made.copies.finished('b', () => true), 'later');
     made.refuse = false;
     await made.copies.opened();
     assert.deepEqual(made.told, [['b', true]]);
@@ -48,14 +48,14 @@ test("one that couldn't be copied is copied as the window is next opened, or has
     assert.equal(made.tried.length, 3, 'and only once');
 
     made.refuse = true;
-    assert.equal(await made.copies.finished('c', true), 'later');
+    assert.equal(await made.copies.finished('c', () => true), 'later');
     await made.copies.opened();
     assert.deepEqual(made.told.at(-1), ['c', false], "it says so if it still can't be");
 });
 
 test('under Wayland, a link is copied only after a press in the focused window, and otherwise at the next one', async () => {
     const { copies, tried, told } = setUp({ needsPress: true });
-    assert.equal(await copies.finished('a', true), 'later', 'with nothing pressed');
+    assert.equal(await copies.finished('a', () => true), 'later', 'with nothing pressed');
     await copies.opened();
     assert.deepEqual(tried, [], 'opening the window is no press');
     await copies.pressed(false);
@@ -63,24 +63,24 @@ test('under Wayland, a link is copied only after a press in the focused window, 
     await copies.pressed();
     assert.deepEqual(told, [['a', true]]);
 
-    assert.equal(await copies.finished('b', true), 'copied', 'pressed since it was focused');
+    assert.equal(await copies.finished('b', () => true), 'copied', 'pressed since it was focused');
     copies.left();
-    assert.equal(await copies.finished('c', true), 'later', 'out of focus since');
+    assert.equal(await copies.finished('c', () => true), 'later', 'out of focus since');
 });
 
 test('only the latest link waits, and not once something else is copied, or its card has gone', async () => {
     const { copies, links, tried, told } = setUp({ needsPress: true });
-    await copies.finished('a', true);
-    await copies.finished('b', true);
+    await copies.finished('a', () => true);
+    await copies.finished('b', () => true);
     await copies.pressed();
     assert.deepEqual(told, [['b', true]]);
 
     copies.left();
-    await copies.finished('c', true);
+    await copies.finished('c', () => true);
     copies.replaced();
     await copies.pressed();
     copies.left();
-    await copies.finished('a', true);
+    await copies.finished('a', () => true);
     links.delete('a');
     await copies.pressed();
     assert.equal(tried.length, 1, 'copies made');
@@ -94,18 +94,29 @@ test("a copy that fails late doesn't wait in place of a newer one", async () => 
         linkOf: (id) => id,
         copied: (id) => told.push(id),
     });
-    const old = copies.finished('old', true);
-    assert.equal(await copies.finished('new', true), 'copied');
+    const old = copies.finished('old', () => true);
+    assert.equal(await copies.finished('new', () => true), 'copied');
     refuse(new Error('too long'));
-    assert.equal(await old, 'failed', "it isn't kept, so it doesn't say it is");
+    assert.equal(await old, 'replaced', "it isn't kept, so it doesn't say it is, nor that nothing was copied");
     await copies.opened();
     assert.deepEqual(told, []);
 });
 
-test('a plain key is one with no modifier, and no modifier itself', () => {
+test("a plain key is one with no modifier, and no modifier itself, nor the menu's or Paste", () => {
     const none = { control: false, shift: false, alt: false, meta: false };
     for (const key of ['a', 'Enter', 'Tab', 'ArrowDown']) assert.equal(isPlainKey({ ...none, key }), true, key);
-    for (const key of ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta']) assert.equal(isPlainKey({ ...none, key }), false, key);
+    for (const key of ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta', 'ContextMenu', 'Paste']) assert.equal(isPlainKey({ ...none, key }), false, key);
     assert.equal(isPlainKey({ ...none, key: 'v', control: true }), false, 'Ctrl+V');
     assert.equal(isPlainKey({ ...none, key: 'Insert', shift: true }), false, 'Shift+Insert');
+});
+
+test('whether the window can be opened for a link is asked once its copy has failed', async () => {
+    let refuse;
+    let hidden = true;
+    const copies = new LinkCopies({ copy: () => new Promise((_resolve, reject) => { refuse = reject; }), linkOf: (id) => id, copied: () => {} });
+    const finished = copies.finished('a', () => hidden);
+    hidden = false;
+    refuse(new Error('too long'));
+    assert.equal(await finished, 'failed', 'opened meanwhile, there is no opening it to wait for');
+    assert.equal(copies.waiting('a'), false);
 });
