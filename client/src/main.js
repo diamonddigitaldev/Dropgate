@@ -707,11 +707,13 @@ function addDownload(owner, { link, server, host: linkHost }) {
 }
 
 /**
- * The transfer window stopped by itself: the finished uploads' manage tokens
- * went with it, and so did the links of downloads that hadn't started, which
- * can't be downloaded from here any more.
+ * The transfer window stopped by itself, or forgot what it held as the last
+ * window closed: the finished uploads' manage tokens went with it, and so did
+ * the links of downloads that hadn't started, which can't be downloaded from
+ * here any more. As the app quits, no card is left to say so.
  */
 function tokensLost(ids) {
+    if (quitting) return;
     transfers.tokensLost(ids);
     for (const id of ids) {
         const card = transfers.get(id);

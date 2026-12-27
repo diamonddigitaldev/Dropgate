@@ -484,11 +484,14 @@ function createTransferHost({
          * The app is quitting: the transfer window cancels everything there,
          * telling each server, forgets every manage token, and answers once it
          * has (or after TRANSFERS.QUIT_WAIT_MS, whichever comes first). Its
-         * uploads' outcomes reach onFinished as they end.
+         * uploads' outcomes reach onFinished as they end. The app can still be
+         * opened again meanwhile, so main hears what can't be deleted any more.
          */
         async quit() {
             if (!win || (running.size === 0 && kept.size === 0 && asking === 0)) return;
+            const lost = [...kept];
             kept.clear();
+            if (lost.length > 0) onTokensLost(lost);
             let timer;
             const waited = new Promise((resolve) => {
                 timer = setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS);
