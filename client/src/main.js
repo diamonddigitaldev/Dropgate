@@ -17,7 +17,7 @@ const {
     ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
 } = require('./core/servers');
 const { shareUpload } = require('./core/share');
-const { LinkCopies } = require('./core/link-copies');
+const { LinkCopies, isPlainKey } = require('./core/link-copies');
 const { SignIns, vaultOf } = require('./core/sign-ins');
 const { GOING, Pacer, Transfers, inFolder, view } = require('./core/transfers');
 const { createNetworkHost } = require('./network-host');
@@ -335,11 +335,12 @@ let readyToQuit = false;
 const copies = new Set();
 
 // A finished upload's link, copied now or once it can be. Electron leaves the display it runs on in this switch.
+const onWayland = process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland';
 const linkCopies = new LinkCopies({
     copy: copyPrivately,
     linkOf: (id) => transfers.get(id)?.link,
     copied: (id, copied) => sendTo(mainWindow(), IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied } }),
-    needsPress: process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland',
+    needsPress: onWayland,
 });
 
 // The power-save blocker's ID while anything runs.
@@ -348,6 +349,8 @@ let powerBlocker = null;
 // Transfers that ended while nobody was looking, to tell of in one notification.
 let ends = [];
 let endsTimer = null;
+// How many have ended, so they're told of in that order, however long a link took to copy.
+let endCount = 0;
 // Finished uploads still to be told of, once it's known whether their links were copied.
 let telling = 0;
 
@@ -431,7 +434,9 @@ function watchWindow(win) {
     win.on('blur', () => linkCopies.left());
     win.webContents.on('input-event', (_event, input) => {
         if (input.type === 'mouseDown') linkCopies.pressed(input.button === 'left');
-        else if (input.type === 'rawKeyDown') linkCopies.pressed(!input.modifiers.some((key) => ['control', 'meta', 'alt'].includes(key)));
+    });
+    win.webContents.on('before-input-event', (_event, input) => {
+        if (input.type === 'keyDown') linkCopies.pressed(isPlainKey(input));
     });
     win.webContents.once('destroyed', () => {
         readyWindows.delete(owner);
@@ -1353,13 +1358,14 @@ function finishUpload(result, upload) {
     if (ofShare) shares.delete(upload.share);
 
     if (result.status === 'success') {
-        // Told of once it's known whether its link was copied. One that wasn't is copied as the window is next opened, if it can be.
-        const canWait = Boolean(main) && !(ofShare && main === askWindow) && (staysInTray() || main.isVisible());
+        // Told of once it's known whether its link was copied. One that wasn't waits for the window to be opened from the tray, or on Wayland for a press in it.
+        const canWait = Boolean(main) && !(ofShare && main === askWindow) && (onWayland || (staysInTray() && !main.isVisible()));
+        const order = ++endCount;
         telling += 1;
         waitFor(linkCopies.finished(id, canWait).then((link) => {
             telling -= 1;
             if (link !== 'later') sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied: link === 'copied' } });
-            if (!watching) ends.push({ kind: 'upload', status: 'success', link });
+            if (!watching) ends.push({ kind: 'upload', status: 'success', link, order });
             tellOfEnds();
         }));
     } else if (result.status === 'cancelled') {
@@ -1367,7 +1373,7 @@ function finishUpload(result, upload) {
         sendTo(main, IPC.UPLOAD_STATUS, { type: 'cancelled', data: { id } });
     } else {
         sendTo(main, IPC.UPLOAD_STATUS, { type: 'error', data: { ...result, id } });
-        if (!watching) ends.push({ kind: 'upload', status: 'error', error: result.error });
+        if (!watching) ends.push({ kind: 'upload', status: 'error', error: result.error, order: ++endCount });
         tellOfEnds();
     }
 
@@ -1392,7 +1398,7 @@ function finishDownload(result, card) {
         main.setTitle(APP_NAME);
         main.setProgressBar(-1);
     }
-    if (card && result.status !== 'cancelled' && !watched(main)) ends.push({ kind: 'download', status: result.status, error: result.error });
+    if (card && result.status !== 'cancelled' && !watched(main)) ends.push({ kind: 'download', status: result.status, error: result.error, order: ++endCount });
     tellOfEnds();
     settle();
 }
@@ -1413,7 +1419,8 @@ function tellOfEnds() {
 function flushEnds() {
     clearTimeout(endsTimer);
     endsTimer = null;
-    const notice = endNotice(ends);
+    // Quitting, there's no opening the app for a link any more.
+    const notice = endNotice(ends.sort((a, b) => a.order - b.order).map((end) => (quitting && end.link === 'later' ? { ...end, link: 'failed' } : end)));
     ends = [];
     if (notice) showNotification(notice.title, notice.body);
 }

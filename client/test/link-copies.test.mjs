@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { LinkCopies } = require('../src/core/link-copies.js');
+const { LinkCopies, isPlainKey } = require('../src/core/link-copies.js');
 
 /** LinkCopies over a stand-in clipboard, with three uploads' links. */
 function setUp({ needsPress = false } = {}) {
@@ -97,7 +97,15 @@ test("a copy that fails late doesn't wait in place of a newer one", async () => 
     const old = copies.finished('old', true);
     assert.equal(await copies.finished('new', true), 'copied');
     refuse(new Error('too long'));
-    assert.equal(await old, 'later');
+    assert.equal(await old, 'failed', "it isn't kept, so it doesn't say it is");
     await copies.opened();
     assert.deepEqual(told, []);
+});
+
+test('a plain key is one with no modifier, and no modifier itself', () => {
+    const none = { control: false, shift: false, alt: false, meta: false };
+    for (const key of ['a', 'Enter', 'Tab', 'ArrowDown']) assert.equal(isPlainKey({ ...none, key }), true, key);
+    for (const key of ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta']) assert.equal(isPlainKey({ ...none, key }), false, key);
+    assert.equal(isPlainKey({ ...none, key: 'v', control: true }), false, 'Ctrl+V');
+    assert.equal(isPlainKey({ ...none, key: 'Insert', shift: true }), false, 'Shift+Insert');
 });

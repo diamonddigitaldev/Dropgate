@@ -11,6 +11,15 @@
 // upload's ID, and a copy the person makes meanwhile replaces it. Kept apart
 // from Electron, so the client's tests can run it.
 
+const MODIFIERS = ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'];
+
+/**
+ * Whether a key press is just a key, not a shortcut's nor the start of one:
+ * it may be about to paste what the person copied elsewhere.
+ * @param {{ key: string, control: boolean, shift: boolean, alt: boolean, meta: boolean }} input - Electron's before-input-event's.
+ */
+const isPlainKey = ({ key, control, shift, alt, meta }) => !(control || shift || alt || meta || MODIFIERS.includes(key));
+
 class LinkCopies {
     #copy;
     #linkOf;
@@ -40,13 +49,13 @@ class LinkCopies {
      * An upload finished: copy its link.
      * @param {string} id
      * @param {boolean} canWait - Whether the window can still be opened for it.
-     * @returns {Promise<'copied' | 'later' | 'failed'>} 'later': it's copied once it can be.
+     * @returns {Promise<'copied' | 'later' | 'failed'>} 'later': it's copied once it can be. One that a newer copy replaced isn't, so it has failed.
      */
     async finished(id, canWait) {
         const turn = this.replaced();
         if ((!this.#needsPress || this.#pressed) && await this.#try(this.#linkOf(id))) return 'copied';
-        if (!canWait) return 'failed';
-        if (turn === this.#turn) this.#due = id;
+        if (!canWait || turn !== this.#turn) return 'failed';
+        this.#due = id;
         return 'later';
     }
 
@@ -63,7 +72,7 @@ class LinkCopies {
 
     /**
      * A press in the window.
-     * @param {boolean} [plain] - Not a shortcut's, nor a right-click: it may be about to paste.
+     * @param {boolean} [plain] - A left-click or a plain key (isPlainKey()): any other may be about to paste.
      */
     pressed(plain = true) {
         this.#pressed = true;
@@ -94,4 +103,4 @@ class LinkCopies {
     }
 }
 
-module.exports = { LinkCopies };
+module.exports = { LinkCopies, isPlainKey };

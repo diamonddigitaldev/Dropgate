@@ -146,6 +146,34 @@ test("on Wayland, an upload finishing in the tray doesn't say its link was copie
     expect(app.eventsOf('clipboard').map(({ text }) => text === link), 'the link, copied once').toEqual([true]);
 });
 
+test("quitting with a link still to be copied doesn't say to open the app for it", async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', "Wayland is Linux's");
+    desktop.wayland = true;
+    const { app, window } = await startUpload(desktop, madeUpFile('Still going é.bin', SIZE, 92));
+    await focus(app, false);
+    // Closed, so nothing has been pressed since; the second launch opens it again.
+    await closeWindow(app, window);
+    const small = madeUpFile('Done first é.bin', 40_000, 93);
+    desktop.secrets.addFiles([small]);
+    await shareWhileOpen(desktop, window, desktop.addFile(small));
+    await expect.poll(() => app.eventsOf('upload-finished').length, { message: 'uploads finished' }).toBe(1);
+    expect(endings(app), 'told of yet, with one still going').toEqual([]);
+    await closeWindow(app, window);
+    await clickTray(app, 'Quit');
+    expect(await app.exited(), "the app's exit code").toBe(0);
+    expect(endings(app).map(({ body }) => body)).toEqual(["The link couldn't be copied."]);
+});
+
+test("with the window open, a link that can't be copied is said not to be", async ({ desktop }) => {
+    desktop.copyDelayMs = 'never';
+    const { app, window, chunks } = await startUpload(desktop, madeUpFile('Not copied é.bin', SIZE, 94));
+    await focus(app, true);
+    chunks.release();
+    await expect(uploadCard(window).locator('input[readonly]')).toBeVisible();
+    desktop.secrets.addLink(await uploadCard(window).locator('input[readonly]').inputValue());
+    await expect(window.locator('#toast-host .toast-danger')).toContainText("Couldn't copy the link.", { timeout: 10_000 });
+});
+
 test('closing the window with nothing going quits, with no tray icon', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
