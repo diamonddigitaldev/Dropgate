@@ -7,7 +7,7 @@
 // - Over the most the page can keep (core's receive limit, 10^9 bytes; lowered
 //   here through the page's own client where only the edge matters), it says
 //   so from the upload's details, before anything is downloaded: "Download
-//   Too Large", with Copy Link and Get the Desktop App.
+//   Too Large", with Get the Desktop App and Copy Link.
 // - The first download on a page load asks first ("Connection Not Secure").
 // - Kept in memory: one file, a file of several, and several as one ZIP, byte
 //   for byte; "Download Handed Over". A read-back that fails, or reads other
@@ -91,6 +91,9 @@ async function downloadAnyway(page, trigger) {
 async function expectTooLarge(page) {
     await expectStatus(page, TOO_LARGE);
     const actions = page.locator('#too-large-actions');
+    // The primary one first, on the page and for the keyboard.
+    await expect(actions.locator('a, button')).toHaveText(['Get the Desktop App', 'Copy Link'], { useInnerText: true });
+    await expect(actions.locator('a, button')).toHaveClass(['btn btn-primary', 'btn btn-secondary']);
     await expect(actions.getByRole('button')).toHaveText(['Copy Link'], { useInnerText: true });
     const app = actions.getByRole('link', { name: 'Get the Desktop App', exact: true });
     await expect(app).toHaveAttribute('href', DESKTOP_APP);
