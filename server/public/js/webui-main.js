@@ -1045,7 +1045,7 @@ const CODE_TRY_NOTES = {
  * The direct send's wait card: the code (large) and the link, while it waits
  * for a receiver; the line under it says what's happening.
  */
-function showDirectWaiting(send, snapshot, shown) {
+function showDirectWaiting(send, snapshot, shown, again) {
   showPanels('p2pwait');
   const { status, text, code: codeState, lastCodeTry } = snapshot;
   const waiting = status === 'waiting';
@@ -1066,8 +1066,10 @@ function showDirectWaiting(send, snapshot, shown) {
   // A code once tried, right or wrong, is spent, and never shown again; core
   // asks for the next at once, so it can come while that try is still
   // connecting. How the try ended is known once the send is waiting again; a
-  // receiver who connected and left before accepting needs no note. With none
-  // free, the link works. A note stays until the code changes again.
+  // receiver who connected and left before accepting needs no note. A note
+  // stays until the code changes again. With no code free, the link works:
+  // that's said at once to begin with, and later only once none has come for
+  // 2 s, since every try leaves a moment without one.
   if (shown.code && code !== shown.code) shown.spent = true;
   if (shown.spent && waiting && code) {
     shown.note = CODE_TRY_NOTES[lastCodeTry] ?? '';
@@ -1075,10 +1077,20 @@ function showDirectWaiting(send, snapshot, shown) {
     shown.code = code;
   } else if (code && !shown.code) {
     shown.code = code;
-  } else if (!code && codeState === 'unavailable' && !shown.code) {
-    shown.note = 'No code is free yet. Share the link, or wait for a code.';
   }
-  const note = waiting ? shown.note : '';
+  const noCode = waiting && !code && codeState === 'unavailable';
+  if (!noCode) {
+    clearTimeout(shown.noCodeTimer);
+    shown.noCodeTimer = undefined;
+    shown.noCodeFor2s = false;
+  } else if (shown.code && !shown.noCodeTimer) {
+    shown.noCodeTimer = setTimeout(() => {
+      shown.noCodeFor2s = true;
+      again();
+    }, 2000);
+  }
+  let note = waiting && code ? shown.note : '';
+  if (noCode && (!shown.code || shown.noCodeFor2s)) note = 'No code is free yet. Share the link, or wait for a code.';
 
   els.p2pCode.textContent = code ?? '';
   setHidden(els.p2pCode, connected || !code);
@@ -1206,13 +1218,13 @@ async function startP2PSendFlow() {
   els.pauseStandardUpload.onclick = () => directPauseOrResume(send, 'pause');
   els.resumeStandardUpload.onclick = () => directPauseOrResume(send, 'resume');
 
-  const shown = { code: null, note: '', spent: false };
+  const shown = { code: null, note: '', spent: false, noCodeTimer: undefined, noCodeFor2s: false };
   const counted = statsBox.track({ speedLabel: 'Transfer Speed' });
   const render = (snapshot) => {
     if (state.direct !== send) return;
     // While reconnecting, the time left counts down.
     reconnectTimer(snapshot.status === 'reconnecting', () => render(send.snapshot));
-    if (['waiting', 'connecting', 'offered'].includes(snapshot.status)) showDirectWaiting(send, snapshot, shown);
+    if (['waiting', 'connecting', 'offered'].includes(snapshot.status)) showDirectWaiting(send, snapshot, shown, () => render(send.snapshot));
     else if (['transferring', 'paused', 'reconnecting', 'finalising'].includes(snapshot.status)) {
       showDirectProgress(snapshot);
       counted.update({ done: snapshot.processedBytes, total: snapshot.totalBytes, state: directState(snapshot) });

@@ -1364,6 +1364,27 @@ describe('every end in the table: exactly one outcome on each side, and at most 
     sender.cancel();
   });
 
+  it('a code that lapses while the one before it is still being tried: how that try ends is still told, and a receiver who accepts leaves it so', async () => {
+    const run = await direct([memoryFile('a.bin', patterned(10, 79))], { code: true });
+    const { sender, rendezvous } = run;
+    // A try whose messages never arrive, then goes.
+    rendezvous.relay = () => () => [];
+    const receiving = expect(run.receive({ byCode: sender.room.code as string })).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+    await until(() => sender.state === 'connecting', 'the try');
+    rendezvous.newCode('CD');
+    rendezvous.newCode();
+    expect(sender.state).toBe('connecting');
+    rendezvous.pipes[0].sender.close();
+    await receiving;
+    await until(() => sender.lastCodeTry !== null, 'how the try ended');
+    rendezvous.newCode('EF');
+    expect([sender.lastCodeTry, sender.room.codeState]).toEqual(['failed', 'ready']);
+    // The unused code goes as the room is locked: that's no lapse.
+    sender.room.lock();
+    expect([sender.lastCodeTry, sender.room.codeState]).toEqual(['failed', 'unavailable']);
+    sender.cancel();
+  });
+
   it('a security fault: SECURITY_POLICY_MISMATCH on both sides, once, with no CLOSE', async () => {
     const run = await direct([memoryFile('a.bin', patterned(10, 78))]);
     run.rendezvous.relay = () => fingerprintSwapper(provider, { offer: true })(run.sender.room);

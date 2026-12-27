@@ -1504,7 +1504,7 @@ export class SenderRoom {
     return this.#code ? 'ready' : 'unavailable';
   }
 
-  /** Whether the last code to go went untried: the rendezvous took it back, as when the sender was asleep and couldn't renew it. */
+  /** While a code change is told: whether a code went untried, taken back by the rendezvous (the sender was asleep and couldn't renew it, say). */
   get codeLapsed(): boolean { return this.#codeLapsed; }
 
   /** Calls `listener` whenever `code` changes. Returns a function that stops it. */
@@ -1575,7 +1575,6 @@ export class SenderRoom {
       // The code on the screen now is this attempt's: tried once, then replaced.
       this.#bound.set(attempt, this.#code);
       this.#code = undefined;
-      this.#codeLapsed = false;
       this.#notify();
     }
     const waiter = this.#waiting.shift();
@@ -1587,7 +1586,7 @@ export class SenderRoom {
   #newCode(locator: string | undefined): void {
     if (this.#ended || !this.#codeWanted) return;
     // A code tried has gone already.
-    if (this.#code) this.#codeLapsed = true;
+    this.#codeLapsed = this.#code !== undefined;
     // One change, told once: the old code goes and the new one comes together.
     this.#forgetCode(false);
     if (locator !== undefined) {
@@ -1598,6 +1597,7 @@ export class SenderRoom {
       }
     }
     this.#notify();
+    this.#codeLapsed = false;
   }
 
   /** Lets the shown code go, its password overwritten; listeners told unless `tell` is false. */

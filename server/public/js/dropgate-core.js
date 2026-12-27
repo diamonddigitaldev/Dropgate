@@ -9128,7 +9128,7 @@ var SenderRoom = class {
     if (!__privateGet(this, _codeWanted)) return "off";
     return __privateGet(this, _code) ? "ready" : "unavailable";
   }
-  /** Whether the last code to go went untried: the rendezvous took it back, as when the sender was asleep and couldn't renew it. */
+  /** While a code change is told: whether a code went untried, taken back by the rendezvous (the sender was asleep and couldn't renew it, say). */
   get codeLapsed() {
     return __privateGet(this, _codeLapsed);
   }
@@ -9308,7 +9308,6 @@ attempt_fn = function(attempt) {
   if (attempt.by === "code") {
     __privateGet(this, _bound).set(attempt, __privateGet(this, _code));
     __privateSet(this, _code, void 0);
-    __privateSet(this, _codeLapsed, false);
     __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
   }
   const waiter = __privateGet(this, _waiting2).shift();
@@ -9318,7 +9317,7 @@ attempt_fn = function(attempt) {
 /** The rendezvous gave a new locator (or none for now): a new password is drawn for it here. */
 newCode_fn = function(locator) {
   if (__privateGet(this, _ended2) || !__privateGet(this, _codeWanted)) return;
-  if (__privateGet(this, _code)) __privateSet(this, _codeLapsed, true);
+  __privateSet(this, _codeLapsed, __privateGet(this, _code) !== void 0);
   __privateMethod(this, _SenderRoom_instances, forgetCode_fn).call(this, false);
   if (locator !== void 0) {
     try {
@@ -9327,6 +9326,7 @@ newCode_fn = function(locator) {
     }
   }
   __privateMethod(this, _SenderRoom_instances, notify_fn).call(this);
+  __privateSet(this, _codeLapsed, false);
 };
 /** Lets the shown code go, its password overwritten; listeners told unless `tell` is false. */
 forgetCode_fn = function(tell2 = true) {
