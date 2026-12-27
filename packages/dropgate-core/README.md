@@ -9,7 +9,7 @@
 <div align="center">
 
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)
-![version](https://img.shields.io/badge/version-3.0.13-brightgreen?style=flat-square)
+![version](https://img.shields.io/badge/version-3.0.14-brightgreen?style=flat-square)
 ![typescript](https://img.shields.io/badge/TypeScript-5.0+-blue?style=flat-square)
 
 [![discord](https://img.shields.io/discord/667479986214666272?logo=discord&logoColor=white&style=flat-square)](https://diamonddigital.dev/discord)
@@ -56,7 +56,7 @@ All operations go through a single `DropgateClient` instance. Server connection 
 import { DropgateClient } from '@dropgate/core';
 
 const client = new DropgateClient({
-  clientVersion: '3.0.13',
+  clientVersion: '3.0.14',
   server: 'https://drop.example.com', // URL string or { host, port?, secure? }
   fallbackToHttp: true,             // retry over plain HTTP if HTTPS fails (optional; see Constructor Options)
 });
@@ -436,7 +436,7 @@ For browser environments, you can use the IIFE bundle:
 <script src="/path/to/dropgate-core.browser.js"></script>
 <script>
   const { DropgateClient } = DropgateCore;
-  const client = new DropgateClient({ clientVersion: '3.0.13', server: location.origin });
+  const client = new DropgateClient({ clientVersion: '3.0.14', server: location.origin });
   // ...
 </script>
 ```
@@ -446,7 +446,7 @@ Or as an ES module:
 ```html
 <script type="module">
   import { DropgateClient } from '/path/to/dropgate-core.js';
-  const client = new DropgateClient({ clientVersion: '3.0.13', server: location.origin });
+  const client = new DropgateClient({ clientVersion: '3.0.14', server: location.origin });
   // ...
 </script>
 ```
