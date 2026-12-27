@@ -392,6 +392,8 @@ test("opened again while it was closing, the app doesn't offer to delete an uplo
     const closed = window.waitForEvent('close');
     await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).close());
     await closed;
+    // The page goes a moment before the app has dealt with its window closing, which is what forgets them.
+    await app.app.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 500); }));
     await app.app.evaluate(({ app: electron }) => { electron.emit('second-instance', {}, [process.execPath], '', {}); });
     const again = await app.window();
     answer.letGo();
