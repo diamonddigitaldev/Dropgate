@@ -178,8 +178,28 @@ test.describe('on a server with HTTPS', () => {
         expect(app.eventsOf('clipboard-written'), 'copies that finished').toEqual([]);
         const [{ at: copied }] = app.eventsOf('clipboard');
         const waited = app.eventsOf('exit').at(-1).at - copied;
-        expect(waited, 'how long the app waited for the copy, in ms').toBeGreaterThan(4_500);
+        expect(waited, 'how long the app waited for the copy, in ms').toBeGreaterThan(4_000);
         expect(waited, 'how long the app waited for the copy, in ms').toBeLessThan(10_000);
+    });
+
+    test('a file shared while the app waits to quit for the last link to be copied is uploaded too', async ({ desktop, secrets }) => {
+        const files = [madeUpFile('First é.bin', 40_000, 29), madeUpFile('Second é.bin', 40_000, 30)];
+        secrets.addFiles(files);
+        await setUpAndQuit(desktop);
+
+        desktop.copyDelayMs = 4_000;
+        const [first, second] = files.map((file) => desktop.addFile(file));
+        const app = await desktop.share(first);
+        await expect.poll(() => app.eventsOf('clipboard').length, { message: 'links copied', timeout: 30_000 }).toBe(1);
+        // Handed over as Electron hands it from a second launch, but at once: one starting can take longer than the copy.
+        await app.app.evaluate(({ app: running }, argv) => { running.emit('second-instance', {}, argv, '', {}); }, [process.execPath, second, '--upload']);
+        expect(await app.exited(), "the app's exit code").toBe(0);
+
+        const links = app.eventsOf('clipboard').map(({ text }) => text);
+        for (const link of links) secrets.addLink(link);
+        expect(new Set(links).size, 'links copied').toBe(2);
+        expect(app.eventsOf('upload-finished').map(({ status }) => status), 'how the uploads finished').toEqual(['success', 'success']);
+        expect(app.eventsOf('clipboard-written'), 'copies finished by the time the app had quit').toHaveLength(2);
     });
 
     // One launch with every file selected, as a file manager's (or a script's) is: a single hand-off,

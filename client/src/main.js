@@ -326,7 +326,7 @@ const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
 let quitting = false;
 let readyToQuit = false;
 
-// Copies the clipboard hasn't finished taking, each settling once it has, or couldn't: quitting waits for them.
+// Copies the clipboard hasn't finished taking, each settling once it has, or couldn't, or after TRANSFERS.QUIT_WAIT_MS: quitting waits for them.
 const copies = new Set();
 
 // The power-save blocker's ID while anything runs.
@@ -1183,10 +1183,10 @@ async function deleteUpload(id) {
  * that watch the clipboard, skip what carries these formats (Microsoft's
  * "Cloud Clipboard and Clipboard History Formats"); KDE's Klipper skips what
  * carries its password manager hint. It's all written at once. Quitting waits
- * for it (beforeQuit()).
+ * for it, up to a limit (settle(), beforeQuit()).
  * @param {string} text
  */
-function copyPrivately(text) {
+async function copyPrivately(text) {
     const raw = (format) => `electron application/osclipboard;format="${format}"`;
     const item = { 'text/plain': text };
     if (process.platform === 'win32') {
@@ -1198,7 +1198,8 @@ function copyPrivately(text) {
         item[raw('x-kde-passwordManagerHint')] = new Blob(['secret']);
     }
     const written = clipboard.write([new ClipboardItem(item)]);
-    const copy = written.catch(() => {}).then(() => copies.delete(copy));
+    const limit = new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS));
+    const copy = Promise.race([written.catch(() => {}), limit]).then(() => copies.delete(copy));
     copies.add(copy);
     return written;
 }
@@ -1381,10 +1382,16 @@ function endShare(share) {
 /**
  * Once nothing is going: an app with no window (a launch made only for
  * sharing) quits, as one always has, and so does one whose window was closed
- * to the tray, as it would have when it closed.
+ * to the tray, as it would have when it closed. A link just copied reaches the
+ * clipboard first, and what arrives meanwhile, such as another share, goes
+ * ahead: the app isn't quitting yet.
  */
 function settle() {
     if (quitting || going()) return;
+    if (copies.size > 0) {
+        Promise.all(copies).then(settle);
+        return;
+    }
     const main = mainWindow();
     if (appWindows.size === 0) {
         kit.log.info('Background task complete, quitting app');

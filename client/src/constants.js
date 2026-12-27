@@ -337,7 +337,7 @@ const BATCH_DEBOUNCE_MS = 500;
  *   work ends;
  * - quitting waits up to QUIT_WAIT_MS for the transfer window to cancel
  *   everything on its servers, then up to that again for a sign-in to be
- *   written and a copy to finish.
+ *   written, and up to that for each copy to finish.
  */
 const TRANSFERS = Object.freeze({
     AT_ONCE: 3,
