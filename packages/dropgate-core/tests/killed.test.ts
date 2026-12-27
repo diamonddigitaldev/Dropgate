@@ -49,6 +49,8 @@ interface Child {
   process: ChildProcess;
   folder: string;
   lines: Line[];
+  /** Settles once it has ended and everything it wrote has been read. */
+  closed: Promise<void>;
   /** Whether it has ended by itself: it never should, so nothing more is coming. */
   ended(): boolean;
   /** Whether it's still running, its last line and what it wrote to stderr, for a failure's message. */
@@ -72,15 +74,17 @@ function child(args: string[]): Child {
     for (const part of parts) if (part.trim()) lines.push(JSON.parse(part));
   });
   proc.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  proc.once('error', (err) => { exit = `couldn't be started: ${err.message}`; });
-  // 'close', not 'exit': by then everything it wrote has been read.
-  proc.once('close', (code, signal) => { exit ??= `ended after ${Date.now() - started} ms (code ${code}, signal ${signal})`; });
+  const closed = new Promise<void>((resolve) => {
+    proc.once('error', (err) => { exit = `couldn't be started: ${err.message}`; resolve(); });
+    // 'close', not 'exit': by then everything it wrote has been read.
+    proc.once('close', (code, signal) => { exit ??= `ended after ${Date.now() - started} ms (code ${code}, signal ${signal})`; resolve(); });
+  });
   const about = () => [
     `The child process ${exit ?? `is still running after ${Date.now() - started} ms`}.`,
     `Its last line: ${JSON.stringify(lines.at(-1)) ?? 'none'}.`,
     `Its stderr: ${stderr.trim() || 'empty'}`,
   ].join('\n');
-  return { process: proc, folder, lines, ended: () => exit !== undefined, about };
+  return { process: proc, folder, lines, closed, ended: () => exit !== undefined, about };
 }
 
 /** `check` true within `ms`, polled. Fails as soon as the child has ended, and says how both sides were. */
@@ -93,11 +97,26 @@ async function until(check: () => boolean, what: string, from: Child, here: () =
   }
 }
 
-/** Killed outright: no handler runs, nothing is cleaned up. */
-async function kill(proc: ChildProcess): Promise<void> {
-  const exited = new Promise((resolve) => { proc.once('exit', resolve); });
-  proc.kill('SIGKILL');
-  await exited;
+/** `step`, whose failure also says how the child was. */
+async function withChild<T>(step: Promise<T>, what: string, from: Child): Promise<T> {
+  try {
+    return await step;
+  } catch (err) {
+    throw new Error(`${what} failed: ${String(err)}\n${from.about()}`, { cause: err });
+  }
+}
+
+/** Killed outright: no handler runs, nothing is cleaned up. False if it had already ended by itself. */
+async function kill(from: Child): Promise<boolean> {
+  from.process.kill('SIGKILL');
+  await from.closed;
+  return from.process.signalCode === 'SIGKILL';
+}
+
+/** Killed if it's still running, then its folder: Windows can't remove a running process's working folder. */
+async function cleanUp(from: Child): Promise<void> {
+  await kill(from);
+  rmSync(from.folder, { recursive: true, force: true });
 }
 
 describe('a direct transfer killed part-way, through the real server', () => {
@@ -121,18 +140,17 @@ describe('a direct transfer killed part-way, through the real server', () => {
       await until(() => sender.lines.some((line) => line.link), 'the link', sender, () => 'not started');
       const link = sender.lines.find((line) => line.link)?.link as string;
       const receive = await new DropgateClient(options()).direct.receive({ link });
-      await receive.offer();
+      await withChild(receive.offer(), 'Getting the offer', sender);
       const sink = new MemorySink();
       sink.holdWrite = () => new Promise((resolve) => { setTimeout(resolve, 20); });
-      await receive.accept({ sink });
+      await withChild(receive.accept({ sink }), 'Accepting', sender);
       await until(() => sink.writes >= 2, 'the file arriving', sender, () => receive.snapshot);
-      await kill(sender.process);
+      expect(await kill(sender), sender.about()).toBe(true);
       const result = await receive.result;
       expect(result.status === 'failed' && result.error.code).toBe('RECOVERY_EXHAUSTED');
       expect(filesUnder(sender.folder), "what the killed sender left in its folders").toEqual([]);
     } finally {
-      if (sender.process.exitCode === null && sender.process.signalCode === null) sender.process.kill('SIGKILL');
-      rmSync(sender.folder, { recursive: true, force: true });
+      await cleanUp(sender);
     }
   }, 90_000);
 
@@ -141,13 +159,12 @@ describe('a direct transfer killed part-way, through the real server', () => {
     const receiver = child(['receive', server.baseUrl, send.share().link as string]);
     try {
       await until(() => receiver.lines.some((line) => (line.moved ?? 0) >= 2 * MiB), 'the file arriving', receiver, () => send.snapshot);
-      await kill(receiver.process);
+      expect(await kill(receiver), receiver.about()).toBe(true);
       const result = await send.result;
       expect(result.status === 'failed' && result.error.code).toBe('RECOVERY_EXHAUSTED');
       expect(filesUnder(receiver.folder), "what the killed receiver left in its folders").toEqual([]);
     } finally {
-      if (receiver.process.exitCode === null && receiver.process.signalCode === null) receiver.process.kill('SIGKILL');
-      rmSync(receiver.folder, { recursive: true, force: true });
+      await cleanUp(receiver);
     }
   }, 90_000);
 });
