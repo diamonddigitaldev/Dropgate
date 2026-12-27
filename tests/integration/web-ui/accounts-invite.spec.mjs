@@ -149,6 +149,37 @@ test('a double-click on Accept leaves the number showing', async ({ page, server
     await expect(page.locator('#panels')).toBeVisible();
 });
 
+test('a double-click on Accept leaves Invite Invalid showing, and Continue then has the focus, unless it has moved on', async ({ page, baseURL }) => {
+    await holdStep(page);
+    // Mistyped, so it's refused at once, before the second click.
+    await openInvite(page, baseURL, '/invite#not-an-invite');
+    const accept = await page.locator('#inviteAccept').boundingBox();
+    const at = { x: accept.x + accept.width - 6, y: accept.y + accept.height - 6 };
+    await page.mouse.click(at.x, at.y);
+    const invalid = page.locator('#inviteInvalidCard');
+    await expect(invalid).toBeVisible();
+    const next = page.locator('#inviteInvalidContinue');
+    const over = await next.boundingBox();
+    expect([at.x > over.x && at.x < over.x + over.width, at.y > over.y && at.y < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
+    await page.mouse.click(at.x, at.y);
+    await expect(invalid).toBeVisible();
+    await expect(next).toBeDisabled();
+    await page.evaluate(() => window.stepOver());
+    await expect(next).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panels')).toBeVisible();
+    await expect(page.locator('#signInBtn')).toBeFocused();
+
+    // Moved on meanwhile: left where it is.
+    await openInvite(page, baseURL, '/invite#not-an-invite');
+    await page.locator('#inviteAccept').click();
+    await expect(next).toBeDisabled();
+    await page.locator('#signInBtn').focus();
+    await page.evaluate(() => window.stepOver());
+    await expect(next).toBeEnabled();
+    await expect(page.locator('#signInBtn')).toBeFocused();
+});
+
 test("an admin's invite says so", async ({ page, server, secrets, baseURL }) => {
     const path = await firstAdminPath(server, secrets);
     await openInvite(page, baseURL, path);

@@ -412,6 +412,13 @@ function showInviteCard(which) {
   paintCorner();
 }
 
+/**
+ * Whether `el`, which had the focus, has gone or is going: hidden, taken
+ * out, or in a dialog that's closing. A change answered late leaves the
+ * focus alone anywhere else, such as in Rotate's dialog, showing the new number.
+ */
+const lost = (el) => el === document.body || !el.getClientRects().length || Boolean(el.closest('.modal:not(.show)'));
+
 async function acceptInvite() {
   const accept = $('inviteAccept');
   if (accept.disabled) return;
@@ -435,7 +442,8 @@ async function acceptInvite() {
     if (DropgateError.is(err, 'INVITE_INVALID') || DropgateError.is(err, 'INVALID_ARGUMENT')) {
       inviteSecret = null;
       showInviteCard('invalid');
-      $('inviteInvalidContinue').focus();
+      const next = $('inviteInvalidContinue');
+      keepShown([next], undefined, () => { if (lost(document.activeElement)) next.focus(); });
     } else {
       toast(messageOf(err, "The invite couldn't be accepted."), 'danger');
     }
@@ -661,10 +669,6 @@ export function mountAccountsView(view) {
     void view.open();
   });
   paintCorner();
-  // Whether `el`, which had the focus, has gone or is going: hidden, taken
-  // out, or in a dialog that's closing. A change answered late leaves the
-  // focus alone anywhere else, such as in Rotate's dialog, showing the new number.
-  const lost = (el) => el === document.body || !el.getClientRects().length || Boolean(el.closest('.modal:not(.show)'));
   return {
     client,
     toast,

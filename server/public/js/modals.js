@@ -40,8 +40,9 @@ const STEP_MS = 500;
  * backdrop. Escape still closes it.
  * @param {HTMLButtonElement[]} closers
  * @param {HTMLElement} [modalEl]
+ * @param {() => void} [then] Called once they're back on: a button that's off can't take the focus.
  */
-export function keepShown(closers, modalEl) {
+export function keepShown(closers, modalEl, then) {
   const off = [...closers, ...(modalEl?.querySelectorAll('.btn-close') ?? [])];
   // Bootstrap takes a press on the backdrop from the modal's own element.
   const ignore = (e) => { if (e.target === modalEl) e.stopImmediatePropagation(); };
@@ -50,6 +51,7 @@ export function keepShown(closers, modalEl) {
   setTimeout(() => {
     for (const el of off) el.disabled = false;
     modalEl?.removeEventListener('mousedown', ignore, true);
+    then?.();
   }, STEP_MS);
 }
 
