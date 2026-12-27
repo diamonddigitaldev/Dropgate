@@ -10,6 +10,8 @@ test.use({ serverEnv: ACCOUNTS_ON });
 
 /** How far off is off: text and icons are drawn on whole pixels, or halves. */
 const OFF = 0.45;
+/** A small icon's font puts it on a half pixel, whatever is done to it. */
+const DRAWN_OFF = 0.75;
 
 /** Every icon beside a line of text, with how far its middle is below the capitals', and every icon-only button's size and how far off its icon is. */
 const iconsIn = (window) => window.evaluate(() => {
@@ -18,6 +20,13 @@ const iconsIn = (window) => window.evaluate(() => {
     // Under a dialog, only the dialog's are looked at: the rest were before it opened.
     const root = [...document.querySelectorAll('dialog[open]:modal')].at(-1) ?? document;
     const beside = [];
+    // An icon is a word its font draws as a picture: where it's drawn, not only its box.
+    const astray = [...root.querySelectorAll('.material-icons-round')].filter((icon) => shown(icon) && icon.textContent.trim()).map((icon) => {
+        const range = document.createRange();
+        range.selectNodeContents(icon);
+        const [drawn, box] = [range, icon].map((of) => of.getBoundingClientRect());
+        return { icon: icon.textContent.trim(), below: Math.round(((drawn.top + drawn.bottom - box.top - box.bottom) / 2) * 100) / 100 };
+    });
     for (const icon of root.querySelectorAll('.material-icons-round, .kit-status-dot')) {
         // Beside two lines, an icon is in the middle of both.
         if (!shown(icon) || icon.closest('.first-run-icon, .options-encryption, .network-warning')) continue;
@@ -55,7 +64,7 @@ const iconsIn = (window) => window.evaluate(() => {
             down: (inner.top + inner.bottom - outer.top - outer.bottom) / 2,
         };
     });
-    return { beside, alone };
+    return { beside, alone, astray };
 });
 
 test('every icon is level with the text beside it, and every button that\'s an icon alone is square', async ({ desktop, server, secrets }) => {
@@ -68,7 +77,8 @@ test('every icon is level with the text beside it, and every button that\'s an i
         await window.evaluate(() => document.fonts.ready);
         // Past what each view does as it opens.
         await window.waitForTimeout(350);
-        const { beside, alone } = await iconsIn(window);
+        const { beside, alone, astray } = await iconsIn(window);
+        expect(astray.filter(({ below }) => Math.abs(below) > DRAWN_OFF), `${where}: icons drawn above (-) or below their own box, in px`).toEqual([]);
         expect(beside.filter(({ below }) => Math.abs(below) > OFF), `${where}: icons above (-) or below their text, in px`).toEqual([]);
         expect(alone.filter((button) => [button.square, button.across, button.down].some((off) => Math.abs(off) > OFF)), `${where}: buttons that aren't square, or whose icon isn't in the middle`).toEqual([]);
         for (const { icon } of beside) seen.add(icon);

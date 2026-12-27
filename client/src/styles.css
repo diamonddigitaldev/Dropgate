@@ -27,7 +27,7 @@ textarea,
 .options-for-name,
 .server-name,
 .account-name,
-.kit-dialog-title > span,
+.kit-dialog-title > span:not(.material-icons-round),
 .kit-card-name,
 .kit-status-text,
 .toast-body {
