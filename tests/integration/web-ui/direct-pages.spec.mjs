@@ -453,6 +453,35 @@ test("a receiver with the right code who leaves before accepting spends the code
     await expect(page.locator('#p2pCodeNote')).toHaveText("Someone entered the wrong code. Here's a new one.");
 });
 
+test("a right code whose connection is lost before the offer isn't called wrong: the sender's new code shows, saying the connection failed", async ({ page, otherContext, server }) => {
+    const sent = await sendDirectFromHomePage(page, [madeUpFile('never connected.bin', 1000, 57)]);
+    const receiver = await otherContext.newPage();
+    // Its code is checked, and then it never gets as far as an offer.
+    await receiver.addInitScript(() => {
+        window.RTCPeerConnection.prototype.createOffer = () => {
+            window.__reachedTheOffer = true;
+            return new Promise(() => {});
+        };
+    });
+    await openReceivePage(receiver, `${server.baseUrl}/p2p#${sent.code}`);
+    await receiver.waitForFunction(() => window.__reachedTheOffer === true);
+    await expect(page.locator('#p2pWaitTitle')).toHaveText('Connecting…');
+    await receiver.close();
+
+    await expect(page.locator('#p2pWaitTitle')).toHaveText('Waiting for the Recipient…', { timeout: 30_000 });
+    const fresh = await nextCode(page, sent.code);
+    await expect(page.locator('#p2pCodeNote')).toHaveText("The connection failed. Here's a new code.");
+
+    // And a wrong code after that is called wrong.
+    const wrong = `${fresh.slice(0, -1)}${(Number(fresh.at(-1)) + 1) % 10}`;
+    const guesser = await otherContext.newPage();
+    secretsOf(guesser).addCode(wrong);
+    await openReceivePage(guesser, `${server.baseUrl}/p2p#${wrong}`);
+    await receiverSays(guesser, 'Transfer Failed');
+    await nextCode(page, fresh);
+    await expect(page.locator('#p2pCodeNote')).toHaveText("Someone entered the wrong code. Here's a new one.");
+});
+
 test("a link that isn't a whole one says so as a transfer's, in red, and offers the code boxes", async ({ page }) => {
     await page.goto('/p2p#not-a-whole-link');
     await expect(page.locator('#title')).toHaveText('Transfer Link Invalid');

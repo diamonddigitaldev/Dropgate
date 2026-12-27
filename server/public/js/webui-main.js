@@ -1041,7 +1041,7 @@ function showUploadFailed(err, totalSize) {
  */
 function showDirectWaiting(send, snapshot, shown) {
   showPanels('p2pwait');
-  const { status, text, code: codeState } = snapshot;
+  const { status, text, code: codeState, wrongCodes } = snapshot;
   const waiting = status === 'waiting';
   const connected = status === 'offered';
   const { link, code } = send.share();
@@ -1059,17 +1059,19 @@ function showDirectWaiting(send, snapshot, shown) {
 
   // A code once tried, right or wrong, is spent, and never shown again; core
   // asks for the next at once, so it can come while that try is still
-  // connecting. Whether the try was wrong is known only once the send is
-  // waiting again: a wrong code never gets as far as the offer (a receiver who
-  // connected and left before accepting had the right one). With none free,
-  // the link works. A note stays until the code changes again.
+  // connecting. How the try ended is known only once the send is waiting
+  // again: core counts the wrong codes, a receiver who connected and left
+  // before accepting needs no note, and any other lost its connection. With
+  // none free, the link works. A note stays until the code changes again.
   if (shown.code && code !== shown.code && !shown.spent) {
     shown.spent = true;
     shown.offered = false;
   }
   if (connected) shown.offered = true;
   if (shown.spent && waiting && code) {
-    shown.note = shown.offered ? '' : "Someone entered the wrong code. Here's a new one.";
+    if (wrongCodes > shown.wrongCodes) shown.note = "Someone entered the wrong code. Here's a new one.";
+    else shown.note = shown.offered ? '' : "The connection failed. Here's a new code.";
+    shown.wrongCodes = wrongCodes;
     shown.spent = false;
     shown.code = code;
   } else if (code && !shown.code) {
@@ -1205,7 +1207,7 @@ async function startP2PSendFlow() {
   els.pauseStandardUpload.onclick = () => directPauseOrResume(send, 'pause');
   els.resumeStandardUpload.onclick = () => directPauseOrResume(send, 'resume');
 
-  const shown = { code: null, note: '', spent: false, offered: false };
+  const shown = { code: null, note: '', spent: false, offered: false, wrongCodes: 0 };
   const counted = statsBox.track({ speedLabel: 'Transfer Speed' });
   const render = (snapshot) => {
     if (state.direct !== send) return;
