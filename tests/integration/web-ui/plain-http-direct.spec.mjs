@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { describePeers, download, expectTone, lowerReceiveLimit, openDirectLink, recordPeerConnections, sendDirectFromHomePage, statsBoxOut, toneOf, typeIntoCodeBoxes, watchPages } from '../helpers/webui.mjs';
+import { describePeers, download, expectSizeOnOneLine, expectTone, lowerReceiveLimit, openDirectLink, recordPeerConnections, sendDirectFromHomePage, statsBoxOut, toneOf, typeIntoCodeBoxes, watchPages } from '../helpers/webui.mjs';
 
 const HANDED_OVER = ['Transfer Handed Over', "Check your browser's downloads."];
 const TOO_LARGE = ['Transfer Too Large', 'Without HTTPS, a browser can take up to 1 GB.'];
@@ -138,6 +138,7 @@ test('an offer of exactly the limit is kept in memory and handed over byte for b
     seen.titles.length = 0;
     await connectAnyway(refused, second.link);
     await expectStatus(refused, TOO_LARGE);
+    await expectSizeOnOneLine(refused.locator('#message'));
     expect(await buttonsShown(refused), 'no buttons').toEqual([]);
     await expect(refused.locator('#code-card')).toBeHidden();
     await expect(refused.locator('#file-details')).toBeHidden();

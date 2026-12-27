@@ -85,7 +85,8 @@ export function updateStatusCard({
 
   // Update message if element and text provided
   if (messageEl && message !== undefined) {
-    messageEl.textContent = message;
+    // A size keeps its unit on its line: "1 GB" never leaves "GB" alone on the next.
+    messageEl.textContent = String(message).replace(/(\d) (?=[KMGT]?B\b)/g, '$1\u00a0');
   }
 }
 

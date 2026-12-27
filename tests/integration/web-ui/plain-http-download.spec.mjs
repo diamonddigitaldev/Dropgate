@@ -24,7 +24,7 @@ import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs'
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { expectNothingStored, secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
+import { download, expectSizeOnOneLine, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
 
 const WARNING_TITLE = 'Connection Not Secure';
 const TOO_LARGE = ['Download Too Large', 'Without HTTPS, a browser can take up to 1 GB.'];
@@ -90,6 +90,7 @@ async function downloadAnyway(page, trigger) {
 /** The Too Large screen, its two buttons, and no way to download. */
 async function expectTooLarge(page) {
     await expectStatus(page, TOO_LARGE);
+    await expectSizeOnOneLine(page.locator('#status-message'));
     const actions = page.locator('#too-large-actions');
     // The primary one first, on the page and for the keyboard.
     await expect(actions.locator('a, button')).toHaveText(['Get the Desktop App', 'Copy Link'], { useInnerText: true });
