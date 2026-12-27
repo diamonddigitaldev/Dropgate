@@ -3,11 +3,11 @@ import type { UdpRelay } from './udp-relay.js';
 
 // Two peer connections in this process with one ordered data channel between
 // them, signalled directly, for the survival tests (tests/survival.test.ts):
-// the offerer makes the channel and receives; the answerer sends 64 KiB
-// messages at about 1 MiB/s, waiting while more than 1 MiB is buffered, as a
-// transfer does. Every packet between them goes through a UdpRelay (the peer
-// connection class is one of relayCandidates()), so the test can cut the
-// network between them. It records each side's ICE and connection states and
+// each makes its own end of it, as core does; the offerer receives, and the
+// answerer sends 64 KiB messages at about 1 MiB/s, waiting while more than 1
+// MiB is buffered, as a transfer does. Every packet between them goes through a
+// UdpRelay (the peer connection class is one of relayCandidates()), so the test
+// can cut the network between them. It records each side's ICE and connection states and
 // its data channel closing, in ms from the outage's start, and the bytes the
 // receiver has had; and it can restart ICE as tier 1 will, the receiver making
 // the offer.
@@ -32,13 +32,13 @@ interface PeerLike {
   iceConnectionState: string;
   connectionState: string;
   signalingState: string;
-  createDataChannel(label: string, init: { ordered: boolean }): ChannelLike;
+  createDataChannel(label: string, init: { ordered: boolean; negotiated: boolean; id: number }): ChannelLike;
   createOffer(): Promise<{ type: string; sdp: string }>;
   createAnswer(): Promise<{ type: string; sdp: string }>;
   setLocalDescription(description: { type: string; sdp: string }): Promise<unknown>;
   setRemoteDescription(description: { type: string; sdp: string }): Promise<unknown>;
   addIceCandidate(candidate: unknown): Promise<unknown>;
-  addEventListener(event: string, listener: (e: { candidate?: unknown; channel?: unknown }) => void): void;
+  addEventListener(event: string, listener: (e: { candidate?: unknown }) => void): void;
   restartIce?(): void;
   close(): unknown;
 }
@@ -132,29 +132,24 @@ export async function survivalPair(Peer: new () => unknown, relay: UdpRelay): Pr
     channel.binaryType = 'arraybuffer';
     channel.addEventListener('close', () => events.push({ t: now(), side, name: 'channel', value: 'closed' }));
   };
-  const receiving = receiver.createDataChannel('dgdtp/4', { ordered: true });
+  const ends = { ordered: true, negotiated: true, id: 0 };
+  const receiving = receiver.createDataChannel('dgdtp/4', ends);
   watch('receiver', receiving);
   receiving.addEventListener('message', (e) => {
     const data = e.data as { byteLength?: number; length?: number };
     received += data.byteLength ?? data.length ?? 0;
   });
-  const sending = new Promise<ChannelLike>((resolve) => {
-    sender.addEventListener('datachannel', (e) => {
-      const channel = e.channel as ChannelLike;
-      watch('sender', channel);
-      resolve(channel);
-    });
-  });
 
   const offer = await receiver.createOffer();
   await receiver.setLocalDescription(offer);
   await sender.setRemoteDescription(offer);
+  const channel = sender.createDataChannel('dgdtp/4', ends);
+  watch('sender', channel);
   setReady('sender', true);
   const answer = await sender.createAnswer();
   await sender.setLocalDescription(answer);
   await receiver.setRemoteDescription(answer);
   setReady('receiver', true);
-  const channel = await sending;
 
   // The sender's steady flow.
   let allowance = 0;

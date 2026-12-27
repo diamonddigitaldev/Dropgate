@@ -120,8 +120,8 @@ export interface SessionDescription {
 
 /**
  * What the channel needs of a peer connection with one data channel: a
- * WebRTC one, or a test's in memory. The receiver makes the offer, and its
- * peer connection the data channel.
+ * WebRTC one, or a test's in memory. The receiver makes the offer, and each
+ * side's peer connection its own end of the data channel.
  */
 export interface PeerConnection {
   createOffer(): Promise<string>;
