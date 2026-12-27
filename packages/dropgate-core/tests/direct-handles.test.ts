@@ -168,11 +168,40 @@ describe('client.direct on handles, through the real server over werift', () => 
     expect(outcome).toMatchObject({ status: 'failed', error: { code: 'CODE_MISMATCH', message: "That code didn't match. Ask the sender for the new one." } });
     await expect(failed.offer()).rejects.toMatchObject({ code: 'CODE_MISMATCH' });
     await until(() => send.snapshot.code === 'ready' && send.share().code !== first, 'a new code');
+    await until(() => send.snapshot.status === 'waiting', 'the send waiting again');
+    expect(send.snapshot.wrongCodes).toBe(1);
     expect(codeStates.some((c) => c.state === 'unavailable' && c.shared === null)).toBe(true);
     for (const c of codeStates) expect(c.state === 'ready').toBe(c.shared !== null);
     const receive = await clientOf(server).direct.receive({ code: send.share().code as string });
     await receive.accept({ sink: new MemorySink() });
     expect(`${said(await receive.result)} / ${said(await send.result)}`).toBe('completed, saved / completed, saved');
+  }, 60_000);
+
+  it("the right code, then the connection lost before the offer: the sender gets a new code, and wrongCodes stays 0, as it does for a receiver who connects and leaves", async () => {
+    const send = await clientOf(server).direct.send({ files: memoryFile('a.bin', patterned(10, 6)) });
+    const seen = recorded<DirectSendSnapshot>(send);
+    // Its receiver never gets as far as an offer, then goes.
+    class NoOffer extends LoopbackPeerConnection {
+      createOffer(): Promise<never> { return new Promise(() => undefined); }
+    }
+    let code = send.share().code as string;
+    for (const RTCPeerConnection of [NoOffer as unknown as DirectPeerConnectionClass, Peer]) {
+      const receive = await clientOf(server, { RTCPeerConnection }).direct.receive({ code });
+      if (RTCPeerConnection === Peer) {
+        await receive.offer();
+        await until(() => send.snapshot.status === 'offered', 'the offer');
+      } else await until(() => send.share().code !== code, 'the code used');
+      receive.cancel();
+      await receive.result;
+      if (RTCPeerConnection === Peer) break;
+      await until(() => send.snapshot.status === 'waiting' && send.snapshot.code === 'ready', 'the send waiting again, with a new code');
+      expect(send.share().code).not.toBe(code);
+      code = send.share().code as string;
+    }
+    expect(statuses(seen).slice(0, 5)).toEqual(['waiting', 'connecting', 'waiting', 'connecting', 'offered']);
+    expect(new Set(seen.map((s) => s.wrongCodes))).toEqual(new Set([0]));
+    send.cancel();
+    await send.result;
   }, 60_000);
 
   it('pause and resume through the handles: both paused, each saying who; the other side can\'t resume it; the deadline is the per-transfer pause limit over the client\'s', async () => {

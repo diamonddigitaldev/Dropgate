@@ -787,6 +787,12 @@ export interface DirectSendSnapshot extends DirectSnapshot {
   status: DirectSendStatus;
   /** Whether there's a code to show: `ready`, `unavailable` while none is free (or the next is coming), `off`. */
   code: DirectCodeState;
+  /**
+   * How many tries by code have failed because the code was wrong. A code is
+   * used once, whatever became of the try, so a new code alone doesn't mean
+   * the last one was typed wrong: this going up does.
+   */
+  wrongCodes: number;
 }
 
 /**

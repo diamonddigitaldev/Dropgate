@@ -47,9 +47,61 @@ interface Side {
   candidates: Array<IceCandidate | null>;
 }
 
+/**
+ * A peer connection whose incoming data channel does what Chromium's sometimes does: open, and once `sends` messages
+ * have gone, `connecting` again, its send() throwing, then `open` with the event fired again. It lasts until 20 ms
+ * after the adapter first reads it, so something is always sent into it.
+ */
+function flickering(flicker: { sends: number; read: number; refused: number }): RtcPeerConnectionClass {
+  return class extends LoopbackPeerConnection {
+    constructor(config: ConstructorParameters<typeof LoopbackPeerConnection>[0]) {
+      super(config);
+      this.addEventListener('datachannel', ({ channel }: { channel: WeriftDataChannel }) => {
+        let state: string = channel.readyState;
+        let connecting = false;
+        let sent = 0;
+        const opens: Array<(event: unknown) => void> = [];
+        const add = channel.addEventListener.bind(channel) as (type: string, listener: (event: unknown) => void) => void;
+        channel.addEventListener = ((type: string, listener: (event: unknown) => void) => {
+          if (type === 'open') opens.push(listener);
+          add(type, listener);
+        }) as typeof channel.addEventListener;
+        const start = () => { connecting = true; };
+        Object.defineProperty(channel, 'readyState', {
+          set: (value: string) => { state = value; },
+          get: () => {
+            if (!connecting || state !== 'open') return state;
+            if (flicker.read++ === 0) {
+              setTimeout(() => {
+                connecting = false;
+                for (const listener of [...opens]) listener({});
+              }, 20);
+            }
+            return 'connecting';
+          },
+        });
+        const send = channel.send.bind(channel);
+        channel.send = (data) => {
+          if (connecting) {
+            flicker.refused++;
+            throw new Error("InvalidStateError: RTCDataChannel.readyState is not 'open'");
+          }
+          send(data);
+          if (++sent === flicker.sends) start();
+        };
+        // From the start: as soon as the adapter has seen it open.
+        if (flicker.sends === 0) {
+          if (state === 'open') queueMicrotask(start);
+          else add('open', () => queueMicrotask(start));
+        }
+      });
+    }
+  } as unknown as RtcPeerConnectionClass;
+}
+
 /** A werift peer for `role`, through the adapter, watched. */
-function side(role: 'receiver' | 'sender'): Side {
-  const inner = webRtcPeer({ RTCPeerConnection: Loopback, role });
+function side(role: 'receiver' | 'sender', RTCPeerConnection = Loopback): Side {
+  const inner = webRtcPeer({ RTCPeerConnection, role });
   const watched: Side = { pc: made[made.length - 1], candidates: [], peer: undefined as unknown as PeerConnection };
   watched.peer = {
     createOffer: () => inner.createOffer(),
@@ -90,13 +142,13 @@ interface Run {
 }
 
 /** One attempt by link or code, werift on both sides, through the mock rendezvous. */
-async function run(how: 'link' | 'code'): Promise<Run> {
+async function run(how: 'link' | 'code', senderClass = Loopback): Promise<Run> {
   const rendezvous = new MockRendezvous();
   const r = watching(provider);
   const s = watching(provider);
   const room = await openRoom(s.provider, { rendezvous: rendezvous.sender, code: how === 'code' });
   const receiver = side('receiver');
-  const sender = side('sender');
+  const sender = side('sender', senderClass);
   const accepted = rendezvous.nextAttempt().then((attempt) => room.accept(attempt, { peer: sender.peer }));
   const connected = how === 'link'
     ? connectByLink(r.provider, { rendezvous: rendezvous.receiver, secret: room.linkSecret() as Uint8Array, peer: receiver.peer })
@@ -211,6 +263,28 @@ describe('the secure channel over werift, Node to Node, real DTLS on loopback', 
       await from.send(Uint8Array.of(7));
       expect([...await to.receive()]).toEqual([7]);
     }
+    receiver.close();
+    sender.close();
+  });
+
+  it.each([
+    ['as the set-up starts', 0],
+    ['after the first handshake message', 1],
+    ['after the second message', 2],
+    ['after the third message', 3],
+  ])("the sender's channel reading connecting again for a moment %s, as Chromium's can: both sides come up, and every record arrives in order", async (_when, sends) => {
+    const flicker = { refused: 0, read: 0, sends };
+    const r = await run('link', flickering(flicker));
+    expect(outcomes(r)).toBe('up / up');
+    const { receiver, sender } = up(r);
+    const records = [random(100), random(65519), random(1)];
+    for (const record of records) await sender.send(record);
+    for (const record of records) expect(hex(await within(receiver.receive(), 10000, 'a record'))).toBe(hex(record));
+    await receiver.send(Uint8Array.of(9));
+    expect([...await sender.receive()]).toEqual([9]);
+    // It did read connecting as something was sent, and nothing was sent into it.
+    expect(flicker.read).toBeGreaterThan(0);
+    expect(flicker.refused).toBe(0);
     receiver.close();
     sender.close();
   });
@@ -680,6 +754,58 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(() => closing.pipe.send(Uint8Array.of(1))).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
     expect(closing.channel.sent).toHaveLength(0);
     await expect(closing.pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+  });
+
+  it('a channel that reads connecting again once open: what is sent is copied and held, in order, until it opens again, and writable() waits for it', async () => {
+    const { channel, pipe } = await openPipe();
+    channel.readyState = 'connecting';
+    channel.failSend = true;
+    const message = Uint8Array.of(1);
+    pipe.send(message);
+    message[0] = 99;
+    pipe.send(Uint8Array.of(2));
+    expect(() => pipe.send(new Uint8Array(262145))).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    let room = false;
+    const writable = pipe.writable().then(() => { room = true; });
+    await new Promise((resolve) => setTimeout(resolve, 3 * WRITABLE_POLL_MS));
+    expect(room).toBe(false);
+    expect(channel.sent).toHaveLength(0);
+    // Open, its event not yet fired: what's sent now still goes after what was held.
+    channel.readyState = 'open';
+    channel.failSend = false;
+    pipe.send(Uint8Array.of(3));
+    expect(channel.sent).toHaveLength(0);
+    channel.emit('open');
+    await writable;
+    pipe.send(Uint8Array.of(4));
+    expect(channel.sent.map((m) => [...m])).toEqual([[1], [2], [3], [4]]);
+    // Nothing goes twice.
+    channel.emit('open');
+    expect(channel.sent).toHaveLength(4);
+  });
+
+  it('a channel that reads connecting again, then ends: CONNECTION_LOST as for any other, and nothing held is sent', async () => {
+    for (const end of ['the channel closing', 'the connection closing', 'this side closing', 'the channel refusing'] as const) {
+      const { peer, pc, channel, pipe } = await openPipe();
+      channel.readyState = 'connecting';
+      pipe.send(Uint8Array.of(1));
+      const waiting = pipe.writable();
+      const next = pipe.receive();
+      if (end === 'the channel closing') {
+        channel.readyState = 'closing';
+        expect(() => pipe.send(Uint8Array.of(2)), end).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
+        channel.readyState = 'closed';
+        channel.emit('close');
+      } else if (end === 'the connection closing') pc.state('new', 'closed');
+      else if (end === 'this side closing') peer.close();
+      else channel.failSend = true;
+      channel.readyState = 'open';
+      channel.emit('open');
+      await expect(waiting, end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+      await expect(next, end).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+      expect(() => pipe.send(Uint8Array.of(3)), end).toThrow(expect.objectContaining({ code: 'CONNECTION_LOST' }));
+      expect(channel.sent, end).toHaveLength(0);
+    }
   });
 
   it('writable(): at once at or under 256 KiB; above it, on bufferedamountlow, or by looking every 10 ms when no event comes', async () => {

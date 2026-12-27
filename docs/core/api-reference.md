@@ -270,6 +270,7 @@ A direct transfer's snapshot (`DirectSendSnapshot`, `DirectReceiveSnapshot`) nev
 | `status` | A send: `waiting` (for a receiver), `connecting` (one is being connected), `offered`, `transferring`, `paused` (either device holds it), `reconnecting` (its connection dropped, and core is bringing it back: [below](#a-dropped-connection)), `finalising` (all sent, the receiver finishing its files). A receive: `connecting`, `offered`, `transferring`, `paused`, `reconnecting`, `finalising`. Then the outcome's status |
 | `text` | Where it is, for people, such as `Connected. Waiting for them to accept.`, `The recipient paused the transfer.`, `Reconnecting...` or `Waiting for the sender to come back.` A failed one's is its error's message |
 | `code` | A send's only: `ready`, `unavailable` or `off` ([above](#direct-transfer-handles)) |
+| `wrongCodes` | A send's only: how many tries by code have failed because the code was wrong. A new code also follows a try whose connection was lost, which isn't counted |
 | `percent`, `processedBytes`, `totalBytes` | The bytes the receiver has written to its sink, and of all the files (a receive's `totalBytes` is 0 until the offer is in) |
 | `fileIndex`, `totalFiles` | Which file it's on (from 0), and how many |
 | `stalled` | `true` once reading a file (sending) or saving one (receiving) has been stuck for 30 seconds. At 2 minutes the transfer fails, `SOURCE_UNAVAILABLE` or `OUTPUT_STALLED`; neither counts while it's paused |

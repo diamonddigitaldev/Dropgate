@@ -959,6 +959,7 @@ export class DirectSender implements SessionHost {
   #ended = false;
   /** Receivers' attempts still being set up (signalling, the handshake), by the way they came: a resume comes as a link does. */
   readonly #connecting = { link: 0, code: 0 };
+  #wrongCodes = 0;
 
   /** @internal sendDirect() makes these. */
   constructor(
@@ -1002,6 +1003,9 @@ export class DirectSender implements SessionHost {
 
   /** The chosen receiver's last answer to a STATUS ask, if one has come. */
   get peerStatus(): PeerStatus | undefined { return this.#chosen?.peerStatus; }
+
+  /** How many tries by code have failed because the code was wrong. */
+  get wrongCodes(): number { return this.#wrongCodes; }
 
   /** Whether a receiver has accepted: from then on the room takes no one else. */
   get chosen(): boolean { return this.#chosen !== undefined; }
@@ -1149,6 +1153,7 @@ export class DirectSender implements SessionHost {
     } catch (err) {
       this.#connecting[path] -= 1;
       if (!this.#ended) {
+        if (DropgateError.is(err, 'CODE_MISMATCH')) this.#wrongCodes += 1;
         this.#tellAttempt(toDropgateError(err));
         this.#settleWaiting();
       }

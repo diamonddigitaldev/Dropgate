@@ -9407,7 +9407,7 @@ function bytesOf(data) {
   if (ArrayBuffer.isView(data)) return new Uint8Array(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   return new Uint8Array(0);
 }
-var _channel, _queue, _readers, _writers, _poll, _closed2, _gone, _onMessage, _onLow, _DataPipe_instances, deliver_fn, checkWritable_fn, stopWaiting_fn, stop_fn;
+var _channel, _queue, _readers, _writers, _held, _poll, _closed2, _gone, _onMessage, _onLow, _DataPipe_instances, deliver_fn, hasRoom_fn, checkWritable_fn, stopWaiting_fn, stop_fn;
 var DataPipe = class {
   constructor(channel, maxMessageBytes) {
     __privateAdd(this, _DataPipe_instances);
@@ -9416,6 +9416,8 @@ var DataPipe = class {
     __privateAdd(this, _queue, []);
     __privateAdd(this, _readers, []);
     __privateAdd(this, _writers, []);
+    /** Sent while the channel said `connecting` again: they go, in order, once it's open. */
+    __privateAdd(this, _held, []);
     __privateAdd(this, _poll);
     /** Closed by this side: nothing more is taken. */
     __privateAdd(this, _closed2, false);
@@ -9428,9 +9430,14 @@ var DataPipe = class {
     channel.addEventListener("message", __privateGet(this, _onMessage));
   }
   send(message) {
-    if (__privateGet(this, _closed2) || __privateGet(this, _gone) || __privateGet(this, _channel).readyState !== "open") throw lost2();
+    const state = __privateGet(this, _channel).readyState;
+    if (__privateGet(this, _closed2) || __privateGet(this, _gone) || state !== "open" && state !== "connecting") throw lost2();
     if (message.byteLength > this.maxMessageBytes) {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: `The data channel takes at most ${this.maxMessageBytes} bytes a message.` });
+    }
+    if (state === "connecting" || __privateGet(this, _held).length > 0) {
+      __privateGet(this, _held).push(new Uint8Array(message));
+      return;
     }
     try {
       __privateGet(this, _channel).send(message);
@@ -9446,7 +9453,7 @@ var DataPipe = class {
   }
   writable() {
     if (__privateGet(this, _closed2) || __privateGet(this, _gone)) return Promise.reject(lost2());
-    if (__privateGet(this, _channel).bufferedAmount <= LOW_WATER_BYTES) return Promise.resolve();
+    if (__privateMethod(this, _DataPipe_instances, hasRoom_fn).call(this)) return Promise.resolve();
     return new Promise((resolve, reject) => {
       __privateGet(this, _writers).push({ resolve, reject });
       if (__privateGet(this, _writers).length === 1) {
@@ -9471,11 +9478,23 @@ var DataPipe = class {
     __privateSet(this, _gone, true);
     __privateMethod(this, _DataPipe_instances, stop_fn).call(this);
   }
+  /** The channel fired `open` again: everything held goes, before anything sent after it. */
+  openAgain() {
+    try {
+      for (const message of __privateGet(this, _held)) __privateGet(this, _channel).send(message);
+    } catch {
+      this.gone();
+      return;
+    }
+    __privateGet(this, _held).length = 0;
+    __privateMethod(this, _DataPipe_instances, checkWritable_fn).call(this);
+  }
 };
 _channel = new WeakMap();
 _queue = new WeakMap();
 _readers = new WeakMap();
 _writers = new WeakMap();
+_held = new WeakMap();
 _poll = new WeakMap();
 _closed2 = new WeakMap();
 _gone = new WeakMap();
@@ -9488,8 +9507,11 @@ deliver_fn = function(data) {
   if (reader) reader.resolve(message);
   else __privateGet(this, _queue).push(message);
 };
+hasRoom_fn = function() {
+  return __privateGet(this, _held).length === 0 && __privateGet(this, _channel).bufferedAmount <= LOW_WATER_BYTES;
+};
 checkWritable_fn = function() {
-  if (__privateGet(this, _channel).bufferedAmount > LOW_WATER_BYTES) return;
+  if (!__privateMethod(this, _DataPipe_instances, hasRoom_fn).call(this)) return;
   __privateMethod(this, _DataPipe_instances, stopWaiting_fn).call(this);
   for (const writer of __privateGet(this, _writers).splice(0)) writer.resolve();
 };
@@ -9503,6 +9525,7 @@ stop_fn = function() {
   __privateMethod(this, _DataPipe_instances, stopWaiting_fn).call(this);
   for (const reader of __privateGet(this, _readers).splice(0)) reader.reject(lost2());
   for (const writer of __privateGet(this, _writers).splice(0)) writer.reject(lost2());
+  __privateGet(this, _held).length = 0;
   __privateGet(this, _channel).removeEventListener("message", __privateGet(this, _onMessage));
 };
 var _pc, _opened, _channel2, _pipe2, _listener, _early2, _ended3, _stateListener, _told, _cantRestart, _WebRtcPeer_instances, candidate_fn, take_fn2, maxMessageBytes_fn, state_fn, lost_fn2;
@@ -9640,6 +9663,7 @@ take_fn2 = function(channel) {
   channel.binaryType = "arraybuffer";
   channel.bufferedAmountLowThreshold = LOW_WATER_BYTES;
   const open = () => {
+    if (__privateGet(this, _pipe2)) __privateGet(this, _pipe2).openAgain();
     if (__privateGet(this, _ended3) || __privateGet(this, _pipe2)) return;
     __privateSet(this, _pipe2, new DataPipe(channel, __privateMethod(this, _WebRtcPeer_instances, maxMessageBytes_fn).call(this)));
     __privateGet(this, _opened).resolve(__privateGet(this, _pipe2));
@@ -10367,7 +10391,7 @@ function earlier(a, b) {
   if (b === null) return a;
   return Math.min(a, b);
 }
-var _timers6, _changed, _failed3, _waiting3, _held, _stalled, _shown, _fail3, _stopped2, _StallWatch_instances, start_fn, clear_fn;
+var _timers6, _changed, _failed3, _waiting3, _held2, _stalled, _shown, _fail3, _stopped2, _StallWatch_instances, start_fn, clear_fn;
 var StallWatch = class {
   constructor(timers, changed, failed) {
     __privateAdd(this, _StallWatch_instances);
@@ -10375,7 +10399,7 @@ var StallWatch = class {
     __privateAdd(this, _changed);
     __privateAdd(this, _failed3);
     __privateAdd(this, _waiting3, 0);
-    __privateAdd(this, _held, false);
+    __privateAdd(this, _held2, false);
     __privateAdd(this, _stalled, false);
     __privateAdd(this, _shown);
     __privateAdd(this, _fail3);
@@ -10401,8 +10425,8 @@ var StallWatch = class {
   }
   /** The transfer is held (or runs again): nothing counts as stalled while it's held. */
   hold(held) {
-    if (__privateGet(this, _held) === held) return;
-    __privateSet(this, _held, held);
+    if (__privateGet(this, _held2) === held) return;
+    __privateSet(this, _held2, held);
     if (held) __privateMethod(this, _StallWatch_instances, clear_fn).call(this);
     else if (__privateGet(this, _waiting3) > 0) __privateMethod(this, _StallWatch_instances, start_fn).call(this);
   }
@@ -10416,14 +10440,14 @@ _timers6 = new WeakMap();
 _changed = new WeakMap();
 _failed3 = new WeakMap();
 _waiting3 = new WeakMap();
-_held = new WeakMap();
+_held2 = new WeakMap();
 _stalled = new WeakMap();
 _shown = new WeakMap();
 _fail3 = new WeakMap();
 _stopped2 = new WeakMap();
 _StallWatch_instances = new WeakSet();
 start_fn = function() {
-  if (__privateGet(this, _held) || __privateGet(this, _stopped2)) return;
+  if (__privateGet(this, _held2) || __privateGet(this, _stopped2)) return;
   __privateSet(this, _shown, __privateGet(this, _timers6).setTimeout(() => {
     __privateSet(this, _stalled, true);
     __privateGet(this, _changed).call(this);
@@ -14166,7 +14190,7 @@ function closeOnFinish(outcome) {
 var MAX_LINK_ATTEMPTS_AT_ONCE = 4;
 var MAX_CODE_ATTEMPTS_AT_ONCE = 1;
 var MAX_ATTEMPTS_AT_ONCE = { link: MAX_LINK_ATTEMPTS_AT_ONCE, code: MAX_CODE_ATTEMPTS_AT_ONCE };
-var _options3, _sessions, _listeners4, _attemptListeners, _done2, _ending, _chosen, _state4, _ended8, _connecting, _DirectSender_instances, settleWaiting_fn, takeAttempts_fn, take_fn6, tellAttempt_fn, setState_fn2, finish_fn2;
+var _options3, _sessions, _listeners4, _attemptListeners, _done2, _ending, _chosen, _state4, _ended8, _connecting, _wrongCodes, _DirectSender_instances, settleWaiting_fn, takeAttempts_fn, take_fn6, tellAttempt_fn, setState_fn2, finish_fn2;
 var DirectSender = class {
   /** @internal sendDirect() makes these. */
   constructor(provider, options, room, made) {
@@ -14197,6 +14221,7 @@ var DirectSender = class {
     __privateAdd(this, _ended8, false);
     /** Receivers' attempts still being set up (signalling, the handshake), by the way they came: a resume comes as a link does. */
     __privateAdd(this, _connecting, { link: 0, code: 0 });
+    __privateAdd(this, _wrongCodes, 0);
     this.provider = provider;
     __privateSet(this, _options3, options);
     this.files = Object.freeze([...options.files]);
@@ -14240,6 +14265,10 @@ var DirectSender = class {
   /** The chosen receiver's last answer to a STATUS ask, if one has come. */
   get peerStatus() {
     return __privateGet(this, _chosen)?.peerStatus;
+  }
+  /** How many tries by code have failed because the code was wrong. */
+  get wrongCodes() {
+    return __privateGet(this, _wrongCodes);
   }
   /** Whether a receiver has accepted: from then on the room takes no one else. */
   get chosen() {
@@ -14355,6 +14384,7 @@ _chosen = new WeakMap();
 _state4 = new WeakMap();
 _ended8 = new WeakMap();
 _connecting = new WeakMap();
+_wrongCodes = new WeakMap();
 _DirectSender_instances = new WeakSet();
 /** With no receiver offered and none chosen: `connecting` while an attempt is being set up, else `waiting`. */
 settleWaiting_fn = function() {
@@ -14391,6 +14421,7 @@ take_fn6 = async function(attempt, path) {
   } catch (err) {
     __privateGet(this, _connecting)[path] -= 1;
     if (!__privateGet(this, _ended8)) {
+      if (DropgateError.is(err, "CODE_MISMATCH")) __privateSet(this, _wrongCodes, __privateGet(this, _wrongCodes) + 1);
       __privateMethod(this, _DirectSender_instances, tellAttempt_fn).call(this, toDropgateError(err));
       __privateMethod(this, _DirectSender_instances, settleWaiting_fn).call(this);
     }
@@ -14725,6 +14756,7 @@ function sendHandle(host, scope, sender, count, closeForApp) {
       status,
       text: runningText("sender", status, pausedBy, sender.peerAway),
       code: sender.room.codeState,
+      wrongCodes: sender.wrongCodes,
       percent: percentOf(consumed, totalBytes),
       processedBytes: consumed,
       totalBytes,

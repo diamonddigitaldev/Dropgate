@@ -18,6 +18,9 @@ import type { DataChannelPipe, IceCandidate, PeerConnection, PeerState, SessionD
 //   - writable() resolves once the channel's buffer is at or under 256 KiB:
 //     on bufferedamountlow, and by looking every 10 ms while it waits, since
 //     some implementations (werift) never fire the event.
+//   - Chromium can say the sender's channel is open, go back to `connecting`
+//     for a moment, then fire `open` again, and its send() throws meanwhile.
+//     What's sent then is held, in order, until that second `open`.
 //   - Only the data channel or the peer connection closing ends the pipe:
 //     CONNECTION_LOST. ICE or the connection saying `failed` doesn't, once the
 //     data channel is open: most stacks keep the association through it, and
@@ -120,6 +123,8 @@ class DataPipe implements DataChannelPipe {
   readonly #queue: Uint8Array[] = [];
   readonly #readers: Array<{ resolve: (message: Uint8Array) => void; reject: (err: unknown) => void }> = [];
   readonly #writers: Array<{ resolve: () => void; reject: (err: unknown) => void }> = [];
+  /** Sent while the channel said `connecting` again: they go, in order, once it's open. */
+  readonly #held: Uint8Array[] = [];
   #poll: ReturnType<typeof setInterval> | undefined;
   /** Closed by this side: nothing more is taken. */
   #closed = false;
@@ -135,9 +140,14 @@ class DataPipe implements DataChannelPipe {
   }
 
   send(message: Uint8Array): void {
-    if (this.#closed || this.#gone || this.#channel.readyState !== 'open') throw lost();
+    const state = this.#channel.readyState;
+    if (this.#closed || this.#gone || (state !== 'open' && state !== 'connecting')) throw lost();
     if (message.byteLength > this.maxMessageBytes) {
       throw new DropgateError({ code: 'INVALID_ARGUMENT', message: `The data channel takes at most ${this.maxMessageBytes} bytes a message.` });
+    }
+    if (state === 'connecting' || this.#held.length > 0) {
+      this.#held.push(new Uint8Array(message));
+      return;
     }
     try {
       this.#channel.send(message);
@@ -155,7 +165,7 @@ class DataPipe implements DataChannelPipe {
 
   writable(): Promise<void> {
     if (this.#closed || this.#gone) return Promise.reject(lost());
-    if (this.#channel.bufferedAmount <= LOW_WATER_BYTES) return Promise.resolve();
+    if (this.#hasRoom()) return Promise.resolve();
     return new Promise((resolve, reject) => {
       this.#writers.push({ resolve, reject });
       if (this.#writers.length === 1) {
@@ -191,8 +201,24 @@ class DataPipe implements DataChannelPipe {
     else this.#queue.push(message);
   }
 
+  /** The channel fired `open` again: everything held goes, before anything sent after it. */
+  openAgain(): void {
+    try {
+      for (const message of this.#held) this.#channel.send(message);
+    } catch {
+      this.gone();
+      return;
+    }
+    this.#held.length = 0;
+    this.#checkWritable();
+  }
+
+  #hasRoom(): boolean {
+    return this.#held.length === 0 && this.#channel.bufferedAmount <= LOW_WATER_BYTES;
+  }
+
   #checkWritable(): void {
-    if (this.#channel.bufferedAmount > LOW_WATER_BYTES) return;
+    if (!this.#hasRoom()) return;
     this.#stopWaiting();
     for (const writer of this.#writers.splice(0)) writer.resolve();
   }
@@ -208,6 +234,7 @@ class DataPipe implements DataChannelPipe {
     this.#stopWaiting();
     for (const reader of this.#readers.splice(0)) reader.reject(lost());
     for (const writer of this.#writers.splice(0)) writer.reject(lost());
+    this.#held.length = 0;
     this.#channel.removeEventListener('message', this.#onMessage);
   }
 }
@@ -352,6 +379,7 @@ class WebRtcPeer implements PeerConnection {
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = LOW_WATER_BYTES;
     const open = () => {
+      if (this.#pipe) this.#pipe.openAgain();
       if (this.#ended || this.#pipe) return;
       this.#pipe = new DataPipe(channel, this.#maxMessageBytes());
       this.#opened.resolve(this.#pipe);
