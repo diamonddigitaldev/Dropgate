@@ -10,8 +10,8 @@
 //   when they're right-clicked, and claims no file type; on Linux, the app is
 //   in Open With for any file. v3's association for "*" registered a literal
 //   ".*" extension, so it never did anything.
-// - files is an allowlist: the client's src/, and only the kit's, Bootstrap's,
-//   Material Icons' and flag-icons' files the pages load. CI lists app.asar against it.
+// - files is an allowlist: the client's src/, and only the kit's, Bootstrap's, Material
+//   Icons', flag-icons' and qr-code-styling's files the pages load. CI lists app.asar against it.
 // - The location data (DB-IP's two MMDBs) goes in the app's resources, from
 //   location-data/, which scripts/location-data.cjs downloads and checks. It's never
 //   committed, and that script is beforePack too: a build without good data fails.
@@ -40,6 +40,11 @@ module.exports = config(require('./package.json'), {
             '!node_modules/flag-icons/{css,sass}{,/**/*}',
             '!node_modules/flag-icons/flags/1x1{,/**/*}',
             '!node_modules/flag-icons/{README.md,country.json}',
+            '!node_modules/qr-code-styling/README.md',
+            '!node_modules/qr-code-styling/lib/!(qr-code-styling.js)',
+            '!node_modules/qr-code-styling/lib/{constants,core,figures,tools,types}{,/**/*}',
+            // Built into qr-code-styling.js.
+            '!node_modules/qrcode-generator{,/**/*}',
             '!node_modules/mmdb-lib/README.md',
             '!node_modules/mmdb-lib/lib/**/*.d.ts',
         ],

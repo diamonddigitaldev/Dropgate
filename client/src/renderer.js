@@ -60,8 +60,11 @@
 // shows. The bottom bar, off by default, draws the same: the health and the
 // External IPs it's let show, opening the details (what's known, the country
 // warning, Check Again and Network Settings).
+//
+// A link's box, on an upload's card and in Invite Ready, shows the link's
+// start, and has a button for its QR code (links.js).
 
-import { startInView } from './links.js';
+import { showQrCode, startInView } from './links.js';
 
 const api = window.electronAPI;
 const kitApi = window.kitAPI;
@@ -567,7 +570,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
                 // The app's own class, for lighting a waiting one as files are dragged over it.
                 card.element.classList.add('upload-card');
-                entry = { view, card, select, linkRow: null };
+                entry = { view, card, select, link: null, linkRow: null };
                 shown.set(view.id, entry);
                 idOf.set(card, view.id);
                 grid.add(card);
@@ -577,13 +580,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Its server, as main says, unless the select is in use.
             if (document.activeElement !== entry.select) fillServers(entry.select, view.server?.id ?? null, view.server);
             if (view.link && !entry.linkRow) {
-                entry.linkRow = document.createElement('input');
-                entry.linkRow.className = 'form-control form-control-sm selectable card-link';
-                entry.linkRow.readOnly = true;
-                entry.linkRow.setAttribute('aria-label', 'Link');
-                startInView(entry.linkRow);
+                entry.link = element('input', 'form-control form-control-sm selectable card-link');
+                entry.link.readOnly = true;
+                entry.link.setAttribute('aria-label', 'Link');
+                startInView(entry.link);
+                entry.linkRow = element('div', 'input-group input-group-sm');
+                entry.linkRow.append(entry.link, qrButton(() => entry.link.value));
             }
-            if (entry.linkRow) entry.linkRow.value = view.link ?? '';
+            if (entry.link) entry.link.value = view.link ?? '';
             const bar = ['running', 'paused'].includes(view.state);
             entry.card.update({
                 name: nameOf(view),
@@ -1238,6 +1242,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             button.setAttribute('aria-label', label);
             button.title = label;
             return button;
+        }
+
+        /** A link box's QR code button, on its end. */
+        function qrButton(linkOf) {
+            return iconButton('qr_code_2', 'Show QR Code', () => {
+                if (!showQrCode(linkOf())) kit.ui.toast("The QR code couldn't be shown.", { type: 'warning' });
+            });
         }
 
         /** A saved server's row, built once: paint() draws it as the server, its place and its check are now. */
@@ -2219,9 +2230,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             await showInvite(link);
         }
 
-        /** Invite Ready: a new invite's link, once, to copy and send. */
+        /** Invite Ready: a new invite's link, once, to copy, or show as a QR code, and send. */
         async function showInvite(link) {
             const { group, input } = copyBox(link, 'Invite link', 'Copy Link', () => api.copyLink(link));
+            group.append(qrButton(() => link));
             const dialog = kit.ui.dialog({
                 title: 'Invite Ready',
                 icon: 'link',

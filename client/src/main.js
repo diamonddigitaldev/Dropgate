@@ -177,6 +177,7 @@ const kit = require('@diamonddigitaldev/electron-kit/main').start({
             // CC BY 4.0 asks for the credit and a link to the licence itself.
             ['Location data: ', { text: 'IP Geolocation by DB-IP', href: 'https://db-ip.com' }, ', licensed under the ', { text: 'Creative Commons Attribution 4.0 International License', href: 'https://creativecommons.org/licenses/by/4.0/' }, '.'],
             ['Country flags from ', { text: 'flag-icons', href: 'https://github.com/lipis/flag-icons' }, ', licensed under the MIT License.'],
+            ['QR codes from ', { text: 'qr-code-styling', href: 'https://github.com/kozakdenys/qr-code-styling' }, ', licensed under the MIT License.'],
             'Privacy and anonymity is a human right. Nobody should have to give anything for their right to data freedom.',
         ],
         donate: 'https://buymeacoff.ee/willtda',

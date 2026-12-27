@@ -28,7 +28,7 @@
     <!-- Add Files, in the header while a section shows: the files picked are an upload, on Upload. -->
     <div id="toolbar" class="d-flex gap-2">
         <button id="add-files-btn" class="btn btn-sm btn-secondary d-inline-flex align-items-center gap-1" type="button">
-            <span class="material-icons-round button-icon" aria-hidden="true">add</span>Add Files
+            <span class="material-icons-round button-icon" aria-hidden="true">add</span><span>Add Files</span>
         </button>
     </div>
 
@@ -86,7 +86,7 @@
         <div class="d-flex align-items-center gap-2 mb-1">
             <span id="servers-count" class="fw-semibold"></span>
             <button id="add-server-btn" class="btn btn-sm btn-secondary d-inline-flex align-items-center gap-1 ms-auto" type="button">
-                <span class="material-icons-round button-icon" aria-hidden="true">add</span>Add Server
+                <span class="material-icons-round button-icon" aria-hidden="true">add</span><span>Add Server</span>
             </button>
         </div>
         <!-- renderer.js leaves out Share with Dropgate where there's none (Linux). -->
@@ -183,6 +183,7 @@
     <input type="file" id="file-input" hidden multiple>
 
     <script src="../node_modules/@diamonddigitaldev/electron-kit/page/kit.js"></script>
+    <script src="../node_modules/qr-code-styling/lib/qr-code-styling.js"></script>
     <script type="module" src="renderer.js"></script>
 </body>
 

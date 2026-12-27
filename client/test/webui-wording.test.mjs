@@ -128,6 +128,11 @@ const PAIRS = [
     // Its link, and Delete.
     { what: 'Copy Link', text: 'Copy Link', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     // The result screen's Copy, and a direct transfer's.
+    { what: "a link's QR code button", text: 'Show QR Code', desktop: 'renderer.js', web: 'views/pages/index.ejs', webTimes: 2 },
+    { what: "an invite's QR code button", text: 'Show QR Code', desktop: 'renderer.js', web: 'views/partials/accounts-view-dialogs.ejs' },
+    { what: "the QR code popup's title", text: 'Share via QR Code', desktop: 'links.js', web: 'views/pages/index.ejs' },
+    { what: "the QR code popup's line", text: 'Scan to open the link.', desktop: 'links.js', web: 'views/pages/index.ejs' },
+    { what: "a QR code that can't be drawn", text: "The QR code couldn't be shown.", desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a link copied', text: 'Link copied.', desktop: 'renderer.js', web: 'public/js/webui-main.js', webTimes: 2 },
     { what: "Delete's prompt", text: 'Delete This Upload?', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'what Delete does', text: `${X} removes it at once, and its link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },

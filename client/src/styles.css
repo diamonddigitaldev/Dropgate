@@ -20,6 +20,21 @@ textarea,
     font-size: 16px;
 }
 
+/* Text beside an icon: a line's capitals sit in its middle, where the icon's
+   middle is, in any font. The line is as tall as it was. The kit's own text
+   that has an icon beside it is here too. */
+.button-icon + span,
+.options-for-name,
+.server-name,
+.account-name,
+.kit-dialog-title > span,
+.kit-card-name,
+.kit-status-text,
+.toast-body {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2);
+}
+
 /* ── Upload ──────────────────────────────────────────────────────────────── */
 
 /* The bulk bar, then the cards, which scroll, then the action bar, filling the view. */
@@ -138,10 +153,103 @@ textarea,
 }
 
 /* A finished upload's link, on its card: selectable, in the mono face. */
-.card-link {
+.input-group-sm > .card-link {
     font-size: 0.75rem;
     padding: 0.15rem 0.45rem;
     font-family: var(--bs-font-monospace);
+}
+
+/* ── The QR code popup ───────────────────────────────────────────────────── */
+
+/* The web pages' popup, which Bootstrap draws and moves there: the shade
+   behind fades in, then the popup fades and slides down. It leaves the same
+   way, and once it has faded out, the shade does. */
+.qr-dialog {
+    width: 300px;
+    max-width: calc(100% - 1rem);
+    padding: 0;
+    color: var(--bs-body-color);
+    background-color: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color-translucent);
+    border-radius: var(--bs-border-radius-lg);
+    outline: 0;
+    transition: opacity 0.15s linear 0.15s, transform 0.3s ease-out 0.15s;
+}
+
+.qr-dialog::backdrop {
+    background-color: black;
+    opacity: 0.5;
+    transition: opacity 0.15s linear;
+}
+
+.qr-dialog.leaving {
+    opacity: 0;
+    transform: translateY(-50px);
+    transition-delay: 0s;
+}
+
+.qr-dialog.leaving::backdrop {
+    opacity: 0;
+    transition-delay: 0.15s;
+}
+
+@starting-style {
+    .qr-dialog[open] {
+        opacity: 0;
+        transform: translateY(-50px);
+    }
+
+    .qr-dialog[open]::backdrop {
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qr-dialog,
+    .qr-dialog::backdrop {
+        transition: none;
+    }
+}
+
+.qr-header {
+    display: flex;
+    align-items: center;
+    padding: 1rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.qr-title {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.5;
+}
+
+.qr-header .btn-close {
+    padding: 0.5rem;
+    margin: -0.5rem -0.5rem -0.5rem auto;
+}
+
+.qr-body {
+    padding: 1rem;
+    text-align: center;
+}
+
+.qr-body p {
+    margin: 1rem 0;
+}
+
+/* White in the dark theme too, for the camera. */
+.qr-code {
+    padding: 1rem;
+    background-color: white;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+}
+
+.qr-code > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 /* ── Advanced Options ────────────────────────────────────────────────────── */
@@ -395,9 +503,31 @@ textarea,
     --bs-btn-font-size: 0.75rem;
 }
 
+/* A button that's an icon alone is square, the icon in its middle. */
 .icon-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    padding: 0;
+}
+
+.input-group > .icon-btn {
+    width: 38px;
+}
+
+.input-group-sm > .icon-btn {
+    width: 28px;
+}
+
+/* As tall as the box and the buttons beside it. */
+.input-group > .number-box + .icon-btn {
+    width: calc(1.15rem * 1.5 + 0.75rem + 2px);
+}
+
+.server-actions .icon-btn {
+    width: calc(0.75rem * 1.5 + 0.24rem + 2px);
+    height: calc(0.75rem * 1.5 + 0.24rem + 2px);
 }
 
 .icon-btn .material-icons-round {

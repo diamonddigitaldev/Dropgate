@@ -1,5 +1,5 @@
-// A box that only shows a link (an upload card's, Invite Ready's), and an
-// account number's.
+// A link the page shows: its box (an upload card's, Invite Ready's), which shows
+// the link's start, and its QR code.
 
 /**
  * Keep the start of a read-only box in view when it's focused. A box filled by
@@ -23,4 +23,72 @@ export function startInView(box) {
         setTimeout(settle);
     });
     box.addEventListener('blur', () => { box.scrollLeft = 0; });
+}
+
+/** An element with its class and text. */
+function part(tag, className, text) {
+    const made = document.createElement(tag);
+    made.className = className;
+    if (text) made.textContent = text;
+    return made;
+}
+
+/**
+ * A link as a QR code, in the popup the web pages have, over whatever is open.
+ * The link can hold a file's key: the code is drawn here, by qr-code-styling,
+ * which the page loads, and leaves the page with the popup.
+ * @param {string} link
+ * @returns {boolean} Whether it could be drawn.
+ */
+export function showQrCode(link) {
+    const code = part('div', 'qr-code');
+    try {
+        new globalThis.QRCodeStyling({
+            width: 320,
+            height: 320,
+            type: 'svg',
+            data: link,
+            dotsOptions: { color: '#222222', type: 'rounded' },
+        }).append(code);
+    } catch {
+        return false;
+    }
+
+    const title = part('h5', 'qr-title', 'Share via QR Code');
+    title.id = 'qr-title';
+    const close = part('button', 'btn-close');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close');
+    const header = part('div', 'qr-header');
+    header.append(title, close);
+    const body = part('div', 'qr-body');
+    body.append(code, part('p', 'small text-body-secondary', 'Scan to open the link.'));
+
+    const dialog = part('dialog', 'qr-dialog');
+    dialog.setAttribute('aria-labelledby', title.id);
+    dialog.tabIndex = -1;
+    dialog.append(header, body);
+
+    const leave = () => {
+        if (dialog.classList.contains('leaving')) return;
+        dialog.classList.add('leaving');
+        // Once it has faded out, the shade behind it last; at once with reduced motion. Nothing moves in a hidden page.
+        const gone = Promise.allSettled(dialog.getAnimations({ subtree: true }).map((move) => move.finished));
+        Promise.race([gone, new Promise((resolve) => { setTimeout(resolve, 1_000); })]).then(() => dialog.close());
+    };
+    close.addEventListener('click', leave);
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) leave();
+    });
+    dialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        leave();
+    });
+    // However it closed: Chromium closes it itself at a second Escape.
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    // On the popup itself, as on the web pages, not its close button.
+    dialog.focus();
+    return true;
 }
