@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, recordPeerConnections, sendDirectFromHomePage, slowWrites, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
+import { TONE_OF_TITLE, download, expectTone, openDirectLink, openReceivePage, recordPeerConnections, sendDirectFromHomePage, slowWrites, statsBoxOut, typeIntoCodeBoxes, typeTheCode, nextCode } from '../helpers/webui.mjs';
 import { openRoom } from '../../../server/test/helpers/rendezvous.mjs';
 
 test.use({ localStun: true });
@@ -333,6 +333,7 @@ test.describe('while it runs', () => {
         const file = madeUpFile('Paused both ways.bin', 12 * MiB, 45);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
 
+        await statsBoxOut(receiver);
         await receiver.locator('#pause-button').click();
         await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
         await senderShows(page, 'Transfer Paused', 'The recipient paused the transfer.');
@@ -342,6 +343,7 @@ test.describe('while it runs', () => {
         await expect(page.locator('#resumeStandardUpload')).toBeHidden();
         await expect(page.locator('#pauseStandardUpload')).toBeVisible();
 
+        await statsBoxOut(page);
         await page.locator('#pauseStandardUpload').click();
         await senderShows(page, 'Transfer Paused', 'Paused by both of you.');
         await receiverSays(receiver, 'Transfer Paused', 'Paused by both of you.');
@@ -367,8 +369,10 @@ test.describe('while it runs', () => {
     // transferred stream, unless something keeps the worker busy.
     test('paused for 45 s, the download still takes the rest once resumed', async ({ page, otherContext }) => {
         test.setTimeout(120_000);
-        const file = madeUpFile('Paused a while.bin', 8 * MiB, 48);
+        // Up to 4 MiB is on its way as it pauses, and still arrives: enough is left after that to need Resume.
+        const file = madeUpFile('Paused a while.bin', 16 * MiB, 48);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
+        await statsBoxOut(receiver);
         await receiver.locator('#pause-button').click();
         await receiverSays(receiver, 'Transfer Paused', 'You paused the transfer.');
         await new Promise((resolve) => setTimeout(resolve, 45_000));
@@ -380,7 +384,8 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the sending page: the receiver reads that the sender cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', 8 * MiB, 46));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', 16 * MiB, 46));
+        await statsBoxOut(page);
         await page.locator('#cancelP2PSend').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'The sender cancelled the transfer.');
         await receivesMore(receiver);
@@ -389,7 +394,8 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the receive page: the sender reads that the receiver cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', 8 * MiB, 47));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', 16 * MiB, 47));
+        await statsBoxOut(receiver);
         await receiver.locator('#cancel-button').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'You cancelled the transfer.');
         await senderEnded(page, 'Transfer Cancelled', 'The recipient cancelled the transfer.');

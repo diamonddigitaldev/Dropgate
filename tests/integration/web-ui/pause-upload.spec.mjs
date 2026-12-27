@@ -8,7 +8,7 @@ import { deadlineTimes, installClock, nextLocalTime } from '../helpers/clock.mjs
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, expectTone, openLink, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, expectTone, openLink, statsBoxOut, uploadFromHomePage } from '../helpers/webui.mjs';
 
 // Three 5 MiB chunks.
 const SIZE = 12_000_000;
@@ -58,6 +58,7 @@ for (const encrypted of [false, true]) {
             await expect.poll(() => chunks.sent.length, { message: 'the second chunk should be on its way' }).toBe(2);
             await expect(pause).toBeEnabled();
             await expect(resume).toBeHidden();
+            await statsBoxOut(page);
             const [shortly, aMinuteLater] = await deadlineTimes(page, 30);
             await pause.click();
 
@@ -118,6 +119,7 @@ for (const [locale, clock, until] of [['en-GB', '24-hour', /^Paused\. Kept until
             await startUpload(page, madeUpFile(`Early hours ${clock} é.bin`, SIZE, 38), { encrypted: true });
             await expect.poll(() => chunks.sent.length, { message: 'the second chunk should be on its way' }).toBe(2);
 
+            await statsBoxOut(page);
             await page.locator('#pauseStandardUpload').click();
             await expect(page.locator('#progressSub')).toHaveText(until);
 
@@ -142,6 +144,7 @@ test.describe('with pausing turned off on the server', () => {
         await expect(page.locator('#pauseStandardUpload')).toBeHidden();
         await expect(page.getByRole('button', { name: /pause|resume/i })).toHaveCount(0);
 
+        await statsBoxOut(page);
         await page.locator('#cancelStandardUpload').click();
         await expect(page.locator('#toast-host')).toContainText(/upload cancelled/i);
         expect(requests(server).filter((r) => r.route.startsWith('POST /api/v4/upload/pause'))).toEqual([]);
@@ -160,6 +163,7 @@ test.describe("at the server's deadline", () => {
         await startUpload(page, file, { encrypted: true });
 
         await expect.poll(() => chunks.sent.length, { message: 'the second chunk should be on its way' }).toBe(2);
+        await statsBoxOut(page);
         await page.locator('#pauseStandardUpload').click();
         await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
         await expectTone(page.locator('#progressCard'), page.locator('#progressIcon'), 'warning', 'Upload Paused:');

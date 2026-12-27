@@ -80,6 +80,17 @@ export async function slowWrites(context, ms) {
 }
 
 /**
+ * Waits for the stats box to come out of the card of what's transferring, a
+ * second after it starts moving. The card goes up as it does (at once, as the
+ * tests ask for reduced motion), so a click on one of its buttons aimed just
+ * before then lands under it.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function statsBoxOut(page) {
+    await expect(page.locator('main'), 'the stats box is out').toHaveClass(/(^| )stats-open( |$)/, { timeout: 15_000 });
+}
+
+/**
  * Open a share link as a fresh page load, and return the response. An encrypted
  * upload's link carries its key after a #, and going to it again while it's
  * already open would only move to that fragment, without loading the page. So

@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { describePeers, download, expectTone, lowerReceiveLimit, openDirectLink, recordPeerConnections, sendDirectFromHomePage, toneOf, typeIntoCodeBoxes, watchPages } from '../helpers/webui.mjs';
+import { describePeers, download, expectTone, lowerReceiveLimit, openDirectLink, recordPeerConnections, sendDirectFromHomePage, statsBoxOut, toneOf, typeIntoCodeBoxes, watchPages } from '../helpers/webui.mjs';
 
 const HANDED_OVER = ['Transfer Handed Over', "Check your browser's downloads."];
 const TOO_LARGE = ['Transfer Too Large', 'Without HTTPS, a browser can take up to 1 GB.'];
@@ -289,6 +289,7 @@ test('the address saved from is let go a minute after the hand-over, and as the 
         await receiver.locator('#download-button').click();
         await expect(receiver.locator('#bytes')).toHaveText(/^[1-9][\d.]* [KM]B \//, { timeout: 30_000 });
         if (how === 'Cancel') {
+            await statsBoxOut(receiver);
             await receiver.locator('#cancel-button').click();
             await expectStatus(receiver, ['Transfer Cancelled', 'You cancelled the transfer.']);
             await senderEnded(sender, 'Transfer Cancelled', 'The recipient cancelled the transfer.');

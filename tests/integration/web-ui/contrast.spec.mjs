@@ -16,7 +16,7 @@ import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
-import { download, lowerReceiveLimit, openDirectLink, openLink, recordPeerConnections, sendDirectFromHomePage, uploadFromHomePage } from '../helpers/webui.mjs';
+import { download, lowerReceiveLimit, openDirectLink, openLink, recordPeerConnections, sendDirectFromHomePage, statsBoxOut, uploadFromHomePage } from '../helpers/webui.mjs';
 import { account, ACCOUNTS_ON, enterNumber, newAccount, newInvite, NO_SUCH_NUMBER, openMenu, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 
 /** Open the home page, once it has the server's settings. */
@@ -91,6 +91,7 @@ test.describe('the home page, on a server without end-to-end encryption', () => 
         await expect(page.locator('#pauseStandardUpload')).toBeEnabled();
         await expectContrast(page, 'the upload, under way');
 
+        await statsBoxOut(page);
         await page.locator('#pauseStandardUpload').click();
         await expect(page.locator('#progressTitle')).toHaveText(/upload paused/i);
         await expect(page.locator('#resumeStandardUpload')).toBeEnabled();

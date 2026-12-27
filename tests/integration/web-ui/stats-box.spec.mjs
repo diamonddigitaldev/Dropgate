@@ -23,7 +23,7 @@ import { madeUpFile } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
-import { expectTone, openDirectLink, openLink, sendDirectFromHomePage, slowWrites } from '../helpers/webui.mjs';
+import { expectTone, openDirectLink, openLink, sendDirectFromHomePage, slowWrites, statsBoxOut } from '../helpers/webui.mjs';
 
 const MiB = 1024 * 1024;
 const SPEED = /^\d+(\.\d)? (B|KB|MB|GB)\/s$/;
@@ -740,6 +740,7 @@ test.describe('an upload that loses its connection', () => {
         await expect(page.locator('#progressSub')).toHaveText(/^[1-9]\d*% complete\.$/);
         gone = true;
         await expect(page.locator('#progressTitle')).toHaveText('Reconnecting…');
+        await statsBoxOut(page);
         await page.locator('#pauseStandardUpload').click();
         await expect(page.locator('#progressTitle')).toHaveText('Upload Paused');
         await expect(page.locator('#progressSub')).toHaveText(/^Paused\. Kept until .+\.$/);
@@ -852,7 +853,7 @@ test.describe('a direct transfer', () => {
     test('cancelled by its receiver: it goes on both pages', async ({ page, otherContext }) => {
         const receiver = await underWay(page, otherContext, 932);
         await out(page);
-        await out(receiver);
+        await statsBoxOut(receiver);
         await receiver.locator('#cancel-button').click();
         await expect(receiver.locator('#title')).toHaveText('Transfer Cancelled', { timeout: 30_000 });
         await expect(page.locator('#shareTitle')).toHaveText('Transfer Cancelled', { timeout: 30_000 });

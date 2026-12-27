@@ -97,6 +97,14 @@ main.stats-away::after {
   text-wrap: balance;
 }
 
+/* "100% Complete · File 32 of 38" stays on one line there in a wide font too,
+   using some of the card's own padding. */
+@media (max-width: 359.98px) {
+  #progressSub {
+    margin-inline: -0.5rem;
+  }
+}
+
 /* The tiles reach the card's outline on both sides, and the card's own corners
    cut them off, so every line meets it. */
 .stats {
