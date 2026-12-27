@@ -157,6 +157,13 @@ app.whenReady().then(() => session.defaultSession.setSpellCheckerDictionaryDownl
 // With DROPGATE_TEST_COPY_DELAY_MS, each copy takes that much longer, as on a
 // slow machine, or never finishes ('never'), so a test can tell the app waits
 // for one before it quits, and for how long.
+//
+// With DROPGATE_TEST_WAYLAND, the app is told it runs on Wayland, where it may
+// copy only after a press in its window. What it runs on stays as it is.
+if (process.env.DROPGATE_TEST_WAYLAND === '1') {
+    const getSwitchValue = app.commandLine.getSwitchValue.bind(app.commandLine);
+    app.commandLine.getSwitchValue = (name) => (name === 'ozone-platform' ? 'wayland' : getSwitchValue(name));
+}
 const COPY_DELAY = process.env.DROPGATE_TEST_COPY_DELAY_MS ?? '0';
 const slowly = () => new Promise((resolve) => {
     if (COPY_DELAY !== 'never') setTimeout(resolve, Number(COPY_DELAY));
@@ -315,9 +322,10 @@ function noteRuns(channel, value) {
 // Dropgate stopped before it started: no server, the server's check, the
 // warning declined) is written down as main tells the main window of it
 // (upload:status), when it has one. While a page's report is being handled,
-// main's own push of it isn't written down again.
+// main's own push of it isn't written down again. Nor is a success, which only
+// the transfer window reports: main tells of it later, once the link is copied.
 let reportedByPage = false;
-const OUTCOMES = ['success', 'cancelled', 'error'];
+const OUTCOMES = ['cancelled', 'error'];
 // The downloads main started in the transfer window (engine:download): their outcomes are downloads', not uploads'.
 const downloadIds = new Set();
 app.on('web-contents-created', (_event, contents) => {

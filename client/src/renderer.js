@@ -2873,9 +2873,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         api.onUploadStatus((event) => {
             const { id } = event.data ?? {};
             if (event.type === 'success') {
-                // Main has copied it, kept out of the clipboard's history.
+                // Main has copied it, kept out of the clipboard's history, or couldn't.
                 const entry = id ? shown.get(id) : null;
-                kit.ui.toast(entry ? `Link to ${nameOf(entry.view)} copied.` : 'Link copied.', { type: 'success' });
+                if (event.data.copied) kit.ui.toast(entry ? `Link to ${nameOf(entry.view)} copied.` : 'Link copied.', { type: 'success' });
+                else kit.ui.toast("Couldn't copy the link.", { type: 'danger' });
             } else if (event.type === 'error') {
                 kit.ui.toast(`Upload failed: ${event.data.error}`, { type: 'danger' });
             }

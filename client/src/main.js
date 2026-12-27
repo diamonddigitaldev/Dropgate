@@ -17,6 +17,7 @@ const {
     ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
 } = require('./core/servers');
 const { shareUpload } = require('./core/share');
+const { LinkCopies } = require('./core/link-copies');
 const { SignIns, vaultOf } = require('./core/sign-ins');
 const { GOING, Pacer, Transfers, inFolder, view } = require('./core/transfers');
 const { createNetworkHost } = require('./network-host');
@@ -48,7 +49,8 @@ const { answerWindowChannels } = require('./window-channels');
 //   of them, bar a Share with Dropgate launch's, which are main's own.
 // - A link is copied to the clipboard marked to stay out of Windows'
 //   clipboard history and cloud clipboard, and out of KDE's: it holds the key.
-//   Notifications say how many files, never which.
+//   Notifications say how many files, never which, and that a link was copied
+//   only if it was (core/link-copies.js).
 // - The window holds no path and runs no core. A file dropped, picked or
 //   opened becomes a handle main made (core/handles.js); an upload is started
 //   here and runs in the transfer window, which makes every request to a
@@ -63,7 +65,9 @@ const { answerWindowChannels } = require('./window-channels');
 // - Closing the main window while a transfer runs, is paused or is queued
 //   hides it, and Dropgate's tray icon shows (tray.js); a notification says so
 //   the first time. Once nothing is left, the app quits, as it would have when
-//   the window closed. With nothing going, closing the window quits.
+//   the window closed. With nothing going, closing the window quits. On Linux
+//   it stays in the tray while it has a finished upload's link, as a copied
+//   link leaves the clipboard with the app: until the person opens or quits it.
 // - Quitting (the tray's Quit, the menu's Exit, the OS) cancels every transfer
 //   in the transfer window, each server told, before the app goes.
 // - A finished upload can be deleted from its server (its Delete) while its
@@ -330,12 +334,22 @@ let readyToQuit = false;
 // Copies the clipboard hasn't finished taking, each settling once it has, or couldn't, or after TRANSFERS.QUIT_WAIT_MS: quitting waits for them.
 const copies = new Set();
 
+// A finished upload's link, copied now or once it can be. Electron leaves the display it runs on in this switch.
+const linkCopies = new LinkCopies({
+    copy: copyPrivately,
+    linkOf: (id) => transfers.get(id)?.link,
+    copied: (id, copied) => sendTo(mainWindow(), IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied } }),
+    needsPress: process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland',
+});
+
 // The power-save blocker's ID while anything runs.
 let powerBlocker = null;
 
 // Transfers that ended while nobody was looking, to tell of in one notification.
 let ends = [];
 let endsTimer = null;
+// Finished uploads still to be told of, once it's known whether their links were copied.
+let telling = 0;
 
 const mainWindow = () => kit.windows.main();
 
@@ -410,7 +424,15 @@ function watchWindow(win) {
             showNotification('Still Running in the Tray', `${countOf(count, noun)} ${count === 1 ? 'goes' : 'go'} on in the background. Open or quit ${APP_NAME} from its tray icon.`);
         }
     });
-    win.on('show', () => tray.hide());
+    win.on('show', () => {
+        tray.hide();
+        linkCopies.opened();
+    });
+    win.on('blur', () => linkCopies.left());
+    win.webContents.on('input-event', (_event, input) => {
+        if (input.type === 'mouseDown') linkCopies.pressed(input.button === 'left');
+        else if (input.type === 'rawKeyDown') linkCopies.pressed(!input.modifiers.some((key) => ['control', 'meta', 'alt'].includes(key)));
+    });
     win.webContents.once('destroyed', () => {
         readyWindows.delete(owner);
         // Its Settings > Network went with it.
@@ -573,10 +595,16 @@ answerWindowChannels({
     delete: deleteUpload,
     busy: going,
     failed: (result) => finishUpload(result),
-    copyLink: copyPrivately,
+    copyLink: (link) => {
+        linkCopies.replaced();
+        return copyPrivately(link);
+    },
     numberShown,
     // In its groups of four, as the page shows it.
-    copyNumber: (number) => copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 ')),
+    copyNumber: (number) => {
+        linkCopies.replaced();
+        return copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 '));
+    },
     addDownload,
     saveTo: (ids, folder, owner) => transfers.saveTo(ids, saveToOf(folder, owner)),
     show: showSaved,
@@ -724,6 +752,7 @@ function beforeQuit(event) {
             // After it, as a sign-in still being made, or an upload just finished, is there only then.
             await Promise.race([Promise.all([signIns.written(), ...copies]), new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS))]);
             readyToQuit = true;
+            flushEnds();
             await host?.close();
             emptyPartials();
             app.quit();
@@ -1187,7 +1216,7 @@ async function deleteUpload(id) {
  * that watch the clipboard, skip what carries these formats (Microsoft's
  * "Cloud Clipboard and Clipboard History Formats"); KDE's Klipper skips what
  * carries its password manager hint. It's all written at once. Quitting waits
- * for it, up to a limit (settle(), beforeQuit()).
+ * for it, up to a limit (settle(), beforeQuit()), after which it has failed.
  * @param {string} text
  */
 async function copyPrivately(text) {
@@ -1201,11 +1230,21 @@ async function copyPrivately(text) {
     } else if (process.platform === 'linux') {
         item[raw('x-kde-passwordManagerHint')] = new Blob(['secret']);
     }
-    const written = clipboard.write([new ClipboardItem(item)]);
-    const limit = new Promise((resolve) => setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS));
-    const copy = Promise.race([written.catch(() => {}), limit]).then(() => copies.delete(copy));
+    const limit = new Promise((_resolve, reject) => setTimeout(() => reject(new Error('The clipboard took too long.')), TRANSFERS.QUIT_WAIT_MS));
+    const written = Promise.race([clipboard.write([new ClipboardItem(item)]), limit]);
+    waitFor(written);
+    try {
+        await written;
+    } catch (err) {
+        kit.log.warn(`Couldn't copy to the clipboard (${err?.name ?? 'error'}).`);
+        throw err;
+    }
+}
+
+/** Have quitting wait for a copy, or for what's told of it. */
+function waitFor(work) {
+    const copy = work.catch(() => {}).then(() => copies.delete(copy));
     copies.add(copy);
-    return written;
 }
 
 /**
@@ -1312,15 +1351,22 @@ function finishUpload(result, upload) {
     if (ofShare) shares.delete(upload.share);
 
     if (result.status === 'success') {
-        copyPrivately(result.link).catch((err) => kit.log.warn(`Couldn't copy the link to the clipboard (${err?.name ?? 'error'}).`));
-        sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { ...result, id } });
-        if (!watching) tellOfEnd({ kind: 'upload', status: 'success' });
+        // Told of once it's known whether its link was copied. One that wasn't is copied as the window is next opened, if it can be.
+        const canWait = Boolean(main) && !(ofShare && main === askWindow) && (staysInTray() || main.isVisible());
+        telling += 1;
+        waitFor(linkCopies.finished(id, canWait).then((link) => {
+            telling -= 1;
+            if (link !== 'later') sendTo(main, IPC.UPLOAD_STATUS, { type: 'success', data: { id, copied: link === 'copied' } });
+            if (!watching) ends.push({ kind: 'upload', status: 'success', link });
+            tellOfEnds();
+        }));
     } else if (result.status === 'cancelled') {
         // Whoever cancelled it knows; nothing to notify.
         sendTo(main, IPC.UPLOAD_STATUS, { type: 'cancelled', data: { id } });
     } else {
         sendTo(main, IPC.UPLOAD_STATUS, { type: 'error', data: { ...result, id } });
-        if (!watching) tellOfEnd({ kind: 'upload', status: 'error', error: result.error });
+        if (!watching) ends.push({ kind: 'upload', status: 'error', error: result.error });
+        tellOfEnds();
     }
 
     if (ofShare) endShare(upload.share);
@@ -1344,20 +1390,21 @@ function finishDownload(result, card) {
         main.setTitle(APP_NAME);
         main.setProgressBar(-1);
     }
-    if (card && result.status !== 'cancelled' && !watched(main)) tellOfEnd({ kind: 'download', status: result.status, error: result.error });
+    if (card && result.status !== 'cancelled' && !watched(main)) ends.push({ kind: 'download', status: result.status, error: result.error });
+    tellOfEnds();
     settle();
 }
 
 /**
- * A transfer ended while the person wasn't looking: told of in one
+ * The transfers that ended while the person wasn't looking are told of in one
  * notification with any others ending within TRANSFERS.NOTICE_GROUP_MS of
  * the first, or at once when nothing else is running or queued to end.
  */
-function tellOfEnd(end) {
-    ends.push(end);
+function tellOfEnds() {
+    if (ends.length === 0) return;
     endsTimer ??= setTimeout(flushEnds, TRANSFERS.NOTICE_GROUP_MS);
     const { running, queued } = transfers.counts();
-    if (running === 0 && queued === 0 && shares.size === 0) flushEnds();
+    if (running === 0 && queued === 0 && shares.size === 0 && telling === 0) flushEnds();
 }
 
 /** Show the notification for the transfers that ended, if any. */
@@ -1384,9 +1431,17 @@ function endShare(share) {
 }
 
 /**
+ * Whether the app stays in the tray with nothing left going: on Linux, what
+ * it copied leaves the clipboard with it, so it stays while a finished
+ * upload's card has its link, until the person opens or quits it.
+ */
+const staysInTray = () => process.platform === 'linux' && transfers.list().some((card) => card.kind === 'upload' && card.state === 'done');
+
+/**
  * Once nothing is going: an app with no window (a launch made only for
  * sharing) quits, as one always has, and so does one whose window was closed
- * to the tray, as it would have when it closed. A link just copied reaches the
+ * to the tray, as it would have when it closed, unless it stays there for its
+ * links (staysInTray()). A link just copied reaches the
  * clipboard first, and what arrives meanwhile, such as another share, goes
  * ahead: the app isn't quitting yet.
  */
@@ -1402,7 +1457,7 @@ function settle() {
         // A server still being told of a sign-out hears of it first, as the app quits.
         if (!host?.busy) host?.close();
         app.quit();
-    } else if (main && !main.isVisible() && tray.showing) {
+    } else if (main && !main.isVisible() && tray.showing && !staysInTray()) {
         kit.log.info('Every transfer has ended with the window in the tray: Quitting.');
         app.quit();
     }

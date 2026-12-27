@@ -245,6 +245,8 @@ class Desktop {
      * @type {number | 'never'}
      */
     copyDelayMs = 0;
+    /** Whether the next launch is told it runs on Wayland, where a copy takes a press in the window. */
+    wayland = false;
     /** The next launch's system DNS server for the network service ("127.0.0.2:5353"): none by default. */
     dnsServer = null;
     /** Whether the next launch's network service stays silent, never saying it's there (network-stand-in.cjs). */
@@ -340,6 +342,7 @@ class Desktop {
                 DROPGATE_TEST_DOWNLOADS: this.downloads,
                 DROPGATE_TEST_GRANT_DELAY_MS: String(this.grantDelayMs),
                 DROPGATE_TEST_COPY_DELAY_MS: String(this.copyDelayMs),
+                ...(this.wayland ? { DROPGATE_TEST_WAYLAND: '1' } : {}),
                 DROPGATE_TEST_ADAPTERS: this.adaptersFile,
                 DROPGATE_TEST_LOCATION_DATA: this.locationData,
                 ...(this.dnsServer ? { DROPGATE_TEST_DNS: this.dnsServer } : {}),
