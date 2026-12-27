@@ -760,10 +760,10 @@ test.describe('a direct transfer', () => {
         test.skip(browserName === 'webkit' && process.platform === 'win32', "Playwright's WebKit on Windows has no RTCPeerConnection");
     });
 
-    /** A transfer under way, slow enough to look at. */
+    /** A transfer under way, slow enough to look at, and long enough that a slow machine can still pause it part-way. */
     async function underWay(page, otherContext, seed) {
         await slowWrites(otherContext, 300);
-        const sent = await sendDirectFromHomePage(page, [madeUpFile('Across é.bin', 24 * MiB, seed)]);
+        const sent = await sendDirectFromHomePage(page, [madeUpFile('Across é.bin', 40 * MiB, seed)]);
         const receiver = await otherContext.newPage();
         await openDirectLink(receiver, sent.link);
         await expect(receiver.locator('#title')).toHaveText('Transfer Ready', { timeout: 30_000 });

@@ -87,7 +87,8 @@ export async function slowWrites(context, ms) {
  * @param {import('@playwright/test').Page} page
  */
 export async function statsBoxOut(page) {
-    await expect(page.locator('main'), 'the stats box is out').toHaveClass(/(^| )stats-open( |$)/, { timeout: 15_000 });
+    // Looked for at each frame: what follows needs the transfer still going.
+    await page.waitForFunction(() => document.querySelector('main').classList.contains('stats-open'), null, { timeout: 15_000 });
 }
 
 /**

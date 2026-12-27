@@ -329,8 +329,12 @@ test.describe('while it runs', () => {
         await slowWrites(otherContext, 300);
     });
 
+    // Up to 4 MiB is on its way past what's written, and still arrives after a pause. A slow machine can take 3 s
+    // or more (10 MiB) to reach a button, and what it's for needs some of the file still to be sent.
+    const PART_WAY = 32 * MiB;
+
     test('Pause and Resume from each page: both stop, each says who paused, and the file still arrives whole', async ({ page, otherContext }) => {
-        const file = madeUpFile('Paused both ways.bin', 12 * MiB, 45);
+        const file = madeUpFile('Paused both ways.bin', PART_WAY, 45);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
 
         await statsBoxOut(receiver);
@@ -369,8 +373,7 @@ test.describe('while it runs', () => {
     // transferred stream, unless something keeps the worker busy.
     test('paused for 45 s, the download still takes the rest once resumed', async ({ page, otherContext }) => {
         test.setTimeout(120_000);
-        // Up to 4 MiB is on its way as it pauses, and still arrives: enough is left after that to need Resume.
-        const file = madeUpFile('Paused a while.bin', 16 * MiB, 48);
+        const file = madeUpFile('Paused a while.bin', PART_WAY, 48);
         const { receiver, downloaded } = await underWay(page, otherContext, file);
         await statsBoxOut(receiver);
         await receiver.locator('#pause-button').click();
@@ -384,7 +387,7 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the sending page: the receiver reads that the sender cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', 16 * MiB, 46));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by sender.bin', PART_WAY, 46));
         await statsBoxOut(page);
         await page.locator('#cancelP2PSend').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'The sender cancelled the transfer.');
@@ -394,7 +397,7 @@ test.describe('while it runs', () => {
     });
 
     test('Cancel on the receive page: the sender reads that the receiver cancelled', async ({ page, otherContext }) => {
-        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', 16 * MiB, 47));
+        const { receiver } = await underWay(page, otherContext, madeUpFile('cancelled by receiver.bin', PART_WAY, 47));
         await statsBoxOut(receiver);
         await receiver.locator('#cancel-button').click();
         await receiverSays(receiver, 'Transfer Cancelled', 'You cancelled the transfer.');
