@@ -10,7 +10,8 @@ import { TransferStats, encryptionOf, formatEta } from './transfer-stats.js';
 // from a list is `still` instead: the card's top stays where it is and only
 // what's under it makes room, so the next file's button doesn't move from
 // under a click. One that starts with the card already up leaves it there, even
-// once the box has gone, until the window or the list changes size.
+// once the box has gone, until the window changes size or the list is opened or
+// closed.
 
 /**
  * A direct transfer's state for its count, from core's snapshot: both the
@@ -87,9 +88,9 @@ export function mountStatsBox() {
     if (top !== null) hold(top);
   };
   const observer = new ResizeObserver(place);
+  /** Back to the middle. */
   const letDown = () => {
     if (!isUp()) return;
-    upObserver.disconnect();
     main.classList.remove('stats-up');
     if (open) {
       place();
@@ -99,16 +100,11 @@ export function mountStatsBox() {
     main.classList.remove('stats-still');
     main.style.removeProperty('--stats-hold');
   };
-  // Closing the list leaves a much shorter card, which goes to the middle at once. A line more or less doesn't.
-  const upObserver = new ResizeObserver(() => {
-    if (centred() - parseFloat(main.style.getPropertyValue('--stats-hold')) > content.offsetHeight + 60) letDown();
-  });
   /** Holds the card where it is now, whether it has glided all the way or not. */
   const holdUp = () => {
     if (isStill()) return;
     hold(container.getBoundingClientRect().top - main.getBoundingClientRect().top);
     main.classList.add('stats-still', 'stats-up');
-    upObserver.observe(container);
   };
 
   // A page taller than the screen can be scrolled to its end as the box goes. The browser would
@@ -145,8 +141,13 @@ export function mountStatsBox() {
     scrolled = window.scrollY > 0;
     checkKept();
   }, { passive: true });
+  // A phone's address bar coming and going is a resize too, but the page stays as tall (100vh), so nothing goes anywhere.
+  const pageSize = () => `${window.innerWidth} ${getComputedStyle(document.body).minHeight}`;
+  let size = pageSize();
   window.addEventListener('resize', () => {
-    letDown();
+    const now = pageSize();
+    if (now !== size) letDown();
+    size = now;
     place();
     checkKept();
   });
@@ -161,11 +162,11 @@ export function mountStatsBox() {
     if (keeps) keep(window.innerHeight);
     // The card says how it ended in the same step, so it's measured after that, before the
     // next frame: measuring at once would hold the page longer as the transfer ends. If a
-    // still card is taller now, it goes back to the middle at once, as it does with no box.
+    // still card is too tall for where it is now, it goes up to the middle at once.
     await new Promise((resolve) => { requestAnimationFrame(resolve); });
     if (keeps) keepRoom();
     if (open) return;
-    if (isStill() && !isUp()) hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
+    if (isStill()) hold(Math.min(parseFloat(main.style.getPropertyValue('--stats-hold')) || 0, centred()));
     // With reduced motion, or in a browser that can't animate it, there's no slide to wait for.
     const slide = main.getAnimations?.().find((a) => a.transitionProperty === '--stats-open');
     try {
@@ -281,6 +282,11 @@ export function mountStatsBox() {
     /** Moves the box to the card the page shows now, as it is. */
     moveTo(card) {
       if (box.parentElement !== card) card.append(box);
+    },
+    /** The list in the card was opened or closed: the card goes to the middle for its new size. */
+    listToggled() {
+      letDown();
+      place();
     },
     /** While another view has the page's cards hidden, the page keeps no room for the box. */
     setAway(away) {

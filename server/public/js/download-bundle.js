@@ -76,6 +76,7 @@ function toggleFileList() {
   toggleFileListBtn.innerHTML = fileListVisible
     ? '<span class="material-icons-round" style="font-size: 1rem; vertical-align: middle;">expand_less</span> Hide Files'
     : '<span class="material-icons-round" style="font-size: 1rem; vertical-align: middle;">expand_more</span> Show Files';
+  statsBox.listToggled();
 }
 
 function buildFileList() {

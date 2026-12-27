@@ -1194,9 +1194,44 @@ test.describe('the card', () => {
             const tops = (await frames(page)).map((f) => f.tops[name]);
             expect(Math.max(...tops) - Math.min(...tops), `px ${name} moved`).toBeLessThan(0.6);
         }
-        // A new size, and it's in the middle again.
-        await page.setViewportSize({ width: 1200, height: 1100 });
-        await expectCentred(page, 'after a resize');
+        // A phone's address bar says the window's size changed, with the page as tall as it was.
+        const pinned = await topOf(page, '#status-card');
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        expect(await topOf(page, '#status-card')).toBe(pinned);
+        // Its list closed, it's in the middle again.
+        await page.locator('#toggle-file-list').click();
+        await expectCentred(page, 'with its list closed');
+        await expectLetGo(page);
+    });
+
+    test('held up by a file started with the ZIP under way, goes to the middle as the list is opened or closed, or the window changes size', async ({ page, server }) => {
+        await page.setViewportSize({ width: 1280, height: 1100 });
+        const held = await openHeld(page, server, three());
+        await page.locator('#toggle-file-list').click();
+        await page.locator('#download-all-button').click();
+        await expect.poll(held.count).toBeGreaterThan(0);
+        await held.let(0, ONE_CHUNK);
+        await out(page);
+        const file = await held.count();
+        await page.locator('#file-item-0 button').click();
+        await expect.poll(held.count).toBe(file + 1);
+        await held.let(file, ONE_CHUNK);
+        await expect(page.locator('main')).toHaveClass(/\bstats-up\b/);
+        for (const act of ['close', 'open']) {
+            await page.locator('#toggle-file-list').click();
+            // Held still from here, the box comes out under a card that's in the middle without it.
+            await expect.poll(() => page.evaluate(() => {
+                const main = document.querySelector('main').getBoundingClientRect();
+                const content = document.querySelector('main .container-main').getBoundingClientRect();
+                return Math.abs((content.top - main.top) - (main.bottom - content.bottom)) < 1;
+            }), { message: `in the middle after its list's ${act}` }).toBe(true);
+        }
+        await page.setViewportSize({ width: 1200, height: 1000 });
+        await letAll(page);
+        await expect(page.locator('#status-title')).toHaveText('Download Complete', { timeout: 30_000 });
+        await expect(page.locator('#file-progress-text-0')).toHaveText('Download complete.', { timeout: 30_000 });
+        await away(page);
+        await expectCentred(page, 'all of it over');
         await expectLetGo(page);
     });
 
