@@ -239,6 +239,12 @@ class Desktop {
     dictionaryUrl = NO_DICTIONARIES;
     /** How late main's grants reach the file service in the next launch, in ms (desktop-preload.cjs): none by default. */
     grantDelayMs = 0;
+    /**
+     * How much longer each copy to the clipboard takes in the next launches, in
+     * ms, or 'never' for one that never finishes (desktop-preload.cjs).
+     * @type {number | 'never'}
+     */
+    copyDelayMs = 0;
     /** The next launch's system DNS server for the network service ("127.0.0.2:5353"): none by default. */
     dnsServer = null;
     /** Whether the next launch's network service stays silent, never saying it's there (network-stand-in.cjs). */
@@ -333,6 +339,7 @@ class Desktop {
                 DROPGATE_TEST_DICTIONARY_URL: this.dictionaryUrl,
                 DROPGATE_TEST_DOWNLOADS: this.downloads,
                 DROPGATE_TEST_GRANT_DELAY_MS: String(this.grantDelayMs),
+                DROPGATE_TEST_COPY_DELAY_MS: String(this.copyDelayMs),
                 DROPGATE_TEST_ADAPTERS: this.adaptersFile,
                 DROPGATE_TEST_LOCATION_DATA: this.locationData,
                 ...(this.dnsServer ? { DROPGATE_TEST_DNS: this.dnsServer } : {}),

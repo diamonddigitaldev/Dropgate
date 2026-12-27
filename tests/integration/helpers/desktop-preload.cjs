@@ -7,7 +7,7 @@
 // one JSON object per line, the moment it happens:
 //   { at, pid, event: 'notification', title, body }
 //   { at, pid, event: 'clipboard', text, types }      the app copied text, with these formats
-//   { at, pid, event: 'clipboard-written' }           the copy finished (or error)
+//   { at, pid, event: 'clipboard-written' }           the copy finished, as the app sees it (or error)
 //   { at, pid, event: 'clipboard-read-back', text }   what the clipboard held after
 //                                                      (or error, if it couldn't be read)
 //   { at, pid, event: 'window', id, session }          a window was created, in the app's UI session
@@ -151,7 +151,16 @@ app.whenReady().then(() => session.defaultSession.setSpellCheckerDictionaryDownl
 // The app copies with clipboard.write([ClipboardItem]), the link and the
 // formats that keep it out of the clipboard's history in one item. Its text is
 // read back from the item (its own, never the OS clipboard's), which is
-// asynchronous, so the app's quit waits until each copy is written down.
+// asynchronous, so the app's quit waits until each copy is written down. It
+// doesn't wait for the copy itself: that's the app's to do.
+//
+// With DROPGATE_TEST_COPY_DELAY_MS, each copy takes that much longer, as on a
+// slow machine, or never finishes ('never'), so a test can tell the app waits
+// for one before it quits, and for how long.
+const COPY_DELAY = process.env.DROPGATE_TEST_COPY_DELAY_MS ?? '0';
+const slowly = () => new Promise((resolve) => {
+    if (COPY_DELAY !== 'never') setTimeout(resolve, Number(COPY_DELAY));
+});
 let reading = 0;
 app.on('will-quit', (event) => {
     if (reading === 0) return;
@@ -170,13 +179,13 @@ clipboard.write = function (items, ...rest) {
     const recorded = Promise.resolve(types.includes('text/plain') ? item.getType('text/plain').then((blob) => blob.text()) : null)
         .then((text) => record({ event: 'clipboard', text, types }), (err) => record({ event: 'clipboard', error: String(err), types }))
         .finally(() => reading--);
-    if (!real) return recorded;
-    const written = recorded.then(() => write.call(this, items, ...rest));
-    written
-        .then(
-            () => record({ event: 'clipboard-written' }),
-            (err) => { record({ event: 'clipboard-written', error: String(err) }); throw err; },
-        )
+    const written = recorded.then(COPY_DELAY === '0' ? undefined : slowly).then(() => (real ? write.call(this, items, ...rest) : undefined));
+    const told = written.then(
+        () => record({ event: 'clipboard-written' }),
+        (err) => { record({ event: 'clipboard-written', error: String(err) }); throw err; },
+    );
+    if (!real) return written;
+    told
         .then(() => clipboard.readText())
         .then(
             (held) => record({ event: 'clipboard-read-back', text: held }),

@@ -3,6 +3,7 @@
 // settings, copies the link to the clipboard and says so in a notification,
 // without opening its main window, then quits. If the app is already open, the
 // new launch hands the file to it instead.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { holdsPlaintext, madeUpFile, readZip, summary } from '../helpers/files.mjs';
@@ -56,6 +57,11 @@ const PRIVATE_FORMATS = ({
     win32: ['CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard', 'ExcludeClipboardContentFromMonitorProcessing'],
     linux: ['x-kde-passwordManagerHint'],
 }[process.platform] ?? []).map((format) => `electron application/osclipboard;format="${format}"`);
+
+/** The text on Windows' clipboard, read by another program, as pasting it would. */
+function clipboardText() {
+    return execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8', timeout: 30_000 }).trim();
+}
 
 /** Open a bundle's link as someone receiving it would, and download all of it as a ZIP. */
 async function receiveBundle(page, desktop, link, files) {
@@ -139,6 +145,41 @@ test.describe('on a server with HTTPS', () => {
             'the upload the server was asked to start').toEqual([{ encrypted: true, lifetimeMs: THIRTY_MINUTES }]);
 
         await receive(page, desktop, link, file, { encrypted: true });
+    });
+
+    // With no window, the app quits as the upload ends, in the same moment it copies the link.
+    test('Share with Dropgate quits only once its link is on the clipboard, however slow that is', async ({ desktop, secrets }) => {
+        const file = madeUpFile('Slow copy é.bin', SIZE, 27);
+        secrets.addFiles([file]);
+        await setUpAndQuit(desktop);
+
+        desktop.copyDelayMs = 2_000;
+        const shared = desktop.addFile(file);
+        const app = await desktop.share(shared);
+        expect(await app.exited(), "the app's exit code").toBe(0);
+        const { link } = expectLinkCopied(app, shared);
+        secrets.addLink(link);
+        expect(app.eventsOf('clipboard-written').map(({ error }) => error ?? 'finished'), 'the copy, by the time the app had quit').toEqual(['finished']);
+        // On Windows, what's copied stays once the app has gone, so where the clipboard is real, it's there to paste.
+        if (desktop.real && process.platform === 'win32') expect(clipboardText() === link, 'whether the clipboard holds the link once the app has quit').toBe(true);
+    });
+
+    test('Share with Dropgate quits even if the clipboard never takes its link, after waiting 5 seconds', async ({ desktop, secrets }) => {
+        const file = madeUpFile('Stuck copy é.bin', SIZE, 28);
+        secrets.addFiles([file]);
+        await setUpAndQuit(desktop);
+
+        desktop.copyDelayMs = 'never';
+        const shared = desktop.addFile(file);
+        const app = await desktop.share(shared);
+        expect(await app.exited(), "the app's exit code").toBe(0);
+        const { link } = expectLinkCopied(app, shared);
+        secrets.addLink(link);
+        expect(app.eventsOf('clipboard-written'), 'copies that finished').toEqual([]);
+        const [{ at: copied }] = app.eventsOf('clipboard');
+        const waited = app.eventsOf('exit').at(-1).at - copied;
+        expect(waited, 'how long the app waited for the copy, in ms').toBeGreaterThan(4_500);
+        expect(waited, 'how long the app waited for the copy, in ms').toBeLessThan(10_000);
     });
 
     // One launch with every file selected, as a file manager's (or a script's) is: a single hand-off,
