@@ -427,7 +427,10 @@ function watchWindow(win) {
         setImmediate(() => {
             // A server asked for a sign-in or told of a sign-out answers first.
             const close = () => {
-                if (appWindows.size === 0 && !going()) host?.close();
+                if (appWindows.size > 0 || going()) return;
+                // Closing the transfer window quits the app: a link just copied comes first (settle()).
+                if (copies.size > 0) settle();
+                else host?.close();
             };
             if (appWindows.size === 0 && !going() && host?.busy) host.quit().finally(close);
             else close();

@@ -58,6 +58,11 @@ const PRIVATE_FORMATS = ({
     linux: ['x-kde-passwordManagerHint'],
 }[process.platform] ?? []).map((format) => `electron application/osclipboard;format="${format}"`);
 
+/** Hand the running app a file to share, as Electron does from a second launch, but at once: a launch can take longer than a slow copy. */
+async function handOver(app, file) {
+    await app.app.evaluate(({ app: running }, argv) => { running.emit('second-instance', {}, argv, '', {}); }, [process.execPath, file, '--upload']);
+}
+
 /** The text on Windows' clipboard, read by another program, as pasting it would. */
 function clipboardText() {
     return execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8', timeout: 30_000 }).trim();
@@ -187,12 +192,11 @@ test.describe('on a server with HTTPS', () => {
         secrets.addFiles(files);
         await setUpAndQuit(desktop);
 
-        desktop.copyDelayMs = 4_000;
+        desktop.copyDelayMs = 3_000;
         const [first, second] = files.map((file) => desktop.addFile(file));
         const app = await desktop.share(first);
         await expect.poll(() => app.eventsOf('clipboard').length, { message: 'links copied', timeout: 30_000 }).toBe(1);
-        // Handed over as Electron hands it from a second launch, but at once: one starting can take longer than the copy.
-        await app.app.evaluate(({ app: running }, argv) => { running.emit('second-instance', {}, argv, '', {}); }, [process.execPath, second, '--upload']);
+        await handOver(app, second);
         expect(await app.exited(), "the app's exit code").toBe(0);
 
         const links = app.eventsOf('clipboard').map(({ text }) => text);
@@ -296,5 +300,31 @@ test.describe('on a server without end-to-end encryption', () => {
             'the upload the server was asked to start').toEqual([{ encrypted: false, lifetimeMs: THIRTY_MINUTES }]);
 
         await receive(page, desktop, link, file, { encrypted: false });
+    });
+
+    // The window opened to ask closes as the first upload ends, which mustn't quit the app before its link is copied.
+    test('a file shared while the app waits for the last link to be copied is uploaded too, once the window that asked has closed', async ({ desktop, secrets }) => {
+        const files = [madeUpFile('Asked é.bin', 40_000, 31), madeUpFile('Asked again é.bin', 40_000, 32)];
+        secrets.addFiles(files, { storedByServer: true });
+        await setUpAndQuit(desktop);
+
+        desktop.copyDelayMs = 3_000;
+        const [first, second] = files.map((file) => desktop.addFile(file));
+        const app = await desktop.share(first);
+        const asking = await app.window();
+        const closed = asking.waitForEvent('close');
+        await securityWarning(asking).getByRole('button', { name: 'Upload Anyway' }).click();
+        await closed;
+        // The page goes a moment before the app has dealt with its window closing, which is what could quit it.
+        await app.app.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 500); }));
+        expect(app.eventsOf('clipboard'), 'links copied').toHaveLength(1);
+        await handOver(app, second);
+        await expect.poll(() => app.eventsOf('window').filter((w) => w.session === 'ui').length, { message: 'windows opened to ask', timeout: 15_000 }).toBe(2);
+        await securityWarning(await app.window()).getByRole('button', { name: 'Upload Anyway' }).click();
+        expect(await app.exited(), "the app's exit code").toBe(0);
+
+        expect(app.eventsOf('upload-finished').map(({ status }) => status), 'how the uploads finished').toEqual(['success', 'success']);
+        expect(new Set(app.eventsOf('clipboard').map(({ text }) => text)).size, 'links copied').toBe(2);
+        expect(app.eventsOf('clipboard-written'), 'copies finished by the time the app had quit').toHaveLength(2);
     });
 });
