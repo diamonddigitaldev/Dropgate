@@ -538,7 +538,7 @@ test("the moment without a code after a try says nothing; only once 2 seconds pa
     await page.clock.install();
     const sent = await sendDirectFromHomePage(page, [madeUpFile('between codes.bin', 1000, 59)]);
     holding = true;
-    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 10_000);
 
     const wrong = `${sent.code.slice(0, -1)}${(Number(sent.code.at(-1)) + 1) % 10}`;
     const guesser = await otherContext.newPage();
