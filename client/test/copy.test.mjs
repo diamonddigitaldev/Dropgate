@@ -30,8 +30,8 @@ test('the checks read every script and page of the client\'s own, with their wor
         'window-channels.js']);
     assert.deepEqual(pages.map(({ name }) => name).sort(), ['index.html', 'transfer.html']);
     const texts = new Set(everything.map(({ text }) => text));
-    for (const known of ['Delete This Upload?', 'Deleted from the server. Its link no longer works.', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
-        `${PLACEHOLDER} removes it at once, and its link stops working.`]) {
+    for (const known of ['Delete This Upload?', 'Deleted from the server.', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
+        `${PLACEHOLDER} removes it at once, and the link stops working.`]) {
         assert.ok(texts.has(known), known);
     }
     // What the reader leaves out, and how it reads a template literal.

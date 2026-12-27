@@ -732,7 +732,7 @@ function setShareIcon(icon, color) {
 async function deleteUploaded() {
   const uploaded = state.uploaded;
   if (!uploaded) return;
-  els.deleteUploadText.textContent = `${location.host} removes it at once, and its link stops working.`;
+  els.deleteUploadText.textContent = `${location.host} removes it at once, and the link stops working.`;
   const confirmed = await confirmWithModal(els.deleteUploadModal, els.confirmDeleteUpload, false, els.deleteUpload);
   if (!confirmed || state.uploaded !== uploaded) return;
 
@@ -758,7 +758,7 @@ async function deleteUploaded() {
   els.shareCard.classList.remove('border-success');
   els.shareCard.classList.add('border-secondary');
   if (els.shareTitle) els.shareTitle.textContent = 'Upload Deleted';
-  if (els.shareSub) els.shareSub.textContent = alreadyGone ? 'It was already gone from the server.' : 'Deleted from the server. Its link no longer works.';
+  if (els.shareSub) els.shareSub.textContent = alreadyGone ? 'It was already gone from the server.' : 'Deleted from the server.';
   showToast(alreadyGone ? 'The upload was already gone.' : 'Upload deleted.', 'success');
 }
 

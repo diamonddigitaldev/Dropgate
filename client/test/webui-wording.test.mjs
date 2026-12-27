@@ -138,11 +138,11 @@ const PAIRS = [
     { what: 'a new account number copied', text: 'Number copied.', desktop: 'renderer.js', web: 'public/js/toasts.js' },
     { what: "a new account number that couldn't be copied", text: "Couldn't copy the number.", desktop: 'renderer.js', web: 'public/js/toasts.js' },
     { what: "Delete's prompt", text: 'Delete This Upload?', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: 'what Delete does', text: `${X} removes it at once, and its link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'what Delete does', text: `${X} removes it at once, and the link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: "Delete's yes", text: 'Delete', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'a delete that failed', text: `Couldn't delete ${X}: ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a delete that failed with no reason', text: "The upload couldn't be deleted.", desktop: 'transfer.js', web: 'public/js/webui-main.js' },
-    { what: 'an upload deleted', text: 'Deleted from the server. Its link no longer works.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'an upload deleted', text: 'Deleted from the server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     // The toasts.
     { what: "a toast's close", text: 'Dismiss', desktop: 'kit', web: 'public/js/toasts.js' },
     // Downloads.
@@ -189,13 +189,13 @@ test('a change to one app\'s words without the other\'s turns its pair red', () 
             words.set('Show QR Code', words.get('Show QR Code') - 1);
             words.set('Show the QR Code', 1);
         }
-        if (side === 'desktop' && file === 'renderer.js') words.delete(`${X} removes it at once, and its link stops working.`);
+        if (side === 'desktop' && file === 'renderer.js') words.delete(`${X} removes it at once, and the link stops working.`);
         return words;
     };
     const already = new Set(mismatches(PAIRS, realWords));
     assert.deepEqual(mismatches(PAIRS, planted).filter((line) => !already.has(line)), [
         "a link's QR code button: the Web UI's server/views/pages/index.ejs doesn't say \"Show QR Code\" in all 2 places (1)",
-        `what Delete does: the desktop app's src/renderer.js doesn't say "${X} removes it at once, and its link stops working."`,
+        `what Delete does: the desktop app's src/renderer.js doesn't say "${X} removes it at once, and the link stops working."`,
     ]);
 });
 

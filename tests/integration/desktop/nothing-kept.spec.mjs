@@ -130,7 +130,7 @@ test('after uploads, a Delete, downloads saved and one paused at quit, nothing i
     }
     await cardButton(uploadCards(window).last(), 'Delete').click();
     await window.getByRole('alertdialog', { name: 'Delete This Upload?' }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(uploadCards(window).last().locator('.kit-card-status')).toHaveText('Deleted from the server. Its link no longer works.');
+    await expect(uploadCards(window).last().locator('.kit-card-status')).toHaveText('Deleted from the server.');
 
     // A bundle saved as files into a folder chosen for it.
     await pickFolder(app, chosen);

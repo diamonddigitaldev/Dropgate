@@ -63,7 +63,7 @@ test('Delete asks first, shows "Deleting…" with its spinner, and the upload is
     // It asks first: Cancel deletes nothing.
     const asks = window.getByRole('alertdialog', { name: 'Delete This Upload?' });
     await cardButton(card, 'Delete').click();
-    await expect(asks.locator('.kit-dialog-text')).toHaveText(`${host} removes it at once, and its link stops working.`);
+    await expect(asks.locator('.kit-dialog-text')).toHaveText(`${host} removes it at once, and the link stops working.`);
     await asks.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(asks).toBeHidden();
     expect(tokensSent(server), 'deletes asked of the server').toEqual([]);
@@ -84,7 +84,7 @@ test('Delete asks first, shows "Deleting…" with its spinner, and the upload is
     await expect.poll(() => held !== null, { message: 'the delete, held' }).toBe(true);
     await held.continue();
 
-    await expect(card.locator('.kit-card-status')).toHaveText('Deleted from the server. Its link no longer works.');
+    await expect(card.locator('.kit-card-status')).toHaveText('Deleted from the server.');
     await expect(card.locator('.kit-card-actions').getByRole('button'), 'nothing left to do but remove it').toHaveCount(0);
     await expect(card.getByRole('textbox', { name: 'Link' }), 'its link, forgotten').toHaveCount(0);
     expect((await transfersIn(window))[0], "main's record").toMatchObject({ state: 'deleted', link: null, canDelete: false });

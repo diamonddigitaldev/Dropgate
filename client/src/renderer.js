@@ -382,7 +382,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return { text: view.options?.encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', tone: 'success' };
                 case 'failed': return { text: `Failed: ${failedText(view, 'The upload stopped.')}`, tone: 'danger' };
                 case 'cancelled': return { text: 'Cancelled', tone: 'muted' };
-                case 'deleted': return { text: 'Deleted from the server. Its link no longer works.', tone: 'muted' };
+                case 'deleted': return { text: 'Deleted from the server.', tone: 'muted' };
                 default: return { text: view.state, tone: 'muted' };
             }
         }
@@ -523,7 +523,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         async function deleteUpload(button, view) {
             const ok = await kit.ui.confirm({
                 title: 'Delete This Upload?',
-                body: `${view.server?.host ?? 'The server'} removes it at once, and its link stops working.`,
+                body: `${view.server?.host ?? 'The server'} removes it at once, and the link stops working.`,
                 confirmLabel: 'Delete',
                 variant: 'danger',
                 icon: 'delete',
