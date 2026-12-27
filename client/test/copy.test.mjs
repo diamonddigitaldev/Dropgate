@@ -25,13 +25,13 @@ const slipsOf = (rule) => everything.flatMap(({ where, text }) => copySlips(text
 
 test('the checks read every script and page of the client\'s own, with their words and none of their comments', () => {
     assert.deepEqual(scripts.map(({ name }) => name).sort(), ['constants.js', 'core/accounts.js', 'core/adapters.js', 'core/bound-dns.js', 'core/external-ip.js', 'core/file-service.js', 'core/handles.js',
-        'core/location-refresh.js', 'core/location.js', 'core/network-service.js', 'core/notices.js', 'core/payloads.js', 'core/routes.js', 'core/servers.js', 'core/share.js', 'core/sign-ins.js', 'core/socks5.js', 'core/stun.js', 'core/transfers.js',
-        'file-service.js', 'main.js', 'menu.js', 'network-host.js', 'network-service.js', 'preload.js', 'renderer.js', 'transfer-host.js', 'transfer-preload.js', 'transfer.js', 'tray.js',
+        'core/link-copies.js', 'core/location-refresh.js', 'core/location.js', 'core/network-service.js', 'core/notices.js', 'core/payloads.js', 'core/routes.js', 'core/servers.js', 'core/share.js', 'core/sign-ins.js', 'core/socks5.js', 'core/stun.js', 'core/transfers.js',
+        'file-service.js', 'links.js', 'main.js', 'menu.js', 'network-host.js', 'network-service.js', 'preload.js', 'renderer.js', 'transfer-host.js', 'transfer-preload.js', 'transfer.js', 'tray.js',
         'window-channels.js']);
     assert.deepEqual(pages.map(({ name }) => name).sort(), ['index.html', 'transfer.html']);
     const texts = new Set(everything.map(({ text }) => text));
-    for (const known of ['Delete This Upload?', 'Deleted from the server. Its link no longer works.', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
-        `${PLACEHOLDER} removes it at once, and its link stops working.`]) {
+    for (const known of ['Delete This Upload?', 'Deleted from the server.', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
+        `${PLACEHOLDER} removes it at once, and the link stops working.`]) {
         assert.ok(texts.has(known), known);
     }
     // What the reader leaves out, and how it reads a template literal.

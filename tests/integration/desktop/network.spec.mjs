@@ -118,7 +118,7 @@ test.describe('with an adapter chosen', () => {
 
             await cardButton(card, 'Delete').click();
             await window.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-            await expect(uploadStatus(window)).toHaveText('Deleted from the server. Its link no longer works.');
+            await expect(uploadStatus(window)).toHaveText('Deleted from the server.');
 
             // A download, of a link to the server by its name.
             const file = madeUpFile('Bound download.bin', 40_000, 42);

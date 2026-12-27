@@ -296,7 +296,7 @@ test('a finished upload\'s manage token keeps the transfer window until its card
     assert.deepEqual(lost, [], 'closed by main, nothing was lost');
 });
 
-test('quitting with a finished upload\'s token held asks the transfer window to forget it; a transfer window that stops loses it, and main is told', async (t) => {
+test('quitting with a finished upload\'s token held asks the transfer window to forget it, and a transfer window that stops loses it: main is told of both', async (t) => {
     t.after(() => mock.timers.reset());
     mock.timers.enable({ apis: ['setTimeout'] });
     const { main, host, lost, started } = hostKeeping();
@@ -308,17 +308,18 @@ test('quitting with a finished upload\'s token held asks the transfer window to 
     await new Promise(setImmediate);
     const [, { call }] = win.webContents.sent.findLast(([channel]) => channel === ENGINE.QUIT);
     assert.equal(host.keeping, false, 'quitting forgets them');
+    assert.deepEqual(lost, [kept], 'main hears at once, as the app can be opened again while this waits');
     await main.invoke(ENGINE.ANSWER, page, call, {});
     await quitting;
     host.close();
-    assert.deepEqual(lost, []);
+    assert.deepEqual(lost, [kept], 'and only once');
 
     // One that stops by itself (its renderer gone) loses what it held.
     const again = randomUUID();
     const next = await started([again]);
     await main.invoke(ENGINE.FINISHED, next.page, again, { status: 'success', link: LINK });
     next.win.destroy();
-    assert.deepEqual(lost, [again]);
+    assert.deepEqual(lost, [kept, again]);
     assert.equal(host.keeping, false);
 });
 

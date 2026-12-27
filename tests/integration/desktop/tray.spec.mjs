@@ -2,7 +2,9 @@
 // icon shows (Open Dropgate Client, how many are going, Quit), with a
 // notification the first time, naming no file. The transfers carry on, and
 // once nothing is left the app quits, as it would have when the window
-// closed. With nothing going, closing quits at once. Quit from the tray
+// closed; but on Linux, where what it copied would leave the clipboard with
+// it, it stays, with the link on its card, until it's opened or quit. With
+// nothing going, closing quits at once. Quit from the tray
 // cancels every transfer, each server told: the server holds none of it after,
 // and nothing of any of them is in the profile (a scan of every file in it).
 //
@@ -47,6 +49,12 @@ const focus = (app, focused) => app.app.evaluate((_electron, value) => { globalT
 /** The notifications that said something ended (not a share's progress, nor the tray's). */
 const endings = (app) => app.eventsOf('notification').filter(({ title }) => /Successful|Failed|Finished/.test(title));
 
+/** Whether the app is still running, a moment after it could have quit. */
+async function staysOpen(app) {
+    await app.app.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 1_000); }));
+    expect(app.eventsOf('exit'), 'the app, exiting').toEqual([]);
+}
+
 /** Launch the app with a file, as "Open with" does, point it at the server, and start uploading it, its chunks held. */
 async function startUpload(desktop, file) {
     desktop.secrets.addFiles([file]);
@@ -61,7 +69,7 @@ async function startUpload(desktop, file) {
     return { app, window, chunks, filePath };
 }
 
-test('closing the window with an upload running hides it to the tray, saying so the first time, and the upload finishes; then the app quits', async ({ desktop }) => {
+test('closing the window with an upload running hides it to the tray, saying so the first time, and the upload finishes; then the app quits, or on Linux stays for its link', async ({ desktop }) => {
     const file = madeUpFile('Tray minutes é.bin', SIZE, 70);
     const { app, window, chunks, filePath } = await startUpload(desktop, file);
 
@@ -83,6 +91,16 @@ test('closing the window with an upload running hides it to the tray, saying so 
 
     // The upload finishes in the tray, its link copied and told of; then nothing's left, and the app quits.
     chunks.release();
+    if (process.platform === 'linux') {
+        // The clipboard would lose the link with the app, so it stays, with the link on its card, until the person quits it.
+        await expect.poll(() => endings(app).length, { message: 'the notification that it finished' }).toBe(1);
+        await staysOpen(app);
+        expect(app.eventsOf('tray').at(-1).labels, "the tray icon's menu").toEqual(['Open Dropgate Client', 'Nothing Running', '', 'Quit']);
+        await clickTray(app, 'Open Dropgate Client');
+        await expect.poll(() => mainWindowFacts(app)).toEqual({ visible: true, destroyed: false });
+        await expect(uploadCard(window).locator('input[readonly]'), 'the link on its card').toHaveValue(app.eventsOf('clipboard')[0].text);
+        await closeWindow(app, window);
+    }
     expect(await app.exited(), "the app's exit code").toBe(0);
     expect(app.eventsOf('upload-finished').map(({ status }) => status)).toEqual(['success']);
     const [{ text: link }] = app.eventsOf('clipboard');
@@ -91,6 +109,87 @@ test('closing the window with an upload running hides it to the tray, saying so 
     for (const { title, body } of app.eventsOf('notification')) {
         for (const what of [file.name, filePath, desktop.folder]) expect(`${title}\n${body}`, 'a notification').not.toContain(what);
     }
+});
+
+test('on Linux, the app in the tray with a finished upload quits from its icon', async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', 'elsewhere it quits by itself, and the clipboard keeps the link');
+    const { app, window, chunks } = await startUpload(desktop, madeUpFile('Quit after é.bin', SIZE, 90));
+    await closeWindow(app, window);
+    chunks.release();
+    await expect.poll(() => endings(app).length, { message: 'the notification that it finished' }).toBe(1);
+    desktop.secrets.addLink(app.eventsOf('clipboard')[0].text);
+    await staysOpen(app);
+    await clickTray(app, 'Quit');
+    expect(await app.exited(), "the app's exit code").toBe(0);
+});
+
+test("on Wayland, an upload finishing in the tray doesn't say its link was copied: the first press in the window, once it's opened, copies it", async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', "Wayland is Linux's");
+    desktop.wayland = true;
+    const { app, window, chunks } = await startUpload(desktop, madeUpFile('Copied later é.bin', SIZE, 91));
+    await closeWindow(app, window);
+    chunks.release();
+    await expect.poll(() => endings(app).map(({ title, body }) => ({ title, body })), { message: 'told of as it finished' })
+        .toEqual([{ title: 'Upload Successful', body: 'Open Dropgate Client to copy the link.' }]);
+    await staysOpen(app);
+
+    await clickTray(app, 'Open Dropgate Client');
+    await expect.poll(() => mainWindowFacts(app)).toEqual({ visible: true, destroyed: false });
+    const link = await uploadCard(window).locator('input[readonly]').inputValue();
+    desktop.secrets.addLink(link);
+    // Neither opening it nor a right-click, which may be to paste, copies it.
+    await window.locator('body').click({ button: 'right', position: { x: 400, y: 12 } });
+    await staysOpen(app);
+    expect(app.eventsOf('clipboard'), 'copies before a press').toEqual([]);
+    await uploadCard(window).locator('.kit-card-name').click();
+    await expect(window.locator('#toast-host .toast-success')).toContainText(/ copied\./);
+    expect(app.eventsOf('clipboard').map(({ text }) => text === link), 'the link, copied once').toEqual([true]);
+});
+
+test("quitting with a link still to be copied doesn't say to open the app for it", async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', "Wayland is Linux's");
+    desktop.wayland = true;
+    const { app, window } = await startUpload(desktop, madeUpFile('Still going é.bin', SIZE, 92));
+    await focus(app, false);
+    // Closed, so nothing has been pressed since; the second launch opens it again.
+    await closeWindow(app, window);
+    const small = madeUpFile('Done first é.bin', 40_000, 93);
+    desktop.secrets.addFiles([small]);
+    await shareWhileOpen(desktop, window, desktop.addFile(small));
+    await expect.poll(() => app.eventsOf('upload-finished').length, { message: 'uploads finished' }).toBe(1);
+    expect(endings(app), 'told of yet, with one still going').toEqual([]);
+    await closeWindow(app, window);
+    await clickTray(app, 'Quit');
+    expect(await app.exited(), "the app's exit code").toBe(0);
+    expect(endings(app).map(({ body }) => body)).toEqual(["The link couldn't be copied."]);
+});
+
+test('a link copied before its upload is told of is said to be copied', async ({ desktop }) => {
+    test.skip(process.platform !== 'linux', "Wayland is Linux's");
+    desktop.wayland = true;
+    const { app, window } = await startUpload(desktop, madeUpFile('Going on é.bin', SIZE, 95));
+    await focus(app, false);
+    await closeWindow(app, window);
+    const small = madeUpFile('Copied in time é.bin', 40_000, 96);
+    desktop.secrets.addFiles([small]);
+    // The second launch opens the window again.
+    await shareWhileOpen(desktop, window, desktop.addFile(small));
+    await expect.poll(() => app.eventsOf('upload-finished').length, { message: 'uploads finished' }).toBe(1);
+    await uploadCard(window).locator('.kit-card-name').first().click();
+    await expect.poll(() => app.eventsOf('clipboard').length, { message: 'links copied' }).toBe(1);
+    desktop.secrets.addLink(app.eventsOf('clipboard')[0].text);
+    expect(endings(app), 'told of yet, with one still going').toEqual([]);
+    await expect.poll(() => endings(app).map(({ body }) => body), { message: 'told of', timeout: 10_000 }).toEqual(['Link copied to clipboard.']);
+});
+
+test("with the window open, a link that can't be copied is said not to be", async ({ desktop }) => {
+    desktop.copyDelayMs = 'never';
+    const { app, window, chunks } = await startUpload(desktop, madeUpFile('Not copied é.bin', SIZE, 94));
+    await focus(app, true);
+    chunks.release();
+    await expect(uploadCard(window).locator('input[readonly]')).toBeVisible();
+    desktop.secrets.addLink(await uploadCard(window).locator('input[readonly]').inputValue());
+    await expect(window.locator('#toast-host .toast-danger')).toContainText("Couldn't copy the link.", { timeout: 10_000 });
 });
 
 test('closing the window with nothing going quits, with no tray icon', async ({ desktop }) => {

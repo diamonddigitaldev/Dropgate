@@ -95,34 +95,67 @@ export async function acceptPlainHttp(transfer, ask, what = 'files') {
  * Copies `value`. A page with no secure context has no navigator.clipboard,
  * so it's copied from a hidden text box there, or when the clipboard refuses.
  * @param {string} value
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} Whether it was copied: the browser can refuse both.
  */
-export function copyToClipboard(value) {
-  if (navigator.clipboard) return navigator.clipboard.writeText(value).catch(() => copyFromTextBox(value));
-  copyFromTextBox(value);
-  return Promise.resolve();
+async function copyToClipboard(value) {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // The text box, then.
+    }
+  }
+  return copyFromTextBox(value);
 }
 
 /** How long a Copy button shows its tick. */
 export const COPIED_MS = 1500;
 
 /**
- * Copies `value` from a Copy button on its box: the button's icon turns into a
- * tick for 1.5 s, as the desktop app's does. Its name stays the same.
- * @param {HTMLButtonElement} button - Holds one icon (.material-icons-round).
+ * Copies `value` from a Copy button. Once it's copied, an icon on the button
+ * turns into a tick for 1.5 s, as the desktop app's does. Its name stays the
+ * same. toasts.js says how it went.
+ * @param {HTMLButtonElement} button - Holds one icon (.material-icons-round), or just words.
  * @param {string} value
- * @returns {Promise<void>} Once it's copied.
+ * @returns {Promise<boolean>} Whether it was copied.
  */
 export async function copyWithTick(button, value) {
-  await copyToClipboard(value);
+  if (!(await copyToClipboard(value))) return false;
   const icon = button.querySelector('.material-icons-round');
-  if (!icon) return;
+  if (!icon) return true;
   clearTimeout(Number(button.dataset.tickTimer));
   icon.textContent = 'check';
   button.dataset.tickTimer = String(setTimeout(() => {
     icon.textContent = 'content_copy';
     delete button.dataset.tickTimer;
   }, COPIED_MS));
+  return true;
+}
+
+/**
+ * Keeps the start of a read-only link box in view when it's focused. A box
+ * filled by script has its cursor after the last character, and focusing it
+ * scrolls there. The end can still be scrolled to, and the link selected.
+ * @param {HTMLInputElement} box
+ */
+export function startInView(box) {
+  const settle = () => {
+    const end = box.value.length;
+    // The browser scrolls to where the selection ends. A cursor nobody placed
+    // goes to the start; the whole link, which Tab selects, stays selected, backwards.
+    if (box.selectionEnd === end && [0, end].includes(box.selectionStart)) {
+      box.setSelectionRange(0, end - box.selectionStart, 'backward');
+    }
+    box.scrollLeft = 0;
+  };
+  box.addEventListener('focus', () => {
+    settle();
+    // Tab's selection, and Safari's scrolling, can come after the focus.
+    setTimeout(settle);
+  });
+  // Firefox and Safari leave a box where it was scrolled to.
+  box.addEventListener('blur', () => { box.scrollLeft = 0; });
 }
 
 function copyFromTextBox(value) {
@@ -135,9 +168,10 @@ function copyFromTextBox(value) {
   ta.style.left = '-9999px';
   (document.querySelector('.modal.show') ?? document.body).append(ta);
   ta.select();
-  document.execCommand('copy');
+  const copied = document.execCommand('copy');
   ta.remove();
   if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  return copied;
 }
 
 /**

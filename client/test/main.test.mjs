@@ -221,7 +221,10 @@ test('the packaged app holds what it loads: the client\'s src/, and only the kit
         '@diamonddigitaldev/electron-kit/page/theme.js',
         'bootstrap/dist/css/bootstrap.min.css',
         'material-icons/iconfont/round.css',
+        'qr-code-styling/lib/qr-code-styling.js',
     ]);
+    assert.ok(files.includes('!node_modules/qr-code-styling/lib/!(qr-code-styling.js)'));
+    assert.match(main, /'QR codes from ', \{ text: 'qr-code-styling', href: '[^']+' \}, ', licensed under the MIT License\.'/, 'Credits names it');
 });
 
 test('the page links the kit\'s styles after Bootstrap\'s and before its own, and loads kit.js before renderer.js', () => {
@@ -232,7 +235,7 @@ test('the page links the kit\'s styles after Bootstrap\'s and before its own, an
     });
     const styles = order(['bootstrap/dist/css/bootstrap.min.css', 'material-icons/iconfont/round.css', 'electron-kit/css/kit.css', '"styles/accent.css"', '"styles.css"', 'electron-kit/page/theme.js', '</head>']);
     assert.deepEqual(styles, [...styles].sort((a, b) => a - b), 'Bootstrap, Material Icons, kit.css, accent.css, styles.css, then theme.js in <head>');
-    const scripts = order(['electron-kit/page/kit.js"', '<script type="module" src="renderer.js">']);
+    const scripts = order(['electron-kit/page/kit.js"', 'qr-code-styling.js"', '<script type="module" src="renderer.js">']);
     assert.deepEqual(scripts, [...scripts].sort((a, b) => a - b));
     assert.ok(!fs.existsSync(new URL('credits.html', SRC)), 'Credits is the last tab of Settings: the window is gone');
 });
@@ -268,8 +271,11 @@ test('the shell and the shared parts are the kit\'s: no modal, drop zone, progre
     for (const markup of ['insecure-upload-modal', 'progress-bar', 'drop-zone', 'prefers-color-scheme', 'data-bs-theme']) {
         assert.ok(!html.includes(markup), `index.html has ${markup}`);
     }
+    // But for the one rule that makes text level with the icon beside it, which changes no height.
+    const [level] = css.match(/[^{}]*\.kit-dialog-title > span:not\(\.material-icons-round\),[^{}]*\{[^}]*\}/) ?? [];
+    assert.deepEqual([...level.matchAll(/^\s+([a-z-]+):/gm)].map(([, property]) => property), ['text-box', 'padding-block']);
     for (const selector of ['.nav-rail', '.nav-item', '.app-frame', '.app-header', '.kit-', '.toast', '.modal', '.progress']) {
-        assert.ok(!css.includes(selector), `styles.css must not restyle ${selector}`);
+        assert.ok(!css.replace(level, '').includes(selector), `styles.css must not restyle ${selector}`);
     }
     // Every scroller's bar is the kit's thin one, which Chromium drops wherever scrollbar-width or -color is set; and
     // a Settings tab's cards fill the pane, as the kit's own tabs do.
@@ -291,7 +297,7 @@ test('every icon is hidden from screen readers, and every icon-only button has a
     }
     // The cards' Remove and Advanced Options are the kit's, named by it; the page's own controls on a card are named here.
     assert.match(renderer, /select\.setAttribute\('aria-label', 'Upload to'\)/);
-    assert.match(renderer, /linkRow\.setAttribute\('aria-label', 'Link'\)/);
+    assert.match(renderer, /link\.setAttribute\('aria-label', 'Link'\)/);
 });
 
 test('the copy is the house\'s: Title Case buttons and titles, sentence case labels and status, one-character ellipses', () => {

@@ -128,15 +128,23 @@ const PAIRS = [
     // Its link, and Delete.
     { what: 'Copy Link', text: 'Copy Link', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     // The result screen's Copy, and a direct transfer's.
-    { what: 'a link copied', text: 'Link copied.', desktop: 'renderer.js', web: 'public/js/webui-main.js', webTimes: 2 },
+    { what: "a link's QR code button", text: 'Show QR Code', desktop: 'renderer.js', web: 'views/pages/index.ejs', webTimes: 2 },
+    { what: "an invite's QR code button", text: 'Show QR Code', desktop: 'renderer.js', web: 'views/partials/accounts-view-dialogs.ejs' },
+    { what: "the QR code popup's title", text: 'Share via QR Code', desktop: 'links.js', web: 'views/pages/index.ejs' },
+    { what: "the QR code popup's line", text: 'Scan to open the link.', desktop: 'links.js', web: 'views/pages/index.ejs' },
+    { what: "a QR code that can't be drawn", text: "The QR code couldn't be shown.", desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'a link copied', text: 'Link copied.', desktop: 'renderer.js', web: 'public/js/toasts.js' },
+    { what: "a link that couldn't be copied", text: "Couldn't copy the link.", desktop: 'renderer.js', web: 'public/js/toasts.js' },
+    { what: 'a new account number copied', text: 'Number copied.', desktop: 'renderer.js', web: 'public/js/toasts.js' },
+    { what: "a new account number that couldn't be copied", text: "Couldn't copy the number.", desktop: 'renderer.js', web: 'public/js/toasts.js' },
     { what: "Delete's prompt", text: 'Delete This Upload?', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: 'what Delete does', text: `${X} removes it at once, and its link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'what Delete does', text: `${X} removes it at once, and the link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: "Delete's yes", text: 'Delete', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'a delete that failed', text: `Couldn't delete ${X}: ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a delete that failed with no reason', text: "The upload couldn't be deleted.", desktop: 'transfer.js', web: 'public/js/webui-main.js' },
-    { what: 'an upload deleted', text: 'Deleted from the server. Its link no longer works.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'an upload deleted', text: 'Deleted from the server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     // The toasts.
-    { what: "a toast's close", text: 'Dismiss', desktop: 'kit', web: 'public/js/webui-main.js' },
+    { what: "a toast's close", text: 'Dismiss', desktop: 'kit', web: 'public/js/toasts.js' },
     // Downloads.
     { what: 'an upload end-to-end encrypted, on its download page', text: 'End-to-End Encrypted', desktop: 'renderer.js', web: 'public/js/download.js' },
     { what: 'an upload not encrypted, on its download page', text: 'Not Encrypted', desktop: 'renderer.js', web: 'public/js/download.js' },
@@ -161,9 +169,9 @@ function mismatches(pairs, words) {
 
 test('the checks read every script and page of the Web UI\'s own, with their words: its EJS read as a browser shows it', () => {
     assert.deepEqual(webSources().sort(), ['public/js/account.js', 'public/js/blob-sink.js', 'public/js/code-input.js', 'public/js/download-bundle.js', 'public/js/download-p2p.js', 'public/js/download.js', 'public/js/follow-download.js', 'public/js/modals.js', 'public/js/not-found.js', 'public/js/page-common.js', 'public/js/server-version.js',
-        'public/js/stats-box.js', 'public/js/status-card.js', 'public/js/theme.js', 'public/js/tooltips.js', 'public/js/transfer-stats.js', 'public/js/upload-connection.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
+        'public/js/stats-box.js', 'public/js/status-card.js', 'public/js/theme.js', 'public/js/toasts.js', 'public/js/tooltips.js', 'public/js/transfer-stats.js', 'public/js/upload-connection.js', 'public/js/webui-main.js', 'views/pages/404.ejs', 'views/pages/download-p2p.ejs', 'views/pages/download.ejs',
         'views/pages/index.ejs', 'views/pages/older-version.ejs', 'views/partials/account-dialogs.ejs', 'views/partials/accounts-view-dialogs.ejs', 'views/partials/accounts-view.ejs', 'views/partials/code-entry.ejs', 'views/partials/footer.ejs', 'views/partials/head-meta.ejs', 'views/partials/header.ejs', 'views/partials/insecure-banner.ejs', 'views/partials/older-version.ejs',
-        'views/partials/plain-http-warning.ejs', 'views/partials/stats-box.ejs', 'views/scripts/accounts-view.js']);
+        'views/partials/plain-http-warning.ejs', 'views/partials/stats-box.ejs', 'views/partials/toasts.ejs', 'views/scripts/accounts-view.js']);
     assert.deepEqual(pageText('<p class="a">Drag &amp; Drop <%# a comment %>Files Here</p><%- include(\'x\') %><b title="It&#39;s">x</b>').map(({ text }) => text),
         ['Drag & Drop Files Here', 'x', "It's"]);
     assert.ok(realWords('desktop', 'kit').has('Select Files'), "the kit's page script is read");
@@ -174,20 +182,20 @@ test('the Web UI says what the desktop app says, wherever the two say the same t
 });
 
 test('a change to one app\'s words without the other\'s turns its pair red', () => {
-    // As though one of the Web UI's Copy toasts said "Copied link." again, and the desktop app's Delete prompt something else.
+    // As though one of the Web UI's QR code buttons said "Show the QR Code", and the desktop app's Delete prompt something else.
     const planted = (side, file) => {
         const words = new Map(realWords(side, file));
-        if (side === 'web' && file === 'public/js/webui-main.js') {
-            words.set('Link copied.', words.get('Link copied.') - 1);
-            words.set('Copied link.', 1);
+        if (side === 'web' && file === 'views/pages/index.ejs') {
+            words.set('Show QR Code', words.get('Show QR Code') - 1);
+            words.set('Show the QR Code', 1);
         }
-        if (side === 'desktop' && file === 'renderer.js') words.delete(`${X} removes it at once, and its link stops working.`);
+        if (side === 'desktop' && file === 'renderer.js') words.delete(`${X} removes it at once, and the link stops working.`);
         return words;
     };
     const already = new Set(mismatches(PAIRS, realWords));
     assert.deepEqual(mismatches(PAIRS, planted).filter((line) => !already.has(line)), [
-        "a link copied: the Web UI's server/public/js/webui-main.js doesn't say \"Link copied.\" in all 2 places (1)",
-        `what Delete does: the desktop app's src/renderer.js doesn't say "${X} removes it at once, and its link stops working."`,
+        "a link's QR code button: the Web UI's server/views/pages/index.ejs doesn't say \"Show QR Code\" in all 2 places (1)",
+        `what Delete does: the desktop app's src/renderer.js doesn't say "${X} removes it at once, and the link stops working."`,
     ]);
 });
 

@@ -1,8 +1,9 @@
 import { DropgateError, lifetime, sizes } from './dropgate-core.js';
 import { NOT_A_CODE, mountCodeInput } from './code-input.js';
 import { askBeforePlainHttp, confirmWithModal, escapeClosesModals, showModal } from './modals.js';
-import { copyWithTick, countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, wholePercent } from './page-common.js';
+import { countOf, everySecond, formatBytes, formatDeadline, formatTimeLeft, pageClient, percentComplete, plainHttp, startInView, wholePercent } from './page-common.js';
 import { directState, mountStatsBox } from './stats-box.js';
+import { copyLink, showToast } from './toasts.js';
 import { followConnection } from './upload-connection.js';
 import { accountAuth, accountEscape, accountsOn, mountAccounts, setAccountsEnabled, signInFirst } from './account.js';
 
@@ -89,7 +90,6 @@ const els = {
   qrCanvas: $('qrCanvas'),
 
   codeEntry: $('code-entry'),
-  toastHost: $('toast-host'),
 };
 
 const state = {
@@ -183,59 +183,6 @@ function droppedFiles(dataTransfer) {
     if (file) files.push(file);
   }
   return { files, folders };
-}
-
-/** Each toast type's glyph, as electron-kit's. */
-const TOAST_ICONS = { info: 'info', success: 'check_circle', warning: 'warning', danger: 'error' };
-
-/** How long a toast stays: electron-kit's --timing-toast. */
-const TOAST_MS = 4500;
-
-/**
- * Show a toast, as electron-kit's kit.ui.toast() does: under the others, for
- * 4.5 s or until its close button is pressed. A danger toast is announced at
- * once (role="alert"); the rest politely, through the host's live region. The
- * message is text, never markup.
- * @param {string} text
- * @param {'info' | 'success' | 'warning' | 'danger'} [type]
- */
-function showToast(text, type = 'info') {
-  if (!Object.hasOwn(TOAST_ICONS, type)) type = 'info';
-  const icon = document.createElement('span');
-  icon.className = 'material-icons-round toast-icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.textContent = TOAST_ICONS[type];
-
-  const body = document.createElement('div');
-  body.className = 'toast-body';
-  body.textContent = String(text || '');
-
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'toast-close';
-  close.title = 'Dismiss';
-  close.setAttribute('aria-label', 'Dismiss');
-  close.innerHTML = '<span class="material-icons-round" aria-hidden="true">close</span>';
-
-  const note = document.createElement('div');
-  note.className = `toast-note toast-${type}`;
-  if (type === 'danger') note.setAttribute('role', 'alert');
-  note.append(icon, body, close);
-  els.toastHost.append(note);
-
-  let closed = false;
-  const dismiss = () => {
-    if (closed) return;
-    closed = true;
-    clearTimeout(timer);
-    note.classList.add('leaving');
-    const gone = () => note.remove();
-    note.addEventListener('transitionend', gone, { once: true });
-    // In case nothing transitions (reduced motion, a hidden page).
-    setTimeout(gone, 1000);
-  };
-  close.addEventListener('click', dismiss);
-  const timer = setTimeout(dismiss, TOAST_MS);
 }
 
 function setHidden(el, hidden) {
@@ -785,7 +732,7 @@ function setShareIcon(icon, color) {
 async function deleteUploaded() {
   const uploaded = state.uploaded;
   if (!uploaded) return;
-  els.deleteUploadText.textContent = `${location.host} removes it at once, and its link stops working.`;
+  els.deleteUploadText.textContent = `${location.host} removes it at once, and the link stops working.`;
   const confirmed = await confirmWithModal(els.deleteUploadModal, els.confirmDeleteUpload, false, els.deleteUpload);
   if (!confirmed || state.uploaded !== uploaded) return;
 
@@ -811,7 +758,7 @@ async function deleteUploaded() {
   els.shareCard.classList.remove('border-success');
   els.shareCard.classList.add('border-secondary');
   if (els.shareTitle) els.shareTitle.textContent = 'Upload Deleted';
-  if (els.shareSub) els.shareSub.textContent = alreadyGone ? 'It was already gone from the server.' : 'Deleted from the server. Its link no longer works.';
+  if (els.shareSub) els.shareSub.textContent = alreadyGone ? 'It was already gone from the server.' : 'Deleted from the server.';
   showToast(alreadyGone ? 'The upload was already gone.' : 'Upload deleted.', 'success');
 }
 
@@ -1251,7 +1198,7 @@ async function startP2PSendFlow() {
   state.direct = send;
 
   // Copy and the QR code read the link as it's shown.
-  els.copyP2PLink.onclick = () => copyWithTick(els.copyP2PLink, els.p2pLink.value).then(() => showToast('Link copied.', 'success'));
+  els.copyP2PLink.onclick = () => copyLink(els.copyP2PLink, els.p2pLink.value);
   els.qrP2PLink.onclick = () => showQRModal(els.p2pLink.value, els.qrP2PLink);
   els.cancelP2P.onclick = () => send.cancel();
   els.cancelP2PSend.onclick = () => send.cancel();
@@ -1395,8 +1342,11 @@ function wireUI() {
     }
   });
 
+  startInView(els.shareLink);
+  startInView(els.p2pLink);
+
   // Share actions
-  els.copyShare?.addEventListener('click', () => copyWithTick(els.copyShare, els.shareLink.value).then(() => showToast('Link copied.', 'success')));
+  els.copyShare?.addEventListener('click', () => copyLink(els.copyShare, els.shareLink.value));
   els.qrShare?.addEventListener('click', () => showQRModal(els.shareLink.value, els.qrShare));
   els.newUpload?.addEventListener('click', resetToMain);
   els.deleteUpload?.addEventListener('click', deleteUploaded);

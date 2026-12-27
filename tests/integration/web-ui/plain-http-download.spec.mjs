@@ -7,7 +7,7 @@
 // - Over the most the page can keep (core's receive limit, 10^9 bytes; lowered
 //   here through the page's own client where only the edge matters), it says
 //   so from the upload's details, before anything is downloaded: "Download
-//   Too Large", with Copy Link and Get the Desktop App.
+//   Too Large", with Get the Desktop App and Copy Link.
 // - The first download on a page load asks first ("Connection Not Secure").
 // - Kept in memory: one file, a file of several, and several as one ZIP, byte
 //   for byte; "Download Handed Over". A read-back that fails, or reads other
@@ -20,11 +20,12 @@
 //   browser, once.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { NEW_TOAST, watchCopy } from '../helpers/copy-press.mjs';
 import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { uploadWithCore } from '../helpers/hosted.mjs';
 import { expectNothingStored, secretsOf } from '../helpers/privacy.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
-import { download, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
+import { download, expectSizeOnOneLine, expectTone, lowerReceiveLimit, toneOf, watchPages } from '../helpers/webui.mjs';
 
 const WARNING_TITLE = 'Connection Not Secure';
 const TOO_LARGE = ['Download Too Large', 'Without HTTPS, a browser can take up to 1 GB.'];
@@ -90,7 +91,11 @@ async function downloadAnyway(page, trigger) {
 /** The Too Large screen, its two buttons, and no way to download. */
 async function expectTooLarge(page) {
     await expectStatus(page, TOO_LARGE);
+    await expectSizeOnOneLine(page.locator('#status-message'));
     const actions = page.locator('#too-large-actions');
+    // The primary one first, on the page and for the keyboard.
+    await expect(actions.locator('a, button')).toHaveText(['Get the Desktop App', 'Copy Link'], { useInnerText: true });
+    await expect(actions.locator('a, button')).toHaveClass(['btn btn-primary', 'btn btn-secondary']);
     await expect(actions.getByRole('button')).toHaveText(['Copy Link'], { useInnerText: true });
     const app = actions.getByRole('link', { name: 'Get the Desktop App', exact: true });
     await expect(app).toHaveAttribute('href', DESKTOP_APP);
@@ -115,9 +120,24 @@ test('a file of exactly the limit asks first, is kept in memory and handed over 
     await expect(page.locator('#file-name')).toHaveText(over.name);
     await expect(page.locator('#file-encryption')).toHaveText('End-to-End Encrypted');
     await expectTooLarge(page);
+    // Said by a toast, as every Copy is, in a live region there before it.
+    const host = page.locator('#toast-host');
+    await expect(host).toHaveAttribute('role', 'status');
+    await expect(host).toHaveAttribute('aria-live', 'polite');
+    await expect(host).toBeEmpty();
     await page.locator('#copy-link-button').click();
-    await expect(page.locator('#copy-link-status')).toHaveText('Link copied.');
+    const toast = host.locator('.toast-success');
+    await expect(toast.locator('.toast-body')).toHaveText('Link copied.');
+    await expect(toast, 'its look, which its own stylesheet gives it').toHaveCSS('background-color', 'rgb(25, 135, 84)');
+    await expect(host).toHaveCSS('position', 'fixed');
+    await expect(page.locator('#status-card').getByText('Link copied.'), 'a line of the card').toHaveCount(0);
     expect(seen.copied, 'the link copied, with its key').toEqual([overLink]);
+    // One the browser refuses is said not to be copied. There's no clipboard API here to refuse it first.
+    await page.evaluate(() => { document.execCommand = () => false; });
+    await watchCopy(page.locator('#copy-link-button'));
+    await page.locator('#copy-link-button').click();
+    await expect(host.locator(`${NEW_TOAST}.toast-danger .toast-body`)).toHaveText("Couldn't copy the link.");
+    await expect(host.locator(NEW_TOAST), 'no toast but that one, such as one that says it was').toHaveCount(1);
     expect(byteRequests(server), 'requests for its bytes').toEqual([]);
 
     // Exactly the limit: asked first, then kept in memory and handed over.

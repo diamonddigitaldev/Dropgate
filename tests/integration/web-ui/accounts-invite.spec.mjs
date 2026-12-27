@@ -18,6 +18,7 @@
 import { madeUpFile } from '../helpers/files.mjs';
 import { account, ACCOUNTS_ON, firstAdminPath, holdStep, newAccount, newInvite, NUMBER_SHOWN, openHome, redeemRequests, secretsInPage, signInDialog, signInFromCorner } from '../helpers/accounts.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
+import { expectTicked, watchCopy } from '../helpers/copy-press.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
 test.use({ serverEnv: ACCOUNTS_ON });
@@ -40,7 +41,9 @@ async function expectInvited(page) {
     const card = page.locator('#inviteCard');
     await expect(card.getByRole('heading')).toHaveText("You're Invited");
     await expect(card).toContainText('Accept to get an account on Dropgate Server.');
-    await expect(card.getByRole('button')).toHaveText(['Not Now', 'Accept']);
+    // The primary one first, on the page and for the keyboard.
+    await expect(card.getByRole('button')).toHaveText(['Accept', 'Not Now']);
+    await expect(card.getByRole('button')).toHaveClass(['btn btn-primary', 'btn btn-secondary']);
     for (const hidden of ['#panels', '#codeCard', '#numberCard', '#inviteInvalidCard']) await expect(page.locator(hidden), hidden).toBeHidden();
 }
 
@@ -75,10 +78,10 @@ test('an invite opens the invite view, which leaves the address bar at once, and
 
     // Copy: a tick for 1.5 s, with the toast.
     const copy = card.getByRole('button', { name: 'Copy Number' });
+    await watchCopy(copy);
     await copy.click();
-    await expect(copy).toHaveText('check');
     await expect(page.locator('#toast-host .toast-body').last()).toHaveText('Number copied.');
-    await expect(copy).toHaveText('content_copy', { timeout: 3_000 });
+    await expectTicked(copy, 'Copy Number');
     if (await page.evaluate(() => Boolean(navigator.clipboard))) expect(await page.evaluate(() => window.copied)).toEqual([number]);
 
     // Continue: the home page, signed in.
@@ -131,19 +134,51 @@ test("an invite's link isn't in the page's history, and one that couldn't be sen
 test('a double-click on Accept leaves the number showing', async ({ page, server, secrets, baseURL }) => {
     await holdStep(page);
     await openInvite(page, baseURL, `/invite#${await newInvite(server, secrets)}`);
-    const { x, y, height } = await page.locator('#inviteAccept').boundingBox();
+    const accept = await page.locator('#inviteAccept').boundingBox();
     // Near its corner, where Continue comes up.
-    await page.mouse.click(x + 6, y + height - 6);
+    const at = { x: accept.x + accept.width - 6, y: accept.y + accept.height - 6 };
+    await page.mouse.click(at.x, at.y);
     await expect(page.locator('#numberCard')).toBeVisible();
     const over = await page.locator('#numberContinue').boundingBox();
-    expect([x + 6 > over.x && x + 6 < over.x + over.width, y + height - 6 > over.y && y + height - 6 < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
-    await page.mouse.click(x + 6, y + height - 6);
+    expect([at.x > over.x && at.x < over.x + over.width, at.y > over.y && at.y < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
+    await page.mouse.click(at.x, at.y);
     await expect(page.locator('#numberContinue')).toBeDisabled();
     await page.evaluate(() => window.stepOver());
     await expect(page.locator('#numberContinue')).toBeEnabled();
     await expect(page.locator('#newNumber')).toHaveValue(NUMBER_SHOWN);
     await page.locator('#numberContinue').click();
     await expect(page.locator('#panels')).toBeVisible();
+});
+
+test('a double-click on Accept leaves Invite Invalid showing, and Continue then has the focus, unless it has moved on', async ({ page, baseURL }) => {
+    await holdStep(page);
+    // Mistyped, so it's refused at once, before the second click.
+    await openInvite(page, baseURL, '/invite#not-an-invite');
+    const accept = await page.locator('#inviteAccept').boundingBox();
+    const at = { x: accept.x + accept.width - 6, y: accept.y + accept.height - 6 };
+    await page.mouse.click(at.x, at.y);
+    const invalid = page.locator('#inviteInvalidCard');
+    await expect(invalid).toBeVisible();
+    const next = page.locator('#inviteInvalidContinue');
+    const over = await next.boundingBox();
+    expect([at.x > over.x && at.x < over.x + over.width, at.y > over.y && at.y < over.y + over.height], 'whether Continue is there').toEqual([true, true]);
+    await page.mouse.click(at.x, at.y);
+    await expect(invalid).toBeVisible();
+    await expect(next).toBeDisabled();
+    await page.evaluate(() => window.stepOver());
+    await expect(next).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panels')).toBeVisible();
+    await expect(page.locator('#signInBtn')).toBeFocused();
+
+    // Moved on meanwhile: left where it is.
+    await openInvite(page, baseURL, '/invite#not-an-invite');
+    await page.locator('#inviteAccept').click();
+    await expect(next).toBeDisabled();
+    await page.locator('#signInBtn').focus();
+    await page.evaluate(() => window.stepOver());
+    await expect(next).toBeEnabled();
+    await expect(page.locator('#signInBtn')).toBeFocused();
 });
 
 test("an admin's invite says so", async ({ page, server, secrets, baseURL }) => {

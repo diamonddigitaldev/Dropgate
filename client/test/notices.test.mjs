@@ -8,7 +8,7 @@ import { test } from 'node:test';
 const require = createRequire(import.meta.url);
 const { countsLine, endNotice } = require('../src/core/notices.js');
 
-const ok = { kind: 'upload', status: 'success' };
+const ok = { kind: 'upload', status: 'success', link: 'copied' };
 const failed = (error) => ({ kind: 'upload', status: 'error', error });
 const cancelled = { kind: 'upload', status: 'cancelled' };
 
@@ -19,6 +19,16 @@ test('one upload ending is told of as before', () => {
     assert.deepEqual(endNotice([ok]), { title: 'Upload Successful', body: 'Link copied to clipboard.' });
     assert.deepEqual(endNotice([failed('The server dropped this paused upload.')]), { title: 'Upload Failed', body: 'The server dropped this paused upload.' });
     assert.deepEqual(endNotice([failed('')]), { title: 'Upload Failed', body: 'Something unexpected went wrong.' });
+});
+
+test("a link is said to be copied only if it was: the latest's, of several", () => {
+    const later = { ...ok, link: 'later' };
+    const lost = { ...ok, link: 'failed' };
+    assert.deepEqual(endNotice([later]), { title: 'Upload Successful', body: 'Open Dropgate Client to copy the link.' });
+    assert.deepEqual(endNotice([lost]), { title: 'Upload Successful', body: "The link couldn't be copied." });
+    assert.deepEqual(endNotice([ok, later]), { title: '2 Uploads Finished', body: 'Open Dropgate Client to copy the latest link.' });
+    assert.deepEqual(endNotice([ok, lost, failed('x')]), { title: '3 Uploads Finished', body: "2 succeeded, 1 failed. The latest link couldn't be copied." });
+    assert.deepEqual(endNotice([lost, ok]), { title: '2 Uploads Finished', body: 'The latest link is copied to the clipboard.' });
 });
 
 test('several ending together are one notification, with counts, and a failure counted', () => {

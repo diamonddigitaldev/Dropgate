@@ -81,7 +81,7 @@ const IPC = Object.freeze({
     TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given) or transfer:cancel (it stops)
     TRANSFER_CHANGED: 'transfer:changed',       // push: a transfer as it is now, for drawing (core/transfers.js' view()), at most TRANSFERS.UPDATES_PER_SECOND times a second each
     TRANSFER_REMOVED: 'transfer:removed',       // push: [id], transfers gone from main's registry
-    UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, link? | error? } }, an upload's outcome, to the main window
+    UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, copied? | error? } }, an upload's outcome, a finished one's once its link was copied (or couldn't be), to the main window
     SERVERS_CHANGED: 'servers:changed',         // push: the saved servers' list answer ({ servers, defaultServer, checks }), when main checked one itself (a fallback trying it)
     ACCOUNT_ASK: 'account:ask',                 // push: { id, reason: 'upload' | 'expired', fallback }, uploads wait for a sign-in to this saved server: answered with account:sign-in or account:decline; sent again as what waits changes
     ACCOUNT_ASK_OVER: 'account:ask-over',       // push: { id }, nothing waits for that sign-in any more

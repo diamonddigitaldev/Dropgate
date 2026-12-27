@@ -805,3 +805,24 @@ export async function lowerReceiveLimit(context, limit) {
         await route.fulfill({ response: res, body: source.replace(made, `${made}, insecureReceiveLimit: ${limit}`) });
     });
 }
+
+/** On a phone, `message`'s "1 GB." is on one line: at 393 px, where it would break there, and at 320 px. */
+export async function expectSizeOnOneLine(message) {
+    const page = message.page();
+    const { width, height } = page.viewportSize();
+    for (const narrow of [393, 320]) {
+        await page.setViewportSize({ width: narrow, height });
+        const tops = await message.evaluate((el) => {
+            const text = el.firstChild;
+            const at = text.data.search(/1\sGB\./);
+            return [at, at + 2, at + 4].map((i) => {
+                const range = document.createRange();
+                range.setStart(text, i);
+                range.setEnd(text, i + 1);
+                return Math.round(range.getBoundingClientRect().top);
+            });
+        });
+        expect(tops, `the lines "1", "G" and "." are on, at ${narrow} px`).toEqual([tops[0], tops[0], tops[0]]);
+    }
+    await page.setViewportSize({ width, height });
+}

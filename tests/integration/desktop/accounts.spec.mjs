@@ -374,6 +374,35 @@ test('a sign-out just asked for as the app quits reaches the server, slow as it 
     }
 });
 
+// With the last window closed, the transfer window forgets what it held, and the app waits for a sign-out still going.
+test("opened again while it was closing, the app doesn't offer to delete an upload it no longer can", async ({ desktop, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: 'Will' });
+    const { app, window, box } = await launchWith(desktop);
+    await signIn(window, box, number);
+    await newUpload(desktop, window, 'Closed and opened é.bin', 515);
+    await uploadButton(window).click();
+    await expect(uploadStatus(window)).toHaveText(/^Uploaded · /, { timeout: 30_000 });
+    await expect(uploadCard(window).getByRole('button', { name: 'Delete' })).toBeVisible();
+    secrets.addLink(await uploadCard(window).locator('input[readonly]').inputValue());
+
+    const answer = await hold(app, '**/api/v4/account/sign-out');
+    const [{ id }] = savedServers(desktop);
+    await window.evaluate((saved) => { window.electronAPI.signOut(saved); }, id);
+    await expect.poll(answer.held, { message: 'the sign-out, held' }).toBe(1);
+    const closed = window.waitForEvent('close');
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html')).close());
+    await closed;
+    // The page goes a moment before the app has dealt with its window closing, which is what forgets them.
+    await app.app.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 500); }));
+    await app.app.evaluate(({ app: electron }) => { electron.emit('second-instance', {}, [process.execPath], '', {}); });
+    const again = await app.window();
+    answer.letGo();
+
+    await expect(uploadStatus(again)).toHaveText(/^Uploaded · /);
+    await expect(uploadCard(again).getByRole('button', { name: 'Remove' })).toBeVisible();
+    await expect(uploadCard(again).getByRole('button', { name: 'Delete' })).toBeHidden();
+});
+
 test('a server gone from the settings is signed out of at the next start, even one that ends at once', async ({ desktop, server, secrets }) => {
     test.skip(!KEPT, 'nothing is kept with no keyring');
     const { number } = await newAccount(server, secrets, { name: 'Will' });

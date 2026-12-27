@@ -24,6 +24,7 @@ import { runSql } from '../../../server/test/helpers/accounts.mjs';
 import { account, ACCOUNTS_ON, enterNumber, firstAdminPath, holdStep, menuItems, newAccount, newInvite, openHome, openMenu, recordSelections, secretsInPage, signInDialog, signInFromCorner, withAccounts } from '../helpers/accounts.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { secretsOf } from '../helpers/privacy.mjs';
+import { expectTicked, watchCopy } from '../helpers/copy-press.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
 test.use({ serverEnv: ACCOUNTS_ON });
@@ -193,9 +194,10 @@ test('New Invite gives a link that works once, with Copy and a QR code, and With
     await expect(ready.locator('#inviteReadyButtons button')).toHaveText(['Done']);
 
     const copy = ready.getByRole('button', { name: 'Copy Link' });
+    await watchCopy(copy);
     await copy.click();
-    await expect(copy).toHaveText('check');
     await expect(lastToast(page)).toHaveText('Link copied.');
+    await expectTicked(copy, 'Copy Link');
     if (await page.evaluate(() => Boolean(navigator.clipboard))) expect(await page.evaluate(() => window.copied)).toEqual([link]);
 
     // Its QR code takes Invite Ready's place, and gives it back.

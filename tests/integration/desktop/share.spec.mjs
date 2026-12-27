@@ -178,9 +178,10 @@ test.describe('on a server with HTTPS', () => {
         const shared = desktop.addFile(file);
         const app = await desktop.share(shared);
         expect(await app.exited(), "the app's exit code").toBe(0);
-        const { link } = expectLinkCopied(app, shared);
+        const { link, notifications } = expectLinkCopied(app, shared);
         secrets.addLink(link);
         expect(app.eventsOf('clipboard-written'), 'copies that finished').toEqual([]);
+        expect(notifications.at(-1), 'the last notification').toMatchObject({ title: 'Upload Successful', body: "The link couldn't be copied." });
         const [{ at: copied }] = app.eventsOf('clipboard');
         const waited = app.eventsOf('exit').at(-1).at - copied;
         expect(waited, 'how long the app waited for the copy, in ms').toBeGreaterThan(4_000);

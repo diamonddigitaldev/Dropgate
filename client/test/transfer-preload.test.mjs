@@ -138,8 +138,11 @@ test('the transfer page allows nothing but its own scripts, requests to servers 
 test('the window runs no core and makes no request: core, and every server check, are the transfer window\'s', () => {
     const renderer = readSource('renderer.js');
     const index = readSource('index.html');
-    assert.doesNotMatch(renderer, /^\s*import\b/m, 'renderer.js imports nothing');
-    assert.doesNotMatch(renderer + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+    const links = readSource('links.js');
+    assert.deepEqual(renderer.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]), ['./links.js'], 'renderer.js imports only the link boxes');
+    assert.doesNotMatch(renderer + links, /\bimport\(/);
+    assert.doesNotMatch(links, /^\s*import\b/m, 'links.js imports nothing');
+    assert.doesNotMatch(renderer + links + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     assert.doesNotMatch(main, /\bnet\.(?:request|fetch)\(|require\('(?:node:)?https?'\)/, 'main asks no server anything (the kit\'s updater is the kit\'s)');
 });
 
