@@ -138,7 +138,7 @@ function expectResponsive({ heldMs }, workers, what) {
 
 /** Without the worker, the page's thread was held longer than the limit, and no worker was made. */
 function expectHeld({ heldMs }, workers, what) {
-    expect(heldMs, `${what} without the worker: the longest the page was held, in ms`).toBeGreaterThan(LIMIT_MS);
+    expect(heldMs, `${what} without the worker, each chunk copied whole: the longest the page was held, in ms`).toBeGreaterThan(LIMIT_MS);
     expect(workers, `${what} without the worker`).toEqual([]);
 }
 

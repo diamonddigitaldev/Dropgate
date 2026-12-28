@@ -85,7 +85,7 @@ await upload.resume(); // sends only what the server doesn't have
 
 ### File Sources
 
-Core reads a file one chunk at a time, through a **file source**: a `name`, a `size`, and `read(start, end)`, which gives exactly those bytes. A browser `File` or `Blob` is used as it is. For a file on disk in Node.js, open it and pass `sources.fileHandle()`:
+Core reads a file one chunk at a time, at most 16 MiB in a read, through a **file source**: a `name`, a `size`, and `read(start, end)`, which gives exactly those bytes. A browser `File` or `Blob` is used as it is. For a file on disk in Node.js, open it and pass `sources.fileHandle()`:
 
 ```javascript
 import { open } from 'node:fs/promises';
