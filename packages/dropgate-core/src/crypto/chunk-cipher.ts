@@ -75,6 +75,34 @@ export function yieldTask(): Promise<void> {
   });
 }
 
+/**
+ * The most copied before the page has a turn. A chunk can be 64 MiB, and
+ * copying one whole into new memory, then again for the worker, holds a slow
+ * page's thread for a quarter of a second.
+ */
+export const COPY_PIECE_BYTES = 16 * 1024 * 1024;
+
+/** A copy of `bytes` in a buffer of its own, with a turn for the event loop between its pieces. */
+async function copyInTurns(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const out = new Uint8Array(bytes.byteLength);
+  for (let at = 0; at < bytes.byteLength; at += COPY_PIECE_BYTES) {
+    if (at > 0) await yieldTask();
+    out.set(bytes.subarray(at, at + COPY_PIECE_BYTES), at);
+  }
+  return out;
+}
+
+/** A Blob of `bytes`, which copies them, with a turn for the event loop between its pieces. */
+export async function blobInTurns(bytes: Uint8Array<ArrayBuffer>): Promise<Blob> {
+  if (bytes.byteLength <= COPY_PIECE_BYTES) return new Blob([bytes]);
+  const pieces: Blob[] = [];
+  for (let at = 0; at < bytes.byteLength; at += COPY_PIECE_BYTES) {
+    if (at > 0) await yieldTask();
+    pieces.push(new Blob([bytes.subarray(at, at + COPY_PIECE_BYTES)]));
+  }
+  return new Blob(pieces);
+}
+
 /** The worker stopped, or never started: the call is done inline. */
 const GONE = Symbol('the crypto worker is gone');
 
@@ -130,8 +158,7 @@ export class CryptoWorker implements ChunkCipher {
       return call.op === 'seal' ? provider.encryptWithNonce(call.key, call.nonce, data) : provider.decryptWithNonce(call.key, call.nonce, data);
     };
     if (provider.name !== 'noble') return inline();
-    const worker = this.#started();
-    if (!worker) {
+    if (!this.#started()) {
       await yieldTask();
       return inline();
     }
@@ -139,13 +166,20 @@ export class CryptoWorker implements ChunkCipher {
     if (sealing) checkNonce(call.nonce);
     // Copies, each a buffer of its own, transferred: the caller's bytes stay
     // whole, for the call to be done inline if the worker stops part-way.
+    const copy = (await copyInTurns(data)).buffer;
+    // It may have stopped, on another call, while this one's bytes were copied.
+    const worker = this.#started();
+    if (!worker) {
+      await yieldTask();
+      return inline();
+    }
     const keyCopy = sealing ? nobleKeyCopy(call.key) : null;
     const id = this.#next++;
     const request: ChunkRequest = call.op === 'digest'
-      ? { id, op: 'digest', data: data.slice().buffer }
+      ? { id, op: 'digest', data: copy }
       : call.op === 'crc32'
-        ? { id, op: 'crc32', data: data.slice().buffer, crc: call.crc }
-        : { id, op: call.op, key: keyCopy!.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
+        ? { id, op: 'crc32', data: copy, crc: call.crc }
+        : { id, op: call.op, key: keyCopy!.buffer, nonce: call.nonce.slice().buffer, data: copy };
     try {
       return await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
         this.#pending.set(id, { resolve, reject, op: call.op });

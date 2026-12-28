@@ -82,7 +82,7 @@ const client = new DropgateClient({ server: location.origin, allowInsecure: true
 * **The script** is `dist/dropgate-core-worker.js`, exported as `@dropgate/core/worker`. Serve it from your own site ([Browser Usage](browser-usage.md#the-crypto-worker)).
 * **Only where it helps.** The worker is used while core is on its JavaScript crypto and `Worker` exists. With Web Crypto (a secure page, Node, the Dropgate Client), it's never made.
 * **Only the chunks.** Direct transfers, key derivation, the object's header and its metadata stay where they are.
-* **Nothing kept.** Each chunk goes to the worker with a copy of its key (a chunk to hash or to give its CRC-32, with none) and comes back as the result; the worker keeps nothing between chunks. A key that can't be exported stays that way.
+* **Nothing kept.** Each chunk goes to the worker with a copy of its key (a chunk to hash or to give its CRC-32, with none) and comes back as the result; the worker keeps nothing between chunks. A key that can't be exported stays that way. A chunk over 16 MiB is copied in pieces, with a turn for the page between them.
 * **The same results.** The bytes are exactly what core makes without it. A changed chunk still fails `INTEGRITY_FAILED`, and a seal that fails is still `ENCRYPT_FAILED`.
 * **If it can't run.** A worker that can't start (a missing script, a Content Security Policy that forbids it) or stops part-way leaves that chunk and every later one to the page's thread, with a turn for the page between chunks. Nothing fails because of it.
 

@@ -1,5 +1,5 @@
 import type { ContentKey, CryptoProvider } from '../crypto/index.js';
-import { inlineChunks, type ChunkCipher } from '../crypto/chunk-cipher.js';
+import { COPY_PIECE_BYTES, inlineChunks, yieldTask, type ChunkCipher } from '../crypto/chunk-cipher.js';
 import { DropgateError } from '../errors.js';
 import type { ObjectLayout } from './layout.js';
 
@@ -175,12 +175,18 @@ export async function* openChunks(
   let pending: Uint8Array[] = [];
   let head = 0;
   let pendingLength = 0;
-  const take = (length: number): Uint8Array => {
+  // A big chunk is put together with turns for the event loop, as it's copied for the worker (chunk-cipher.ts).
+  const take = async (length: number): Promise<Uint8Array> => {
     const out = new Uint8Array(length);
     let at = 0;
+    let turnAt = COPY_PIECE_BYTES;
     while (at < length) {
+      if (at === turnAt) {
+        await yieldTask();
+        turnAt += COPY_PIECE_BYTES;
+      }
       const piece = pending[head];
-      const used = Math.min(piece.byteLength, length - at);
+      const used = Math.min(piece.byteLength, length - at, turnAt - at);
       out.set(piece.subarray(0, used), at);
       at += used;
       if (used === piece.byteLength) head++;
@@ -199,7 +205,7 @@ export async function* openChunks(
     pendingLength += piece.byteLength;
     while (!opener.done && pendingLength >= opener.nextLength) {
       const index = opener.next;
-      yield { index, plaintext: await opener.open(index, take(opener.nextLength)) };
+      yield { index, plaintext: await opener.open(index, await take(opener.nextLength)) };
     }
     if (opener.done && pendingLength > 0) throw integrity('Data came after the last chunk.');
   }

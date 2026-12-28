@@ -5513,6 +5513,24 @@ function yieldTask() {
     port2.close();
   });
 }
+var COPY_PIECE_BYTES = 16 * 1024 * 1024;
+async function copyInTurns(bytes) {
+  const out = new Uint8Array(bytes.byteLength);
+  for (let at = 0; at < bytes.byteLength; at += COPY_PIECE_BYTES) {
+    if (at > 0) await yieldTask();
+    out.set(bytes.subarray(at, at + COPY_PIECE_BYTES), at);
+  }
+  return out;
+}
+async function blobInTurns(bytes) {
+  if (bytes.byteLength <= COPY_PIECE_BYTES) return new Blob([bytes]);
+  const pieces = [];
+  for (let at = 0; at < bytes.byteLength; at += COPY_PIECE_BYTES) {
+    if (at > 0) await yieldTask();
+    pieces.push(new Blob([bytes.subarray(at, at + COPY_PIECE_BYTES)]));
+  }
+  return new Blob(pieces);
+}
 var GONE = /* @__PURE__ */ Symbol("the crypto worker is gone");
 var _provider3, _script, _workerClass, _worker, _failed, _next, _pending2, _CryptoWorker_instances, run_fn2, started_fn, answered_fn, lost_fn;
 var CryptoWorker = class {
@@ -5563,16 +5581,21 @@ run_fn2 = async function(call, data) {
     return call.op === "seal" ? provider.encryptWithNonce(call.key, call.nonce, data) : provider.decryptWithNonce(call.key, call.nonce, data);
   };
   if (provider.name !== "noble") return inline();
-  const worker = __privateMethod(this, _CryptoWorker_instances, started_fn).call(this);
-  if (!worker) {
+  if (!__privateMethod(this, _CryptoWorker_instances, started_fn).call(this)) {
     await yieldTask();
     return inline();
   }
   const sealing = call.op === "seal" || call.op === "open";
   if (sealing) checkNonce(call.nonce);
+  const copy = (await copyInTurns(data)).buffer;
+  const worker = __privateMethod(this, _CryptoWorker_instances, started_fn).call(this);
+  if (!worker) {
+    await yieldTask();
+    return inline();
+  }
   const keyCopy = sealing ? nobleKeyCopy(call.key) : null;
   const id = __privateWrapper(this, _next)._++;
-  const request2 = call.op === "digest" ? { id, op: "digest", data: data.slice().buffer } : call.op === "crc32" ? { id, op: "crc32", data: data.slice().buffer, crc: call.crc } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: data.slice().buffer };
+  const request2 = call.op === "digest" ? { id, op: "digest", data: copy } : call.op === "crc32" ? { id, op: "crc32", data: copy, crc: call.crc } : { id, op: call.op, key: keyCopy.buffer, nonce: call.nonce.slice().buffer, data: copy };
   try {
     return await new Promise((resolve, reject) => {
       __privateGet(this, _pending2).set(id, { resolve, reject, op: call.op });
@@ -15197,12 +15220,17 @@ async function* openChunks(opener, bytes) {
   let pending = [];
   let head = 0;
   let pendingLength = 0;
-  const take = (length) => {
+  const take = async (length) => {
     const out = new Uint8Array(length);
     let at = 0;
+    let turnAt = COPY_PIECE_BYTES;
     while (at < length) {
+      if (at === turnAt) {
+        await yieldTask();
+        turnAt += COPY_PIECE_BYTES;
+      }
       const piece = pending[head];
-      const used = Math.min(piece.byteLength, length - at);
+      const used = Math.min(piece.byteLength, length - at, turnAt - at);
       out.set(piece.subarray(0, used), at);
       at += used;
       if (used === piece.byteLength) head++;
@@ -15220,7 +15248,7 @@ async function* openChunks(opener, bytes) {
     pendingLength += piece.byteLength;
     while (!opener.done && pendingLength >= opener.nextLength) {
       const index = opener.next;
-      yield { index, plaintext: await opener.open(index, take(opener.nextLength)) };
+      yield { index, plaintext: await opener.open(index, await take(opener.nextLength)) };
     }
     if (opener.done && pendingLength > 0) throw integrity2("Data came after the last chunk.");
   }
@@ -16285,14 +16313,18 @@ var DropgateClient = class {
           throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server no longer holds part of this upload that it had taken." });
         }
         let body2;
-        if (parts.length === 1 && !writer) {
+        if (parts.length === 1 && !writer && parts[0].length <= COPY_PIECE_BYTES) {
           body2 = await readRange(sources2[parts[0].file], parts[0].offset, parts[0].offset + parts[0].length);
         } else {
           const plaintext = new Uint8Array(layout.chunkLength(i));
           let at = 0;
           for (const part of parts) {
-            plaintext.set(await readRange(sources2[part.file], part.offset, part.offset + part.length), at);
-            at += part.length;
+            for (let read3 = 0; read3 < part.length; ) {
+              const length = Math.min(part.length - read3, COPY_PIECE_BYTES);
+              plaintext.set(await readRange(sources2[part.file], part.offset + read3, part.offset + read3 + length), at);
+              read3 += length;
+              at += length;
+            }
           }
           body2 = writer ? await writer.seal(i, plaintext) : plaintext;
         }
@@ -16309,7 +16341,7 @@ var DropgateClient = class {
               "Content-Digest": `sha-256=:${digest}:`,
               "Dropgate-Upload": uploadId
             },
-            body: new Blob([body])
+            body: await blobInTurns(body)
           },
           { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 6e4, signal: p.pausing.signal, cancelled: p.signal, progress, chunkIndex: i, credentials: p.credentials }
         );
