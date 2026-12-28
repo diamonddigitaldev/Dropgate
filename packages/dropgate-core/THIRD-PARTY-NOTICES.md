@@ -4,7 +4,7 @@
 code compiled into them. It's used under the licences below, each the package's own LICENSE file. `npm run notices`
 writes this file from the installed packages, and core's tests fail if it differs from them.
 
-## @noble/curves 2.5.0
+## @noble/curves 2.5.2
 
 https://github.com/paulmillr/noble-curves
 
@@ -32,7 +32,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## @noble/hashes 2.5.0
+## @noble/hashes 2.5.1
 
 https://github.com/paulmillr/noble-hashes
 

@@ -1,7 +1,7 @@
 // Built from packages/dropgate-core by `npm run build` there. Don't edit this file:
 // change core's source and build it again. CI fails if this doesn't match the build.
 /*!
- * @dropgate/core has compiled into it @noble/curves 2.5.0, @noble/hashes 2.5.0 and
+ * @dropgate/core has compiled into it @noble/curves 2.5.2, @noble/hashes 2.5.1 and
  * @noble/ciphers 2.5.0 (https://paulmillr.com/noble/), licensed under the MIT License:
  *
  * Copyright (c) 2022 Paul Miller (https://paulmillr.com)
