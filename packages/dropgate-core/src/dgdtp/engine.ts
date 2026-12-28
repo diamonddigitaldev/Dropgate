@@ -357,6 +357,19 @@ export class Link {
   }
 
   /**
+   * This side's CLOSE sealed through the rendezvous, before this returns. The
+   * same one again sends only what a call cut off part-way hadn't.
+   */
+  sealClose(message: CloseMessage): void {
+    if (this.#released) return;
+    try {
+      this.#channel.sendClose(encodeMessage(message));
+    } catch {
+      // The channel has ended, or this side sent another close already: the in-band one is all there is.
+    }
+  }
+
+  /**
    * Sends this side's one CLOSE: first sealed through the rendezvous, before
    * this returns its promise (so a page that's going still gets it out), then
    * in-band, after whatever is already encrypted; then waits up to 2 s for the
@@ -364,20 +377,13 @@ export class Link {
    * through the rendezvous alone, and nothing is waited for.
    */
   closeWith(message: CloseMessage): Promise<CloseAck | undefined> {
-    const record = encodeMessage(message);
-    if (!this.#released) {
-      try {
-        this.#channel.sendClose(record);
-      } catch {
-        // The channel has ended, or this side's close went already: the in-band one is all there is.
-      }
-    }
+    this.sealClose(message);
     if (this.#closed) return Promise.resolve(undefined);
     const key = idKey(message.operationId);
     let resolve!: (ack: CloseAck | undefined) => void;
     const acked = new Promise<CloseAck | undefined>((res) => { resolve = res; });
     this.#acks.set(key, resolve);
-    this.sendRecord(record);
+    this.send(message);
     const timer = this.#timers.setTimeout(() => resolve(undefined), CLOSE_ACK_WAIT_MS);
     return acked.then((ack) => {
       this.#timers.clearTimeout(timer);

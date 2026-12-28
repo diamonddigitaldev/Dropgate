@@ -235,9 +235,10 @@ export interface DirectApi {
    * returns at once, and the transfers end in a microtask straight after the
    * caller's code (a `pagehide` listener) returns, each sealing its message
    * with nothing to wait for, as a page being closed may not live long
-   * enough for anything slower: Firefox lets a closing page send almost
-   * nothing. Telling the other device is still best effort. The client stays
-   * usable.
+   * enough for anything slower. Called again, it finishes a call that was cut
+   * off part-way and sends nothing twice: a page calls it from two `pagehide`
+   * listeners, as Firefox may stop one as the tab closes. Telling the other
+   * device is still best effort. The client stays usable.
    */
   appClosing(): void;
 }

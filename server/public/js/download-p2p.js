@@ -526,6 +526,8 @@ const codeEntry = mountCodeInput($('code-entry'), {
 escapeClosesModals();
 
 // Closing the page, or leaving it, ends the transfer, and tells the sender so (best effort).
+// Two listeners: Firefox may stop one part-way as the tab closes, and the second finishes what it started.
+window.addEventListener('pagehide', () => client.direct.appClosing());
 window.addEventListener('pagehide', () => client.direct.appClosing());
 // Back from the back-forward cache, it has ended: the page starts again.
 window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });

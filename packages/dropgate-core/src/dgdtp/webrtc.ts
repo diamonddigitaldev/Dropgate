@@ -131,7 +131,22 @@ class DataPipe implements DataChannelPipe {
   #closed = false;
   /** Gone underneath: what came first is still taken. */
   #gone = false;
-  readonly #onMessage = (event: unknown) => this.#deliver((event as { data?: unknown } | undefined)?.data);
+  /** The last message #onMessage kept, noted once it had. */
+  #kept: unknown;
+  readonly #onMessage = (event: unknown) => {
+    this.#deliver((event as { data?: unknown } | undefined)?.data);
+    this.#kept = event;
+  };
+  /**
+   * After #onMessage, for the same message. Firefox, closing a tab, stops the
+   * script then running where it stands, and later ones still run: a message
+   * lost that way would make the next record fail to open, as if someone had
+   * changed it. The connection is lost instead.
+   */
+  readonly #onChecked = (event: unknown) => {
+    if (this.#kept !== event) this.gone();
+    this.#kept = undefined;
+  };
   readonly #onLow = () => this.#checkWritable();
 
   /** `early`: what came before the channel said it was open, if anything. */
@@ -140,6 +155,7 @@ class DataPipe implements DataChannelPipe {
     this.maxMessageBytes = maxMessageBytes;
     for (const data of early) this.#deliver(data);
     channel.addEventListener('message', this.#onMessage);
+    channel.addEventListener('message', this.#onChecked);
   }
 
   send(message: Uint8Array): void {
@@ -217,6 +233,7 @@ class DataPipe implements DataChannelPipe {
     for (const reader of this.#readers.splice(0)) reader.reject(lost());
     for (const writer of this.#writers.splice(0)) writer.reject(lost());
     this.#channel.removeEventListener('message', this.#onMessage);
+    this.#channel.removeEventListener('message', this.#onChecked);
   }
 }
 

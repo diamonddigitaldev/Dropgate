@@ -485,6 +485,17 @@ class StandInChannel {
     for (const listener of [...(this.#listeners.get(type) ?? [])]) listener(event);
   }
 
+  /** emit(), where a listener that throws doesn't keep the event from the next, as a browser's doesn't. */
+  emitCut(type: string, event: unknown): void {
+    for (const listener of [...(this.#listeners.get(type) ?? [])]) {
+      try {
+        listener(event);
+      } catch {
+        // Stopped there.
+      }
+    }
+  }
+
   send(data: Uint8Array): void {
     if (this.failSend) throw new Error('InvalidStateError');
     this.sent.push(new Uint8Array(data));
@@ -681,8 +692,8 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
       other.channels[0].channel.open();
       other.channels[0].channel.open();
       expect((await peer.dataChannel()).maxMessageBytes).toBe(want);
-      // Opened twice, one pipe: one listener for its messages.
-      expect(other.channels[0].channel.listening('message')).toBe(1);
+      // Opened twice, one pipe: its two listeners for messages, one to keep each and one to check that it was.
+      expect(other.channels[0].channel.listening('message')).toBe(2);
     }
   });
 
@@ -712,6 +723,22 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect([...await pipe.receive()]).toEqual([5]);
     await expect(pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
     expect(channel.listening('message')).toBe(0);
+  });
+
+  it("a message whose listener was cut off before it was kept: what came first still taken, then CONNECTION_LOST, and nothing after it, so no later record is read in its place", async () => {
+    const { channel, pipe } = await openPipe();
+    channel.emit('message', { data: Uint8Array.of(1) });
+    // As a browser does: one listener stopping doesn't stop the next.
+    channel.emitCut('message', { get data() { throw new Error('cut off'); } });
+    channel.emit('message', { data: Uint8Array.of(3) });
+    expect([...await pipe.receive()]).toEqual([1]);
+    await expect(pipe.receive()).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+    expect(channel.listening('message')).toBe(0);
+    // One waiting is told at once.
+    const other = await openPipe();
+    const waiting = other.pipe.receive();
+    other.channel.emitCut('message', { get data() { throw new Error('cut off'); } });
+    await expect(waiting).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
   });
 
   it('send(): CONNECTION_LOST once the channel or connection has gone, or if the channel refuses; INVALID_ARGUMENT over its max-message-size', async () => {

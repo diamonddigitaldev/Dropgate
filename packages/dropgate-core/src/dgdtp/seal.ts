@@ -468,9 +468,11 @@ export function signalChannel(provider: CryptoProvider, options: { keys: Attempt
 export interface CloseChannel {
   /**
    * The one close frame this side sends, holding `body` (CLOSE's own bytes),
-   * at most 509 bytes, sealed before this returns. INVALID_ARGUMENT if it's
-   * too long, one was sealed already, or the channel was let go. The key is
-   * overwritten once it's used.
+   * at most 509 bytes, sealed before this returns. The same body again gives
+   * the same frame, even after a call that was cut off part-way (a closing
+   * Firefox tab stops a script where it stands). INVALID_ARGUMENT if it's too
+   * long, a different one was sealed already, or the channel was let go. The
+   * key is overwritten once it's used.
    */
   seal(body: Uint8Array): Uint8Array<ArrayBuffer>;
   /**
@@ -497,20 +499,29 @@ export function closeChannel(options: { keys: CloseKeys; role: SignalRole }): Cl
   const ctx = { roomNonce: keys.roomNonce, attemptId: keys.attemptId, kind: CLOSE_KIND };
   const out: Way = { ...ctx, direction: DIRECTION[role] };
   const into: Way = { ...ctx, direction: DIRECTION[otherSide(role)] };
+  /** The one body the send key seals, and its frame once sealed. */
+  let own: Uint8Array | undefined;
+  let sealed: Uint8Array<ArrayBuffer> | undefined;
   warmAesGcm(SMALL_BUCKET_BYTES);
   const letGo = (key: Uint8Array | undefined) => key?.fill(0);
   return Object.freeze({
     seal(body: Uint8Array) {
       if (!(body instanceof Uint8Array)) throw invalid("A close's body is bytes.");
       if (body.byteLength > MAX_CLOSE_BODY_BYTES) throw invalid(`A close's body is at most ${MAX_CLOSE_BODY_BYTES} bytes.`);
+      if (own && !(own.byteLength === body.byteLength && own.every((byte, i) => byte === body[i]))) {
+        throw invalid('A connection has one close each way.');
+      }
+      if (sealed) return sealed;
       const key = sendKey;
       if (!key) throw invalid('A connection has one close each way.');
-      // Taken first: whatever happens next, this key never seals a second frame (counter 0's nonce, once).
-      sendKey = undefined;
-      const padded = inside(CLOSE_TYPE, body);
+      // Noted first: whatever happens next, this key never seals another body (counter 0's nonce, once).
+      own = new Uint8Array(body);
+      const padded = inside(CLOSE_TYPE, own);
       try {
-        return concat(header(out, 0), sealAesGcmNow(key, nonceOf(0), padded, associatedData(out, 0)));
+        sealed = concat(header(out, 0), sealAesGcmNow(key, nonceOf(0), padded, associatedData(out, 0)));
+        return sealed;
       } finally {
+        sendKey = undefined;
         padded.fill(0);
         letGo(key);
       }
@@ -544,6 +555,7 @@ export function closeChannel(options: { keys: CloseKeys; role: SignalRole }): Cl
       letGo(receiveKey);
       sendKey = undefined;
       receiveKey = undefined;
+      sealed = undefined;
     },
   });
 }
