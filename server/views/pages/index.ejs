@@ -31,7 +31,8 @@
           <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenuList">
             <span class="material-icons-round" aria-hidden="true">account_circle</span><span class="acct-name" id="accountName">Account</span><span class="material-icons-round" aria-hidden="true">expand_more</span>
           </button>
-          <div class="dropdown-menu acct-dropdown" id="accountMenuList">
+          <%# Not Bootstrap's dropdown-menu: its script takes the keys of every one, and fails with no toggle of its own. %>
+          <div class="acct-dropdown" id="accountMenuList">
             <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
             <div role="menu" aria-labelledby="accountSignedInAs">
               <% if (accountsView) { %>

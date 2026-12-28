@@ -197,6 +197,35 @@ test('the corner shows the name, cut short past 10rem and whole in its menu, or 
     }
 });
 
+test("the account menu's keys leave no error, each going where it should", async ({ page, server, secrets }) => {
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    /** No error, given the moment after a key in which one is told. */
+    const expectNoError = async (key) => {
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(errors, `the page's errors after ${key}`).toEqual([]);
+    };
+    const { number } = await newAccount(server, secrets);
+    await openHome(page);
+    await signInFromCorner(page, number);
+    const button = page.locator('#accountBtn');
+    const rotate = page.getByRole('menuitem', { name: 'Rotate Account Number' });
+    const signOut = page.getByRole('menuitem', { name: 'Sign Out' });
+
+    await openMenu(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(button).toBeFocused();
+    await expectNoError('Escape');
+
+    await openMenu(page);
+    for (const [key, item] of [['ArrowDown', signOut], ['ArrowUp', rotate], ['End', signOut], ['Home', rotate]]) {
+        await page.keyboard.press(key);
+        await expect(item, `after ${key}`).toBeFocused();
+        await expectNoError(key);
+    }
+});
+
 test('Rotate Account Number asks first and shows the new number once, and the page stays signed in', async ({ page, server, secrets }) => {
     const old = await newAccount(server, secrets, { name: 'Sam' });
     await page.addInitScript(() => {
