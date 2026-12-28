@@ -164,6 +164,11 @@ export interface DirectHost {
  * ones running at the call: one started after it carries on. The call itself
  * only notes how many have started; the list is read in the microtask (read in
  * the listener, Firefox's sending page lost its close every time, measured).
+ *
+ * Called again, it finishes a call that was cut off part-way and sends nothing
+ * twice. Firefox, closing a tab, stops the script then running wherever it
+ * stands, and the next listener runs whole: so a page calls this from two
+ * `pagehide` listeners.
  */
 export function appClosing(host: DirectHost): void {
   const upTo = closersAdded;

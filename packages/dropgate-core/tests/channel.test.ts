@@ -537,6 +537,43 @@ describe.each(PROVIDERS)('the secure channel end to end, on %s', (_name, provide
     expect(new TextDecoder().decode(await sender.closeReceived)).toBe('the page is going');
   });
 
+  it("sendClose() again with the same close: nothing more once it has gone; whichever send didn't happen, and only that, when the first call was cut off; a different one refused", async () => {
+    const t = await transfer(provider);
+    const { receiver, sender } = channels(t);
+    const pipe = t.rendezvous.pipes[0];
+    const onPath: Uint8Array[] = [];
+    let cut: 'pipe' | 'path' | undefined = 'pipe';
+    const send = pipe.receiver.send.bind(pipe.receiver);
+    pipe.receiver.send = (frame: Uint8Array) => {
+      if (cut === 'pipe') throw new Error('cut off');
+      send(frame);
+    };
+    await receiver.closePath({
+      roomNonce: new Uint8Array(16).fill(1), attemptId: new Uint8Array(16).fill(2),
+      send: (frame) => {
+        if (cut === 'path') throw new Error('cut off');
+        onPath.push(frame);
+      },
+    });
+    const before = pipe.sent.receiver.length;
+    const gone = () => [pipe.sent.receiver.length - before, onPath.length];
+    const close = () => receiver.sendClose(ascii('the page is going'));
+    // Cut off at the first send, then at the second, then not at all.
+    expect(close).toThrow('cut off');
+    expect(gone()).toEqual([0, 0]);
+    cut = 'path';
+    close();
+    expect(gone()).toEqual([1, 0]);
+    cut = undefined;
+    expect(() => receiver.sendClose(ascii('something else'))).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    expect(gone()).toEqual([1, 0]);
+    close();
+    expect(gone()).toEqual([1, 1]);
+    close();
+    expect(gone()).toEqual([1, 1]);
+    expect(new TextDecoder().decode(await sender.closeReceived)).toBe('the page is going');
+  });
+
   it('close() lets everything go: its own calls refused, the other side told by its data channel closing', async () => {
     const t = await transfer(provider);
     const { receiver, sender } = channels(t);

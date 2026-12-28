@@ -429,6 +429,22 @@ describe.each(PROVIDERS)('the out-of-band close, on %s', (_name, provider) => {
     expect((await failure(async () => gone.seal(Uint8Array.of(1)))).code).toBe('INVALID_ARGUMENT');
   });
 
+  it('the same close sealed again is the same frame; a different one, longer, shorter or changed, is refused; and after forget() neither is sealed', async () => {
+    const keys = await closeKeys(provider);
+    const sender = closeChannel({ keys, role: 'sender' });
+    const body = Uint8Array.of(1, 2, 3);
+    const frame = hex(sender.seal(body));
+    // The caller's own bytes, changed after: the frame stands.
+    body[0] = 9;
+    expect(hex(sender.seal(Uint8Array.of(1, 2, 3)))).toBe(frame);
+    for (const other of [body, Uint8Array.of(1, 2), Uint8Array.of(1, 2, 3, 0), new Uint8Array(0)]) {
+      expect((await failure(async () => sender.seal(other))).code).toBe('INVALID_ARGUMENT');
+    }
+    expect(hex(sender.seal(Uint8Array.of(1, 2, 3)))).toBe(frame);
+    sender.forget();
+    expect((await failure(async () => sender.seal(Uint8Array.of(1, 2, 3)))).code).toBe('INVALID_ARGUMENT');
+  });
+
   it('a close is sealed and opened at once: each answers with bytes, never a promise', async () => {
     const keys = await closeKeys(provider);
     const frame = closeChannel({ keys, role: 'sender' }).seal(Uint8Array.of(3, 0, 0));

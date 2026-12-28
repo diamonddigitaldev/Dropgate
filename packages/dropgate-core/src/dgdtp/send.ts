@@ -210,6 +210,8 @@ export class SenderSession {
   #peerStatus: PeerStatus | undefined;
   /** The receiver's CLOSE has been heard: another is ignored. */
   #peerClosed = false;
+  /** This side's CLOSE as the app closes: made once, the same on every call. */
+  #leaving: CloseMessage | undefined;
   /** The end is done: the receiver told, and the channel let go (#letGo()). */
   #ended = false;
   readonly #settled = deferred<void>();
@@ -362,6 +364,13 @@ export class SenderSession {
       return;
     }
     void this.#end({ state: 'cancelled', by: 'self' }, { reason: 'USER_CANCELLED' });
+  }
+
+  /** The receiver told that the app is closing, before this returns and before the session ends. Called again, it sends only what a call cut off part-way hadn't. */
+  tellLeaving(): void {
+    if (this.#phase === 'ended' || this.#peerClosed) return;
+    this.#leaving ??= { type: 'close', operationId: this.#host.provider.randomBytes(16), reason: 'APP_CLOSED' };
+    this.#link.sealClose(this.#leaving);
   }
 
   /** Ends the session with `outcome`, the receiver told with `close`: the send has ended. Resolves once it's told. */
@@ -872,7 +881,7 @@ export class SenderSession {
     // The receiver is told first, before anything else is done: a page that's going has about a millisecond (DGDTP.md).
     // It has ended already if its CLOSE was heard: nothing more to tell it.
     const telling = close && !this.#peerClosed
-      ? this.#link.closeWith({ type: 'close', operationId: this.#host.provider.randomBytes(16), ...close })
+      ? this.#link.closeWith(this.#leaving ?? { type: 'close', operationId: this.#host.provider.randomBytes(16), ...close })
       : undefined;
     // Ending while reconnecting, its close may have no path to go on yet: kept for the next (#letGo()). Not once the
     // window has run out, or the files are saved.
@@ -1071,8 +1080,15 @@ export class DirectSender implements SessionHost {
     this.#finish({ state: 'cancelled', by: 'self' });
   }
 
-  /** The app is closing: every receiver told (CLOSE, APP_CLOSED, both ways, best effort), and the send ends cancelled. */
+  /**
+   * The app is closing: every receiver told (CLOSE, APP_CLOSED, both ways,
+   * best effort), and the send ends cancelled. Called again after a call that
+   * was cut off part-way (Firefox closing a tab), it finishes it.
+   */
   appClosed(): void {
+    if (this.#ended) return;
+    // Told before anything changes here, so a call cut off while telling can be made again.
+    for (const session of this.#sessions) session.tellLeaving();
     this.#finish({ state: 'cancelled', by: 'self' }, { reason: 'APP_CLOSED' });
   }
 

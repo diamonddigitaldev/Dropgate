@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { webCryptoProvider, type CryptoProvider } from '../src/crypto/index.js';
 import { connectByCode, connectByLink, openRoom, type HelloOptions, type SecureChannel } from '../src/dgdtp/channel.js';
@@ -875,6 +875,35 @@ describe('CLOSE: one way to end', () => {
       else expect(atTold[0]).toBe(1);
       const [r, s] = await Promise.all([receiver.done, run.sender.done]);
       expect(side === 'sender' ? r : s).toMatchObject({ state: 'failed', error: { code: 'PEER_CLOSED' } });
+    }
+  });
+
+  it('appClosed() again after a call that was cut off as it told the other side, before the CLOSE went or just after: it ends, one CLOSE sent, and the other side reads it', async () => {
+    for (const side of ['receiver', 'sender'] as const) {
+      for (const cut of ['before', 'after'] as const) {
+        const run = await direct([memoryFile('a.bin', patterned(6 * MiB, 67))]);
+        const { receiver } = await run.receive();
+        await receiver.accept({ sink: new MemorySink() });
+        await until(() => run.sender.canPause && receiver.canPause, 'transferring');
+        // Held, so the transfer can't finish in the meantime.
+        receiver.pause();
+        await until(() => run.sender.pausedBy === 'peer', 'the sender held');
+        const closing = side === 'sender' ? run.sender : receiver;
+        const sealClose = Link.prototype.sealClose;
+        vi.spyOn(Link.prototype, 'sealClose').mockImplementationOnce(function (this: Link, message) {
+          if (cut === 'after') sealClose.call(this, message);
+          throw new Error('cut off');
+        });
+        expect(() => closing.appClosed()).toThrow('cut off');
+        expect(closesSent(run.rendezvous)[side]).toBe(cut === 'after' ? 1 : 0);
+        closing.appClosed();
+        expect(closesSent(run.rendezvous)[side]).toBe(1);
+        closing.appClosed();
+        const [r, s] = await Promise.all([receiver.done, run.sender.done]);
+        expect(said(side === 'sender' ? s : r)).toBe('cancelled by self');
+        expect(side === 'sender' ? r : s).toMatchObject({ state: 'failed', error: { code: 'PEER_CLOSED' } });
+        expect(closesSent(run.rendezvous)[side]).toBe(1);
+      }
     }
   });
 

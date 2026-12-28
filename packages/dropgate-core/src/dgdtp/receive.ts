@@ -216,6 +216,8 @@ export class DirectReceiver {
   #peerStatus: PeerStatus | undefined;
   /** The other side's CLOSE has been heard: another is ignored. */
   #peerClosed = false;
+  /** This side's CLOSE as the app closes: made once, the same on every call. */
+  #leaving: CloseMessage | undefined;
   /** A CLOSE heard while the files were being finished, answered once they are. */
   #pendingClose: CloseMessage | undefined;
 
@@ -564,13 +566,20 @@ export class DirectReceiver {
   /**
    * The app is closing (a page hidden for good, the desktop quitting): the
    * sender told (CLOSE, APP_CLOSED, both ways, best effort), and this side
-   * ends cancelled.
+   * ends cancelled. Called again after a call that was cut off part-way
+   * (Firefox closing a tab), it finishes it.
    */
   appClosed(): void {
     if (this.#phase === 'result') {
       // Saved; and with the app going, nothing lingers.
       void this.#end({ state: 'completed', assurance: this.#assurance });
       return;
+    }
+    if (this.#phase === 'ended') return;
+    if (!this.#peerClosed && !this.#outcome) {
+      // Told before anything changes here, so a call cut off while telling can be made again.
+      this.#leaving ??= { type: 'close', operationId: this.#provider.randomBytes(16), reason: 'APP_CLOSED' };
+      this.#link.sealClose(this.#leaving);
     }
     void this.#end({ state: 'cancelled', by: 'self' }, { reason: 'APP_CLOSED' });
   }
@@ -1060,7 +1069,7 @@ export class DirectReceiver {
     // It has ended already if its CLOSE was heard: nothing more to tell it.
     // Settled already if it was lingering: what's left is letting go.
     const telling = close && !this.#peerClosed && !this.#outcome
-      ? this.#link.closeWith({ type: 'close', operationId: this.#provider.randomBytes(16), ...close })
+      ? this.#link.closeWith(this.#leaving ?? { type: 'close', operationId: this.#provider.randomBytes(16), ...close })
       : undefined;
     // Ending while reconnecting, that close may have no path to go on yet: kept for the next (#letGo()). Not once the
     // window has run out.

@@ -248,8 +248,9 @@ export interface SecureChannel {
   /**
    * This side's one out-of-band close, sealed and handed to the rendezvous
    * before this returns: `body` at most 509 bytes. It still goes once the
-   * data channel has gone, until `close()`. INVALID_ARGUMENT for a second
-   * or one too long; the attempt's error once the channel has ended.
+   * data channel has gone, until `close()`. The same body again sends only
+   * what a call cut off part-way hadn't. INVALID_ARGUMENT for a different
+   * one or one too long; the attempt's error once the channel has ended.
    */
   sendClose(body: Uint8Array): void;
   /**
@@ -491,8 +492,10 @@ class Attempt {
   #closeSecret: Uint8Array<ArrayBuffer> | undefined;
   /** This side's close, once sent: it goes again on each new path. A CLOSE record, nothing secret. */
   #sentClose: Uint8Array<ArrayBuffer> | undefined;
-  /** The transfer room's path now, and its close keys. */
-  #pathClose: { close: CloseChannel; send: (frame: Uint8Array) => void } | undefined;
+  /** That close has gone on the attempt's own pipe. */
+  #closeOnPipe = false;
+  /** The transfer room's path now, its close keys, and whether this side's close has gone on it. */
+  #pathClose: { close: CloseChannel; send: (frame: Uint8Array) => void; sent: boolean } | undefined;
   /** Where this side's signalling goes once the transfer room's path carries it (tier 1). */
   #route: ((message: SignalMessage) => Promise<boolean>) | undefined;
   #peerState: PeerState | undefined;
@@ -911,7 +914,11 @@ class Attempt {
         // A body too long is refused before anything is used up.
         const frame = close.seal(body);
         attempt.#sentClose = new Uint8Array(body);
-        attempt.#pipe.send(frame);
+        // Noted once sent: cut off before, it goes on the next call.
+        if (!attempt.#closeOnPipe) {
+          attempt.#pipe.send(frame);
+          attempt.#closeOnPipe = true;
+        }
         attempt.#sendOnPath();
       },
       closeReceived: this.closeReceived,
@@ -965,7 +972,7 @@ class Attempt {
       throw ended();
     }
     this.#pathClose?.close.forget();
-    const route = { close, send: (frame: Uint8Array) => path.send(frame) };
+    const route = { close, send: (frame: Uint8Array) => path.send(frame), sent: false };
     this.#pathClose = route;
     this.#sendOnPath();
     return (frame: Uint8Array) => {
@@ -1001,11 +1008,12 @@ class Attempt {
   #sendOnPath(): void {
     const route = this.#pathClose;
     const body = this.#sentClose;
-    if (!route || !body) return;
+    if (!route || !body || route.sent) return;
     try {
       route.send(route.close.seal(body));
+      route.sent = true;
     } catch {
-      // Sent on this path already, or the path has gone: the next path takes it.
+      // The path has gone: the next path takes it.
     }
   }
 
