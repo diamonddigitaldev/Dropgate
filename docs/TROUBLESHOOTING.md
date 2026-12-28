@@ -98,7 +98,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **"Download Handed Over"** / **"Check your browser's downloads."**: the encrypted file was kept in memory, checked, and handed to the browser to save. Look in the browser's list of downloads; it's saved under its own name.
 - **"Download Failed"** / **"Your browser may have run out of memory."** after an encrypted download over plain HTTP: reading the file back from memory failed, so it wasn't handed over. Close other tabs and press **Try Again**, or use HTTPS or the desktop app, which write to disk as they go.
 - An unencrypted upload's page over plain HTTP from another machine hands each file to the browser to download itself, with no size limit, so several files come as separate downloads, with no ZIP.
-- **"Download Link Outdated"** / **"This server can't open links from older versions of Dropgate."**: the link was made by Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=`. A Dropgate 4 server can't open it: the sender needs to update and send the files again.
+- **"Download Link Outdated"** / **"This server can't open links from older versions of Dropgate."**: the link was made by Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=` (or `%3D`, as some chat apps write it). A Dropgate 4 server can't open it: the sender needs to update and send the files again.
 
 ## 5) P2P issues (Direct transfer)
 
