@@ -4,7 +4,7 @@ import { crc32 as zlibCrc32 } from 'node:zlib';
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { nobleProvider, webCryptoProvider, type CryptoProvider, type NamedCryptoProvider } from '../src/crypto/index.js';
-import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../src/crypto/chunk-cipher.js';
+import { blobInTurns, COPY_PIECE_BYTES, CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../src/crypto/chunk-cipher.js';
 import { answerChunk, type ChunkRequest } from '../src/crypto/chunk-worker.js';
 import { createObject, openObject, chunkNonce, type ObjectWriter } from '../src/object/index.js';
 import { DropgateClient } from '../src/index.js';
@@ -526,6 +526,95 @@ describe("A crypto worker that can't be used", () => {
     } finally {
       ticks.stop();
     }
+  });
+});
+
+describe('A big chunk', () => {
+  const BIG = COPY_PIECE_BYTES * 2 + 5;
+  const big = () => fileBytes(BIG, 40);
+
+  /**
+   * The most bytes copied here with `set()` between two turns while `run` ran, the worker's own left out.
+   * A turn is a message to itself, here delivered as a task of its own.
+   */
+  async function mostCopied(run: () => Promise<void>): Promise<number> {
+    let turn = 0;
+    vi.stubGlobal('MessageChannel', class {
+      port1 = { onmessage: () => {}, close() {} };
+      port2 = { postMessage: () => setImmediate(() => { turn++; this.port1.onmessage(); }), close() {} };
+    });
+    const real = Uint8Array.prototype.set;
+    const copied = new Map<number, number>();
+    const spy = vi.spyOn(Uint8Array.prototype, 'set').mockImplementation(function set(this: Uint8Array, from: ArrayLike<number>, at?: number) {
+      if (!crcHere.inWorker) copied.set(turn, (copied.get(turn) ?? 0) + from.length);
+      real.call(this, from, at);
+    });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    expect([...copied.values()].reduce((sum, n) => sum + n, 0), 'the copies were seen').toBeGreaterThanOrEqual(BIG);
+    return Math.max(...copied.values());
+  }
+
+  it('goes to the worker as a copy made with a turn between its pieces, the digest the same', async () => {
+    const cipher = workerCipher(fakeWorkers());
+    const bytes = big();
+    let digest = '';
+    expect(await mostCopied(async () => { digest = Buffer.from(await cipher.digest(bytes)).toString('hex'); })).toBeLessThanOrEqual(COPY_PIECE_BYTES);
+    expect(digest).toBe(sha256(bytes));
+  });
+
+  it('is put together from the pieces that came with turns between, in order, the bytes the same', async () => {
+    const provider: NamedCryptoProvider = noble;
+    const bytes = big();
+    const { writer, object } = await sealAll(provider, inlineChunks(provider), bytes, { chunkSize: BIG });
+    const cipher = workerCipher(fakeWorkers());
+    const opened = await openObject(provider, { secret: writer.secret(), header: writer.header, meta: writer.meta, size: object.byteLength, cipher });
+    const pieces = function* () {
+      for (let i = 0; i < object.byteLength; i += 700_001) yield object.subarray(i, i + 700_001);
+    };
+    const out: Uint8Array[] = [];
+    // The end of putting it together and the start of the worker's copy may share a turn.
+    expect(await mostCopied(async () => { for await (const { plaintext } of opened.read(pieces())) out.push(plaintext); })).toBeLessThanOrEqual(COPY_PIECE_BYTES * 2);
+    expect(sha256(Buffer.concat(out).subarray(0, BIG))).toBe(sha256(bytes));
+  });
+
+  it('goes into the Blob that is sent with a turn between its pieces, the bytes the same', async () => {
+    const bytes = big();
+    let turn = 0;
+    const copied: Array<[number, number]> = [];
+    const RealBlob = globalThis.Blob;
+    vi.stubGlobal('MessageChannel', class {
+      port1 = { onmessage: () => {}, close() {} };
+      port2 = { postMessage: () => setImmediate(() => { turn++; this.port1.onmessage(); }), close() {} };
+    });
+    vi.stubGlobal('Blob', class extends RealBlob {
+      constructor(parts: BlobPart[] = [], options?: BlobPropertyBag) {
+        super(parts, options);
+        for (const part of parts) if (ArrayBuffer.isView(part)) copied.push([turn, part.byteLength]);
+      }
+    });
+    let blob: Blob;
+    try {
+      blob = await blobInTurns(bytes);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(copied).toEqual([[0, COPY_PIECE_BYTES], [1, COPY_PIECE_BYTES], [2, 5]]);
+    expect(sha256(new Uint8Array(await blob.arrayBuffer()))).toBe(sha256(bytes));
+  });
+
+  it('is done here if the worker stops while it is being copied', async () => {
+    const fake = fakeWorkers({ kind: 'errors', answers: 0 });
+    const cipher = workerCipher(fake);
+    const small = fileBytes(C, 41);
+    const bytes = big();
+    const digests = await Promise.all([cipher.digest(small), cipher.digest(bytes)]);
+    expect(digests.map((d) => Buffer.from(d).toString('hex'))).toEqual([small, bytes].map(sha256));
+    expect(fake.log.received.length, 'only the small one was sent').toBe(1);
   });
 });
 

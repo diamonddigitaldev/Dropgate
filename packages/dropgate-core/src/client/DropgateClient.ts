@@ -55,7 +55,7 @@ import { mbToBytes, estimateUploadBytes } from '../utils/size.js';
 import { bytesToBase64url, base64urlToBytes } from '../utils/base64.js';
 import { cryptoProvider } from '../crypto/index.js';
 import type { CryptoProvider } from '../crypto/index.js';
-import { CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../crypto/chunk-cipher.js';
+import { blobInTurns, COPY_PIECE_BYTES, CryptoWorker, inlineChunks, type ChunkCipher, type WorkerClass } from '../crypto/chunk-cipher.js';
 import { OperationCredentials, credentialExpired, isCredentialFailure } from '../credentials.js';
 import type { CredentialProvider } from '../credentials.js';
 import { StreamingZipWriter, writeChunkWithCrc } from '../zip/stream-zip.js';
@@ -1326,15 +1326,20 @@ export class DropgateClient {
         }
         // Bounded reads: each file's part of the chunk, and no more of it.
         let body: Uint8Array<ArrayBuffer>;
-        if (parts.length === 1 && !writer) {
+        if (parts.length === 1 && !writer && parts[0].length <= COPY_PIECE_BYTES) {
           body = await readRange(sources[parts[0].file], parts[0].offset, parts[0].offset + parts[0].length);
         } else {
           // The rest of an encrypted chunk is padding, which is zero bytes.
           const plaintext = new Uint8Array(layout.chunkLength(i));
           let at = 0;
           for (const part of parts) {
-            plaintext.set(await readRange(sources[part.file], part.offset, part.offset + part.length), at);
-            at += part.length;
+            // A piece at a time: a big chunk read whole, then copied whole, would hold a page's thread.
+            for (let read = 0; read < part.length;) {
+              const length = Math.min(part.length - read, COPY_PIECE_BYTES);
+              plaintext.set(await readRange(sources[part.file], part.offset + read, part.offset + read + length), at);
+              read += length;
+              at += length;
+            }
           }
           body = writer ? await writer.seal(i, plaintext) : plaintext;
         }
@@ -1353,7 +1358,7 @@ export class DropgateClient {
               'Content-Digest': `sha-256=:${digest}:`,
               'Dropgate-Upload': uploadId,
             },
-            body: new Blob([body]),
+            body: await blobInTurns(body),
           },
           { policy: p.policy, window, timeoutMs: timeouts.chunkMs ?? 60000, signal: p.pausing.signal, cancelled: p.signal, progress, chunkIndex: i, credentials: p.credentials },
         );

@@ -776,6 +776,37 @@ describe('The upload handle', () => {
 });
 
 describe('File sources', () => {
+  it('a big chunk is read, and copied into what is sent, at most 16 MiB at a time, each file from its own start', async () => {
+    const MiB = 1024 * 1024;
+    const server = fakeServer({ chunkSize: 40 * MiB });
+    const contents = [3 * MiB + 1, 50 * MiB].map((size, i) => Uint8Array.from({ length: 251 }, (_, n) => (n * (i + 3)) % 251)
+      .reduce((all, byte, n) => { for (let at = n; at < size; at += 251) all[at] = byte; return all; }, new Uint8Array(size)));
+    const reads: string[] = [];
+    const files = contents.map((bytes, i) => readingSource(bytes, `f${i}.bin`, i, reads));
+    const copied: number[] = [];
+    const RealBlob = globalThis.Blob;
+    vi.stubGlobal('Blob', class extends RealBlob {
+      constructor(parts: BlobPart[] = [], options?: BlobPropertyBag) {
+        super(parts, options);
+        for (const part of parts) if (ArrayBuffer.isView(part)) copied.push(part.byteLength);
+      }
+    });
+    try {
+      const outcome = await createClient(server.fetchFn).hosted.upload({ files, lifetimeMs: 60_000, encrypt: false }).result;
+      expect(outcome.status === 'failed' ? outcome.error : outcome.status).toBe('completed');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const first = 40 * MiB - contents[0].length;
+    expect(reads).toEqual([
+      `0:0-${contents[0].length}`,
+      `1:0-${16 * MiB}`, `1:${16 * MiB}-${32 * MiB}`, `1:${32 * MiB}-${first}`,
+      `1:${first}-${50 * MiB}`,
+    ]);
+    expect(copied, "each chunk's pieces").toEqual([16 * MiB, 16 * MiB, 8 * MiB, 13 * MiB + 1]);
+    expect(Buffer.concat(server.chunkBodies).equals(Buffer.concat(contents))).toBe(true);
+  });
+
   it('a FileSource is read in bounded ranges, one chunk at a time, and what it gives is what is sent', async () => {
     const server = fakeServer();
     const bytes = Uint8Array.from({ length: CHUNK_SIZE * 2 + 1 }, (_, i) => (i * 7) % 251);
