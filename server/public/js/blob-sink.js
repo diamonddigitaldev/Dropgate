@@ -24,6 +24,20 @@ export const couldntKeep = (error) => error?.keptInMemory === true || DropgateEr
 /** The bytes kept as one Blob each, so no single piece of memory has to hold the whole file. */
 export const PART_BYTES = 16 * 1024 * 1024;
 
+/**
+ * A turn for the page to paint and take input: a message to itself, which a
+ * background tab doesn't slow as it does a timer.
+ */
+const turn = () => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    port1.close();
+    resolve();
+  };
+  port2.postMessage(null);
+  port2.close();
+});
+
 /** How long the browser has to start saving a file handed to it, before its address is let go. */
 export const HAND_OVER_MS = 60_000;
 
@@ -103,14 +117,21 @@ export function keepInMemory() {
   keeping.add(drop);
 
   const sink = {
-    write(chunk) {
-      if (closed) throw new Error('The download was already finished.');
-      // A copy: the bytes core hands over may be reused once this returns.
-      const copy = chunk.slice();
-      pending.push(copy);
-      pendingBytes += copy.length;
-      written += copy.length;
-      if (pendingBytes >= PART_BYTES) flush();
+    async write(chunk) {
+      let at = 0;
+      do {
+        // A chunk can be several parts. Copying them all, and again into their
+        // Blobs, in one go would hold the page.
+        if (at > 0) await turn();
+        if (closed) throw new Error('The download was already finished.');
+        // A copy: the bytes core hands over may be reused once this is done.
+        const copy = chunk.slice(at, at + PART_BYTES - pendingBytes);
+        pending.push(copy);
+        pendingBytes += copy.length;
+        written += copy.length;
+        at += copy.length;
+        if (pendingBytes >= PART_BYTES) flush();
+      } while (at < chunk.length);
     },
     close() {
       flush();

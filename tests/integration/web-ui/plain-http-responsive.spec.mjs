@@ -13,7 +13,8 @@
 //   as one ZIP, and an encrypted upload, never hold the page more than 250 ms
 //   at a time, and the page makes its worker from /js/dropgate-core-worker.js.
 // - Without the worker, each holds it for longer, in every browser: the same
-//   flow, on a page whose client doesn't name it.
+//   flow, on a page whose client doesn't name it, and whose core and sink
+//   copy each chunk whole, not in pieces with turns between.
 // - A download comes in windows of whole chunks, one at a time under one
 //   lease: the first from byte 0, the rest with the lease and If-Range.
 // - Every file comes back byte for byte.
@@ -62,7 +63,7 @@ const at = (origin, link) => {
  * A new page whose thread is watched from its first script: start() begins,
  * and stop() gives the longest it was held, as the longest gap between two
  * ticks of a 50 ms interval, less the 50 ms. With `worker` false, its client
- * is made without the crypto worker; with `turns` false, its core never gives
+ * is made without the crypto worker, and copies each chunk whole; with `turns` false, its core never gives
  * the page a turn in a direct transfer. `workers` lists the workers it makes.
  */
 async function watchedPage(context, { worker = true, turns = true } = {}) {
@@ -95,6 +96,17 @@ async function watchedPage(context, { worker = true, turns = true } = {}) {
             if (!source.includes(named)) throw new Error("page-common.js doesn't name the crypto worker as this test expects.");
             await route.fulfill({ response: res, body: source.replace(named, '') });
         });
+        for (const [script, piece, whole] of [
+            ['dropgate-core.js', 'var COPY_PIECE_BYTES = 16 * 1024 * 1024;', 'var COPY_PIECE_BYTES = Infinity;'],
+            ['blob-sink.js', 'if (at > 0) await turn();', ''],
+        ]) {
+            await page.route(`**/js/${script}`, async (route) => {
+                const res = await route.fetch();
+                const source = await res.text();
+                if (!source.includes(piece)) throw new Error(`${script} doesn't copy in pieces as this test expects.`);
+                await route.fulfill({ response: res, body: source.replace(piece, whole) });
+            });
+        }
     }
     if (!turns) {
         await page.route('**/js/dropgate-core.js', async (route) => {
