@@ -13,7 +13,7 @@ test.use({ viewport: { width: 393, height: 852 } });
 
 /** The home page's cards, and what each says under its title. */
 const HOME = [
-    '#progressSub', '#progressNote', '#p2pWaitSub', '#p2pCodeNote', '#shareSub',
+    '#progressSub', '#progressNote', '#progressBytes', '#p2pWaitSub', '#p2pCodeNote', '#p2pLinkLabel', '#shareSub',
     '#inviteCard h2 + .text-body-secondary', '#numberAdmin', '#numberCard .small.text-body-secondary', '#inviteInvalidCard h2 + .text-body-secondary',
 ];
 
@@ -58,7 +58,7 @@ const linesOf = (line) => line.evaluate(async (el) => {
     el.style.textWrap = '';
     const even = lines();
 
-    const name = `${'a-name-with-no-space-in-it-'.repeat(8)}.bin`;
+    const name = `${'anamewithnowheretobreak'.repeat(8)}.bin`;
     say(`Saved as "${name}".`);
     const over = el.scrollWidth > el.clientWidth;
 

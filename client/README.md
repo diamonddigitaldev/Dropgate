@@ -185,7 +185,7 @@ On a server that allows it, **Pause** sits beside **Cancel** on an upload or a d
 
 ### Deleting an Upload
 
-A finished upload has **Delete**, which asks first, then deletes it from the server at once: its link stops working, and the upload says "Deleted from the server." **Delete** is there until you remove the upload or quit: what deletes it, its manage token, is kept in the app's memory until then, and never written anywhere.
+A finished upload has **Delete**, which asks first, then deletes it from the server at once: its link stops working, and the upload says "Deleted from the server." You can delete it until you remove it from the list or quit: what deletes it, its manage token, is kept in the app's memory until then, and never written anywhere.
 
 ### Several at Once
 
