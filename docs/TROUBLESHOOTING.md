@@ -98,7 +98,7 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - **"Download Handed Over"** / **"Check your browser's downloads."**: the encrypted file was kept in memory, checked, and handed to the browser to save. Look in the browser's list of downloads; it's saved under its own name.
 - **"Download Failed"** / **"Your browser may have run out of memory."** after an encrypted download over plain HTTP: reading the file back from memory failed, so it wasn't handed over. Close other tabs and press **Try Again**, or use HTTPS or the desktop app, which write to disk as they go.
 - An unencrypted upload's page over plain HTTP from another machine hands each file to the browser to download itself, with no size limit, so several files come as separate downloads, with no ZIP.
-- **A link that says it's from an older version** was made by Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. A Dropgate 4 server can't open it: the sender needs to update and send the files again.
+- **"Download Link Outdated"** / **"This server can't open links from older versions of Dropgate."**: the link was made by Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=` (or `%3D`, as some chat apps write it). A Dropgate 4 server can't open it: the sender needs to update and send the files again.
 
 ## 5) P2P issues (Direct transfer)
 
@@ -247,8 +247,8 @@ If clients see “Too many requests”:
 
 **A pasted link isn't taken**
 - **Download** takes a link to an upload, `https://<server>/<id>`, with `#` and its key after it when it's encrypted.
-- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link: open it in your browser instead, on the server's Web UI.
-- **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. Ask its sender to update and send the files again.
+- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link (`/p2p#<key>`): open it in your browser instead, on the server's Web UI.
+- **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=` (or `%3D`, as some chat apps write it). Ask its sender to update and send the files again.
 - **"That isn't a Dropgate link."** Anything else, such as a link with a query, or one to a page that isn't an upload's.
 
 **"<adapter> isn't connected", or "Failed: <adapter> isn't connected."**

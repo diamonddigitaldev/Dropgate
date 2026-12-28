@@ -10,10 +10,6 @@
   border-color: var(--bs-danger) !important;
 }
 
-#icon-container .material-icons-round {
-  font-size: 3rem;
-}
-
 /* Muted by its secondary text colour alone: faded further, it was under AA on light. */
 #help-statement {
   font-size: 0.875rem;

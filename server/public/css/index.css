@@ -199,21 +199,6 @@ select:disabled {
   vertical-align: -4px;
 }
 
-/* Progress icon size */
-#progressIcon .material-icons-round {
-  font-size: 48px;
-}
-
-/* Status card icons */
-#icon-container .material-icons-round,
-.text-primary .material-icons-round,
-.text-success .material-icons-round,
-.text-danger .material-icons-round,
-.text-warning .material-icons-round {
-  font-size: 48px;
-  line-height: 1;
-}
-
 /* Drop zone icon */
 .drop-icon {
   font-size: 48px;
@@ -350,13 +335,38 @@ select:disabled {
   white-space: nowrap;
 }
 
-/* The menu, under the button and level with its right edge. */
+/* The menu, under the button and level with its right edge. It looks as
+   Bootstrap's dropdown menu does, without its class (index.ejs says why), and
+   gives Bootstrap's items, header and divider the values they take from it. */
 .acct-dropdown {
+  --bs-dropdown-divider-bg: var(--bs-border-color-translucent);
+  --bs-dropdown-divider-margin-y: 0.5rem;
+  --bs-dropdown-link-color: var(--bs-body-color);
+  --bs-dropdown-link-hover-color: var(--bs-body-color);
+  --bs-dropdown-link-hover-bg: var(--bs-tertiary-bg);
+  --bs-dropdown-link-active-color: #fff;
+  --bs-dropdown-link-active-bg: #0d6efd;
+  --bs-dropdown-item-padding-x: 1rem;
+  --bs-dropdown-item-padding-y: 0.25rem;
+  --bs-dropdown-header-padding-x: 1rem;
+  --bs-dropdown-header-padding-y: 0.5rem;
+  position: absolute;
+  z-index: 1000;
   right: 0;
-  left: auto;
   top: calc(100% + 4px);
+  display: none;
   min-width: 15rem;
   max-width: 20rem;
+  padding: 0.5rem 0;
+  text-align: left;
+  background-color: var(--bs-body-bg);
+  background-clip: padding-box;
+  border: var(--bs-border-width) solid var(--bs-border-color-translucent);
+  border-radius: var(--bs-border-radius);
+}
+
+.acct-dropdown.show {
+  display: block;
 }
 
 .acct-dropdown .dropdown-header {
@@ -385,13 +395,6 @@ select:disabled {
 .invite-card {
   max-width: 560px;
   margin-inline: auto;
-}
-
-.card-glyph .material-icons-round,
-.text-primary.card-glyph .material-icons-round,
-.text-success.card-glyph .material-icons-round,
-.text-danger.card-glyph .material-icons-round {
-  font-size: 36px;
 }
 
 .number-group {

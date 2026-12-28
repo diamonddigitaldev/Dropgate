@@ -31,7 +31,8 @@
           <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenuList">
             <span class="material-icons-round" aria-hidden="true">account_circle</span><span class="acct-name" id="accountName">Account</span><span class="material-icons-round" aria-hidden="true">expand_more</span>
           </button>
-          <div class="dropdown-menu acct-dropdown" id="accountMenuList">
+          <%# Not Bootstrap's dropdown-menu: its script takes the keys of every one, and fails with no toggle of its own. %>
+          <div class="acct-dropdown" id="accountMenuList">
             <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
             <div role="menu" aria-labelledby="accountSignedInAs">
               <% if (accountsView) { %>
@@ -226,7 +227,7 @@
         <%# The invite view (account.js): an invite's link, /invite#<secret>, opens the home page with this in place of its cards. %>
         <div id="inviteCard" class="card shadow-sm mt-4 border border-primary invite-card" hidden>
           <div class="card-body p-4 text-center">
-            <div class="text-primary mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">person_add</span></div>
+            <div class="text-primary mb-2"><span class="material-icons-round" aria-hidden="true">person_add</span></div>
             <h2 class="h5 mb-2">You&#39;re Invited</h2>
             <div class="text-body-secondary">Accept to get an account on <%= serverName %>.</div>
             <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
@@ -239,7 +240,7 @@
         <%# The new account's number, once, after Accept or Redeem Invite: a form, so a password manager can keep it as this server's. %>
         <div id="numberCard" class="card shadow-sm mt-4 border border-success invite-card" hidden>
           <form class="card-body p-4 text-center" id="numberForm" novalidate>
-            <div class="text-success mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">check_circle</span></div>
+            <div class="text-success mb-2"><span class="material-icons-round" aria-hidden="true">check_circle</span></div>
             <h2 class="h5 mb-2">Your Account Number</h2>
             <div class="text-body-secondary" id="numberAdmin" hidden>You&#39;re an admin of <%= serverName %>.</div>
             <input type="text" class="visually-hidden" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly data-server-address />
@@ -256,7 +257,7 @@
 
         <div id="inviteInvalidCard" class="card shadow-sm mt-4 border border-danger invite-card" hidden>
           <div class="card-body p-4 text-center">
-            <div class="text-danger mb-2 card-glyph"><span class="material-icons-round" aria-hidden="true">link_off</span></div>
+            <div class="text-danger mb-2"><span class="material-icons-round" aria-hidden="true">link_off</span></div>
             <h2 class="h5 mb-2">Invite Invalid</h2>
             <div class="text-body-secondary">Ask for a new one.</div>
             <button class="btn btn-secondary mt-3" id="inviteInvalidContinue" type="button">Continue</button>
