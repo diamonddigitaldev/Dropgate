@@ -795,6 +795,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** A link's shape, as the page can tell it: an upload's, a direct transfer's or a code, one an older Dropgate made, or none. */
         function linkKind(value) {
+            // Dropgate 3's direct transfer has its code in the path; today's link is /p2p, with its key after the #.
+            if (/^https?:\/\/[^/\s?#@]+\/p2p\/[a-z]{4}-?\d{4}\/?(?:[?#].*)?$/i.test(value)) return 'older';
             if (/^[a-z]{4}-?\d{4}$/i.test(value) || /^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
             const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
             if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';

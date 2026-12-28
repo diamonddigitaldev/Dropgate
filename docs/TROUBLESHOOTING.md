@@ -247,8 +247,8 @@ If clients see “Too many requests”:
 
 **A pasted link isn't taken**
 - **Download** takes a link to an upload, `https://<server>/<id>`, with `#` and its key after it when it's encrypted.
-- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link: open it in your browser instead, on the server's Web UI.
-- **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), or a single file's whose key after the `#` is 44 characters ending in `=`. Ask its sender to update and send the files again.
+- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link (`/p2p#<key>`): open it in your browser instead, on the server's Web UI.
+- **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=`. Ask its sender to update and send the files again.
 - **"That isn't a Dropgate link."** Anything else, such as a link with a query, or one to a page that isn't an upload's.
 
 **"<adapter> isn't connected", or "Failed: <adapter> isn't connected."**

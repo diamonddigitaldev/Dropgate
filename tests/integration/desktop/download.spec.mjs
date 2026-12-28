@@ -87,10 +87,10 @@ test('a download saves its file even when its first open reaches the file servic
     expect(summary(fs.readFileSync(path.join(desktop.downloads, file.name)))).toEqual(summary(file.buffer));
 });
 
-test('a code or a direct transfer\'s link says direct transfers come later; a link that isn\'t Dropgate\'s is refused; neither makes a download', async ({ desktop, server }) => {
+test('a code or a direct transfer\'s link says direct transfers come later; one from Dropgate 3 says so; a link that isn\'t Dropgate\'s is refused; none makes a download', async ({ desktop, server }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    for (const typed of ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${'k'.repeat(43)}`, `${server.baseUrl}/p2p/ABCD-1234`]) {
+    for (const typed of ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${'k'.repeat(43)}`]) {
         await addLink(window, typed);
         await expect(window.getByText('Only links to uploads work here for now.').last(), typed).toBeVisible();
     }
@@ -98,8 +98,15 @@ test('a code or a direct transfer\'s link says direct transfers come later; a li
         await addLink(window, typed);
         await expect(window.getByText("That isn't a Dropgate link.").last(), typed).toBeVisible();
     }
-    await addLink(window, `${server.baseUrl}/b/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae#${'k'.repeat(43)}`);
-    await expect(window.getByText("This app can't open links from older versions of Dropgate.")).toBeVisible();
+    // Dropgate 3's: a direct transfer's has its code in the path, where today's has a key after the #.
+    const older = [`${server.baseUrl}/p2p/ABCD-1234`, `${server.baseUrl}/p2p/abcd-1234`, `${server.baseUrl}/b/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae#${'k'.repeat(43)}`];
+    const said = window.getByText("This app can't open links from older versions of Dropgate.");
+    for (const typed of older) {
+        await addLink(window, typed);
+        await expect(said, typed).toBeVisible();
+        // Gone at once, so the next one's is its own.
+        await said.evaluate((el) => el.remove());
+    }
     await expect(downloadCards(window)).toHaveCount(0);
     expect(routes(server).filter((r) => r.startsWith('GET /api/v4/objects')), 'requests about uploads').toEqual([]);
 });
