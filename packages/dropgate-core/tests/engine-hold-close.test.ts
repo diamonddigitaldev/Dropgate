@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { webCryptoProvider, type CryptoProvider } from '../src/crypto/index.js';
 import { connectByCode, connectByLink, openRoom, type HelloOptions, type SecureChannel } from '../src/dgdtp/channel.js';
@@ -890,7 +890,7 @@ describe('CLOSE: one way to end', () => {
         await until(() => run.sender.pausedBy === 'peer', 'the sender held');
         const closing = side === 'sender' ? run.sender : receiver;
         const sealClose = Link.prototype.sealClose;
-        vi.spyOn(Link.prototype, 'sealClose').mockImplementationOnce(function (this: Link, message) {
+        const sealing = vi.spyOn(Link.prototype, 'sealClose').mockImplementationOnce(function (this: Link, message) {
           if (cut === 'after') sealClose.call(this, message);
           throw new Error('cut off');
         });
@@ -899,6 +899,10 @@ describe('CLOSE: one way to end', () => {
         closing.appClosed();
         expect(closesSent(run.rendezvous)[side]).toBe(1);
         closing.appClosed();
+        // The same CLOSE each time: another would be refused, had the first been sealed and not sent.
+        expect(sealing.mock.calls.length).toBeGreaterThan(1);
+        for (const [message] of sealing.mock.calls) expect(message).toEqual(sealing.mock.calls[0][0]);
+        sealing.mockRestore();
         const [r, s] = await Promise.all([receiver.done, run.sender.done]);
         expect(said(side === 'sender' ? s : r)).toBe('cancelled by self');
         expect(side === 'sender' ? r : s).toMatchObject({ state: 'failed', error: { code: 'PEER_CLOSED' } });
