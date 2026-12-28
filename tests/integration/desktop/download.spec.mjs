@@ -97,9 +97,10 @@ test('a code or a direct transfer\'s link says direct transfers come later; one 
     const answers = {
         'Only links to uploads work here for now.': ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${key}`, `${server.baseUrl}/p2p/#${key}`],
         "That isn't a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`],
-        // A direct transfer's has its code in the path, mistyped or not. A file's key may have been percent-encoded by a chat app.
+        // A direct transfer's has its code in the path, mistyped or not, and a bundle's its ID, whole or not. A file's key may have been percent-encoded by a chat app.
         "This app can't open links from older versions of Dropgate.": [
             `${server.baseUrl}/p2p/ABCD-1234`, `${server.baseUrl}/p2p/ABCD-123`, `${server.baseUrl}/b/${id}#${key}`,
+            `${server.baseUrl}/b/${id.slice(1)}#${key}`, `${server.baseUrl}/b/${id}/`, `${server.baseUrl}/b/${id}?from=chat#${key}`,
             `${server.baseUrl}/${id}#${oldKey}`, `${server.baseUrl}/${id}#${oldKey.replace('=', '%3D')}`, `${server.baseUrl}/${id}#${encodeURIComponent(oldKey)}`,
         ],
     };
