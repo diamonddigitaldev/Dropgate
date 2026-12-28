@@ -1400,6 +1400,8 @@ function wireUI() {
   });
 
   // Closing the page, or leaving it, ends a direct send, and tells its receiver so (best effort).
+  // Two listeners: Firefox may stop one part-way as the tab closes, and the second finishes what it started.
+  window.addEventListener('pagehide', () => coreClient.direct.appClosing());
   window.addEventListener('pagehide', () => coreClient.direct.appClosing());
 }
 
