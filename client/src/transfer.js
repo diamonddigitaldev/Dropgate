@@ -320,7 +320,7 @@ async function answerAccount({ call, server, action, ...secret }) {
     } catch (error) {
         const wait = error?.details?.retryAfterMs;
         value = {
-            message: error?.message || "The server couldn't be asked.", code: DropgateError.is(error) ? error.code : null,
+            message: error?.message || 'The request failed. Try again.', code: DropgateError.is(error) ? error.code : null,
             ...(Number.isFinite(wait) && wait >= 0 ? { retryAfterMs: Math.ceil(wait) } : {}),
         };
     }
