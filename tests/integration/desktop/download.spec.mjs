@@ -90,22 +90,27 @@ test('a download saves its file even when its first open reaches the file servic
 test('a code or a direct transfer\'s link says direct transfers come later; one from Dropgate 3 says so; a link that isn\'t Dropgate\'s is refused; none makes a download', async ({ desktop, server }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    for (const typed of ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${'k'.repeat(43)}`]) {
-        await addLink(window, typed);
-        await expect(window.getByText('Only links to uploads work here for now.').last(), typed).toBeVisible();
-    }
-    for (const typed of ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${'k'.repeat(43)}`, `ftp://127.0.0.1/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae`]) {
-        await addLink(window, typed);
-        await expect(window.getByText("That isn't a Dropgate link.").last(), typed).toBeVisible();
-    }
-    // Dropgate 3's: a direct transfer's has its code in the path, where today's has a key after the #.
-    const older = [`${server.baseUrl}/p2p/ABCD-1234`, `${server.baseUrl}/p2p/abcd-1234`, `${server.baseUrl}/b/f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae#${'k'.repeat(43)}`];
-    const said = window.getByText("This app can't open links from older versions of Dropgate.");
-    for (const typed of older) {
-        await addLink(window, typed);
-        await expect(said, typed).toBeVisible();
-        // Gone at once, so the next one's is its own.
-        await said.evaluate((el) => el.remove());
+    const id = 'f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae';
+    const key = 'k'.repeat(43);
+    // A Dropgate 3 file's key: standard base64, 32 bytes.
+    const oldKey = `${'k'.repeat(20)}/${'k'.repeat(20)}+k=`;
+    const answers = {
+        'Only links to uploads work here for now.': ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${key}`, `${server.baseUrl}/p2p/#${key}`],
+        "That isn't a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`],
+        // A direct transfer's has its code in the path, mistyped or not. A file's key may have been percent-encoded by a chat app.
+        "This app can't open links from older versions of Dropgate.": [
+            `${server.baseUrl}/p2p/ABCD-1234`, `${server.baseUrl}/p2p/ABCD-123`, `${server.baseUrl}/b/${id}#${key}`,
+            `${server.baseUrl}/${id}#${oldKey}`, `${server.baseUrl}/${id}#${oldKey.replace('=', '%3D')}`, `${server.baseUrl}/${id}#${encodeURIComponent(oldKey)}`,
+        ],
+    };
+    for (const [words, links] of Object.entries(answers)) {
+        const said = window.getByText(words);
+        for (const typed of links) {
+            await addLink(window, typed);
+            await expect(said, typed).toBeVisible();
+            // Gone at once, so the next one's is its own.
+            await said.evaluate((el) => el.remove());
+        }
     }
     await expect(downloadCards(window)).toHaveCount(0);
     expect(routes(server).filter((r) => r.startsWith('GET /api/v4/objects')), 'requests about uploads').toEqual([]);

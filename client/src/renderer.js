@@ -795,13 +795,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** A link's shape, as the page can tell it: an upload's, a direct transfer's or a code, one an older Dropgate made, or none. */
         function linkKind(value) {
-            // Dropgate 3's direct transfer has its code in the path; today's link is /p2p, with its key after the #.
-            if (/^https?:\/\/[^/\s?#@]+\/p2p\/[a-z]{4}-?\d{4}\/?(?:[?#].*)?$/i.test(value)) return 'older';
+            // Dropgate 3's direct transfer has its code in the path, and the server takes anything there for one.
+            // Today's link is /p2p, with its key after the #.
+            if (/^https?:\/\/[^/\s?#@]+\/p2p\/[^/\s?#]+\/?(?:[?#].*)?$/i.test(value)) return 'older';
             if (/^[a-z]{4}-?\d{4}$/i.test(value) || /^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
             const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
             if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';
-            // Dropgate 3's: a bundle's page (/b/), or a file's key in standard base64 (44 characters).
-            if (new RegExp(`^https?://[^/\\s?#@]+/(?:b/${uuid}(?:#.*)?|${uuid}#[A-Za-z0-9+/]{43}=)$`, 'i').test(value)) return 'older';
+            // Dropgate 3's: a bundle's page (/b/), or a file's key in standard base64 (44 characters), whose = and /
+            // a chat app may have percent-encoded.
+            const [address, ...after] = value.split('#');
+            let key = after.join('#');
+            try {
+                key = decodeURIComponent(key);
+            } catch {
+                // Not percent-encoding: the key as it was written.
+            }
+            if (new RegExp(`^https?://[^/\\s?#@]+/b/${uuid}$`, 'i').test(address)) return 'older';
+            if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}$`, 'i').test(address) && /^[A-Za-z0-9+/]{43}=$/.test(key)) return 'older';
             return null;
         }
 
