@@ -224,15 +224,15 @@ test("the not-found page, a Dropgate 3 link, the older-version page, and the rec
     await expectContrast(page, 'the not-found page');
 
     await openLink(page, `/${id}#${'A'.repeat(43)}=`);
-    await expect(page.locator('#status-title')).toHaveText(/older version/i);
+    await expect(page.locator('#status-title')).toHaveText('Download Link Outdated');
     await expectContrast(page, 'the not-found page, for a Dropgate 3 link');
 
     await page.goto(`/b/${id}`);
-    await expect(page.locator('#status-title')).toHaveText(/older version/i);
+    await expect(page.locator('#status-title')).toHaveText('Download Link Outdated');
     await expectContrast(page, 'the older-version page');
 
     await page.goto('/p2p/ABCD-1234');
-    await expect(page.locator('#status-title')).toHaveText(/older version/i);
+    await expect(page.locator('#status-title')).toHaveText('Download Link Outdated');
     await expectContrast(page, "the older-version page, for a Dropgate 3 direct transfer's link");
 
     // A browser with no RTCPeerConnection (Playwright's WebKit on Windows) is told it can't, instead of being asked for a code.

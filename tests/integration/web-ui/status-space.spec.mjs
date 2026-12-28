@@ -49,7 +49,7 @@ for (const colorScheme of ['light', 'dark']) {
             await expectEvenSpace(page.locator('#status-card'), 'not found');
 
             await openLink(page, `/b/${crypto.randomUUID()}`);
-            await expect(page.locator('#status-title')).toHaveText(/older version/i);
+            await expect(page.locator('#status-title')).toHaveText('Download Link Outdated');
             await expectEvenSpace(page.locator('#status-card'), 'a link from an older version');
         });
 

@@ -103,7 +103,7 @@ describe('the download page', () => {
         const html = await res.text();
         const which = html.includes('src="/js/download.js"') ? 'download'
             : html.includes('Download Not Found') ? '404'
-                : html.includes('Link From an Older Version') ? 'older version' : 'something else';
+                : html.includes('Download Link Outdated') ? 'older version' : 'something else';
         return { status: res.status, which };
     };
 
@@ -135,7 +135,7 @@ describe("a direct transfer's receive page", () => {
         const html = await res.text();
         const which = html.includes('src="/js/download-p2p.js"') ? 'receive'
             : html.includes('Download Not Found') ? '404'
-                : html.includes('Link From an Older Version') ? 'older version' : 'something else';
+                : html.includes('Download Link Outdated') ? 'older version' : 'something else';
         return { status: res.status, which, html };
     };
 
@@ -168,7 +168,7 @@ describe("a direct transfer's receive page", () => {
             const old = await fetch(`${off.baseUrl}/p2p/ABCD-1234`);
             assert.equal(old.status, 410);
             const html = await old.text();
-            assert.match(html, /Link From an Older Version/);
+            assert.match(html, /Download Link Outdated/);
             assert.doesNotMatch(html, /Download Not Found/);
         } finally {
             await off.stop();

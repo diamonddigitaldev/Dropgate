@@ -20,7 +20,7 @@ function v3Key() {
 
 /** Expects the older-version wording, and not the not-found page's. */
 async function expectOlderVersion(page) {
-    await expect(page.locator('#status-title')).toHaveText(/link from an older version/i);
+    await expect(page.locator('#status-title')).toHaveText('Download Link Outdated');
     await expect(page.locator('#status-message')).toHaveText("This server can't open links from older versions of Dropgate.");
     await expect(page.locator('#help-statement')).toHaveText(/update Dropgate and send the files again/i);
     await expect(page.getByText(/not found/i)).toHaveCount(0);
