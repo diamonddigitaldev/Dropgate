@@ -109,8 +109,8 @@ test('a code or a direct transfer\'s link says direct transfers come later; one 
         for (const typed of links) {
             await addLink(window, typed);
             await expect(said, typed).toBeVisible();
-            // Gone at once, so the next one's is its own.
-            await said.evaluate((el) => el.remove());
+            // The whole toast goes at once: the next one's is its own, and none lies over the Download button.
+            await said.evaluate((el) => el.closest('.toast-note').remove());
         }
     }
     await expect(downloadCards(window)).toHaveCount(0);
