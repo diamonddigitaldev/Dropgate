@@ -931,6 +931,9 @@ export const MAX_LINK_ATTEMPTS_AT_ONCE = 4;
 export const MAX_CODE_ATTEMPTS_AT_ONCE = 1;
 const MAX_ATTEMPTS_AT_ONCE = { link: MAX_LINK_ATTEMPTS_AT_ONCE, code: MAX_CODE_ATTEMPTS_AT_ONCE } as const;
 
+/** How a try by code ended: the code was `wrong`; the set-up `failed` some other way; or the receiver `connected`. */
+export type CodeTry = 'wrong' | 'failed' | 'connected';
+
 /** The sender's side of a direct transfer: its room, the receivers that reach it, and the one it sends to. */
 export class DirectSender implements SessionHost {
   readonly provider: CryptoProvider;
@@ -959,6 +962,7 @@ export class DirectSender implements SessionHost {
   #ended = false;
   /** Receivers' attempts still being set up (signalling, the handshake), by the way they came: a resume comes as a link does. */
   readonly #connecting = { link: 0, code: 0 };
+  #lastCodeTry: CodeTry | null = null;
 
   /** @internal sendDirect() makes these. */
   constructor(
@@ -979,6 +983,7 @@ export class DirectSender implements SessionHost {
     this.peer = options.peer;
     this.hello = options.hello;
     this.room = room;
+    room.onCodeChange(() => { if (room.codeLapsed) this.#setCodeTry(null); });
     void this.#takeAttempts();
   }
 
@@ -1002,6 +1007,9 @@ export class DirectSender implements SessionHost {
 
   /** The chosen receiver's last answer to a STATUS ask, if one has come. */
   get peerStatus(): PeerStatus | undefined { return this.#chosen?.peerStatus; }
+
+  /** How the last try by code ended: null before the first, while one is being set up, and once a code has lapsed untried. */
+  get lastCodeTry(): CodeTry | null { return this.#lastCodeTry; }
 
   /** Whether a receiver has accepted: from then on the room takes no one else. */
   get chosen(): boolean { return this.#chosen !== undefined; }
@@ -1028,7 +1036,7 @@ export class DirectSender implements SessionHost {
 
   /**
    * Calls `listener` whenever `state`, `reconnecting`, `peerAway` (while reconnecting), `pausedBy`, `deadline`, `stalled`,
-   * `peerStatus` or `progress` changes. Returns a function that stops it.
+   * `peerStatus`, `progress` or `lastCodeTry` changes. Returns a function that stops it.
    */
   onChange(listener: () => void): () => void { return this.#listeners.add(listener); }
 
@@ -1143,18 +1151,21 @@ export class DirectSender implements SessionHost {
   async #take(attempt: IncomingAttempt, path: 'link' | 'code'): Promise<void> {
     let channel: SecureChannel;
     this.#connecting[path] += 1;
+    if (path === 'code') this.#setCodeTry(null);
     this.#settleWaiting();
     try {
       channel = await this.room.accept(attempt, { peer: this.#options.peer(), hello: this.#options.hello, timers: this.timers });
     } catch (err) {
       this.#connecting[path] -= 1;
       if (!this.#ended) {
+        if (path === 'code') this.#setCodeTry(DropgateError.is(err, 'CODE_MISMATCH') ? 'wrong' : 'failed');
         this.#tellAttempt(toDropgateError(err));
         this.#settleWaiting();
       }
       return;
     }
     this.#connecting[path] -= 1;
+    if (path === 'code') this.#setCodeTry('connected');
     if (this.#ended || this.#chosen) {
       channel.close();
       return;
@@ -1163,6 +1174,12 @@ export class DirectSender implements SessionHost {
     this.#sessions.add(session);
     session.start();
     this.#setState('offered');
+  }
+
+  #setCodeTry(ended: CodeTry | null): void {
+    if (this.#lastCodeTry === ended || this.#ended) return;
+    this.#lastCodeTry = ended;
+    this.#listeners.notify();
   }
 
   #tellAttempt(err: DropgateError): void {

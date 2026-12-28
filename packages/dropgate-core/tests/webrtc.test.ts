@@ -9,7 +9,7 @@ import { deriveAttemptKeys } from '../src/dgdtp/keys.js';
 import { sdpFingerprint } from '../src/dgdtp/prologue.js';
 import { signalChannel, type SignalChannel, type SignalMessage } from '../src/dgdtp/seal.js';
 import {
-  DATA_CHANNEL_LABEL, LOW_WATER_BYTES, WRITABLE_POLL_MS, webRtcPeer, type RtcPeerConnectionClass,
+  DATA_CHANNEL_ID, DATA_CHANNEL_LABEL, LOW_WATER_BYTES, WRITABLE_POLL_MS, webRtcPeer, type RtcPeerConnectionClass,
 } from '../src/dgdtp/webrtc.js';
 import { hex } from './helpers/cpace-vectors.js';
 import { MockRendezvous, pipePair } from './helpers/fake-channel.js';
@@ -47,9 +47,32 @@ interface Side {
   candidates: Array<IceCandidate | null>;
 }
 
+/**
+ * A peer connection that does to every channel the other side opens what Chromium does to some: it fires `open`, then
+ * reads `connecting` until it's closed, and its send() throws, though the connection is up and its messages come.
+ */
+const StuckIncoming = class extends LoopbackPeerConnection {
+  constructor(config: ConstructorParameters<typeof LoopbackPeerConnection>[0]) {
+    super(config);
+    this.addEventListener('datachannel', ({ channel }: { channel: WeriftDataChannel }) => {
+      let state: string = channel.readyState;
+      let opened = false;
+      channel.addEventListener('open', () => queueMicrotask(() => { opened = true; }));
+      if (state === 'open') queueMicrotask(() => { opened = true; });
+      const read = () => (opened && state === 'open' ? 'connecting' : state);
+      Object.defineProperty(channel, 'readyState', { set: (value: string) => { state = value; }, get: read });
+      const send = channel.send.bind(channel);
+      channel.send = (data) => {
+        if (read() !== 'open') throw new Error("InvalidStateError: RTCDataChannel.readyState is not 'open'");
+        send(data);
+      };
+    });
+  }
+} as unknown as RtcPeerConnectionClass;
+
 /** A werift peer for `role`, through the adapter, watched. */
-function side(role: 'receiver' | 'sender'): Side {
-  const inner = webRtcPeer({ RTCPeerConnection: Loopback, role });
+function side(role: 'receiver' | 'sender', RTCPeerConnection = Loopback): Side {
+  const inner = webRtcPeer({ RTCPeerConnection, role });
   const watched: Side = { pc: made[made.length - 1], candidates: [], peer: undefined as unknown as PeerConnection };
   watched.peer = {
     createOffer: () => inner.createOffer(),
@@ -90,13 +113,13 @@ interface Run {
 }
 
 /** One attempt by link or code, werift on both sides, through the mock rendezvous. */
-async function run(how: 'link' | 'code'): Promise<Run> {
+async function run(how: 'link' | 'code', RTCPeerConnection = Loopback): Promise<Run> {
   const rendezvous = new MockRendezvous();
   const r = watching(provider);
   const s = watching(provider);
   const room = await openRoom(s.provider, { rendezvous: rendezvous.sender, code: how === 'code' });
-  const receiver = side('receiver');
-  const sender = side('sender');
+  const receiver = side('receiver', RTCPeerConnection);
+  const sender = side('sender', RTCPeerConnection);
   const accepted = rendezvous.nextAttempt().then((attempt) => room.accept(attempt, { peer: sender.peer }));
   const connected = how === 'link'
     ? connectByLink(r.provider, { rendezvous: rendezvous.receiver, secret: room.linkSecret() as Uint8Array, peer: receiver.peer })
@@ -215,6 +238,19 @@ describe('the secure channel over werift, Node to Node, real DTLS on loopback', 
     sender.close();
   });
 
+  it.each(['link', 'code'] as const)('by %s, where a channel the other side opens sticks at connecting, as Chromium can leave one: both sides come up, and records cross each way', async (how) => {
+    const r = await run(how, StuckIncoming);
+    expect(outcomes(r)).toBe('up / up');
+    const { receiver, sender } = up(r);
+    for (const [from, to] of [[sender, receiver], [receiver, sender]]) {
+      const record = random(65519);
+      await from.send(record);
+      expect(hex(await within(to.receive(), 10000, 'a record'))).toBe(hex(record));
+    }
+    receiver.close();
+    sender.close();
+  });
+
   it('writable() resolves by looking at the buffer when no bufferedamountlow event ever comes, and every record still arrives', async () => {
     const r = await run('link');
     const { receiver, sender } = up(r);
@@ -321,9 +357,11 @@ async function backToBack(room: SenderRoom) {
   const facingSender = new LoopbackPeerConnection();
   candidates(facingReceiver, 'receiver');
   candidates(facingSender, 'sender');
-  const toSenderChannel = facingSender.createDataChannel('dgdtp/4', { ordered: true });
-  wire('sender', toSenderChannel, () => facingReceiver.channel);
-  facingReceiver.addEventListener('datachannel', (event: { channel: WeriftDataChannel }) => wire('receiver', event.channel, () => toSenderChannel));
+  const ends = { ordered: true, negotiated: true, id: DATA_CHANNEL_ID };
+  const toSenderChannel = facingSender.createDataChannel(DATA_CHANNEL_LABEL, ends);
+  const toReceiverChannel = facingReceiver.createDataChannel(DATA_CHANNEL_LABEL, ends);
+  wire('sender', toSenderChannel, () => toReceiverChannel);
+  wire('receiver', toReceiverChannel, () => toSenderChannel);
 
   const fromReceiver = async () => {
     for (;;) {
@@ -477,8 +515,8 @@ class StandInPeerConnection extends StandInChannel {
     StandInPeerConnection.made.push(this);
   }
 
-  createDataChannel(label: string, options: { ordered: boolean }): StandInChannel {
-    const channel = new StandInChannel(label, options.ordered);
+  createDataChannel(label: string, options: unknown): StandInChannel {
+    const channel = new StandInChannel(label);
     this.channels.push({ channel, options });
     return channel;
   }
@@ -530,16 +568,29 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(() => webRtcPeer({ RTCPeerConnection: StandIn, role: 'both' as never })).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
   });
 
-  it('the receiver makes the one data channel, dgdtp/4, ordered, as ArrayBuffers, its low-water mark 256 KiB; the sender makes none', () => {
-    const { pc } = standIn('receiver');
-    expect(pc.channels).toHaveLength(1);
-    const [{ channel, options }] = pc.channels;
-    expect([channel.label, options]).toEqual([DATA_CHANNEL_LABEL, { ordered: true }]);
-    expect(DATA_CHANNEL_LABEL).toBe('dgdtp/4');
-    expect([channel.binaryType, channel.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
+  it('each side makes its own end of the one data channel, agreed beforehand: dgdtp/4, ID 0, ordered, as ArrayBuffers, its low-water mark 256 KiB; the receiver at once, the sender once it has the offer, and neither twice', async () => {
+    const receiver = standIn('receiver');
+    const sender = standIn('sender');
+    expect([receiver.pc.channels.length, sender.pc.channels.length]).toEqual([1, 0]);
+    // An ICE restart brings another description each way.
+    for (let i = 0; i < 2; i++) {
+      await sender.peer.setRemoteDescription({ type: 'offer', sdp: 'v=0' });
+      await receiver.peer.setRemoteDescription({ type: 'answer', sdp: 'v=0' });
+    }
+    for (const { pc } of [receiver, sender]) {
+      expect(pc.channels).toHaveLength(1);
+      const [{ channel, options }] = pc.channels;
+      expect([channel.label, options]).toEqual([DATA_CHANNEL_LABEL, { ordered: true, negotiated: true, id: DATA_CHANNEL_ID }]);
+      expect([channel.binaryType, channel.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
+    }
+    expect([DATA_CHANNEL_LABEL, DATA_CHANNEL_ID]).toEqual(['dgdtp/4', 0]);
+    // Closed before the offer: none is made.
+    const closed = standIn('sender');
+    closed.peer.close();
+    await closed.peer.setRemoteDescription({ type: 'offer', sdp: 'v=0' });
+    expect(closed.pc.channels).toHaveLength(0);
     expect(LOW_WATER_BYTES).toBe(262144);
     expect(WRITABLE_POLL_MS).toBe(10);
-    expect(standIn('sender').pc.channels).toHaveLength(0);
   });
 
   it('ICE servers: none unless given, and copies of those given', () => {
@@ -595,22 +646,29 @@ describe('the WebRTC adapter, over a stand-in RTCPeerConnection', () => {
     expect(pc.calls).toEqual([['candidate', c], ['candidate']]);
   });
 
-  it('the sender takes the first ordered dgdtp/4 channel the receiver opens, and closes any other', async () => {
-    const { peer, pc } = standIn('sender');
-    const other = new StandInChannel('chat');
-    const unordered = new StandInChannel(DATA_CHANNEL_LABEL, false);
-    const ours = new StandInChannel(DATA_CHANNEL_LABEL);
-    const second = new StandInChannel(DATA_CHANNEL_LABEL);
-    for (const channel of [other, unordered]) pc.emit('datachannel', { channel });
-    pc.emit('datachannel', {});
-    ours.readyState = 'open';
-    pc.emit('datachannel', { channel: ours });
-    pc.emit('datachannel', { channel: second });
-    expect([other.closes, unordered.closes, ours.closes, second.closes]).toEqual([1, 1, 0, 1]);
+  it('a channel the other side opens itself is closed, whatever its name, and never used', async () => {
+    for (const role of ['receiver', 'sender'] as const) {
+      const { peer, pc } = standIn(role);
+      await peer.setRemoteDescription({ type: role === 'sender' ? 'offer' : 'answer', sdp: 'v=0' });
+      const [ours, theirs, other] = [pc.channels[0].channel, new StandInChannel(DATA_CHANNEL_LABEL), new StandInChannel('chat')];
+      theirs.readyState = 'open';
+      for (const channel of [theirs, other]) pc.emit('datachannel', { channel });
+      pc.emit('datachannel', {});
+      expect([theirs.closes, other.closes, ours.closes]).toEqual([1, 1, 0]);
+      ours.open();
+      (await peer.dataChannel()).send(Uint8Array.of(1));
+      expect([ours.sent, theirs.sent]).toEqual([[Uint8Array.of(1)], []]);
+    }
+  });
+
+  it('a message that comes before the channel says it is open is kept, and read first', async () => {
+    const { peer, pc } = standIn('receiver');
+    const { channel } = pc.channels[0];
+    channel.emit('message', { data: Uint8Array.of(1) });
+    channel.open();
+    channel.emit('message', { data: Uint8Array.of(2) });
     const pipe = await peer.dataChannel();
-    expect([ours.binaryType, ours.bufferedAmountLowThreshold]).toEqual(['arraybuffer', 262144]);
-    pipe.send(Uint8Array.of(1));
-    expect(ours.sent).toEqual([Uint8Array.of(1)]);
+    expect([[...await pipe.receive()], [...await pipe.receive()]]).toEqual([[1], [2]]);
   });
 
   it("dataChannel() once open: its max-message-size the SCTP transport's, RFC 8841's 65,536 when there's none", async () => {

@@ -64,8 +64,9 @@ function peerInPage({ role, iceServers }) {
             received += e.data.byteLength ?? 0;
         });
     };
-    if (role === 'receiver') take(pc.createDataChannel('dgdtp/4', { ordered: true }));
-    else pc.addEventListener('datachannel', (e) => take(e.channel));
+    // Each page makes its own end, as core does: the sender once it has the offer.
+    const makeChannel = () => take(pc.createDataChannel('dgdtp/4', { ordered: true, negotiated: true, id: 0 }));
+    if (role === 'receiver') makeChannel();
 
     let allowance = 0;
     const chunk = new Uint8Array(CHUNK);
@@ -91,6 +92,7 @@ function peerInPage({ role, iceServers }) {
         },
         async answer(description) {
             await pc.setRemoteDescription(description);
+            if (!channel) makeChannel();
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             return { type: 'answer', sdp: answer.sdp };

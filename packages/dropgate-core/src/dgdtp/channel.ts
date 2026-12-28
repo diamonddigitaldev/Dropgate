@@ -120,8 +120,8 @@ export interface SessionDescription {
 
 /**
  * What the channel needs of a peer connection with one data channel: a
- * WebRTC one, or a test's in memory. The receiver makes the offer, and its
- * peer connection the data channel.
+ * WebRTC one, or a test's in memory. The receiver makes the offer, and each
+ * side's peer connection its own end of the data channel.
  */
 export interface PeerConnection {
   createOffer(): Promise<string>;
@@ -1462,6 +1462,7 @@ export class SenderRoom {
   readonly #incoming: IncomingAttempt[] = [];
   readonly #waiting: Array<{ resolve: (attempt: IncomingAttempt) => void; reject: (err: unknown) => void }> = [];
   readonly #listeners = new Set<() => void>();
+  #codeLapsed = false;
   /** Every attempt ID the room has taken, in any mode: one seen again is refused before any key is made. */
   readonly #attemptIds = new Set<string>();
   #ended: DropgateError | undefined;
@@ -1502,6 +1503,9 @@ export class SenderRoom {
     if (!this.#codeWanted) return 'off';
     return this.#code ? 'ready' : 'unavailable';
   }
+
+  /** While a code change is told: whether a code went untried, taken back by the rendezvous (the sender was asleep and couldn't renew it, say). */
+  get codeLapsed(): boolean { return this.#codeLapsed; }
 
   /** Calls `listener` whenever `code` changes. Returns a function that stops it. */
   onCodeChange(listener: () => void): () => void {
@@ -1581,6 +1585,8 @@ export class SenderRoom {
   /** The rendezvous gave a new locator (or none for now): a new password is drawn for it here. */
   #newCode(locator: string | undefined): void {
     if (this.#ended || !this.#codeWanted) return;
+    // A code tried has gone already.
+    this.#codeLapsed = this.#code !== undefined;
     // One change, told once: the old code goes and the new one comes together.
     this.#forgetCode(false);
     if (locator !== undefined) {
@@ -1591,6 +1597,7 @@ export class SenderRoom {
       }
     }
     this.#notify();
+    this.#codeLapsed = false;
   }
 
   /** Lets the shown code go, its password overwritten; listeners told unless `tell` is false. */

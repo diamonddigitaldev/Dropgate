@@ -1352,7 +1352,37 @@ describe('every end in the table: exactly one outcome on each side, and at most 
     await sleep(50);
     expect(ends).toEqual(["CODE_MISMATCH: Someone entered the wrong code. Here's a new one."]);
     expect(run.sender.state).toBe('waiting');
-    run.sender.cancel();
+    // The next code comes, then lapses with nobody trying it: the one after it follows no try.
+    const { sender, rendezvous } = run;
+    const told: Array<string | null> = [];
+    sender.onChange(() => told.push(sender.lastCodeTry));
+    rendezvous.newCode('CD');
+    expect(sender.lastCodeTry).toBe('wrong');
+    rendezvous.newCode();
+    rendezvous.newCode('EF');
+    expect([sender.lastCodeTry, sender.room.codeState, told]).toEqual([null, 'ready', [null]]);
+    sender.cancel();
+  });
+
+  it('a code that lapses while the one before it is still being tried: how that try ends is still told, and a receiver who accepts leaves it so', async () => {
+    const run = await direct([memoryFile('a.bin', patterned(10, 79))], { code: true });
+    const { sender, rendezvous } = run;
+    // A try whose messages never arrive, then goes.
+    rendezvous.relay = () => () => [];
+    const receiving = expect(run.receive({ byCode: sender.room.code as string })).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+    await until(() => sender.state === 'connecting', 'the try');
+    rendezvous.newCode('CD');
+    rendezvous.newCode();
+    expect(sender.state).toBe('connecting');
+    rendezvous.pipes[0].sender.close();
+    await receiving;
+    await until(() => sender.lastCodeTry !== null, 'how the try ended');
+    rendezvous.newCode('EF');
+    expect([sender.lastCodeTry, sender.room.codeState]).toEqual(['failed', 'ready']);
+    // The unused code goes as the room is locked: that's no lapse.
+    sender.room.lock();
+    expect([sender.lastCodeTry, sender.room.codeState]).toEqual(['failed', 'unavailable']);
+    sender.cancel();
   });
 
   it('a security fault: SECURITY_POLICY_MISMATCH on both sides, once, with no CLOSE', async () => {
