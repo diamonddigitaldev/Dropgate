@@ -39,6 +39,12 @@ main {
   text-wrap: balance;
 }
 
+/* Its icon, the first thing in it, is one size on every card, whatever its colour. */
+.card-body.text-center > :first-child > .material-icons-round,
+#status-card > .card-body > :first-child > .material-icons-round {
+  font-size: 3rem;
+}
+
 /* A page opened over plain HTTP from another machine says so under its lead
    line, above its card, in the warning tone, on every page (page-common.js).
    Bootstrap's warning shades meet AA in both themes. Its space above is the
@@ -69,10 +75,6 @@ main {
    text-danger-emphasis is nearly black in the light theme. */
 .form-text.is-error {
   color: var(--bs-form-invalid-color);
-}
-
-#icon-container .material-icons-round {
-  font-size: 3rem;
 }
 
 .footer {

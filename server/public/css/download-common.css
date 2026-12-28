@@ -4,10 +4,6 @@
   border: 2px solid var(--bs-border-color);
 }
 
-#icon-container .material-icons-round {
-  font-size: 3rem;
-}
-
 .file-label {
   font-size: 0.8rem;
   text-transform: uppercase;

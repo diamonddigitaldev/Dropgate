@@ -199,21 +199,6 @@ select:disabled {
   vertical-align: -4px;
 }
 
-/* Progress icon size */
-#progressIcon .material-icons-round {
-  font-size: 48px;
-}
-
-/* Status card icons */
-#icon-container .material-icons-round,
-.text-primary .material-icons-round,
-.text-success .material-icons-round,
-.text-danger .material-icons-round,
-.text-warning .material-icons-round {
-  font-size: 48px;
-  line-height: 1;
-}
-
 /* Drop zone icon */
 .drop-icon {
   font-size: 48px;
@@ -410,13 +395,6 @@ select:disabled {
 .invite-card {
   max-width: 560px;
   margin-inline: auto;
-}
-
-.card-glyph .material-icons-round,
-.text-primary.card-glyph .material-icons-round,
-.text-success.card-glyph .material-icons-round,
-.text-danger.card-glyph .material-icons-round {
-  font-size: 36px;
 }
 
 .number-group {
