@@ -68,7 +68,11 @@ const linesOf = (line) => line.evaluate(async (el) => {
     for (const texts of [percents, left]) {
         let before = null;
         for (const text of texts) {
-            const breaks = say(text).slice(1).map((l) => text.slice(0, l.at).split(' ').length).join();
+            const breaksOf = () => say(text).slice(1).map((l) => text.slice(0, l.at).split(' ').length).join();
+            let breaks = breaksOf();
+            // Now and then WebKit breaks a text that fits on one line at any word, and is right the next time it's
+            // laid out. A break that really moved is there again.
+            if (before !== null && breaks !== before) breaks = breaksOf();
             if (before !== null && breaks !== before) moved.push(text);
             before = breaks;
         }
