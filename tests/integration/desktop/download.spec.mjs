@@ -72,6 +72,26 @@ test('a pasted link reads its list of files with no lease and waits; Download sa
     }
 });
 
+test('a download that loses its server says how long is left, counting down; back, it goes on and is saved', async ({ desktop, server }) => {
+    const { file, link } = await uploaded(desktop, server, 'Cut off é.bin', 300_000, 69);
+    const app = await desktop.launch();
+    const window = await app.window();
+    let down = true;
+    await (await app.transferWindow()).route('**/api/v4/objects/*/content', (route) => (down ? route.abort('connectionrefused') : route.continue()));
+
+    await addLink(window, link);
+    await expect(downloadStatus(window)).toHaveText('Ready');
+    await cardButton(downloadCard(window), 'Download').click();
+    await expect(downloadStatus(window)).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
+    await expect(downloadStatus(window)).toHaveClass(/\bkit-tone-warning\b/);
+    const first = await downloadStatus(window).innerText();
+    await expect(downloadStatus(window), 'the time left, counting down').not.toHaveText(first);
+
+    down = false;
+    await expect(downloadStatus(window)).toHaveText('Saved to Downloads', { timeout: 60_000 });
+    expect(summary(fs.readFileSync(path.join(desktop.downloads, file.name)))).toEqual(summary(file.buffer));
+});
+
 // The transfer window opens a download's file over its own port, not main's: the open could reach the file
 // service before main's grant of the folder. The grants are held back here (desktop-preload.cjs), so it always does.
 test('a download saves its file even when its first open reaches the file service before the folder\'s grant', async ({ desktop, server }) => {

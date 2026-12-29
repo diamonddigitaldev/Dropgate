@@ -85,7 +85,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     await expect(downloadStatus(window)).toHaveText('Ready');
     const card = downloadCard(window);
     await expect(card.locator('.kit-card-name')).toHaveText('4 files');
-    await expect(card.locator('.kit-card-meta')).toHaveText(`129 KB · Minutes é.pdf and 3 More · ${new URL(link).host} · Encrypted`);
+    await expect(card.locator('.kit-card-meta')).toHaveText(`129 KB · Minutes é.pdf and 3 more · ${new URL(link).host} · Encrypted`);
     await expect(card.locator('.kit-card-settings'), 'all of them, as files: nothing set').toBeHidden();
 
     // Advanced Options: its files, each ticked, and Save as one ZIP, off, with its help line.
@@ -110,7 +110,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     const taken = savedNamesFromNow();
     for (const name of taken) fs.mkdirSync(path.join(desktop.downloads, name));
     await cardButton(card, 'Download').click();
-    await expect(downloadStatus(window)).toHaveText('Saved to Downloads · In a Folder of Its Own', { timeout: 30_000 });
+    await expect(downloadStatus(window)).toHaveText('Saved to Downloads · In Its Own Folder', { timeout: 30_000 });
 
     const made = listing(desktop.downloads).filter((name) => !taken.includes(name));
     expect(made, 'the bundle\'s folder').toHaveLength(1);

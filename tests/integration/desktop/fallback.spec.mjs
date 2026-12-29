@@ -116,7 +116,7 @@ test('an upload its server refuses before any byte is sent moves to the next ser
     const ids = savedIds(desktop);
     const card = await newUpload(desktop, window, 'Fell back.bin', 700);
     expect((await transfersIn(window)).at(-1).options.allowFallback, "a new upload takes its server's Allow Fallback").toBe(true);
-    await expect(card.locator('.kit-card-settings'), 'nothing differs from its server: only that it is plain HTTP').toHaveText(`End-to-end encrypted, but ${new URL(lanUrl).host} is plain HTTP.`);
+    await expect(card.locator('.kit-card-settings'), 'nothing differs from its server: only that it is plain HTTP').toHaveText('End-to-End Encrypted · Plain HTTP');
     expect(requestsAt(server, since).secure, 'the one below, asked nothing yet').toEqual([]);
 
     // Upload: refused at the plain one it's going to, it goes to the one below, encrypted, unasked.

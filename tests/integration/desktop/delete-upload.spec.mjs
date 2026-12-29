@@ -84,7 +84,7 @@ test('Delete asks first, shows "Deleting…" with its spinner, and the upload is
     await expect.poll(() => held !== null, { message: 'the delete, held' }).toBe(true);
     await held.continue();
 
-    await expect(card.locator('.kit-card-status')).toHaveText('Deleted from the server.');
+    await expect(card.locator('.kit-card-status')).toHaveText('Deleted');
     await expect(card.locator('.kit-card-actions').getByRole('button'), 'nothing left to do but remove it').toHaveCount(0);
     await expect(card.getByRole('textbox', { name: 'Link' }), 'its link, forgotten').toHaveCount(0);
     expect((await transfersIn(window))[0], "main's record").toMatchObject({ state: 'deleted', link: null, canDelete: false });

@@ -110,7 +110,7 @@ test('a new upload starts on the default with its settings; its "To" lists every
     await window.locator('#file-input').setInputFiles([moved]);
     const card = named(window, 'Moved to the plain one.bin');
     expect(await shownOf(toOf(card)), 'every saved server by name, the same name told apart by its host, the default chosen').toEqual({
-        labels: [`Share Space (${secureHost}) (default)`, `Share Space (${plainHost})`],
+        labels: [`Share Space (${secureHost}) (Default)`, `Share Space (${plainHost})`],
         value: ids[desktop.serverUrl],
     });
     await expect(card.locator('.kit-card-settings')).toBeHidden();
@@ -118,7 +118,7 @@ test('a new upload starts on the default with its settings; its "To" lists every
 
     // Moved: it takes the plain one's settings, and its line says it won't be encrypted.
     await toOf(card).selectOption(ids[lanUrl]);
-    await expect(card.locator('.kit-card-settings')).toHaveText('Not encrypted: This server is plain HTTP.');
+    await expect(card.locator('.kit-card-settings')).toHaveText('Not Encrypted · Plain HTTP');
     await expect.poll(async () => (await registry(window))['Moved to the plain one.bin'], { message: 'its server and settings in main' })
         .toEqual({ server: ids[lanUrl], lifetime: { value: 2, unit: 'hours' }, maxDownloads: 2 });
 
@@ -215,7 +215,7 @@ test('at launch only the default server is asked anything; another only once an 
     await tightenPlain(app, lanUrl);
     await openServers(window);
     await expect(serverStatus(serverRow(window, desktop.serverUrl))).toHaveText(ENCRYPTED);
-    await expect(serverStatus(serverRow(window, lanUrl))).toHaveText('Not Checked Yet');
+    await expect(serverStatus(serverRow(window, lanUrl))).toHaveText('Not Checked');
     expect(requestsAt(server, since).secure.map(({ url }) => url), 'the default, checked as the window opened').toEqual(['/api/info']);
     expect(requestsAt(server, since).plain, 'the other, asked nothing').toEqual([]);
 
@@ -230,7 +230,7 @@ test('at launch only the default server is asked anything; another only once an 
     const ids = savedIds(desktop);
     await toOf(named(window, 'Picked first.bin')).selectOption(ids[lanUrl]);
     await expect.poll(() => requestsAt(server, since).plain.map(({ url }) => url), { message: 'the plain one, checked as it was picked' }).toEqual(['/api/info']);
-    await expect(named(window, 'Picked first.bin').locator('.kit-card-settings')).toHaveText('Not encrypted: This server is plain HTTP.');
+    await expect(named(window, 'Picked first.bin').locator('.kit-card-settings')).toHaveText('Not Encrypted · Plain HTTP');
 
     // Picked again by another upload: this run found it already, so it isn't asked again.
     await window.locator('#file-input').setInputFiles([second]);

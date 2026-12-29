@@ -54,7 +54,7 @@ test('files picked together are one upload; dropped on a waiting one they join i
     await window.locator('#file-input').setInputFiles(picked.map((file) => file.path));
     await expect(names(window)).toHaveText(['3 files']);
     await expect(card(window, '3 files').locator('.kit-card-status')).toHaveText('Ready');
-    await expect(card(window, '3 files').locator('.kit-card-meta')).toHaveText(/ · Picked one é\.bin and 2 More$/);
+    await expect(card(window, '3 files').locator('.kit-card-meta')).toHaveText(/ · Picked one é\.bin and 2 more$/);
 
     // Dropped on Upload's empty space: a new upload.
     await dropFiles(window, window.locator('#upload-area'), [loose.path]);
@@ -71,7 +71,7 @@ test('files picked together are one upload; dropped on a waiting one they join i
     const chunks = await holdChunks(await app.transferWindow());
     await cardButton(card(window, 'Held big.bin'), 'Upload').click();
     await expect.poll(() => chunks.sent.length, { message: 'its second chunk, held' }).toBe(2);
-    await expect(card(window, 'Held big.bin').locator('.kit-card-status')).toHaveText(/^Uploading \d+%$/);
+    await expect(card(window, 'Held big.bin').locator('.kit-card-status')).toHaveText(/^Uploading · \d+% Complete$/);
     await expect(card(window, 'Held big.bin').getByRole('combobox', { name: 'Upload to' }), 'its server, locked once it has started').toBeDisabled();
 
     // Dropped on the started one: it takes nothing (its files are sealed), and the file is a new upload, with a toast saying why.
@@ -148,6 +148,39 @@ test('a finished upload\'s link is copied as it finishes and shown; Copy Link co
     expect(await transfersIn(window), "main's registry, emptied").toEqual([]);
 });
 
+test('an upload that loses its server says how long is left, counting down, with its bar where it was; back, it goes on, says it\'s finishing, and is done', async ({ desktop }) => {
+    const app = await desktop.launch();
+    const window = await app.window();
+    await desktop.setUp(window);
+    const [file] = filesFor(desktop, ['Cut off é.bin'], SIZE, 145);
+    const transfer = await app.transferWindow();
+    let down = true;
+    await transfer.route('**/api/v4/upload/chunks/*', (route) => {
+        const index = Number(new URL(route.request().url()).pathname.split('/').pop());
+        return down && index >= 1 ? route.abort('connectionrefused') : route.continue();
+    });
+    let finish = null;
+    await transfer.route('**/api/v4/upload/complete', (route) => { finish = route; });
+
+    await window.locator('#file-input').setInputFiles([file.path]);
+    await expect(names(window)).toHaveText([file.name]);
+    await cardButton(uploadCard(window), 'Upload').click();
+    const status = uploadCard(window).locator('.kit-card-status');
+    await expect(status).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
+    await expect(status).toHaveClass(/\bkit-tone-warning\b/);
+    await expect(uploadCard(window).getByRole('progressbar'), 'one of its three chunks sent').toHaveAttribute('aria-valuenow', /^4\d/);
+    const first = await status.innerText();
+    await expect(status, 'the time left, counting down').not.toHaveText(first);
+    await expect(status).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
+
+    down = false;
+    await expect(status).toHaveText('Finishing…', { timeout: 60_000 });
+    await expect.poll(() => finish !== null, { message: 'the finish, asked for' }).toBe(true);
+    await finish.continue();
+    await expect(status).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
+    desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
+});
+
 test('Ctrl+A selects every upload, the bulk bar says how many, and its Remove takes those that can go', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
@@ -198,6 +231,7 @@ test('uploads started together from their cards, ending while the window is out 
     await focus(app, true);
     const [another] = filesFor(desktop, ['Watched.bin'], 30_000, 170);
     await window.locator('#file-input').setInputFiles([another.path]);
+    await expect(names(window)).toHaveCount(4);
     await cardButton(uploadCard(window), 'Upload').click();
     await expect(uploadCard(window).locator('.kit-card-status')).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
     for (const { text } of app.eventsOf('clipboard')) desktop.secrets.addLink(text);
@@ -231,6 +265,5 @@ test.describe('on a server with no size limit', () => {
         } finally {
             disc.remove();
         }
-    await expect(names(window)).toHaveCount(4);
     });
 });

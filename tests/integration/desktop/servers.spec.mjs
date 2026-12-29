@@ -158,7 +158,7 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await expect(downloads).toHaveAttribute('max', '5');
     await expect(lifetime).toHaveAttribute('max', '72');
     await expect(plain.getByRole('combobox', { name: 'Unit' }).locator('option[value="unlimited"]')).toBeDisabled();
-    await expect(plain.getByRole('combobox', { name: 'Unit' }).locator('option[value="unlimited"]')).toHaveText('Unlimited (not allowed by the server)');
+    await expect(plain.getByRole('combobox', { name: 'Unit' }).locator('option[value="unlimited"]')).toHaveText('Unlimited (Not allowed by the server)');
     await expect(lifetimeHelp).toHaveText('Up to 72 hours.');
     await expect(downloadsHelp).toHaveText('Up to 5 downloads.');
     await downloads.fill('6');
@@ -254,7 +254,7 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     expect(storedList(desktop).urls).toEqual([]);
 });
 
-test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place, Not Checked Yet until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, lanUrl }) => {
+test('a row looks as the mockup: its name with its address under it, its status line\'s tone, Default, its limits in Title Case between bullets, the account\'s place, Not Checked until one is used, Test busy with its spinner, and Can\'t connect', async ({ desktop, lanUrl }) => {
     let app = await desktop.launch();
     let window = await app.window();
     await desktop.setUp(window);
@@ -294,7 +294,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     secure = serverRow(window, desktop.serverUrl);
     plain = serverRow(window, lanUrl);
     await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
-    await expect(serverStatus(plain)).toHaveText('Not Checked Yet');
+    await expect(serverStatus(plain)).toHaveText('Not Checked');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-muted\b/);
     await expect(plain.locator('.server-limits')).toBeHidden();
     await plain.getByRole('button', { name: 'Show Settings' }).click();
@@ -325,7 +325,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await transfer.unroute('**/api/info');
     await transfer.route('**/api/info', (route) => route.abort());
     await plain.getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(serverStatus(plain)).toHaveText("Can't Connect");
+    await expect(serverStatus(plain)).toHaveText('Not Reachable');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-danger\b/);
     await expect(serverStatus(plain).locator('.kit-status-text')).toHaveAttribute('title', /^Couldn't connect to the server\. Check the address, and that it's running\./);
     await expect(plain.locator('.server-limits')).toBeHidden();

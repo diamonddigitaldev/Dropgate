@@ -124,7 +124,7 @@ test('every card button is one size, busy or not; every button that says it\'s d
     await expect(asks).toBeVisible();
     slips.push(...await copySlipsShown(window, names, 'Delete This Upload?'));
     await asks.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(done.locator('.kit-card-status')).toHaveText('Deleted from the server.');
+    await expect(done.locator('.kit-card-status')).toHaveText('Deleted');
     slips.push(...await copySlipsShown(window, names, 'Upload, one deleted'));
 
     expect(await busySeen(window), 'each button that said it was doing something').toEqual(['Testing…', 'Pausing…', 'Resuming…', 'Deleting…'].map((label) => ({ label, disabled: true, spinner: true })));

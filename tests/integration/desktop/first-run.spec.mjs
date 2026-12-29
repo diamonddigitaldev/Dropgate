@@ -127,7 +127,7 @@ test('a server not reached yet keeps Upload pressable, as Upload checks it again
     // Its check now fails: the server is unreachable.
     await app.app.context().route(`${desktop.serverUrl}/api/info`, (route) => route.abort('connectionrefused'));
     await serverRow(window, desktop.serverUrl).getByRole('button', { name: 'Test', exact: true }).click();
-    await expect(serverRow(window, desktop.serverUrl).locator('.kit-card-status')).toHaveText("Can't Connect");
+    await expect(serverRow(window, desktop.serverUrl).locator('.kit-card-status')).toHaveText('Not Reachable');
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
     await addUploads(desktop, window, ['Not reached.bin']);
     const card = named(window, 'Not reached.bin');

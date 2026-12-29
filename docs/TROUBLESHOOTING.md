@@ -55,8 +55,8 @@ Set `LOG_LEVEL=DEBUG` on the server, reproduce the issue once, then set it back.
 - A chunk reached the server different from what was sent, or a download's bytes weren't what the upload holds. Often proxy buffering, or middleware touching the request or answer body. A proxy must pass the `Content-Digest` header through.
 - Enable `LOG_LEVEL=DEBUG`, retry once, and check where it fails (start vs chunk vs finish).
 
-**"Reconnecting…" with the time left / "Chunk upload failed. Retrying in …" / "The connection was lost. Reconnecting in …"**
-- The Web UI says the first, on an upload's and a download's page, and the Dropgate Client the others. The server didn't answer, took too long, or answered `408`, `429` or a `5xx` other than `507`. The upload or the download tries again by itself, waiting a little longer each time, up to 30 seconds, for as long as the server keeps it: 5 minutes after it last heard from it. A download picks up where it stopped, and counts once. Any other error fails at once, since trying again wouldn't change it. See [DGUP §8](./technical/DGUP.md#8-retries).
+**"Reconnecting…" with the time left**
+- The server didn't answer, took too long, or answered `408`, `429` or a `5xx` other than `507`. The upload or the download tries again by itself, waiting a little longer each time, up to 30 seconds, for as long as the server keeps it: 5 minutes after it last heard from it. A download picks up where it stopped, and counts once. Any other error fails at once, since trying again wouldn't change it. See [DGUP §8](./technical/DGUP.md#8-retries).
 - If it keeps happening behind a reverse proxy, check the proxy's timeouts and body size limit, and that it passes `Range` and `If-Range` through to the server.
 
 **"The server dropped this paused upload."**
@@ -179,7 +179,7 @@ If clients see “Too many requests”:
 - "That isn't an invite link for this server.": it's another server's, or cut short. Check that the server is saved at the address in the link.
 - "This server doesn't use accounts.": its operator has accounts turned off.
 
-**A server's row says "Can't Connect"**
+**A server's row says "Not Reachable"**
 - Its last check couldn't reach it; hold the pointer over the status for why. Once the server is back, choose **Test**. New uploads start on the default server, so while a default can't be reached, move uploads to another with their **To** (or **Upload all to**), or choose **Set as Default** on another; or turn on its **Allow Fallback**, and its uploads go on to the next server below it.
 
 **An upload's "To" doesn't list a server, or can't be changed**
@@ -191,15 +191,15 @@ If clients see “Too many requests”:
 **"Upload failed: … was checked again since: Try again."**
 - The server was checked again (by **Test**, say) between the app deciding whether the upload would be end-to-end encrypted and starting it, and the check found otherwise. Choose **Upload** again: the app never sends an upload unencrypted to a server whose last check says it encrypts.
 
-**A server's row says "Not Checked Yet"**
+**A server's row says "Not Checked"**
 - As the app starts it checks only the default server, so the others aren't asked anything until they're used: an upload moved to one, starting on it, or falling back to it, checks it ([at launch only the default server is asked anything…](../tests/integration/desktop/upload-servers.spec.mjs), [an upload its server refuses before any byte is sent moves to the next server below, checked only then…](../tests/integration/desktop/fallback.spec.mjs)). Choose **Test** to check one: its limits then show, and its settings for new uploads can be changed ([a row looks as the mockup…](../tests/integration/desktop/servers.spec.mjs)).
 
 **An upload says "No Server Yet", or "Can't Upload: …", and its Upload is greyed out**
 - **No Server Yet**: no server is saved. Choose **Add Server** at the top of **Upload**, or add one in **Settings**, under **Servers**, and every upload waiting takes it.
 - **Can't Upload: …**: its server's last check says it never takes uploads, for the reason given. Move it to another server with its **To**, or turn on **Allow Fallback** for it (its **Advanced Options**, or its server's row for new uploads), and it moves on. A server that couldn't be reached, or hasn't been checked yet, leaves **Upload** on: it checks the server again ([on a server whose check says it takes no uploads…](../tests/integration/desktop/first-run.spec.mjs)).
 
-**A server's row says "Needs an Update" or "Uploads Off"**
-- **Needs an Update**: the server and the app run different major versions of Dropgate, and can't work together; hold the pointer over the status to see which needs updating.
+**A server's row says "Update Needed" or "Uploads Off"**
+- **Update Needed**: the server and the app run different major versions of Dropgate, and can't work together; hold the pointer over the status to see which needs updating.
 - **Uploads Off**: the server's operator has turned hosted uploads off (`ENABLE_UPLOAD=false`).
 
 **An upload says "Moved From …", or "Uploaded to …"**
@@ -256,7 +256,7 @@ If clients see “Too many requests”:
 - Connect it again, then choose **Retry**. Nothing starts again by itself. Or choose another adapter, or **Any interface**, under **Network interface**.
 - An adapter is chosen by its name, so one renamed or reinstalled reads as not connected. A VPN that gives its adapter a new name each time it connects does too: choose it again once it's connected.
 
-**A server on your own network says "Can't Connect" with a VPN's adapter chosen**
+**A server on your own network says "Not Reachable" with a VPN's adapter chosen**
 - With an adapter chosen, Dropgate connects only through it, and a VPN's adapter usually can't reach the devices on your own network (your home server or NAS, at an address such as `192.168.1.20`). Choose **Any interface**, or the adapter of your own network (its Wi-Fi or Ethernet), under **Network interface**, to reach it. A server reached through the VPN itself (such as a Tailscale address) works through the VPN's adapter.
 
 **"External IP Unavailable" in Settings, under Network, or in the bottom bar**

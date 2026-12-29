@@ -560,7 +560,7 @@ test('with no STUN server to ask, nothing is, and the state says why; one waitin
     const [child] = main.processes;
     assert.deepEqual(askedOf(child), []);
     assert.equal(network.state().connection.result, null, 'nothing to say yet');
-    assert.equal(network.state().connection.health.text, 'Connected · External IP Not Checked Yet');
+    assert.equal(network.state().connection.health.text, 'Connected · External IP Not Checked');
 
     // No STUN server: said, and no later check brings a request by itself.
     sources.now = { reason: 'Share Space lists no STUN server.', waits: false, server: 'Share Space' };

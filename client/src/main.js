@@ -1308,7 +1308,7 @@ function showProgress() {
     }
     const [card] = active;
     const progressData = {
-        step: card.state === 'queued' ? 'Queued.' : card.snapshot?.text,
+        step: card.state === 'queued' ? 'Queued' : card.snapshot?.text,
         percent: card.snapshot?.percent,
         paused: card.state === 'paused',
     };
