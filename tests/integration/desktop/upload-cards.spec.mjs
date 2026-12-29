@@ -122,6 +122,7 @@ test('a finished upload\'s link is copied as it finishes and shown; Copy Link co
     // One cancelled while it runs: it stays, Cancelled, with Retry, which makes it wait again, and it uploads.
     const chunks = await holdChunks(await app.transferWindow());
     await window.locator('#file-input').setInputFiles([big.path]);
+    await expect(names(window)).toHaveText(['Copied as it finished.bin', 'Cancelled big.bin']);
     await cardButton(uploadCard(window), 'Upload').click();
     await expect.poll(() => chunks.sent.length, { message: 'its second chunk, held' }).toBe(2);
     await cardButton(uploadCard(window), 'Cancel').click();
@@ -230,5 +231,6 @@ test.describe('on a server with no size limit', () => {
         } finally {
             disc.remove();
         }
+    await expect(names(window)).toHaveCount(4);
     });
 });

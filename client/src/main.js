@@ -60,8 +60,9 @@ const { answerWindowChannels } = require('./window-channels');
 // - Main's registry of transfers (core/transfers.js) holds every upload, the
 //   window's and Share with Dropgate's alike: up to TRANSFERS.AT_ONCE run at
 //   once, the rest queued in the order added, and a paused one takes no place.
-//   Each reaches the window at most TRANSFERS.UPDATES_PER_SECOND times a
-//   second. Nothing in it survives quitting.
+//   A change of state reaches the window at once, and progress at most
+//   TRANSFERS.UPDATES_PER_SECOND times a second each. Nothing in it survives
+//   quitting.
 // - Closing the main window while a transfer runs, is paused or is queued
 //   hides it, and Dropgate's tray icon shows (tray.js); a notification says so
 //   the first time. Once nothing is left, the app quits, as it would have when
@@ -297,7 +298,7 @@ const transfers = new Transfers({
 /** The transfers going: running, paused or queued. Waiting and ended ones aren't. */
 const goingTransfers = () => transfers.list().filter((card) => GOING.includes(card.state));
 
-// Each transfer as the window draws it, at most TRANSFERS.UPDATES_PER_SECOND times a second.
+// Each transfer as the window draws it: a change of state at once, its progress at most TRANSFERS.UPDATES_PER_SECOND times a second.
 const pacer = new Pacer(TRANSFERS.UPDATES_PER_SECOND, (_id, card) => sendTo(mainWindow(), IPC.TRANSFER_CHANGED, card));
 
 // The app's own windows: the main one (the kit's). Share with Dropgate makes none.
@@ -1260,11 +1261,12 @@ function waitFor(work) {
 
 /**
  * A transfer changed in the registry: its state, or its snapshot from the
- * transfer window. The window hears of it (paced), and the tray, the taskbar
- * and the power-save blocker follow what's going.
+ * transfer window. The window hears of it at once, or paced when it's only
+ * progress, and the tray, the taskbar and the power-save blocker follow what's
+ * going.
  */
-function transferChanged(card) {
-    pacer.push(card.id, view(card));
+function transferChanged(card, progress = false) {
+    pacer.push(card.id, view(card), { now: !progress });
     showProgress();
     followGoing();
 }

@@ -79,7 +79,7 @@ const IPC = Object.freeze({
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
     TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel
     TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given) or transfer:cancel (it stops)
-    TRANSFER_CHANGED: 'transfer:changed',       // push: a transfer as it is now, for drawing (core/transfers.js' view()), at most TRANSFERS.UPDATES_PER_SECOND times a second each
+    TRANSFER_CHANGED: 'transfer:changed',       // push: a transfer as it is now, for drawing (core/transfers.js' view()): a change of state at once, progress at most TRANSFERS.UPDATES_PER_SECOND times a second each
     TRANSFER_REMOVED: 'transfer:removed',       // push: [id], transfers gone from main's registry
     UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, copied? | error? } }, an upload's outcome, a finished one's once its link was copied (or couldn't be), to the main window
     SERVERS_CHANGED: 'servers:changed',         // push: the saved servers' list answer ({ servers, defaultServer, checks }), when main checked one itself (a fallback trying it)
@@ -329,8 +329,9 @@ const BATCH_DEBOUNCE_MS = 500;
  * - up to TRANSFERS_AT_ONCE run at once, uploads and downloads together; the
  *   rest wait as queued, in the order added, and a paused one takes no place
  *   (AT_ONCE until the settings are read: Settings > Transfers' transfersAtOnce);
- * - each transfer reaches the window at most TRANSFER_UPDATES_PER_SECOND times
- *   a second (transfer:changed);
+ * - each transfer's progress reaches the window at most
+ *   TRANSFER_UPDATES_PER_SECOND times a second, and a change of its state at
+ *   once (transfer:changed);
  * - transfers ending within NOTICE_GROUP_MS of the first are told of in one
  *   notification;
  * - the transfer window closes TRANSFER_WINDOW_IDLE_MS after the last of its

@@ -53,7 +53,7 @@ class Transfers {
      * @param {number} options.atOnce - How many run at once.
      * @param {(card: any) => void} options.start - Start one in the transfer window.
      * @param {(card: any) => void} options.resume - Resume a paused one there, now that it has a place.
-     * @param {(card: any) => void} [options.changed] - One changed: its state, or its snapshot.
+     * @param {(card: any, progress: boolean) => void} [options.changed] - One changed. `progress` when it's only how far it has got: anything else, the window is told at once.
      * @param {(card: any) => void} [options.removed] - One left: removed, or taken back.
      */
     constructor({ atOnce, start, resume, changed = () => {}, removed = () => {} }) {
@@ -196,13 +196,15 @@ class Transfers {
     updated(id, snapshot) {
         const card = this.#cards.get(id);
         if (!card) return;
+        const before = card.snapshot;
         card.snapshot = snapshot;
+        const progress = sameStep(before, snapshot);
         if (card.state === 'queued') {
-            this.changed(card);
+            this.changed(card, progress);
             return;
         }
-        // While a resume is asked of the server, core still says paused ("Resuming..."): its place is kept.
-        this.#set(card, snapshot.status === 'paused' && !card.resuming ? 'paused' : 'running', { always: true });
+        // While a resume is asked of the server, core still says paused ("Resuming…"): its place is kept.
+        this.#set(card, snapshot.status === 'paused' && !card.resuming ? 'paused' : 'running', { always: true, progress });
         if (card.state === 'paused') this.#pump();
     }
 
@@ -477,10 +479,11 @@ class Transfers {
         return unstarted;
     }
 
-    #set(card, state, { always = false } = {}) {
-        if (card.state === state && !always) return;
+    #set(card, state, { always = false, progress = false } = {}) {
+        const same = card.state === state;
+        if (same && !always) return;
         card.state = state;
-        this.changed(card);
+        this.changed(card, same && progress);
     }
 
     /** Start (or resume) the first queued, in the order added, while there's a place. */
@@ -500,6 +503,14 @@ class Transfers {
         }
     }
 }
+
+/**
+ * Whether a snapshot says only how far a transfer has got since the one
+ * before: its percentage, its file, and core's words and phase for them, which
+ * change with every chunk. Its status, whether it can be paused and its
+ * deadline are what a card's buttons and its status line go by.
+ */
+const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline'].every((field) => before[field] === after[field]);
 
 /** Whether a download is saved as files in a folder of its own: a bundle's, more than one file, not as a ZIP. */
 const inFolder = (card) => card.kind === 'download' && !card.asZip && (card.chosen?.length ?? card.files.length) > 1;
@@ -557,9 +568,11 @@ function view(card) {
 }
 
 /**
- * Pass each key's latest value on at most `perSecond` times a second: at
- * once when it's been long enough since the last, or else when it has been.
- * `flush()` passes on what's waiting now, and `drop()` forgets it.
+ * Pass each key's latest value on: at once with `now`, and otherwise at most
+ * `perSecond` times a second, at once when it's been long enough since the
+ * last, or else when it has been. One passed on at once takes the place of any
+ * waiting, so nothing older follows it. `flush()` passes on what's waiting now,
+ * and `drop()` forgets it.
  */
 class Pacer {
     #last = new Map();
@@ -578,8 +591,14 @@ class Pacer {
         this.clearTimer = clock.clearTimeout ?? clearTimeout;
     }
 
-    push(key, value) {
+    push(key, value, { now = false } = {}) {
         const waiting = this.#waiting.get(key);
+        if (now) {
+            if (waiting) this.clearTimer(waiting.timer);
+            this.#waiting.delete(key);
+            this.#pass(key, value);
+            return;
+        }
         const wait = (this.#last.get(key) ?? -Infinity) + this.every - this.now();
         if (wait <= 0 && !waiting) {
             this.#pass(key, value);
