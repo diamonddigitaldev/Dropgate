@@ -4,8 +4,10 @@
 // what they should be, and guesses while others upload.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer, waitFor } from './helpers/harness.mjs';
@@ -110,6 +112,8 @@ describe('an account that goes while its work is under way', () => {
             const { token, object, uploadId, id } = await uploading(`chunk, ${how}`);
             const stored = server.storedFiles();
             const last = object.chunks[1];
+            const written = () => fs.statSync(path.join(server.tmpDir, uploadId)).size;
+            const before = written();
             const req = http.request(`${server.baseUrl}/api/v4/upload/chunks/1`, {
                 method: 'PUT', headers: { 'Dropgate-Upload': uploadId, 'Content-Length': last.length, 'Content-Digest': contentDigest(last), ...bearer(token) },
             });
@@ -119,9 +123,8 @@ describe('an account that goes while its work is under way', () => {
             });
             // Its first half is there before the account goes, and the rest comes after.
             await new Promise((resolve) => { req.write(last.subarray(0, last.length / 2), resolve); });
-            // While it's being written, the same chunk from anyone else waits. Before that, this one's digest is refused.
-            const another = () => uploads.chunk(server, uploadId, 1, last, { headers: bearer(boss.token), digest: contentDigest('another') });
-            await waitFor(async () => (await answer(await another())).status === 429, { what: 'the chunk to be on its way' });
+            // Seen in the file it's written to. Asking with the same chunk could get there first, and this one would be refused.
+            await waitFor(() => written() > before, { what: 'the chunk to be on its way' });
             assert.ok((await go(id)).status < 300);
             req.end(last.subarray(last.length / 2));
             await answered;
