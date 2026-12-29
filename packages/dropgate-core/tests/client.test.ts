@@ -1723,12 +1723,15 @@ async function sealedFiles(files: Array<{ name: string; bytes: Uint8Array }>) {
 /** Bytes that differ along their length, so a piece out of place or written twice shows. */
 const varied = (size: number, seed: number) => Uint8Array.from({ length: size }, (_, i) => (i * 31 + seed * 7 + (i >> 8)) % 256);
 
-/** Runs the fake timers, a tenth of a second at a time, until `promise` settles. */
+/**
+ * Runs the fake timers, a tenth of a second at a time, until `promise` settles. With no timer waiting, what's under way
+ * is real (a file being read, or a chunk hashed), so the clock stands still: on a busy machine it could run on for minutes.
+ */
 async function settled<T>(promise: Promise<T>): Promise<T> {
   let done = false;
   void promise.finally(() => { done = true; });
   while (!done) {
-    await vi.advanceTimersByTimeAsync(100);
+    if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(100);
     await new Promise((resolve) => setImmediate(resolve));
   }
   return promise;
@@ -1858,7 +1861,7 @@ describe('Retries', () => {
       const gone = await run(6 * 60_000);
       expect(gone.outcome.status === 'failed' && gone.outcome.error).toMatchObject({ code: 'NOT_FOUND', message: "The server couldn't be reached for too long, so it dropped this upload." });
       const triedFor = gone.failed.at(-1)! - gone.failed[0];
-      expect(triedFor, "tried until the server's 5 minutes were up").toBeGreaterThan(5 * 60_000 - 31_000);
+      expect(triedFor, "tried until the server's 5 minutes were up").toBeGreaterThan(5 * 60_000 - 1000);
       expect(triedFor).toBeLessThanOrEqual(5 * 60_000 + 200);
     } finally {
       vi.useRealTimers();
