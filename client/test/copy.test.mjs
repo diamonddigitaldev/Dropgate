@@ -54,6 +54,7 @@ test('no em dash and no "•" in anything the person sees', () => {
     assert.deepEqual(copySlips('—'), [], 'one on its own, where a table has nothing to show');
     assert.deepEqual(copySlips('• Country flags, licensed under the MIT License.'), [], 'a list\'s marker');
     assert.deepEqual(copySlips('• 2 Uploading • 1 Paused'), ['a "•"'], 'but none after it');
+    assert.deepEqual(copySlips(' • '), ['a "•"'], 'a separator on its own, as code joins with it');
 });
 
 test('no copy says "card": the person sees uploads, never the client\'s own word for them', () => {

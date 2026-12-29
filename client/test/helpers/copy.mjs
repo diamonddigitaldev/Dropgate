@@ -169,7 +169,7 @@ export function copySlips(text, { names = [] } = {}) {
     const slips = [];
     if (read.includes('...')) slips.push('a three-dot ellipsis');
     if (read.includes('—') && read.trim() !== '—') slips.push('an em dash');
-    if (read.trim().includes('•', 1)) slips.push('a "•"');
+    if (/(?!^)•|^•(?!\s+\S)/.test(read)) slips.push('a "•"');
     // A class or a selector ("upload-card", ".kit-card-name") is code, joined to its word by "-", "_" or a "." before more of it.
     if (/(^|[^-._\w])cards?(?![-_\w]|\.\w)/i.test(read)) slips.push('the word "card"');
     if ([...read.matchAll(/:\s+(\S+)/g)].some(([, word]) => /^[a-z]/.test(word) && !/^v(\d|X)/.test(word))) slips.push('a small letter after a colon');
