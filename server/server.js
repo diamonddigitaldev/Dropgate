@@ -341,13 +341,17 @@ if (enableP2P) {
 const app = express();
 // The HTTP server is made here so the rendezvous can take its WebSocket
 // upgrades on the same port.
-const server = http.createServer((req, res) => {
+// Node would refuse a request with no Host by itself, without waiting its turn.
+const server = http.createServer({ requireHostHeader: false }, (req, res) => {
     // Before anything can answer, Express's own middleware included.
     closeAfterLongBody(req, res);
-    app(req, res, (err) => noRouteAnswered(err, res));
+    inTurn(req, res, () => {
+        if (req.httpVersion === '1.1' && req.headers.host === undefined) return res.writeHead(400, { Connection: 'close' }).end();
+        return app(req, res, (err) => noRouteAnswered(err, res));
+    });
 });
-// Node answers an Expect it doesn't know by itself, and reads all of the body.
-server.on('checkExpectation', (_req, res) => res.writeHead(417, { Connection: 'close' }).end());
+// Node would answer an Expect it doesn't know the same way, and read all of the body.
+server.on('checkExpectation', (req, res) => inTurn(req, res, () => res.writeHead(417, { Connection: 'close' }).end()));
 
 const MIB = 1024 * 1024;
 
@@ -364,6 +368,29 @@ const closeAfterLongBody = (req, res) => {
     const longest = Math.max(uploadChunkSizeBytes + CHUNK_TAG_BYTES, MAX_START_BYTES);
     const hasBody = declared !== undefined || req.headers['transfer-encoding'] !== undefined;
     if (hasBody && !(Number(declared) <= longest)) res.setHeader('Connection', 'close');
+};
+
+// The most requests that may wait on one connection for the one before them.
+const MAX_WAITING_REQUESTS = 10;
+/** How many requests wait on each connection that has had any. */
+const waitingRequests = new WeakMap();
+/**
+ * Runs `answer` once every earlier request on its connection has been answered,
+ * so a connection has one request worked on at a time. Those still waiting when
+ * it closes are dropped. One more than may wait closes it.
+ */
+const inTurn = (req, res, answer) => {
+    // Node gives an answer its connection's socket when its turn comes.
+    if (res.socket) return answer();
+    const { socket } = req;
+    const waiting = waitingRequests.get(socket) ?? 0;
+    if (waiting >= MAX_WAITING_REQUESTS) return socket.destroy();
+    waitingRequests.set(socket, waiting + 1);
+    res.once('socket', () => {
+        waitingRequests.set(socket, waitingRequests.get(socket) - 1);
+        process.nextTick(() => { if (socket.writable) answer(); });
+    });
+    return undefined;
 };
 
 /**
@@ -1397,7 +1424,7 @@ if (enableUpload) {
                     req.off('error', onClose);
                     // It may be waiting for the disk, and what's left of it is still read, and dropped. One
                     // that gave no length isn't: it has no end, and the answer that closes its connection
-                    // can wait behind others the client never reads.
+                    // waits for the file to close.
                     if (declared === undefined) req.pause();
                     else req.resume();
                     if (!into) return resolve(result);
@@ -1764,6 +1791,8 @@ const sendObjectBytes = (req, res, lease, { offset, length, name }) => {
     });
     renewLease(lease);
     if (req.method === 'HEAD') return res.end();
+    // The client left while its upload was looked up, and nothing would say so again.
+    if (req.socket.destroyed) return undefined;
 
     const stream = fs.createReadStream(path.join(objectsDir, lease.objectId), { start: offset + first, end: offset + last });
     const sending = { res, stream };
@@ -1992,7 +2021,9 @@ const rendezvous = enableP2P ? createRendezvous({
  * Node hands an upgrade doesn't have. Calls `next` with Express's request and
  * response if it may go on, the response still able to answer it over the
  * socket (detach the socket from it to hand it on); otherwise it has been
- * answered 429, and the socket closed. Once answered, the socket closes.
+ * answered 429, and the socket closed. Once answered, the socket closes. One
+ * sent before an earlier request on its connection is answered isn't taken:
+ * its socket is closed.
  */
 const limitUpgrade = (req, socket, next) => {
     const request = Object.assign(Object.create(app.request), {
@@ -2000,7 +2031,12 @@ const limitUpgrade = (req, socket, next) => {
     });
     const response = new http.ServerResponse(req);
     Object.setPrototypeOf(response, app.response);
-    response.assignSocket(socket);
+    try {
+        // Node gives a socket to one answer at a time.
+        response.assignSocket(socket);
+    } catch {
+        return socket.destroy();
+    }
     response.req = request;
     request.res = response;
     response.setHeader('Connection', 'close');
@@ -2026,6 +2062,9 @@ function destroyOnError() {
 // and an upgrade is answered as any other request (so PeerJS's still gets 410).
 if (enableP2P) server.on('upgrade', (req, socket, head) => {
     socket.on('error', destroyOnError);
+    // A WebSocket's request has no body. Until one has all come, Node 26 gives a
+    // stand-in for the socket, which has no address.
+    if (req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length'] ?? 0) !== 0) return socket.destroy();
     let pathname;
     try {
         ({ pathname } = new URL(req.url, 'http://localhost'));

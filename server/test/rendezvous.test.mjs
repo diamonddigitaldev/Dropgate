@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer, waitFor } from './helpers/harness.mjs';
 import {
     BY, CODE_FIRST_FRAME_MS, CODE_LETTERS, CPACE_MESSAGE1_BYTES, ERROR, MAX_FRAMES_EACH_WAY, MAX_FRAME_BYTES, PING_INTERVAL_MS, QUARANTINE_MS, RELEASE_MS, TYPE,
-    VERSION, askCode, connect, errorMessage, expectError, joinByCode as joinByCodeAs, joinRoom, msg, openRoom, upgradeRefused,
+    RENDEZVOUS_PATH, VERSION, askCode, connect, errorMessage, expectError, joinByCode as joinByCodeAs, joinRoom, msg, openRoom, upgradeRefused,
 } from './helpers/rendezvous.mjs';
 
 const hex = (b) => Buffer.from(b).toString('hex');
@@ -734,6 +734,25 @@ function listFiles(dir) {
     return out.filter((f) => !/^(requests\.jsonl|listening\.json|listen-error\.json) /.test(f)).sort();
 }
 
+/** A GET as it's sent, with any other headers. */
+const request = (path, headers = []) => [`GET ${path} HTTP/1.1`, 'Host: x', ...headers, '', ''].join('\r\n');
+/** A WebSocket upgrade as it's sent, with any other headers. */
+const upgradeRequest = (path, headers = []) => request(path, [
+    'Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13', `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}`, ...headers,
+]);
+/** Sends these on one connection in one write, and gives all that's answered until it closes, or a socket opens. */
+const sendTogether = (server, ...requests) => new Promise((resolve, reject) => {
+    let answered = '';
+    const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1', () => socket.write(requests.join('')));
+    socket.setTimeout(5000, () => reject(new Error(`The connection stayed open after: ${answered}`)));
+    socket.on('data', (d) => {
+        answered += d.toString('latin1');
+        if (answered.startsWith('HTTP/1.1 101 ')) socket.destroy();
+    });
+    socket.on('error', () => {});
+    socket.on('close', () => resolve(answered));
+});
+
 describe('the rendezvous upgrade', () => {
     test('goes through the rate limiter, counted by the address TRUST_PROXY gives (one proxy here), and is answered 429 past it', async (t) => {
         const server = await startServer({ held: true, env: { TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '2' } });
@@ -759,6 +778,56 @@ describe('the rendezvous upgrade', () => {
         assert.deepEqual(await upgradeRefused(server, { path: '/peerjs/peerjs?key=peerjs&id=zq7PEER&token=zq7TOKEN' }), {
             status: 410, body: JSON.stringify({ code: 'VERSION_UNSUPPORTED', error: 'This server runs Dropgate 4. Update the app to use it.' }),
         });
+        await heldBecomes(server, NOTHING_HELD);
+    });
+
+    test('is only taken on a connection with nothing else to answer: behind another request, the connection is closed', async (t) => {
+        const server = await startServer({ held: true, env: { TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '0' } });
+        t.after(server.stop);
+        const info = request('/api/info');
+        for (const path of [RENDEZVOUS_PATH, '/peerjs', '/peerjs/peerjs?id=zq7PEER', '/p2p']) {
+            for (const [before, first] of Object.entries({
+                'a request': info,
+                'several requests': info.repeat(3),
+                'a page': request('/'),
+                'an Expect the server refuses': request('/api/info', ['Expect: zq7']),
+            })) {
+                assert.doesNotMatch(await sendTogether(server, first, upgradeRequest(path)), / (101|410) /, `${path} behind ${before}`);
+                assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200, `after ${path} behind ${before}`);
+            }
+        }
+        // On a connection of its own it's answered, and nothing sent after it is.
+        assert.match(await sendTogether(server, upgradeRequest(RENDEZVOUS_PATH)), /^HTTP\/1\.1 101 /);
+        assert.deepEqual((await sendTogether(server, upgradeRequest('/peerjs'), info)).match(/HTTP\/1\.1 \d+/g), ['HTTP/1.1 410']);
+        await heldBecomes(server, NOTHING_HELD);
+    });
+
+    test('is only taken on a connection with nothing else to answer, past the rate limit too', async (t) => {
+        const server = await startServer({ held: true, env: { TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '1' } });
+        t.after(server.stop);
+        assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
+        for (const path of [RENDEZVOUS_PATH, '/peerjs']) {
+            assert.doesNotMatch(await sendTogether(server, request('/api/info'), upgradeRequest(path)), / (101|410) /, path);
+            assert.match(await sendTogether(server, upgradeRequest(path)), /^HTTP\/1\.1 429 /, path);
+        }
+        await heldBecomes(server, NOTHING_HELD);
+    });
+
+    test('is only taken with no body: with one, all of it here or not, the connection is closed', async (t) => {
+        const server = await startServer({ held: true, env: { TRUST_PROXY: '1', RATE_LIMIT_MAX_REQUESTS: '0' } });
+        t.after(server.stop);
+        for (const path of [RENDEZVOUS_PATH, '/peerjs']) {
+            for (const [body, withBody] of Object.entries({
+                'part of a body': `${upgradeRequest(path, ['Content-Length: 10'])}zq7`,
+                'a whole body': `${upgradeRequest(path, ['Content-Length: 3'])}zq7`,
+                'part of a chunked body': `${upgradeRequest(path, ['Transfer-Encoding: chunked'])}3\r\nzq7\r\n`,
+            })) {
+                assert.equal(await sendTogether(server, withBody), '', `${path} with ${body}`);
+                assert.doesNotMatch(await sendTogether(server, request('/api/info'), withBody), / (101|410) /, `${path} with ${body}, behind a request`);
+                assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200, `after ${path} with ${body}`);
+            }
+            assert.match(await sendTogether(server, upgradeRequest(path, ['Content-Length: 0'])), / (101|410) /, `${path} with a length of 0`);
+        }
         await heldBecomes(server, NOTHING_HELD);
     });
 

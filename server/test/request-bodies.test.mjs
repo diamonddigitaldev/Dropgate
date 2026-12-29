@@ -97,25 +97,29 @@ async function early(server, method, route, options) {
 }
 
 /**
- * How many MiB of a body with no end the server takes, of at most 128, while the
- * answer to it waits behind others the client never reads. What the connection
+ * How many MiB of a body with no end the server takes, of at most 128, while its
+ * request waits behind others whose answers the client never reads. What the connection
  * itself holds is counted too. `more` is about a MiB of the body, sent again and again.
+ * As many answers are ahead of it as may be, each too long for the connection to hold.
  */
 async function takenBehindOthers(server, method, route, { headers, first, more }) {
     const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+    let closed = false;
     socket.on('error', () => { });
+    socket.on('close', () => { closed = true; });
     const write = (bytes) => new Promise((resolve) => { socket.write(bytes, (err) => resolve(!err)); });
     const stuck = () => new Promise((resolve) => { setTimeout(resolve, 2000, false); });
     const lines = Object.entries({ Host: 'localhost', 'Transfer-Encoding': 'chunked', ...headers });
     try {
         // In one write, so the body is on its way before those answers fill the connection.
         await write(Buffer.concat([
-            Buffer.from('GET /vendor/bootstrap/bootstrap.min.css HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(150)),
+            Buffer.from('GET /js/dropgate-core.js HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(10)),
             Buffer.from(`${method} ${route} HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`),
             first,
         ]));
         let sent = 0;
         while (sent < 128 && await Promise.race([write(more), stuck()])) sent++;
+        assert.equal(closed, false, 'the connection is still open');
         return sent;
     } finally {
         socket.destroy();
@@ -257,13 +261,30 @@ describe('a chunk\'s body', () => {
         }
     });
 
-    test('with no length given, is read no further than the chunk\'s while its answer waits behind others', async () => {
-        const uploadId = await startUpload(server, object);
+    test('with no length given, is read no further than the chunk\'s while its answer waits, for the disk or for its turn', async () => {
         const [chunk] = object.chunks;
+        const part = Buffer.alloc(MIB);
+        // The answer waits for the write in progress, which takes a second to fail. The chunk is a few bytes, so that
+        // it's the length that stops the reading, and not the disk.
+        const small = plainObject({ files: [{ name: 'small.bin', bytes: fileBytes(10) }] });
+        const slow = await startServer({ env: { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: SMALL_CHUNKS }, failingDisk: true });
+        try {
+            const headers = { 'Dropgate-Upload': await startUpload(slow, small), 'Content-Digest': contentDigest(small.chunks[0]) };
+            const request = open(slow, 'PUT', '/api/v4/upload/chunks/0', { length: null, headers });
+            request.write(small.chunks[0]);
+            // A moment for the write to start.
+            await new Promise((resolve) => { setTimeout(resolve, 200); });
+            let sent = 0;
+            while (sent < 128 && await request.write(part)) sent++;
+            assert.equal(await request.closed(), true);
+            assert.ok(sent < 24, `MiB sent: ${sent}, waiting for the disk`);
+        } finally {
+            await slow.stop();
+        }
         const sent = await takenBehindOthers(server, 'PUT', '/api/v4/upload/chunks/0', {
-            headers: { 'Dropgate-Upload': uploadId, 'Content-Digest': contentDigest(chunk) }, first: inParts(chunk), more: inParts(Buffer.alloc(MIB)),
+            headers: { 'Dropgate-Upload': await startUpload(server, object), 'Content-Digest': contentDigest(chunk) }, first: inParts(chunk), more: inParts(part),
         });
-        assert.ok(sent < 24, `MiB sent: ${sent}`);
+        assert.ok(sent < 24, `MiB sent: ${sent}, waiting its turn`);
     });
 
     test('one sent as JSON is its bytes, like any other', async () => {
@@ -331,7 +352,7 @@ describe('a JSON body', () => {
         const body = gzipSync(JSON.stringify({ number: '1234567890123456' }));
         const part = Buffer.alloc(MIB);
         // At once, so that each waits its turn to be checked, with time to read far more.
-        const taken = await Promise.all(Array.from({ length: 8 }, async () => {
+        const taken = await Promise.all(Array.from({ length: 16 }, async () => {
             const request = open(server, 'POST', '/api/v4/account/sign-in', { length: null, headers: { ...JSON_TYPE, 'Content-Encoding': 'gzip', ...ownAddress() } });
             request.write(body);
             let sent = 0;
@@ -344,7 +365,7 @@ describe('a JSON body', () => {
         assert.ok(Math.max(...taken) < 24, `MiB sent: ${taken}`);
     });
 
-    test('is read no further than the limit while its answer waits behind others, compressed or not', async () => {
+    test('is read no further than the limit while its request waits its turn, compressed or not', async () => {
         // Compressed, it's whole blocks that unpack to nothing, all in one part, so only what's sent can be counted.
         const nothing = Buffer.from([0, 0, 0, 0xff, 0xff]);
         const onePart = Buffer.from('40000000\r\n');

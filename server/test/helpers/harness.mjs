@@ -15,6 +15,7 @@ const CLOCK_PRELOAD = fileURLToPath(new URL('./clock.cjs', import.meta.url));
 const REQUESTS_PRELOAD = fileURLToPath(new URL('./requests.cjs', import.meta.url));
 const LISTENING_PRELOAD = fileURLToPath(new URL('./listening.cjs', import.meta.url));
 const FAILING_DISK_PRELOAD = fileURLToPath(new URL('./failing-disk.cjs', import.meta.url));
+const OPEN_FILES_PRELOAD = fileURLToPath(new URL('./open-files.cjs', import.meta.url));
 const HELD_PRELOAD = fileURLToPath(new URL('./rendezvous-held.cjs', import.meta.url));
 
 export const serverVersion = JSON.parse(
@@ -46,10 +47,11 @@ const freePort = () => new Promise((resolve, reject) => {
  *   a test that uploads a large file doesn't wait while every byte is written down twice.
  * @param {boolean} [opts.held] - Let the test ask what the rendezvous holds, for rendezvousHeld().
  * @param {boolean} [opts.failingDisk] - A chunk's writes to its file fail part-way (see failing-disk.cjs).
+ * @param {boolean} [opts.files] - Let the test ask which files the server has open, for openFiles().
  * @param {number} [opts.port] - Try this port first. Another is used if it's taken.
  * @param {(dir: string) => void} [opts.prepare] - Runs on the copy's folder before the server first starts in it.
  */
-export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, failingDisk = false, port: firstPort, prepare } = {}) {
+export async function startServer({ env = {}, clock = false, requests = false, requestBodies = true, held = false, failingDisk = false, files = false, port: firstPort, prepare } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dropgate-server-test-'));
     for (const file of ['server.js', 'accounts.js', 'address-counts.js', 'rendezvous.js']) fs.copyFileSync(path.join(SERVER_DIR, file), path.join(dir, file));
     fs.copyFileSync(path.join(SERVER_DIR, 'package.json'), path.join(dir, 'package.json'));
@@ -68,6 +70,7 @@ export async function startServer({ env = {}, clock = false, requests = false, r
     if (clock) preloads.push('--require', CLOCK_PRELOAD);
     if (requests) preloads.push('--require', REQUESTS_PRELOAD);
     if (held) preloads.push('--require', HELD_PRELOAD);
+    if (files) preloads.push('--require', OPEN_FILES_PRELOAD);
     if (failingDisk) preloads.push('--require', FAILING_DISK_PRELOAD);
 
     // Everything every run of the server in this folder has written, restarts included.
@@ -79,7 +82,7 @@ export async function startServer({ env = {}, clock = false, requests = false, r
         const child = spawn(process.execPath, [...preloads, 'server.js'], {
             cwd: dir,
             env: childEnv,
-            stdio: ['ignore', 'pipe', 'pipe', clock || held ? 'ipc' : 'ignore'],
+            stdio: ['ignore', 'pipe', 'pipe', clock || held || files ? 'ipc' : 'ignore'],
         });
         const run = { port, child, output, exited: false, closed: once(child, 'close') };
         child.stdout.on('data', (d) => { run.output.stdout += d; });
@@ -268,6 +271,11 @@ export async function startServer({ env = {}, clock = false, requests = false, r
         bufferBytes: async () => {
             if (!held) throw new Error('Start the server with { held: true } to use bufferBytes().');
             return (await ask({ type: 'buffer-bytes' }, 'buffer-bytes')).bytes;
+        },
+        /** The paths of the files the server has open to send, right now (see open-files.cjs). */
+        openFiles: async () => {
+            if (!files) throw new Error('Start the server with { files: true } to use openFiles().');
+            return (await ask({ type: 'open-files' }, 'open-files')).files;
         },
         /**
          * Stop the server and start it again in the same folder, as an operator's
