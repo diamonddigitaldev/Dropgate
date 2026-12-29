@@ -2142,9 +2142,12 @@ app.use((_req, res) => res.status(404).render('pages/404', { serverName }));
 // would print the stack whatever LOG_LEVEL says.
 app.use((err, req, res, _next) => {
     // A request body that couldn't be read is the client's: body-parser's errors say so.
-    const clientError = err?.expose === true && err.status >= 400 && err.status < 500;
+    // So is an address whose %-encoding is broken: Express's router marks its own
+    // URIError 400, and one from the server's code has no status.
+    const badAddress = err instanceof URIError && err.status === 400;
+    const clientError = badAddress || (err?.expose === true && err.status >= 400 && err.status < 500);
     if (clientError) {
-        log('debug', "Refused a request whose body couldn't be read.");
+        log('debug', `Refused a request whose ${badAddress ? 'address' : 'body'} couldn't be read.`);
     } else {
         const route = res.locals.failedRoute ?? (req.route?.path ? `${req.method} ${req.route.path}` : null);
         log('error', `Unexpected error while answering a request${route ? ` to ${route}` : ''}${describeError(err)}.`);
