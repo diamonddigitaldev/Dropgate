@@ -155,7 +155,8 @@ export function untitled(text) {
 /**
  * How a text breaks the house's copy rules, as a list of reasons (none when
  * it keeps them): a three-dot ellipsis, an em dash (one on its own, where a
- * table has nothing to show, is fine), a "•", the word "card", a small letter
+ * table has nothing to show, is fine), a "•" (one that starts a line, as a
+ * list's marker, is fine), the word "card", a small letter
  * after a colon (a version, "v4.0.0", is a number), and a bullet-separated
  * item not in Title Case. A name in `names` (a file's, a server's address) is
  * read as the placeholder: it's never recased, so it's never checked.
@@ -168,7 +169,7 @@ export function copySlips(text, { names = [] } = {}) {
     const slips = [];
     if (read.includes('...')) slips.push('a three-dot ellipsis');
     if (read.includes('—') && read.trim() !== '—') slips.push('an em dash');
-    if (read.includes('•')) slips.push('a "•"');
+    if (read.trim().includes('•', 1)) slips.push('a "•"');
     // A class or a selector ("upload-card", ".kit-card-name") is code, joined to its word by "-", "_" or a "." before more of it.
     if (/(^|[^-._\w])cards?(?![-_\w]|\.\w)/i.test(read)) slips.push('the word "card"');
     if ([...read.matchAll(/:\s+(\S+)/g)].some(([, word]) => /^[a-z]/.test(word) && !/^v(\d|X)/.test(word))) slips.push('a small letter after a colon');

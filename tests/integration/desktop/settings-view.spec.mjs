@@ -95,7 +95,7 @@ test('Keep log on disk for troubleshooting: off and no file by default; on, debu
 
     await keep.click();
     // Its help line says what the state it's in does: on, the privacy note.
-    await expect(privacy, 'its privacy note').toContainText('none of your file names, folders or links');
+    await expect(privacy, 'its privacy note').toContainText('without your file names, folders or links');
     await expect.poll(() => fs.existsSync(log), { message: 'whether debug.log was written' }).toBe(true);
     const text = fs.readFileSync(log, 'utf8');
     expect(text, "the run's banner").toMatch(/^=== Dropgate Client \S+ started at /);

@@ -76,11 +76,12 @@ test('a download that loses its server says how long is left, counting down; bac
     const { file, link } = await uploaded(desktop, server, 'Cut off é.bin', 300_000, 69);
     const app = await desktop.launch();
     const window = await app.window();
+    await addLink(window, link);
+    await expect(downloadStatus(window)).toHaveText('Ready');
+    // The transfer window is there once it has read the link.
     let down = true;
     await (await app.transferWindow()).route('**/api/v4/objects/*/content', (route) => (down ? route.abort('connectionrefused') : route.continue()));
 
-    await addLink(window, link);
-    await expect(downloadStatus(window)).toHaveText('Ready');
     await cardButton(downloadCard(window), 'Download').click();
     await expect(downloadStatus(window)).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
     await expect(downloadStatus(window)).toHaveClass(/\bkit-tone-warning\b/);
