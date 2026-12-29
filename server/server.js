@@ -1550,7 +1550,7 @@ if (enableUpload) {
         const id = uuidv4();
         const objectPath = path.join(objectsDir, id);
         try {
-            if (fs.statSync(upload.tempFilePath).size !== upload.size) throw new Error('The upload is not the size it was started with.');
+            if (fs.statSync(upload.tempFilePath).size !== upload.size) throw new Error("The upload isn't the size it was started with.");
             fs.renameSync(upload.tempFilePath, objectPath);
             // The record: only what serving and ending the upload needs. Its ID
             // is the object's file name. No creation time, address or account.
