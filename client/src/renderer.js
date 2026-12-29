@@ -351,8 +351,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             return `${formatBytes(total)}${more}`;
         }
 
-        /** The text core gives with the one-character ellipsis, as the house writes it. */
-        const tidy = (text) => String(text ?? '').replace(/\.\.\.$/, '…');
         /** A reason after a colon starts with a capital. */
         const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
@@ -372,7 +370,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
                         return { text: `Uploading ${Math.floor(view.percent)}%${of}`, tone: 'running' };
                     }
-                    return { text: tidy(view.step) || 'Starting…', tone: 'running' };
+                    return { text: view.step || 'Starting…', tone: 'running' };
                 }
                 case 'done':
                     // One that fell back says which server took it.
@@ -890,12 +888,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (view.phase === 'downloading' && typeof view.percent === 'number' && view.status === 'downloading') {
                         return { text: `Downloading ${Math.floor(view.percent)}%${fileOf(view)}`, tone: 'running' };
                     }
-                    return { text: tidy(view.step) || 'Starting…', tone: 'running' };
+                    return { text: view.step || 'Starting…', tone: 'running' };
                 case 'done': {
                     const where = `Saved to ${view.saveTo?.label ?? defaultFolder.label}`;
                     return { text: view.inFolder ? `${where} · In a Folder of Its Own` : where, tone: 'success' };
                 }
-                case 'failed': return { text: `Failed: ${view.code === INTERFACE_UNAVAILABLE ? view.message : sentence(tidy(view.message) || 'The download stopped.')}`, tone: 'danger' };
+                case 'failed': return { text: `Failed: ${view.code === INTERFACE_UNAVAILABLE ? view.message : sentence(view.message || 'The download stopped.')}`, tone: 'danger' };
                 case 'cancelled': return { text: 'Cancelled', tone: 'muted' };
                 default: return { text: view.state, tone: 'muted' };
             }

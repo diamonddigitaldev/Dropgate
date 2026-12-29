@@ -150,8 +150,6 @@ const statsBox = mountStatsBox();
 // The desktop app's words, wherever the two say the same thing, and its copy
 // rules (client/test/webui-wording.test.mjs checks both).
 
-/** The text core gives with the one-character ellipsis, as the desktop app writes it. */
-const tidy = (text) => String(text ?? '').replace(/\.\.\.$/, '…');
 /** A reason after a colon starts with a capital. */
 const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 /** A number of hours: a server's limit can be part of one, which countOf() would round. */
@@ -885,20 +883,21 @@ async function startStandardUpload() {
     // go, how far, and with several files, which of how many; otherwise core's step.
     const connection = followConnection({ ask: serverAnswers, changed: () => render(upload.snapshot) });
     const render = (snapshot) => {
-      const { phase, text, percent, fileIndex, status, deadline } = snapshot;
+      const { phase, text, percent, fileIndex, status, canPause, deadline } = snapshot;
       const p = (typeof percent === 'number') ? percent : 0;
       const paused = status === 'paused';
       const { reconnecting, since } = connection.follow(snapshot);
       reconnectTimer(reconnecting, () => render(upload.snapshot));
-      let sub = tidy(text || phase) || 'Starting…';
+      let sub = text || phase || 'Starting…';
       if (reconnecting) {
         sub = `${formatTimeLeft(deadline)} left.`;
       } else if (['chunk', 'retry-wait', 'retry'].includes(phase) && typeof percent === 'number') {
         const of = files.length > 1 && Number.isInteger(fileIndex) ? `File ${fileIndex + 1} of ${files.length}` : '';
         sub = percentComplete(percent, of);
       }
-      // Paused, the server holds the upload until its deadline, and nothing resumes it but Resume.
-      if (paused && text === 'Paused.' && deadline) sub = `Paused. Kept until ${formatDeadline(deadline)}.`;
+      // Paused, the server holds the upload until its deadline, and nothing resumes it but Resume. Core lets a
+      // paused one pause again, but not while it's still asking the server to resume it, which its text says.
+      if (paused && canPause && deadline) sub = `Paused. Kept until ${formatDeadline(deadline)}.`;
       let view = { title: 'Uploading…', icon: 'cloud_upload', iconColor: 'text-primary' };
       if (paused) view = { title: 'Upload Paused', icon: 'pause_circle', iconColor: 'text-warning' };
       else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning' };
@@ -1057,7 +1056,7 @@ function showDirectWaiting(send, snapshot, shown, again) {
     els.p2pWaitSub.textContent = 'Connected. Waiting for them to accept.';
   } else if (status === 'connecting') {
     els.p2pWaitTitle.textContent = 'Connecting…';
-    els.p2pWaitSub.textContent = tidy(text);
+    els.p2pWaitSub.textContent = text;
   } else {
     els.p2pWaitTitle.textContent = 'Waiting for the Recipient…';
     els.p2pWaitSub.textContent = code ? 'Share this code:' : 'Share this link:';
@@ -1115,7 +1114,7 @@ function showDirectProgress(snapshot) {
     const left = deadline ? `${formatTimeLeft(deadline)} left.` : '';
     sub = (peerAway ? `Waiting for the recipient to come back. ${left}` : left).trim();
   } else if (status === 'finalising') {
-    sub = tidy(text);
+    sub = text;
   }
   // Blue while it goes; yellow paused, reconnecting or stalled. A pause made while reconnecting is said under the time left.
   let view = { title: 'Sending…', icon: 'sync_alt', iconColor: stalled ? 'text-warning' : 'text-primary' };

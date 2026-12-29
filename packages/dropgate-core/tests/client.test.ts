@@ -682,7 +682,7 @@ describe('The upload handle', () => {
       files: [fileNamed('one.txt', 2), fileNamed('two.txt', 1)], lifetimeMs: 60_000, encrypt: false,
     });
     expect(upload.snapshot).toEqual({
-      status: 'initializing', phase: 'server-info', text: 'Checking server...', percent: 0, processedBytes: 0, totalBytes: CHUNK_SIZE * 3,
+      status: 'initializing', phase: 'server-info', text: 'Checking server…', percent: 0, processedBytes: 0, totalBytes: CHUNK_SIZE * 3,
       canPause: false, pausedBy: null, deadline: null, transport,
     });
 
@@ -766,7 +766,10 @@ describe('The upload handle', () => {
 
     const waiting = seen.find((snapshot) => snapshot.phase === 'retry-wait');
     expect(waiting).toMatchObject({ status: 'uploading', chunkIndex: 0, processedBytes: 0, totalBytes: CHUNK_SIZE });
-    expect(waiting?.text).toMatch(/^Chunk upload failed\. Retrying in 0\.\ds\.\.\. \(1\/1\)$/);
+    expect(new Set(seen.filter(({ phase }) => phase === 'retry-wait' || phase === 'retry').map(({ text }) => text))).toEqual(new Set(['Reconnecting…']));
+    expect(waiting?.deadline).not.toBeNull();
+    // The last chunk is there, so nothing is being waited for as it finishes.
+    expect(seen.find((snapshot) => snapshot.status === 'completing')).toMatchObject({ text: 'Finishing…', deadline: null });
     // A sealed chunk is sealed once: what's sent again is the same bytes, with the same digest.
     expect(server.chunkBodies).toHaveLength(2);
     expect(Buffer.from(server.chunkBodies[1]).equals(Buffer.from(server.chunkBodies[0]))).toBe(true);
@@ -1099,7 +1102,7 @@ describe('Hosted download into a sink', () => {
     // What it said, in order, each with whether it gave a deadline.
     const said: string[] = [];
     for (const { text, deadline } of seen) {
-      const what = text.startsWith('The connection was lost.') ? 'lost' : text === 'Someone is downloading this right now.' ? 'busy' : null;
+      const what = text === 'Reconnecting…' ? 'lost' : text === 'Someone is downloading this right now.' ? 'busy' : null;
       const line = what && `${what}, ${deadline === null ? 'no deadline' : 'a deadline'}`;
       if (line && said.at(-1) !== line) said.push(line);
     }
@@ -1810,9 +1813,15 @@ describe('Retries', () => {
     server.answer(FINISH, async (init) => (failures-- > 0
       ? server.json(502, { error: 'Bad gateway.' })
       : (await server.v4.handle('POST', '/api/v4/upload/complete', init))!));
-    const outcome = await createClient(server.fetchFn).hosted.upload({ files: fileNamed('notes.txt'), lifetimeMs: 60_000, encrypt: false, retry: { backoffMs: 1 } }).result;
-    expect(outcome.status).toBe('completed');
+    const upload = createClient(server.fetchFn).hosted.upload({ files: fileNamed('notes.txt'), lifetimeMs: 60_000, encrypt: false, retry: { backoffMs: 1 } });
+    const seen: UploadSnapshot[] = [];
+    upload.subscribe((snapshot) => seen.push(snapshot));
+    expect((await upload.result).status).toBe('completed');
     expect(server.paths().filter((path) => path === FINISH)).toHaveLength(3);
+    // Each wait says it's reconnecting, with when the server stops waiting; each try says it's finishing.
+    const finishing = seen.filter((s) => s.status === 'completing').map((s) => s.text);
+    expect(finishing.filter((text, i) => text !== finishing[i - 1])).toEqual(['Finishing…', 'Reconnecting…', 'Finishing…', 'Reconnecting…', 'Finishing…']);
+    expect(seen.filter((s) => s.text === 'Reconnecting…').every((s) => s.deadline !== null)).toBe(true);
 
     const dropped = fakeServer();
     dropped.answer(FINISH, () => dropped.json(404, { code: 'NOT_FOUND', error: 'The server has no such upload.' }));
@@ -2338,10 +2347,10 @@ describe('Pausing and resuming an upload', () => {
           expect(upload.snapshot.canPause, what).toBe(true);
           const pausing = upload.pause();
           // Settling, it can't be paused again.
-          expect(upload.snapshot, what).toMatchObject({ status: 'uploading', canPause: false, text: 'Pausing...' });
+          expect(upload.snapshot, what).toMatchObject({ status: 'uploading', canPause: false, text: 'Pausing…' });
           const asked = Date.now();
           await pausing;
-          expect(upload.snapshot, what).toMatchObject({ status: 'paused', pausedBy: 'self', canPause: true, text: 'Paused.' });
+          expect(upload.snapshot, what).toMatchObject({ status: 'paused', pausedBy: 'self', canPause: true, text: 'Paused' });
           // The server's deadline: its pause length (60 minutes here) from the pause.
           expect(upload.snapshot.deadline! - asked, what).toBeGreaterThanOrEqual(60 * 60_000);
           expect(upload.snapshot.deadline! - Date.now(), what).toBeLessThanOrEqual(60 * 60_000);
@@ -2376,7 +2385,7 @@ describe('Pausing and resuming an upload', () => {
 
           // The snapshots: running, settling, paused, settling, running; never paused without its deadline.
           expect(seen.filter((s) => s.status === 'paused').every((s) => s.deadline !== null && s.pausedBy === 'self'), what).toBe(true);
-          expect(seen.filter((s) => s.text === 'Pausing...' || s.text === 'Resuming...').every((s) => !s.canPause), what).toBe(true);
+          expect(seen.filter((s) => s.text === 'Pausing…' || s.text === 'Resuming…').every((s) => !s.canPause), what).toBe(true);
           expect(seen.filter((s) => s.status === 'completing').every((s) => !s.canPause), `${what}: never while finishing`).toBe(true);
           expect(upload.snapshot, what).toMatchObject({ status: 'completed', canPause: false, pausedBy: null, deadline: null });
 
@@ -2669,7 +2678,7 @@ describe('Pausing and resuming a download', () => {
       const asked = Date.now();
       await download.pause();
       expect(stall.closed, `${what}: its request closed`).toBe(1);
-      expect(download.snapshot, what).toMatchObject({ status: 'paused', pausedBy: 'self', canPause: true, text: 'Paused.' });
+      expect(download.snapshot, what).toMatchObject({ status: 'paused', pausedBy: 'self', canPause: true, text: 'Paused' });
       expect(download.snapshot.deadline! - asked, what).toBeGreaterThanOrEqual(60 * 60_000);
       expect(server.paths().at(-1), what).toBe(LEASE_PAUSE);
       expect(server.v4.pauses, what).toEqual(['lease']);
@@ -2808,7 +2817,7 @@ describe('Pausing and resuming a download', () => {
     expect((await download.result).status).toBe('completed');
     expect(bytes()).toHaveLength(CHUNK_SIZE);
 
-    const waiting = seen.filter((s) => s.text.startsWith('The connection was lost. Reconnecting in'));
+    const waiting = seen.filter((s) => s.text === 'Reconnecting…');
     expect(waiting.length).toBeGreaterThan(0);
     for (const s of waiting) {
       expect(s.status).toBe('downloading');

@@ -93,8 +93,6 @@ const statsBox = mountStatsBox();
 
 const show = (el, shown) => { el.hidden = !shown; };
 const setText = (el, text) => { el.textContent = text; };
-/** The text core gives with the one-character ellipsis, as the desktop app writes it. */
-const tidy = (text) => String(text ?? '').replace(/\.\.\.$/, '…');
 
 // The tab's title shows how far the transfer has got.
 const originalTitle = document.title;
@@ -383,7 +381,7 @@ function render(snapshot) {
   // While reconnecting, the time left counts down.
   reconnectTimer(reconnecting, () => { if (current) render(current.handle.snapshot); });
   if (status === 'connecting') {
-    showStatus({ title: 'Connecting…', message: tidy(text) });
+    showStatus({ title: 'Connecting…', message: text });
     return;
   }
   if (status === 'offered') return; // showOffer() has it, once the offer is read.
@@ -409,7 +407,7 @@ function render(snapshot) {
   } else {
     // Stalled, nothing has come for a while: a warning, in yellow.
     const tone = stalled ? StatusType.WARNING : StatusType.PRIMARY;
-    const message = status === 'finalising' && !stalled ? tidy(text) : percentComplete(percent, stalled ? 'Stalled' : 'Keep this tab open.');
+    const message = status === 'finalising' && !stalled ? text : percentComplete(percent, stalled ? 'Stalled' : 'Keep this tab open.');
     showStatus({ status: tone, icon: Icons.DOWNLOAD, title: 'Receiving…', message });
   }
   // A pause made while reconnecting, said under the time left: it holds once the connection is back.

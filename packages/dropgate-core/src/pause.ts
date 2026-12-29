@@ -147,7 +147,7 @@ export class PauseControl {
     const hooks = this.#hooks;
     this.#state = 'pausing';
     ({ status: this.#status, text: this.#text } = this.#snapshot());
-    this.#update({ text: 'Pausing...' });
+    this.#update({ text: 'Pausing…' });
     const stopped = new Promise<void>((resolve) => { this.#stopped = resolve; });
     this.#segment.abort(PAUSE_REASON);
     try {
@@ -174,7 +174,7 @@ export class PauseControl {
     const deadline = this.#deadline;
     this.#state = 'resuming';
     this.#disarm();
-    this.#update({ text: 'Resuming...' });
+    this.#update({ text: 'Resuming…' });
     try {
       await this.#untilEnded(hooks.resume());
     } catch (err) {
@@ -237,7 +237,7 @@ export class PauseControl {
   #paused(deadline: number | null): void {
     this.#state = 'paused';
     this.#deadline = deadline;
-    this.#update({ status: 'paused', pausedBy: 'self', deadline, text: 'Paused.' });
+    this.#update({ status: 'paused', pausedBy: 'self', deadline, text: 'Paused' });
     this.#arm();
   }
 

@@ -303,7 +303,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
     expect(made).toHaveLength(2);
   }, 120_000);
 
-  it("in a handle's snapshots: `reconnecting` (\"Reconnecting...\") while it's down, then back to transferring, and completed", async () => {
+  it("in a handle's snapshots: `reconnecting` (\"Reconnecting…\") while it's down, then back to transferring, and completed", async () => {
     relay = new UdpRelay();
     const Peer = asAdapterClass(loopbackThrough(relay)) as unknown as DirectPeerConnectionClass;
     const options = { server: server.baseUrl, RTCPeerConnection: Peer };
@@ -320,7 +320,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
     await until(() => sink.writes >= 2, 'the file arriving');
     (relay as UdpRelay).drop(true);
     await until(() => send.snapshot.status === 'reconnecting' && receive.snapshot.status === 'reconnecting', 'both reconnecting', 20_000);
-    expect([send.snapshot.text, receive.snapshot.text]).toEqual(['Reconnecting...', 'Reconnecting...']);
+    expect([send.snapshot.text, receive.snapshot.text]).toEqual(['Reconnecting…', 'Reconnecting…']);
     expect([send.snapshot.canPause, receive.snapshot.canPause]).toEqual([true, true]);
     // A drop this short heals by itself.
     await sleep(4000);
@@ -402,7 +402,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
       (relay as UdpRelay).drop(true);
       await until(() => send.snapshot.status === 'reconnecting' && receive.snapshot.status === 'reconnecting', 'both reconnecting', 20_000);
       expect([send.snapshot.peerAway, receive.snapshot.peerAway]).toEqual([false, false]);
-      expect([send.snapshot.text, receive.snapshot.text]).toEqual(['Reconnecting...', 'Reconnecting...']);
+      expect([send.snapshot.text, receive.snapshot.text]).toEqual(['Reconnecting…', 'Reconnecting…']);
 
       leave('receiver');
       await until(() => send.snapshot.peerAway, 'the sender told the receiver has gone', 15_000);
@@ -410,7 +410,7 @@ describe('tier 1 over werift, through the real server, its UDP through a relay',
       expect(receive.snapshot.peerAway).toBe(false);
       left.delete('receiver');
       await until(() => !send.snapshot.peerAway, 'the receiver back on the server', 30_000);
-      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Reconnecting...' });
+      expect(send.snapshot).toMatchObject({ status: 'reconnecting', text: 'Reconnecting…' });
 
       leave('sender');
       await until(() => receive.snapshot.peerAway, 'the receiver told the sender has gone', 15_000);

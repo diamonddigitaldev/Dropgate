@@ -459,10 +459,11 @@ engine.onDownload(async ({ id, output, files, asZip }) => {
 
 /** Tell main where a transfer is: a new step at once, progress alone at most every UPDATE_EVERY_MS. */
 function send(id, transfer, snapshot, { now = false } = {}) {
-    const { status, text, deadline } = snapshot;
-    // Paused, the server holds it until its deadline, and nothing resumes it but Resume.
+    const { status, canPause, deadline } = snapshot;
+    // Paused, the server holds it until its deadline, and nothing resumes it but Resume. Core lets a paused one
+    // pause again, but not while it's still asking the server to resume it.
     if (status !== 'paused') warnBeforeDeadline(id, transfer, null);
-    if (status === 'paused' && text === 'Paused.' && deadline) warnBeforeDeadline(id, transfer, deadline);
+    if (status === 'paused' && canPause && deadline) warnBeforeDeadline(id, transfer, deadline);
 
     const step = stepOf(snapshot);
     clearTimeout(transfer.trailing);

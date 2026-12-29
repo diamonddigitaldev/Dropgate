@@ -145,7 +145,7 @@ Uploads to the server, and downloads from it.
 A request that can't succeed now but may soon is made again: one that got no answer (the network, or a timeout), and one answered `408`, `429` or a `5xx` but `507`. Anything else the server says fails at once with its [code](errors.md#codes), since asking again wouldn't change it: a bad request fails in a second, not after a minute of retries. A cancel is never retried.
 
 * **What's retried:** an upload's chunks (each sent again as the same bytes, an encrypted one sealed only once) and its finish; a download's bytes, which continue from where they stopped. The start of an upload, metadata and `delete()` aren't.
-* **How long:** until the server stops waiting, which is 5 minutes after it last heard from the upload or the download. An upload whose server couldn't be reached for longer fails with `NOT_FOUND`, "The server dropped this upload"; a download fails with its last error. Meanwhile, the snapshot's `text` says so ("Chunk upload failed. Retrying in 4.2s...", "The connection was lost. Reconnecting in 4.2s..."), and its `deadline` is when the server stops waiting: `null` again once it answers.
+* **How long:** until the server stops waiting, which is 5 minutes after it last heard from the upload or the download. An upload whose server couldn't be reached for longer fails with `NOT_FOUND`, "The server dropped this upload"; a download fails with its last error. Meanwhile, the snapshot's `text` says so ("Reconnecting…"), and its `deadline` is when the server stops waiting: `null` again once it answers.
 * **The wait** doubles from `backoffMs`, up to `maxBackoffMs`, each at a random point in its upper half, so clients that failed together don't all come back together. The randomness is the crypto provider's. A server's `Retry-After` is waited instead (up to a minute).
 
 `retry` is optional on both `upload()` and `download()`:
@@ -268,7 +268,7 @@ A direct transfer's snapshot (`DirectSendSnapshot`, `DirectReceiveSnapshot`) nev
 | Field | Description |
 | --- | --- |
 | `status` | A send: `waiting` (for a receiver), `connecting` (one is being connected), `offered`, `transferring`, `paused` (either device holds it), `reconnecting` (its connection dropped, and core is bringing it back: [below](#a-dropped-connection)), `finalising` (all sent, the receiver finishing its files). A receive: `connecting`, `offered`, `transferring`, `paused`, `reconnecting`, `finalising`. Then the outcome's status |
-| `text` | Where it is, for people, such as `Connected. Waiting for them to accept.`, `The recipient paused the transfer.`, `Reconnecting...` or `Waiting for the sender to come back.` A failed one's is its error's message |
+| `text` | Where it is, for people, such as `Connected. Waiting for them to accept.`, `The recipient paused the transfer.`, `Reconnecting…` or `Waiting for the sender to come back.` A failed one's is its error's message |
 | `code` | A send's only: `ready`, `unavailable` or `off` ([above](#direct-transfer-handles)) |
 | `lastCodeTry` | A send's only: how the last try by code ended. `wrong` if the code was wrong, `failed` if the connection failed (the code may not have been checked), `connected` if the receiver connected, even one who has left since. `null` before the first try, while one is connecting, and once a code has lapsed with nobody trying it, as when the sender's device was asleep |
 | `percent`, `processedBytes`, `totalBytes` | The bytes the receiver has written to its sink, and of all the files (a receive's `totalBytes` is 0 until the offer is in) |
@@ -290,7 +290,7 @@ Nothing ends a pause but a pause limit: with one set on either device ([below](#
 
 #### A dropped connection
 
-From the receiver's acceptance, a direct transfer's connection can drop and come back. Its status is `reconnecting` from the moment either device notices (its ICE says `disconnected`, nothing has been heard for 15 seconds, or its data channel closed) until a record is heard again, then what it was before (`transferring`, `paused` or `finalising`). Its `text` is `Reconnecting...`, or `Waiting for the recipient to come back.` (the sender) when the other device's connection to the server has gone too, which `peerAway` says for an app writing its own words. No data is sent meanwhile, nothing counts as stalled, and `pause()`, `resume()` and `cancel()` still work.
+From the receiver's acceptance, a direct transfer's connection can drop and come back. Its status is `reconnecting` from the moment either device notices (its ICE says `disconnected`, nothing has been heard for 15 seconds, or its data channel closed) until a record is heard again, then what it was before (`transferring`, `paused` or `finalising`). Its `text` is `Reconnecting…`, or `Waiting for the recipient to come back.` (the sender) when the other device's connection to the server has gone too, which `peerAway` says for an app writing its own words. No data is sent meanwhile, nothing counts as stalled, and `pause()`, `resume()` and `cancel()` still work.
 
 Short drops heal by themselves. Longer ones are brought back by an ICE restart, the same connection carrying on: browsers come back 1 to 4 seconds after the network does, werift up to about 18 seconds after. A drop that closes the data channel (Firefox's after 25 to 40 seconds, node-datachannel's after 13 to 30) is brought back in a new connection, which carries on from the last block the receiver saved: only what came after it is sent again, and a browser download or a ZIP takes the rest. A pause survives either.
 
@@ -313,7 +313,7 @@ Each setting given to a send or receive wins over the client's, one by one. Each
 
 #### Dropgate 3's calls
 
-A `send()` or `receive()` made Dropgate 3's way, passing PeerJS's `Peer` option, is refused with `INVALID_ARGUMENT` before anything is made or sent: "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives." Its listeners (`onCode`, `onMeta`, `onData` and the rest) and its sessions are gone; the handles above do what they did.
+A `send()` or `receive()` made Dropgate 3's way, passing PeerJS's `Peer` option, is refused with `INVALID_ARGUMENT` before anything is made or sent: "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives." Its listeners (`onCode`, `onMeta`, `onData` and the rest) and its sessions are gone; the handles above do what they did.
 
 **Changed in 4.0:** direct transfers are on handles and outcomes, as hosted transfers are, over Dropgate 4's own secure channel and the server's rendezvous instead of PeerJS. A send gives a link (`https://<server>/p2p#<secret>`) as well as a code, and the code's first letters come from the server, so `codes` no longer makes codes. The listeners, the `Peer` option and the sessions are gone with PeerJS, and so are the `@dropgate/core/p2p` entry point, every `P2P*` and `Peer*` type and the `peerjs` peer dependency. `capabilities.p2p`'s type is `DirectCapabilities` (it was `P2PCapabilities`), without `peerjsPath`. Nothing of Dropgate 3's direct transfers works with Dropgate 4: a Dropgate 3 sender's code finds no transfer (`NOT_FOUND`), and its link (`/p2p/<code>`) isn't a direct link ([DGDTP §4.17](../technical/DGDTP.md#417-no-compatibility-with-dropgate-3)).
 
@@ -440,7 +440,7 @@ A snapshot never holds a file name or a key. An upload's (`UploadSnapshot`):
 | --- | --- |
 | `status` | `initializing`, `uploading`, `paused` or `completing` while it runs, then its outcome's status: `completed`, `cancelled` or `failed` |
 | `phase` | The step it's on: `server-info`, `server-compat`, `crypto`, `init`, `file-start`, `chunk`, `file-complete`, `retry-wait`, `retry`, `complete`, then `done` once it has completed. A cancelled or failed upload keeps the step it stopped at |
-| `text` | What it's doing, for people, such as `Uploading chunk 2 of 5...`. A failed upload's is its error's message |
+| `text` | What it's doing, for people, such as `Uploading chunk 2 of 5…`. A failed upload's is its error's message |
 | `percent` | 0 to 100 |
 | `processedBytes`, `totalBytes` | Bytes of the files sent so far, and of all the files together |
 | `fileIndex`, `totalFiles` | Which of the files given it's on (from 0), and how many, for an upload of several files |
@@ -456,7 +456,7 @@ A download's (`DownloadSnapshot`):
 | --- | --- |
 | `status` | `initializing`, `downloading`, `paused` or `completing` (the sink is closing) while it runs, then its outcome's status |
 | `phase` | `server-info`, `server-compat`, `metadata`, `file-start` (the next of several files), `downloading`, `complete`, then `done` once it has completed |
-| `text` | What it's doing, for people, such as `Downloading file 2 of 3...` |
+| `text` | What it's doing, for people, such as `Downloading file 2 of 3…` |
 | `percent` | 0 to 100 |
 | `processedBytes`, `totalBytes` | Bytes written to the sink so far, and of all the files being downloaded together (0 until the metadata is in) |
 | `fileIndex`, `totalFiles` | For several files: which it's on (its index in the upload's list), and how many are being downloaded |

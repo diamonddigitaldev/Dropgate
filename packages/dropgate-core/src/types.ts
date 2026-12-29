@@ -134,7 +134,7 @@ export interface UploadSnapshot {
   status: UploadStatus;
   /** The step it's on. `done` once it has completed; a cancelled or failed upload keeps the step it stopped at. */
   phase: UploadPhase;
-  /** What it's doing, for people (such as "Uploading chunk 2 of 5..."). Never a file name. */
+  /** What it's doing, for people (such as "Uploading chunk 2 of 5…"). Never a file name. */
   text: string;
   /** Completion percentage (0-100). */
   percent: number;
@@ -552,7 +552,7 @@ export interface DownloadSnapshot {
   status: DownloadStatus;
   /** The step it's on. `done` once it has completed; a cancelled or failed download keeps the step it stopped at. */
   phase: DownloadPhase;
-  /** What it's doing, for people (such as "Downloading file 2 of 3..."). Never a file name. */
+  /** What it's doing, for people (such as "Downloading file 2 of 3…"). Never a file name. */
   text: string;
   /** Completion percentage (0-100). */
   percent: number;

@@ -14,7 +14,7 @@ export function parseServerUrl(urlStr: string): ServerTarget {
   try {
     url = new URL(normalized);
   } catch (err) {
-    throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'The server address is not a valid URL.', cause: err });
+    throw new DropgateError({ code: 'INVALID_ARGUMENT', message: "The server address isn't a valid URL.", cause: err });
   }
   return {
     host: url.hostname,

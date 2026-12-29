@@ -48,7 +48,7 @@ const FOUND = {
 /** A folder the window chose with the system's picker, by the ID main made for it. */
 const CHOSEN = randomUUID();
 const SNAPSHOT = {
-    status: 'uploading', phase: 'chunk', text: 'Uploading chunk 1 of 3...', percent: 33.3,
+    status: 'uploading', phase: 'chunk', text: 'Uploading chunk 1 of 3…', percent: 33.3,
     processedBytes: 5_242_880, totalBytes: 12_000_000, fileIndex: 0, totalFiles: 1, canPause: true, deadline: null,
 };
 

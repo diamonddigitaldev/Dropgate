@@ -346,7 +346,7 @@ export class DirectReceiver {
     if (this.#phase !== 'offered') throw noLongerOffered();
     const { sink, asZip = false, handOff = false } = options ?? ({} as AcceptOptions);
     if (typeof sink !== 'function' && !isDownloadSink(sink)) {
-      throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'A direct transfer is received into a sink: one, or a function giving one for each file.' });
+      throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'A direct transfer needs a sink, or a function giving one for each file.' });
     }
     if (this.#files.length > 1 && !asZip && typeof sink !== 'function') {
       throw new DropgateError({ code: 'INVALID_ARGUMENT', message: 'Several files received apart need a function giving a sink for each file.' });

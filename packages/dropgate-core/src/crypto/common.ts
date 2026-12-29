@@ -208,7 +208,7 @@ const invalid = (message: string) => new DropgateError({ code: 'INVALID_ARGUMENT
 
 export const notBytes = (what: string, length: number) => invalid(`${what} is ${length} bytes.`);
 
-export const lowOrder = () => invalid('That X25519 public value is a low-order point: the shared secret would be all zeros.');
+export const lowOrder = () => invalid('That X25519 public value is a low-order point. The shared secret would be all zeros.');
 
 /** A content key's raw bytes, checked: 32 of them. */
 export function checkContentKey(raw: Uint8Array): void {
