@@ -410,6 +410,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 - Downloads: "Download lease taken", "Download lease paused", "Download counted" with the count and limit, "Upload deleted at its download limit" and "Upload deleted by its uploader".
 - Chunk-level reception details (index, size).
 - An upload refused for want of storage, with the storage used, reserved and asked for.
+- "A request had no client address. The client had probably left.", at most once each time the server starts.
 - Direct transfers' rendezvous: "A direct transfer's room opened.", "A direct transfer's room closed.", "A receiver joined." and "No code was free.", each just that, with nothing about the room, its devices or what they send.
 - Accounts: "Signed in.", "Sign-in failed.", "Signed out.", "Account made from an invite.", "Invite refused.", "Account number rotated.", "Invite made.", "Invite withdrawn.", "Account changed.", "Account removed." and "A sign-in or invite was refused after too many failed.", each just that, with nothing about whose.
 

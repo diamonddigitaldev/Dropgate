@@ -37,7 +37,7 @@ const KNOWN_EVENTS = [
     String.raw`Upload deleted at its download limit \(\d+\/\d+ downloads\)\.( ${CAPACITY})?`,
     String.raw`Upload deleted by its uploader\.`,
     String.raw`Refused a request whose (body|address) couldn't be read\.`,
-    String.raw`A client left before its request was answered\.`,
+    String.raw`A request had no client address\. The client had probably left\.`,
     String.raw`Unexpected error while answering a request( to [A-Z]+ [\w/:.-]+)?( \([A-Za-z]+(, [A-Z][A-Z0-9_]+)?\))?\.`,
     String.raw`A direct transfer's room (opened|closed)\.`,
     String.raw`A receiver joined\.`,

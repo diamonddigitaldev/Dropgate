@@ -142,19 +142,32 @@ test('the rate limit answers 429 RATE_LIMITED, with Retry-After, and isn\'t cach
 });
 
 test("a client that leaves as soon as it has asked isn't logged as a problem with the server's setup", async (t) => {
-    // The server looks for a file of the request's name before the limiter has its turn. This copy's
-    // takes a while to, so the client has gone by then.
-    const slowly = "{ const fs = require('fs'); const { stat } = fs; fs.stat = (...args) => setTimeout(() => stat(...args), 500); }\n";
+    // The server looks for a file of the request's name before the limiter has its turn. This copy says
+    // when it's asked to, and only looks once that request's connection has closed.
+    const waits = `{
+        const fs = require('fs');
+        const { stat } = fs;
+        let socket;
+        require('diagnostics_channel').subscribe('net.server.socket', (opened) => { socket ??= opened.socket; });
+        fs.stat = (...args) => {
+            if (!socket) return stat(...args);
+            fs.stat = stat;
+            socket.once('close', () => stat(...args));
+            fs.writeFileSync('asked', '');
+        };
+    }\n`;
     const server = await startServer({
         env: { LOG_LEVEL: 'DEBUG' },
-        prepare: (dir) => fs.writeFileSync(path.join(dir, 'server.js'), slowly + fs.readFileSync(path.join(dir, 'server.js'), 'utf8')),
+        prepare: (dir) => fs.writeFileSync(path.join(dir, 'server.js'), waits + fs.readFileSync(path.join(dir, 'server.js'), 'utf8')),
     });
     t.after(server.stop);
     // The limiter checks for an address only at its first request, so that's this one.
     const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
     socket.on('error', () => {});
-    socket.write('GET /api/info HTTP/1.1\r\nHost: x\r\n\r\n', () => setTimeout(() => socket.resetAndDestroy(), 100));
-    await waitFor(() => server.output.stdout.includes('[DEBUG] A client left before its request was answered.'), { what: 'the log line' });
+    socket.write('GET /api/info HTTP/1.1\r\nHost: x\r\n\r\n');
+    await waitFor(() => fs.existsSync(path.join(server.dir, 'asked')), { what: 'the server to read the request' });
+    socket.resetAndDestroy();
+    await waitFor(() => server.output.stdout.includes('[DEBUG] A request had no client address. The client had probably left.'), { what: 'the log line' });
     assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(server.output.stderr.includes('[ERROR]'), false, server.output.stderr);

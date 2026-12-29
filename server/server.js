@@ -890,7 +890,7 @@ if (Number(rateLimitMaxRequests) > 0 && Number(rateLimitWindowMs) > 0) {
                     return log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.');
                 }
                 // A connection has no address once its client has gone, which says nothing about the setup.
-                if (err?.code === 'ERR_ERL_UNDEFINED_IP_ADDRESS') return log('debug', 'A client left before its request was answered.');
+                if (err?.code === 'ERR_ERL_UNDEFINED_IP_ADDRESS') return log('debug', 'A request had no client address. The client had probably left.');
                 return log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`);
             },
         },
