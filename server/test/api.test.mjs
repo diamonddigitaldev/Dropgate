@@ -76,6 +76,60 @@ describe('errors', () => {
     });
 });
 
+describe('an address whose %-encoding is broken', () => {
+    // Every route with a parameter, in each one.
+    const ROUTES = [
+        ['GET', '/%'], ['GET', '/%ff'], ['GET', '/%zq7'], ['HEAD', '/%zq7'], ['POST', '/%zq7'],
+        ['GET', '/p2p/%'], ['GET', '/p2p/%zq7'], ['GET', '/b/%zq7'],
+        ['GET', '/api/v4/objects/%'], ['GET', '/api/v4/objects/%zq7'], ['DELETE', '/api/v4/objects/%zq7'],
+        ['POST', '/api/v4/objects/%zq7/leases'], ['GET', '/api/v4/objects/%zq7/content'],
+        ['GET', '/api/v4/leases/%zq7'], ['GET', '/api/v4/leases/%zq7/files/0'], ['GET', '/api/v4/leases/zq7/files/%zq7'],
+        ['PUT', '/api/v4/upload/chunks/%zq7'],
+    ];
+    // No route takes these: what's there is a file or nothing.
+    const NOT_ROUTES = ['/js/%zq7', '/css/%zq7.css', '/zq7/%ff/zq7', '/api/%zq7', '/api/v4/%zq7'];
+    const REFUSED = "[DEBUG] Refused a request whose address couldn't be read.";
+    const linesSince = (server, mark) => {
+        const { stdout, stderr } = server.since(mark);
+        return (stdout + stderr).split(/\r?\n/).filter(Boolean);
+    };
+
+    for (const level of ['DEBUG', 'INFO']) {
+        test(`an address that can't be read answers 400 INVALID_REQUEST on every route, with nothing of it in the answer or the log, at ${level}`, async (t) => {
+            const server = await startServer({ env: { ENABLE_UPLOAD: 'true', ENABLE_P2P: 'true', RATE_LIMIT_MAX_REQUESTS: '0', LOG_LEVEL: level } });
+            t.after(server.stop);
+            await waitFor(() => server.output.stdout.includes('is running'), { what: 'the startup log' });
+            const mark = server.mark();
+            for (const [method, route] of ROUTES) {
+                const res = await fetch(server.baseUrl + route, { method });
+                assert.equal(res.status, 400, `${method} ${route}`);
+                if (method === 'HEAD') continue;
+                assert.deepEqual(await jsonAnswer(res), { status: 400, body: { code: 'INVALID_REQUEST', error: "The request couldn't be read." } }, `${method} ${route}`);
+            }
+            for (const route of NOT_ROUTES) {
+                const res = await fetch(server.baseUrl + route);
+                assert.equal(res.status, 404, route);
+                assert.ok(!(await res.text()).includes('zq7'), route);
+            }
+            if (level === 'DEBUG') await waitFor(() => linesSince(server, mark).length >= ROUTES.length, { what: 'the log lines' });
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            assert.deepEqual(linesSince(server, mark).map((line) => line.replace(/^\[[^\]]+\] /, '')), level === 'DEBUG' ? ROUTES.map(() => REFUSED) : []);
+        });
+    }
+
+    test("the same error from the server's own code is still 500 SERVER_ERROR, logged at ERROR", async (t) => {
+        const server = await startServer({
+            env: { RATE_LIMIT_MAX_REQUESTS: '0' },
+            prepare: (dir) => fs.writeFileSync(path.join(dir, 'views', 'pages', 'older-version.ejs'), "<%= decodeURIComponent('%') %>"),
+        });
+        t.after(server.stop);
+        const mark = server.mark();
+        assert.deepEqual(await jsonAnswer(await fetch(`${server.baseUrl}/b/zq7`)), { status: 500, body: { code: 'SERVER_ERROR', error: 'Something went wrong on the server.' } });
+        await waitFor(() => server.since(mark).stderr.includes('[ERROR]'), { what: "the error's log line" });
+        assert.match(server.since(mark).stderr, /\[ERROR\] Unexpected error while answering a request to GET \/b\/:id \(URIError\)\.\r?\n$/);
+    });
+});
+
 test('the rate limit answers 429 RATE_LIMITED, with Retry-After, and isn\'t cached', async (t) => {
     const server = await startServer({ env: { RATE_LIMIT_MAX_REQUESTS: '1' } });
     t.after(server.stop);
