@@ -354,12 +354,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** A reason after a colon starts with a capital. */
         const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
-        /**
-         * Whether a transfer running has lost its server: core gives a deadline
-         * then, when the server stops waiting for it. A paused one has a
-         * deadline too, and one whose pause is still being asked for says that.
-         */
-        const reconnecting = (view) => view.state === 'running' && view.status !== 'paused' && typeof view.deadline === 'number' && settling.get(view.id)?.kind !== 'pause';
+        /** Whether a transfer running has lost its server, which stops waiting for it at its deadline. */
+        const reconnecting = (view) => view.state === 'running' && view.reconnecting && typeof view.deadline === 'number';
+
+        /** Whether an upload is sending its files, a piece sent again included. */
+        const sending = (view) => ['chunk', 'retry-wait', 'retry'].includes(view.phase) && typeof view.percent === 'number';
 
         /** The status line of one that has: how long is left, as the web pages say it. */
         const reconnectingStatus = (view) => ({ text: `Reconnecting… ${formatTimeLeft(view.deadline)} left.`, tone: 'warning' });
@@ -390,7 +389,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'running': {
                     if (view.signingIn) return { text: 'Waiting for Sign-In…', tone: 'warning' };
                     if (reconnecting(view)) return reconnectingStatus(view);
-                    if (view.phase === 'chunk' && typeof view.percent === 'number') {
+                    if (sending(view)) {
                         const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
                         return { text: `Uploading · ${Math.floor(view.percent)}% Complete${of}`, tone: 'running' };
                     }
@@ -631,7 +630,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 meta: metaOf(view),
                 settings: settingsOf(view),
                 status: statusOf(view),
-                ...(bar ? { percent: view.phase === 'chunk' || view.state === 'paused' || (reconnecting(view) && view.status === 'uploading') ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
+                ...(bar ? { percent: sending(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
                 rows: view.state === 'done' && entry.linkRow ? [entry.linkRow] : [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).

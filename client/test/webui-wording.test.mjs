@@ -184,6 +184,11 @@ test('the Web UI says what the desktop app says, wherever the two say the same t
     assert.deepEqual(mismatches(PAIRS, realWords), []);
 });
 
+test('both apps tell a lost upload\'s server is back the same way: their copies of upload-connection.js are the same', () => {
+    const read = (base, file) => readFileSync(new URL(file, base), 'utf8').replaceAll('\r\n', '\n');
+    assert.equal(read(CLIENT, 'upload-connection.js'), read(SERVER, 'public/js/upload-connection.js'), 'change both');
+});
+
 test('a change to one app\'s words without the other\'s turns its pair red', () => {
     // As though one of the Web UI's QR code buttons said "Show the QR Code", and the desktop app's Delete prompt something else.
     const planted = (side, file) => {

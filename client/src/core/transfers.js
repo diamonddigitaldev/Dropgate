@@ -507,10 +507,11 @@ class Transfers {
 /**
  * Whether a snapshot says only how far a transfer has got since the one
  * before: its percentage, its file, and core's words and phase for them, which
- * change with every chunk. Its status, whether it can be paused and its
- * deadline are what a card's buttons and its status line go by.
+ * change with every chunk. Its status, whether it can be paused, its deadline
+ * and whether it's reconnecting are what a card's buttons and its status line
+ * go by.
  */
-const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline'].every((field) => before[field] === after[field]);
+const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline', 'reconnecting'].every((field) => before[field] === after[field]);
 
 /** Whether a download is saved as files in a folder of its own: a bundle's, more than one file, not as a ZIP. */
 const inFolder = (card) => card.kind === 'download' && !card.asZip && (card.chosen?.length ?? card.files.length) > 1;
@@ -535,6 +536,7 @@ function view(card) {
         fileIndex: snapshot?.fileIndex ?? null,
         canPause: snapshot?.canPause === true,
         deadline: snapshot?.deadline ?? null,
+        reconnecting: snapshot?.reconnecting === true,
         options: card.options
             ? { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads, encrypt: card.options.encrypt ?? null, allowFallback: card.options.allowFallback === true }
             : null,

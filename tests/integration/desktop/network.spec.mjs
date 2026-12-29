@@ -22,7 +22,7 @@ import {
 
 /** What the Adapter card says, on this OS. */
 const OS = process.platform === 'win32' ? 'Windows' : 'Linux';
-const ANY = `Any interface (as ${OS} chooses)`;
+const ANY = `Any interface (As ${OS} chooses)`;
 const ANY_HELP = `${OS} chooses the adapter for each connection.`;
 const CHOSEN_HELP = (name) => `Dropgate connects only through ${name}. If it disconnects, nothing connects until it's back.`;
 const GONE_HELP = (name) => `${name} isn't connected. Connect it again, or choose another adapter.`;

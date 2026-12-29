@@ -148,17 +148,47 @@ test('a finished upload\'s link is copied as it finishes and shown; Copy Link co
     expect(await transfersIn(window), "main's registry, emptied").toEqual([]);
 });
 
-test('an upload that loses its server says how long is left, counting down, with its bar where it was; back, it goes on, says it\'s finishing, and is done', async ({ desktop }) => {
+/**
+ * Cut an upload off from its server after its first piece, in the transfer
+ * window: 'gone', nothing is answered; 'slow', the server answers and a piece
+ * sent stays on its way; 'back', everything goes through, those pieces too.
+ */
+async function cutOff(transfer) {
+    let link = 'gone';
+    let cut = false;
+    const held = [];
+    await transfer.route('**/api/v4/upload/chunks/*', (route) => {
+        const index = Number(new URL(route.request().url()).pathname.split('/').pop());
+        if (index === 0 || link === 'back') return route.continue();
+        if (link === 'gone') {
+            cut = true;
+            return route.abort('connectionrefused');
+        }
+        held.push(route);
+        return undefined;
+    });
+    for (const url of ['**/api/info', '**/api/v4/upload/pause']) {
+        await transfer.route(url, (route) => (cut && link === 'gone' ? route.abort('connectionrefused') : route.continue()));
+    }
+    return {
+        slow: () => { link = 'slow'; },
+        back: () => {
+            link = 'back';
+            for (const route of held.splice(0)) route.continue().catch(() => {});
+        },
+    };
+}
+
+/** What a card says while its server is gone, of the server's 5 minutes. */
+const RECONNECTING = /^Reconnecting… [45]:\d\d left\.$/;
+
+test('an upload that loses its server says how long is left, counting down, with its bar where it was; once the server answers, it says how far it has got while its piece is still on its way, then that it\'s finishing, and is done', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await desktop.setUp(window);
     const [file] = filesFor(desktop, ['Cut off é.bin'], SIZE, 145);
     const transfer = await app.transferWindow();
-    let down = true;
-    await transfer.route('**/api/v4/upload/chunks/*', (route) => {
-        const index = Number(new URL(route.request().url()).pathname.split('/').pop());
-        return down && index >= 1 ? route.abort('connectionrefused') : route.continue();
-    });
+    const server = await cutOff(transfer);
     let finish = null;
     await transfer.route('**/api/v4/upload/complete', (route) => { finish = route; });
 
@@ -166,17 +196,45 @@ test('an upload that loses its server says how long is left, counting down, with
     await expect(names(window)).toHaveText([file.name]);
     await cardButton(uploadCard(window), 'Upload').click();
     const status = uploadCard(window).locator('.kit-card-status');
-    await expect(status).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
+    const bar = uploadCard(window).getByRole('progressbar');
+    await expect(status).toHaveText(RECONNECTING);
     await expect(status).toHaveClass(/\bkit-tone-warning\b/);
-    await expect(uploadCard(window).getByRole('progressbar'), 'one of its three chunks sent').toHaveAttribute('aria-valuenow', /^4\d/);
+    await expect(bar, 'one of its three pieces sent').toHaveAttribute('aria-valuenow', /^4\d/);
     const first = await status.innerText();
     await expect(status, 'the time left, counting down').not.toHaveText(first);
-    await expect(status).toHaveText(/^Reconnecting… [45]:\d\d left\.$/);
+    await expect(status).toHaveText(RECONNECTING);
 
-    down = false;
+    server.slow();
+    await expect(status, 'the server back, its piece on its way').toHaveText(/^Uploading · 4\d% Complete$/, { timeout: 60_000 });
+    await expect(bar).toHaveAttribute('aria-valuenow', /^4\d/);
+    server.back();
     await expect(status).toHaveText('Finishing…', { timeout: 60_000 });
     await expect.poll(() => finish !== null, { message: 'the finish, asked for' }).toBe(true);
     await finish.continue();
+    await expect(status).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
+    desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
+});
+
+test('paused while its server is gone, an upload still says how long is left until the server has answered; then it\'s paused, and resumes', async ({ desktop }) => {
+    const app = await desktop.launch();
+    const window = await app.window();
+    await desktop.setUp(window);
+    const [file] = filesFor(desktop, ['Cut off and paused é.bin'], SIZE, 146);
+    const server = await cutOff(await app.transferWindow());
+
+    await window.locator('#file-input').setInputFiles([file.path]);
+    await expect(names(window)).toHaveText([file.name]);
+    await cardButton(uploadCard(window), 'Upload').click();
+    const status = uploadCard(window).locator('.kit-card-status');
+    await expect(status).toHaveText(RECONNECTING);
+    await cardButton(uploadCard(window), 'Pause').click();
+    await window.waitForTimeout(1_500);
+    await expect(status, 'the pause asked for, and not answered').toHaveText(RECONNECTING);
+    await expect(uploadCard(window).getByRole('progressbar')).toHaveAttribute('aria-valuenow', /^4\d/);
+
+    server.back();
+    await expect(status).toHaveText(/^Paused\. Kept until .+\.$/, { timeout: 60_000 });
+    await cardButton(uploadCard(window), 'Resume').click();
     await expect(status).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
     desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
 });

@@ -194,7 +194,7 @@ test('the window is sent a transfer\'s names and sizes and how it\'s going, neve
     const drawn = view(transfers.get(id));
     assert.deepEqual(drawn, {
         id, kind: 'upload', state: 'running', files: [{ name: 'plans.bin', size: 1 }], status: 'uploading',
-        step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null,
+        step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null, reconnecting: false,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false, server: null,
         movedFrom: null, asking: false, signingIn: false,
     });
@@ -297,10 +297,12 @@ test('only how far a transfer has got is progress: each other change is told as 
     assert.deepEqual(told.splice(0), [['running', 'uploading', false], ['running', 'uploading', true]]);
 
     // The connection goes, and comes back: the card says so at once.
-    transfers.updated(id, { ...RUNNING, text: 'Reconnecting…', percent: 40, deadline: 1_800_000_000_000 });
+    transfers.updated(id, { ...RUNNING, text: 'Reconnecting…', percent: 40, deadline: 1_800_000_000_000, reconnecting: true });
+    assert.equal(view(transfers.get(id)).reconnecting, true, 'the window is told');
+    transfers.updated(id, { ...RUNNING, text: 'Reconnecting…', percent: 40, deadline: 1_800_000_000_000, reconnecting: false });
     transfers.updated(id, { ...RUNNING, percent: 41, deadline: null });
     transfers.updated(id, { ...RUNNING, percent: 41, deadline: null, canPause: false });
-    assert.deepEqual(told.splice(0).map(([, , progress]) => progress), [false, false, false]);
+    assert.deepEqual(told.splice(0).map(([, , progress]) => progress), [false, false, false, false]);
 
     transfers.pause(id);
     told.length = 0;

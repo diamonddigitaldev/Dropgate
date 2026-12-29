@@ -369,9 +369,9 @@ function failureOf(result) {
 
 // --- The transfer window's ---
 
-/** engine:update: core's snapshot of an upload, its own fields only, which never name a file or hold a key. */
+/** engine:update: core's snapshot of an upload, its own fields only, which never name a file or hold a key, and whether it's reconnecting. */
 function snapshotOf(snapshot) {
-    const fields = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline'];
+    const fields = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline', 'reconnecting'];
     const optional = (value, ok) => value === undefined || ok(value);
     const ok = isRecord(snapshot, fields, ['status'])
         && TRANSFER_STATUSES.includes(snapshot.status)
@@ -379,7 +379,7 @@ function snapshotOf(snapshot) {
         && optional(snapshot.text, (v) => isText(v, MAX_TEXT))
         && optional(snapshot.percent, (v) => typeof v === 'number' && v >= 0 && v <= 100)
         && ['processedBytes', 'totalBytes', 'fileIndex', 'totalFiles'].every((field) => optional(snapshot[field], isCount))
-        && optional(snapshot.canPause, (v) => typeof v === 'boolean')
+        && ['canPause', 'reconnecting'].every((field) => optional(snapshot[field], (v) => typeof v === 'boolean'))
         && optional(snapshot.deadline, (v) => v === null || isCount(v));
     if (!ok) throw new Error('Expected a snapshot of an upload running.');
     return Object.fromEntries(fields.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]]));
