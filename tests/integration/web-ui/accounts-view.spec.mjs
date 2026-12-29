@@ -159,7 +159,7 @@ test('New Invite gives a link that works once, with Copy and a QR code, and With
 
     await page.locator('#inviteNewBtn').click();
     const dialog = page.getByRole('dialog', { name: 'New Invite' });
-    const name = dialog.getByLabel('Name (optional)');
+    const name = dialog.getByLabel('Name (Optional)');
     await expect(name).toBeFocused();
     await expect(name).toHaveAccessibleDescription('Shown to them and to admins.');
     await expect(dialog.getByRole('radiogroup', { name: 'Role' })).toHaveAccessibleDescription('Admins can manage accounts.');

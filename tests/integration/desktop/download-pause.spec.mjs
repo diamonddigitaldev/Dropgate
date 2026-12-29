@@ -74,7 +74,7 @@ test.describe('on a server keeping a paused download 30 minutes', () => {
         expect([shortly, aMinuteLater].some((time) => line.endsWith(`until ${time}.`)), `"${line}" gives the server's 30 minutes as a local time`).toBe(true);
         await expect(resumeButton(window)).toBeEnabled();
         await expect(cancelButton(window)).toBeVisible();
-        expect(await (await app.app.browserWindow(window)).evaluate((win) => win.getTitle()), 'the window title').toBe('Dropgate Client — Paused');
+        expect(await (await app.app.browserWindow(window)).evaluate((win) => win.getTitle()), 'the window title').toBe('Dropgate Client · Paused');
 
         // Held open while paused: in the partial folder, under a random name, and nothing in its folder yet.
         const partials = listing(partialsOf(desktop));

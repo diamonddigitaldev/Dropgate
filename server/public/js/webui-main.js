@@ -118,7 +118,7 @@ let currentTransferProgress = null; // { percent, doneBytes, totalBytes }
 
 const updateTitleProgress = (percent) => {
   if (percent > 1 && percent < 100) {
-    document.title = `${wholePercent(percent)} - ${originalTitle}`;
+    document.title = `${wholePercent(percent)} · ${originalTitle}`;
   } else {
     document.title = originalTitle;
   }
@@ -489,7 +489,7 @@ function updateCapabilitiesUI() {
     if (state.maxLifetimeHours > 0) {
       if (unlimitedOption) {
         unlimitedOption.disabled = true;
-        unlimitedOption.textContent = 'Unlimited (not allowed by the server)';
+        unlimitedOption.textContent = 'Unlimited (Not allowed by the server)';
       }
     } else if (unlimitedOption) {
       unlimitedOption.disabled = false;
@@ -903,7 +903,7 @@ async function startStandardUpload() {
       else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning' };
 
       // Update title and store progress for visibility handler
-      if (paused) document.title = `Paused - ${originalTitle}`;
+      if (paused) document.title = `Paused · ${originalTitle}`;
       else updateTitleProgress(p);
       currentTransferProgress = {
         percent: p,
@@ -1121,7 +1121,7 @@ function showDirectProgress(snapshot) {
   if (paused) view = { title: 'Transfer Paused', icon: 'pause_circle', iconColor: 'text-warning' };
   else if (reconnecting) view = { title: 'Reconnecting…', icon: 'sync_problem', iconColor: 'text-warning', note: pauseWords(pausedBy) };
 
-  if (paused) document.title = `Paused - ${originalTitle}`;
+  if (paused) document.title = `Paused · ${originalTitle}`;
   else updateTitleProgress(percent);
   currentTransferProgress = {
     percent,

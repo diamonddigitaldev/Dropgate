@@ -34,11 +34,11 @@ test('a first launch with several files adds them all, as one upload, and so doe
     const app = await desktop.launch(...paths.slice(0, 3));
     const window = await app.window();
     await expect(listed(window), 'Upload, after a launch with three files').toHaveText(['3 files']);
-    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · a report\.bin and 2 More$/);
+    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · a report\.bin and 2 more$/);
 
     expect(await desktop.launchAgain(...paths.slice(3)), "the second launch's exit code").toBe(0);
     await expect(listed(window), 'Upload, after a second launch with two more').toHaveText(['3 files', '2 files']);
-    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · scan 4\.bin and 1 More$/);
+    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · scan 4\.bin and 1 more$/);
 });
 
 test('a file already in an upload waiting isn\'t added to it again, and the app says so', async ({ desktop, secrets }) => {
@@ -49,7 +49,7 @@ test('a file already in an upload waiting isn\'t added to it again, and the app 
 
     await dropFiles(window, uploadCard(window), [first, second]);
     await expect(listed(window), 'Upload, after the same file and a new one, dropped on it').toHaveText(['2 files']);
-    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · Already here\.bin and 1 More$/);
+    await expect(uploadCard(window).locator('.kit-card-meta')).toHaveText(/ · Already here\.bin and 1 more$/);
     await expect(window.getByText('Skipped 1 file already in that upload.'), 'the toast').toBeVisible();
 });
 

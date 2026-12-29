@@ -3,8 +3,10 @@
 // - an ellipsis is one character, "…", never "...";
 // - "card" is the client's own word, never the person's: no copy says it;
 // - after a colon, the next word starts with a capital;
-// - items between bullets (" · ", or the tray's " • ") are in Title Case,
-//   short words after an item's first left small, unless an item is a sentence;
+// - no em dash, but one on its own where a table has nothing to show;
+// - items on one line are joined with " · ", never "•", and are in Title Case,
+//   short words after an item's first left small, unless an item is a sentence
+//   (and but for "and 2 more" after a file's name);
 // - a file's name or a server's address is never recased: nothing the page
 //   shows goes through CSS or code that changes its case, but core's reason;
 // - a button that says it's doing something ("Deleting…") is the kit's busy
@@ -30,7 +32,7 @@ test('the checks read every script and page of the client\'s own, with their wor
         'window-channels.js']);
     assert.deepEqual(pages.map(({ name }) => name).sort(), ['index.html', 'transfer.html']);
     const texts = new Set(everything.map(({ text }) => text));
-    for (const known of ['Delete This Upload?', 'Deleted from the server.', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
+    for (const known of ['Delete This Upload?', 'Deleted', "Outside This Server's Limits", 'Uploaded · End-to-End Encrypted', 'Add Files',
         `${PLACEHOLDER} removes it at once, and the link stops working.`]) {
         assert.ok(texts.has(known), known);
     }
@@ -43,6 +45,13 @@ test('the checks read every script and page of the client\'s own, with their wor
 test('an ellipsis is one character', () => {
     assert.deepEqual(slipsOf(/ellipsis/), []);
     assert.deepEqual(copySlips('Deleting...'), ['a three-dot ellipsis']);
+});
+
+test('no em dash and no "•" in anything the person sees', () => {
+    assert.deepEqual(slipsOf(/em dash|•/), []);
+    assert.deepEqual(copySlips('Dropgate — Paused'), ['an em dash']);
+    assert.deepEqual(copySlips('2 Uploading • 1 Paused'), ['a "•"']);
+    assert.deepEqual(copySlips('—'), [], 'one on its own, where a table has nothing to show');
 });
 
 test('no copy says "card": the person sees uploads, never the client\'s own word for them', () => {
@@ -60,11 +69,13 @@ test('after a colon, the next word starts with a capital', () => {
 
 test('items between bullets are in Title Case, unless an item is a sentence', () => {
     assert.deepEqual(slipsOf(/Title Case/), []);
-    assert.deepEqual(copySlips('30 KB · report.pdf and 1 More', { names: ['report.pdf'] }), [], 'a name is never recased');
+    assert.deepEqual(copySlips('30 KB · report.pdf and 1 more', { names: ['report.pdf'] }), [], 'a name is never recased');
     // The rule, on its own.
     assert.deepEqual(untitled('Uploaded · End-to-End Encrypted'), []);
-    assert.deepEqual(untitled(`3 Days · 10 Downloads · ${PLACEHOLDER} and 37 More`), []);
-    assert.deepEqual(untitled('Uploading 81% · File 32 of 38 · Kept until 14:32.'), []);
+    assert.deepEqual(untitled(`3 Days · 10 Downloads · ${PLACEHOLDER} and 37 more`), []);
+    assert.deepEqual(untitled(`3 Days · ${PLACEHOLDER} and ${PLACEHOLDER} more`), []);
+    assert.deepEqual(untitled('3 Days · 10 more'), ['10 more'], 'only after a name');
+    assert.deepEqual(untitled('Uploading · 81% Complete · File 32 of 38 · Kept until 14:32.'), []);
     assert.deepEqual(untitled('Uploaded · end-to-end encrypted'), ['end-to-end encrypted']);
     assert.deepEqual(untitled('1 paused · 2 Ready'), ['1 paused']);
     assert.deepEqual(untitled('Online · Dropgate 4.0.0 · End-to-end Encrypted'), ['End-to-end Encrypted']);

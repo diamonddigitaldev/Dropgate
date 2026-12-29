@@ -291,12 +291,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         /**
          * A saved server's name in a "To" select: its name, with its host
          * where another saved server has the same name (many keep "Dropgate
-         * Server"), and "(default)" on the default.
+         * Server"), and "(Default)" on the default.
          */
         function serverLabel(server) {
             const twin = saved.servers.some((other) => other.id !== server.id && other.name === server.name);
             const name = twin ? `${server.name} (${hostName(server.url)})` : server.name;
-            return server.id === defaultSaved()?.id ? `${name} (default)` : name;
+            return server.id === defaultSaved()?.id ? `${name} (Default)` : name;
         }
 
         /**
@@ -347,7 +347,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Its meta line: the size, and with several files the first's name and how many more. */
         function metaOf(view) {
             const total = view.files.reduce((sum, file) => sum + file.size, 0);
-            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} More` : '';
+            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} more` : '';
             return `${formatBytes(total)}${more}`;
         }
 
@@ -851,7 +851,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function downloadMeta(view) {
             if (view.files.length === 0) return view.host;
             const total = view.files.reduce((sum, file) => sum + file.size, 0);
-            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} More` : '';
+            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} more` : '';
             return `${formatBytes(total)}${more} · ${view.host}${view.encrypted ? ' · Encrypted' : ''}`;
         }
 
@@ -1460,7 +1460,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const most = limits ? { minutes: limits.hours * 60, hours: limits.hours, days: limits.hours / 24, unlimited: 0 }[option.value] : 0;
                     option.dataset.most = String(most);
                     option.disabled = Boolean(limits) && ((option.value === 'unlimited' && limits.hours !== 0) || (option.value === 'days' && limits.hours !== 0 && limits.hours < 24));
-                    if (option.value === 'unlimited') option.textContent = limits && limits.hours !== 0 ? 'Unlimited (not allowed by the server)' : 'Unlimited';
+                    if (option.value === 'unlimited') option.textContent = limits && limits.hours !== 0 ? 'Unlimited (Not allowed by the server)' : 'Unlimited';
                 }
                 downloads.min = limits?.downloads === 0 ? '0' : '1';
                 if (limits && limits.downloads > 0) downloads.max = String(limits.downloads);
@@ -2231,7 +2231,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             state.at = null;
             const input = textField('new-invite-name');
             input.maxLength = 64;
-            const field = formField('Name (optional)', input, input.id);
+            const field = formField('Name (Optional)', input, input.id);
             setHelp(field.help, 'Shown to them and to admins.');
             const role = element('div');
             const choices = element('div', 'd-flex gap-4');
@@ -2491,12 +2491,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             network = state;
             const { name, adapters } = network;
             const gone = name !== null && network.present === false;
-            const options = [new Option(`Any interface (as ${OS} chooses)`, '')];
+            const options = [new Option(`Any interface (As ${OS} chooses)`, '')];
             for (const adapter of adapters ?? []) {
                 if (gone && adapter.name === name) continue;
                 options.push(new Option(`${adapter.name} · ${addressOf(adapter)}`, adapter.name));
             }
-            if (gone) options.push(new Option(`${name} (not connected)`, name));
+            if (gone) options.push(new Option(`${name} (Not connected)`, name));
             else if (name !== null && !adapters?.some((adapter) => adapter.name === name)) options.push(new Option(name, name));
             interfaceSelect.replaceChildren(...options);
             interfaceSelect.value = name ?? '';
@@ -3274,7 +3274,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             lifetimeUnit.id = 'options-lifetime-unit';
             lifetimeUnit.setAttribute('aria-label', 'Unit');
             for (const [value, label, most] of [['minutes', 'Minutes', limits.hours * 60], ['hours', 'Hours', limits.hours], ['days', 'Days', limits.hours / 24],
-                ['unlimited', limits.hours === 0 ? 'Unlimited' : 'Unlimited (not allowed by the server)', 0]]) {
+                ['unlimited', limits.hours === 0 ? 'Unlimited' : 'Unlimited (Not allowed by the server)', 0]]) {
                 const option = element('option', '', label);
                 option.value = value;
                 option.dataset.most = String(most);

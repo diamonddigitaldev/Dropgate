@@ -1302,7 +1302,7 @@ function showProgress() {
         const sized = active.filter((card) => card.snapshot?.totalBytes);
         const total = sized.reduce((sum, card) => sum + card.snapshot.totalBytes, 0);
         const done = sized.reduce((sum, card) => sum + (card.snapshot.processedBytes ?? 0), 0);
-        main.setTitle(`${APP_NAME} — ${countsLine(transfers.counts())}`);
+        main.setTitle(`${APP_NAME} · ${countsLine(transfers.counts())}`);
         main.setProgressBar(total > 0 ? done / total : 0, { mode: transfers.counts().running > 0 ? 'normal' : 'paused' });
         return;
     }
@@ -1313,13 +1313,13 @@ function showProgress() {
         paused: card.state === 'paused',
     };
     if (progressData.paused) {
-        main.setTitle(`${APP_NAME} — Paused`);
+        main.setTitle(`${APP_NAME} · Paused`);
         main.setProgressBar((progressData.percent ?? 0) / 100, { mode: 'paused' });
     } else if (typeof progressData.percent === 'number') {
-        main.setTitle(`${APP_NAME} — ${card.kind === 'download' ? 'Downloading' : 'Uploading'} ${progressData.percent.toFixed(0)}%`);
+        main.setTitle(`${APP_NAME} · ${card.kind === 'download' ? 'Downloading' : 'Uploading'} ${Math.floor(progressData.percent)}%`);
         main.setProgressBar(progressData.percent / 100);
     } else if (progressData.step) {
-        main.setTitle(`${APP_NAME} — ${progressData.step}`);
+        main.setTitle(`${APP_NAME} · ${progressData.step}`);
     }
 }
 

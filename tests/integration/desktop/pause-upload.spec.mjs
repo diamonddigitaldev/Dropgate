@@ -95,7 +95,7 @@ test.describe('on a server with HTTPS, keeping a paused upload 30 minutes', () =
         await expect(resumeButton(window)).toBeEnabled();
         await expect(pauseButton(window)).toBeHidden();
         await expect(cancelButton(window)).toBeVisible();
-        expect(await (await app.app.browserWindow(window)).evaluate((win) => win.getTitle()), 'the window title').toBe('Dropgate Client — Paused');
+        expect(await (await app.app.browserWindow(window)).evaluate((win) => win.getTitle()), 'the window title').toBe('Dropgate Client · Paused');
 
         // Nothing resumes by itself, and no notification yet: the deadline is half an hour off.
         await window.waitForTimeout(1_500);

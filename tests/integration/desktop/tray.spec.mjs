@@ -237,7 +237,7 @@ test('Quit from the tray cancels every transfer, running, paused and queued: the
     await expect.poll(() => chunks.uploads().length, { message: 'the uploads sending', timeout: 15_000 }).toBe(4);
 
     await closeWindow(app, window);
-    await expect.poll(() => app.eventsOf('tray').at(-1)?.labels).toEqual(['Open Dropgate Client', '3 Uploading • 1 Paused • 1 Queued', '', 'Quit']);
+    await expect.poll(() => app.eventsOf('tray').at(-1)?.labels).toEqual(['Open Dropgate Client', '3 Uploading · 1 Paused · 1 Queued', '', 'Quit']);
     await clickTray(app, 'Quit');
     expect(await app.exited(), "the app's exit code").toBe(0);
 

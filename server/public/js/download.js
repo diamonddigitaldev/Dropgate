@@ -40,7 +40,7 @@ const originalTitle = document.title;
 
 const updateTitleProgress = (percent) => {
   if (percent > 1 && percent < 100) {
-    document.title = `${wholePercent(percent)} - ${originalTitle}`;
+    document.title = `${wholePercent(percent)} · ${originalTitle}`;
   } else {
     document.title = originalTitle;
   }

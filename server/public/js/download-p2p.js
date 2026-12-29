@@ -97,8 +97,8 @@ const setText = (el, text) => { el.textContent = text; };
 // The tab's title shows how far the transfer has got.
 const originalTitle = document.title;
 const setTitleProgress = (percent, paused) => {
-  if (paused) document.title = `Paused - ${originalTitle}`;
-  else if (percent > 1 && percent < 100) document.title = `${wholePercent(percent)} - ${originalTitle}`;
+  if (paused) document.title = `Paused · ${originalTitle}`;
+  else if (percent > 1 && percent < 100) document.title = `${wholePercent(percent)} · ${originalTitle}`;
   else document.title = originalTitle;
 };
 
