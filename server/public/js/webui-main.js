@@ -972,7 +972,7 @@ async function startStandardUpload() {
 /** Whether the server answers now. An answer of its own is enough, whatever it says; a proxy with no server behind it gives a 5xx. */
 async function serverAnswers(signal) {
   try {
-    const res = await fetch('/api/info', { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal });
+    const res = await fetch('/api/info', { method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
     return res.status < 500;
   } catch {
     return false;

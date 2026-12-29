@@ -8,6 +8,7 @@
 // one side drops its messages, with no error in main.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -144,6 +145,15 @@ test('the window runs no core and makes no request: core, and every server check
     assert.doesNotMatch(links, /^\s*import\b/m, 'links.js imports nothing');
     assert.doesNotMatch(renderer + links + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     assert.doesNotMatch(main, /\bnet\.(?:request|fetch)\(|require\('(?:node:)?https?'\)/, 'main asks no server anything (the kit\'s updater is the kit\'s)');
+});
+
+test('asking whether an upload\'s server is back follows no redirect, as core\'s requests don\'t, in the app and on the web page', () => {
+    const web = readFileSync(new URL('../../server/public/js/webui-main.js', import.meta.url), 'utf8');
+    for (const [where, source] of [['transfer.js', page], ['webui-main.js', web]]) {
+        const asks = source.match(/method: 'HEAD'[^}]*\}/g) ?? [];
+        assert.equal(asks.length, 1, where);
+        assert.match(asks[0], /redirect: 'error'/, where);
+    }
 });
 
 test('the file service is a utility process with no session, given one end of the transfer window\'s channel, and every file only as a grant', () => {

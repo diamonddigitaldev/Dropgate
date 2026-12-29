@@ -354,10 +354,10 @@ const pick = (snapshot, reconnecting) => ({ ...Object.fromEntries(SNAPSHOT_FIELD
 /** A change of step goes to main at once; progress alone at most every UPDATE_EVERY_MS. */
 const stepOf = ({ status, phase, text, canPause, deadline, fileIndex }, reconnecting) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex, reconnecting]);
 
-/** Whether an upload's server answers now, with nothing of the upload in the asking. It never rejects. */
+/** Whether an upload's server answers now, with nothing of the upload in the asking. A redirect is no answer: like core's requests, it's never followed. It never rejects. */
 async function serverAnswers(server, signal) {
     try {
-        const res = await countedFetch(new URL('/api/info', server.url), { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal });
+        const res = await countedFetch(new URL('/api/info', server.url), { method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
         return res.status < 500;
     } catch {
         return false;

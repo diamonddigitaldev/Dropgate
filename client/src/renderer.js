@@ -357,8 +357,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Whether a transfer running has lost its server, which stops waiting for it at its deadline. */
         const reconnecting = (view) => view.state === 'running' && view.reconnecting && typeof view.deadline === 'number';
 
-        /** Whether an upload is sending its files, a piece sent again included. */
-        const sending = (view) => ['chunk', 'retry-wait', 'retry'].includes(view.phase) && typeof view.percent === 'number';
+        /** Whether an upload is part-way through its files, a piece sent again included. */
+        const partWay = (view) => ['chunk', 'retry-wait', 'retry'].includes(view.phase) && typeof view.percent === 'number';
 
         /** The status line of one that has: how long is left, as the web pages say it. */
         const reconnectingStatus = (view) => ({ text: `Reconnecting… ${formatTimeLeft(view.deadline)} left.`, tone: 'warning' });
@@ -389,7 +389,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'running': {
                     if (view.signingIn) return { text: 'Waiting for Sign-In…', tone: 'warning' };
                     if (reconnecting(view)) return reconnectingStatus(view);
-                    if (sending(view)) {
+                    // Resuming, core still says paused, and what it's doing.
+                    if (partWay(view) && view.status === 'uploading') {
                         const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
                         return { text: `Uploading · ${Math.floor(view.percent)}% Complete${of}`, tone: 'running' };
                     }
@@ -630,7 +631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 meta: metaOf(view),
                 settings: settingsOf(view),
                 status: statusOf(view),
-                ...(bar ? { percent: sending(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
+                ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
                 rows: view.state === 'done' && entry.linkRow ? [entry.linkRow] : [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).

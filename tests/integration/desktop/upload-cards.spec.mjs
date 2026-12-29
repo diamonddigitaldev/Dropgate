@@ -167,10 +167,11 @@ async function cutOff(transfer) {
         held.push(route);
         return undefined;
     });
-    for (const url of ['**/api/info', '**/api/v4/upload/pause']) {
+    for (const url of ['**/api/info', '**/api/v4/upload/pause', '**/api/v4/upload/resume']) {
         await transfer.route(url, (route) => (cut && link === 'gone' ? route.abort('connectionrefused') : route.continue()));
     }
     return {
+        gone: () => { link = 'gone'; },
         slow: () => { link = 'slow'; },
         back: () => {
             link = 'back';
@@ -215,7 +216,7 @@ test('an upload that loses its server says how long is left, counting down, with
     desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
 });
 
-test('paused while its server is gone, an upload still says how long is left until the server has answered; then it\'s paused, and resumes', async ({ desktop }) => {
+test('paused while its server is gone, an upload still says how long is left until the server has answered; then it\'s paused, and says it\'s resuming until the server has answered that too', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await desktop.setUp(window);
@@ -234,7 +235,12 @@ test('paused while its server is gone, an upload still says how long is left unt
 
     server.back();
     await expect(status).toHaveText(/^Paused\. Kept until .+\.$/, { timeout: 60_000 });
+    server.gone();
     await cardButton(uploadCard(window), 'Resume').click();
+    await expect(status).toHaveText(/^Resuming/);
+    await window.waitForTimeout(1_500);
+    await expect(status, 'the resume asked for, and not answered').toHaveText(/^Resuming/);
+    server.back();
     await expect(status).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
     desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
 });
