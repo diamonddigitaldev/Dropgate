@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startServer, waitFor } from './helpers/harness.mjs';
@@ -138,6 +139,25 @@ test('the rate limit answers 429 RATE_LIMITED, with Retry-After, and isn\'t cach
     assert.ok(Number(res.headers.get('retry-after')) > 0, 'Retry-After gives a number of seconds');
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await jsonAnswer(res), { status: 429, body: { code: 'RATE_LIMITED', error: 'Too many requests. Try again later.' } });
+});
+
+test("a client that leaves as soon as it has asked isn't logged as a problem with the server's setup", async (t) => {
+    // The server looks for a file of the request's name before the limiter has its turn. This copy's
+    // takes a while to, so the client has gone by then.
+    const slowly = "{ const fs = require('fs'); const { stat } = fs; fs.stat = (...args) => setTimeout(() => stat(...args), 500); }\n";
+    const server = await startServer({
+        env: { LOG_LEVEL: 'DEBUG' },
+        prepare: (dir) => fs.writeFileSync(path.join(dir, 'server.js'), slowly + fs.readFileSync(path.join(dir, 'server.js'), 'utf8')),
+    });
+    t.after(server.stop);
+    // The limiter checks for an address only at its first request, so that's this one.
+    const socket = net.connect(Number(new URL(server.baseUrl).port), '127.0.0.1');
+    socket.on('error', () => {});
+    socket.write('GET /api/info HTTP/1.1\r\nHost: x\r\n\r\n', () => setTimeout(() => socket.resetAndDestroy(), 100));
+    await waitFor(() => server.output.stdout.includes('[DEBUG] A client left before its request was answered.'), { what: 'the log line' });
+    assert.equal((await fetch(`${server.baseUrl}/api/info`)).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(server.output.stderr.includes('[ERROR]'), false, server.output.stderr);
 });
 
 test('a client address the rate limiter can\'t read is logged by its code alone, and not at all at NONE', async () => {

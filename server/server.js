@@ -885,9 +885,14 @@ if (Number(rateLimitMaxRequests) > 0 && Number(rateLimitWindowMs) > 0) {
             warn: (err) => log('warn', `The rate limiter reported a problem with the server's setup${describeError(err)}.`),
             // The first request came with X-Forwarded-For, which TRUST_PROXY=0 doesn't believe: most likely a
             // reverse proxy the operator hasn't set it for.
-            error: (err) => (err?.code === 'ERR_ERL_UNEXPECTED_X_FORWARDED_FOR'
-                ? log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.')
-                : log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`)),
+            error: (err) => {
+                if (err?.code === 'ERR_ERL_UNEXPECTED_X_FORWARDED_FOR') {
+                    return log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.');
+                }
+                // A connection has no address once its client has gone, which says nothing about the setup.
+                if (err?.code === 'ERR_ERL_UNDEFINED_IP_ADDRESS') return log('debug', 'A client left before its request was answered.');
+                return log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`);
+            },
         },
         handler: (_req, res) => {
             log('warn', 'Rate limit triggered. Request blocked.');
