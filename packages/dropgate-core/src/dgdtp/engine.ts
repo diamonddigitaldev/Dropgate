@@ -847,7 +847,8 @@ export class Holds {
 /**
  * A side's reconnect window: from when it turns reconnecting, the smaller of
  * the two hellos' windows. Running out calls `exhausted`; a pause doesn't
- * stretch it. Each new drop counts afresh.
+ * stretch it. Each new drop counts afresh, and on the receiver a resume's new
+ * connection does too.
  */
 export class RecoveryWindow {
   readonly #timers: EngineTimers;

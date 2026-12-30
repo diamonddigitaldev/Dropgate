@@ -12244,7 +12244,7 @@ silent_fn = function() {
 /**
  * The transfer turned reconnecting, or came back: stalls and the STATUS ask
  * stop while it's away, and count afresh once it's back. The window runs
- * from when it turned, and goes once it's back. (A receive that has
+ * from when it turned (afresh on a resume's new connection), and goes once it's back. (A receive that has
  * completed and lingers isn't reconnecting for its window: the linger has
  * its own.)
  */

@@ -65,9 +65,9 @@ import { turnsFor, type TurnOptions, type Turns } from './turns.js';
 // hellos' reconnect windows: a recovery that hasn't worked by then ends the
 // receive RECOVERY_EXHAUSTED, the sender told with CLOSE{RECOVERY_EXHAUSTED}
 // on the path if it's up; hearing the sender's, the receive ends the same. A
-// resume's new connection starts it afresh. A
-// pause doesn't stretch it, and a pause limit keeps counting through it;
-// while reconnecting, `deadline` is the earlier of the two. A receive that
+// resume's new connection starts it afresh. A pause doesn't stretch it, and a
+// pause limit keeps counting through it; while reconnecting, `deadline` is
+// the earlier of the two. A receive that
 // ends while reconnecting (a cancel, the app closing, a pause limit) tells
 // the sender on the path; with no path up, it keeps only that close and the
 // room's address for up to its own window, and joins the room again to send
@@ -447,7 +447,7 @@ export class DirectReceiver {
   /**
    * The transfer turned reconnecting, or came back: stalls and the STATUS ask
    * stop while it's away, and count afresh once it's back. The window runs
-   * from when it turned, and goes once it's back. (A receive that has
+   * from when it turned (afresh on a resume's new connection), and goes once it's back. (A receive that has
    * completed and lingers isn't reconnecting for its window: the linger has
    * its own.)
    */

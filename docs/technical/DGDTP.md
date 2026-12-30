@@ -789,7 +789,7 @@ Every timer runs on a monotonic clock (`performance.now()`). The values are [§4
 | A CLOSE waiting for its CLOSE_ACK | 2 seconds | Closed anyway |
 | RESULT waiting for RESULT_ACK | 2 seconds | The receiver completes anyway |
 | A data channel gone, before acceptance | 2 seconds | Listening for a CLOSE through the rendezvous, then `CONNECTION_LOST` |
-| Reconnecting | The smaller of the two reconnect windows, from when this device turned reconnecting | CLOSE (`RECOVERY_EXHAUSTED`): both `RECOVERY_EXHAUSTED` ([§16](#16-recovery)) |
+| Reconnecting | The smaller of the two reconnect windows, from when this device turned reconnecting, or, on the receiver, from a resume's new connection since | CLOSE (`RECOVERY_EXHAUSTED`): both `RECOVERY_EXHAUSTED` ([§16](#16-recovery)) |
 | An out-of-band CLOSE heard while the data channel is up | 2 seconds | Heard, if the in-band one hasn't come ([§13.2](#132-in-band-and-through-the-rendezvous)) |
 
 **Liveness.** A device that has sent nothing for 5 seconds sends a PING; each is answered with a PONG as it arrives, whatever the device is busy with (while its own buffer is full, only the newest PING's PONG waits, [§19.3](#193-memory-is-bounded)), and the round trips make a smoothed round-trip time, each new one counting for an eighth. PING, PONG, STATUS, CLOSE and CLOSE_ACK are all handled as they arrive, never behind a slow sink. Liveness keeps running while the transfer is held, so a 6-hour pause stays connected; finishing the files after FINISH counts as a write. **From acceptance, nothing heard ends nothing:** it starts recovery instead ([§16](#16-recovery)), and PINGs go on, any answer showing the connection is back. Before acceptance there's nothing to recover, and it ends the connection `CONNECTION_LOST` as above. A write, close or read stops counting as stalled while the transfer is reconnecting, as while it's held.
@@ -869,7 +869,7 @@ From acceptance to its end, a direct transfer survives its connection dropping, 
 - The sender sends no more of the stream. What's already encrypted stays queued for the same connection.
 - No write, close or read counts as stalled, and the receiver's STATUS ask stops, as while held ([§11](#11-pausing-hold)). A hold lives on the transfer: who holds it stays as it was, and a pause limit keeps counting.
 - Only the data channel or the peer connection closing ends the connection, and then a resume takes over. ICE or the connection saying `failed` doesn't: most WebRTC stacks keep the association through it.
-- A device that stays reconnecting for the smaller of the two reconnect windows ends the transfer `RECOVERY_EXHAUSTED` (below).
+- A device that stays reconnecting for the smaller of the two reconnect windows ends the transfer `RECOVERY_EXHAUSTED` (the window, below).
 
 **The restart.** The receiver makes offers, so it restarts ICE:
 
