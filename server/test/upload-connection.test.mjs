@@ -117,8 +117,8 @@ test('a pause that fails, told over and over in the same phase, asks nothing mor
     says(piece());
     says(wait());
     says(retry());
-    assert.equal(says({ ...retry(), text: 'Pausing...' }), true);
-    for (let i = 0; i < 20; i++) assert.equal(says({ ...retry(), text: 'Pausing failed. Retrying in 1.0s...' }), true);
+    assert.equal(says({ ...retry(), text: 'Pausing…' }), true);
+    for (let i = 0; i < 20; i++) assert.equal(says({ ...retry(), text: 'Pausing failed. Retrying in 1.0s…' }), true);
     assert.equal(asked.length, 1);
     assert.equal(asked[0].signal.aborted, true);
     assert.equal(says({ ...retry(), status: 'paused', text: 'Paused.' }), false);
@@ -146,7 +146,7 @@ test('the finish: a deadline left from the last piece says nothing, and a new on
     says(piece());
     says(wait());
     says(retry());
-    const finishing = { status: 'completing', phase: 'complete', deadline: DEADLINE, text: 'Finalising upload...' };
+    const finishing = { status: 'completing', phase: 'complete', deadline: DEADLINE, text: 'Finishing…' };
     assert.equal(says(finishing), false);
     assert.equal(says({ ...finishing, deadline: DEADLINE + 5 }), true);
     assert.equal(asked.length, 1);
