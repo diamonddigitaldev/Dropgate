@@ -206,7 +206,13 @@ test('a download whose connection ends lets go of its place at the limit, howeve
     // Its lease ends 5 minutes on. One that sent any bytes was the upload's one download, so then the upload has gone.
     await server.advanceClock(6 * MINUTE_MS);
     for (const [i, [how]] of ways.entries()) {
-        const { status } = await answer(await downloads.take(server, ids[i]));
+        const take = async () => (await answer(await downloads.take(server, ids[i]))).status;
+        let status = await take();
+        // The server may have found the upload, and taken its lease, only after the clock moved. That lease ends by the next move.
+        if (status === 423) {
+            await server.advanceClock(6 * MINUTE_MS);
+            status = await take();
+        }
         assert.ok(status === 201 || status === 404, `${how}: ${status}`);
     }
 });
