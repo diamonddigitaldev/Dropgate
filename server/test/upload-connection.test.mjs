@@ -121,7 +121,7 @@ test('a pause that fails, told over and over in the same phase, asks nothing mor
     for (let i = 0; i < 20; i++) assert.equal(says({ ...retry(), text: 'Pausing failed. Retrying in 1.0s…' }), true);
     assert.equal(asked.length, 1);
     assert.equal(asked[0].signal.aborted, true);
-    assert.equal(says({ ...retry(), status: 'paused', text: 'Paused.' }), false);
+    assert.equal(says({ ...retry(), status: 'paused', text: 'Paused' }), false);
 });
 
 test('a piece sent again is timed from when its try began, only if the server answered soon after', async () => {
