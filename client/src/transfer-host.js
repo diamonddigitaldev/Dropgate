@@ -99,6 +99,8 @@ function createTransferHost({
     const calls = new Map();
     /** How many sign-ins, sign-outs and new numbers servers are being asked for: quitting waits for them. */
     let asking = 0;
+    /** Whether a hosted transfer ended cancelled since the transfer window started: a request telling its server so may still be going there. */
+    let telling = false;
     /** The finished uploads whose manage tokens the transfer window holds, and the downloads whose links it holds, by ID: never the tokens or links. */
     const kept = new Set();
     /** The file service's exit, while it runs. */
@@ -153,6 +155,8 @@ function createTransferHost({
         const outcome = outcomeOf(result, { direct });
         // A completed upload has its link, and a download none: its file is in its folder. A direct transfer leaves nothing on a server.
         if (outcome.status === 'success' && Boolean(outcome.link) !== (kind === 'upload' && !direct)) throw new Error('Expected how an upload running finished.');
+        // A cancelled one's server may still be told so, or not even have answered yet: quitting waits for that.
+        if (outcome.status === 'cancelled' && !direct) telling = true;
         // A completed upload's manage token stays there, for its Delete (a download's link is there already).
         if (outcome.status === 'success' && !direct) kept.add(id);
         end(id);
@@ -171,6 +175,8 @@ function createTransferHost({
             if (answer.account || answer.kind === 'offer') {
                 calls.delete(call);
                 answer.reject(error);
+                // Main forgets this connecting, so whatever it's at is stopped there.
+                if (answer.kind === 'offer') win.webContents.send(ENGINE.CANCEL, { id: answer.id });
                 idleSoon();
             }
             throw error;
@@ -304,6 +310,7 @@ function createTransferHost({
         win = null;
         ready = false;
         queued = [];
+        telling = false;
         stopFileService();
         // Its tokens went with it: those uploads can't be deleted from here any more.
         const lost = [...kept];
@@ -331,7 +338,7 @@ function createTransferHost({
         const id = randomUUID();
         const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : channel === ENGINE.DIRECT_CONNECT ? 'offer' : channel === ENGINE.ACCOUNT ? payload.action : 'pause';
         return new Promise((resolve, reject) => {
-            calls.set(id, { kind, account: channel === ENGINE.ACCOUNT, resolve, reject });
+            calls.set(id, { kind, id: payload.id, account: channel === ENGINE.ACCOUNT, resolve, reject });
             send(channel, { ...payload, call: id });
         });
     }
@@ -558,9 +565,9 @@ function createTransferHost({
             idleSoon();
         },
 
-        /** Whether an upload is running there, paused or not, or a server is being asked for a sign-in, a sign-out or a new number. */
+        /** Whether an upload is running there, paused or not, or one cancelled may still have its server to tell, or a server is being asked for a sign-in, a sign-out or a new number. */
         get busy() {
-            return running.size > 0 || asking > 0;
+            return running.size > 0 || asking > 0 || telling;
         },
 
         /** Whether the transfer window holds a finished upload's manage token: quitting asks it to forget them. */
@@ -576,7 +583,7 @@ function createTransferHost({
          * opened again meanwhile, so main hears what can't be deleted any more.
          */
         async quit() {
-            if (!win || (running.size === 0 && kept.size === 0 && asking === 0)) return;
+            if (!win || (running.size === 0 && kept.size === 0 && asking === 0 && !telling)) return;
             const lost = [...kept];
             kept.clear();
             if (lost.length > 0) onTokensLost(lost);
@@ -586,6 +593,7 @@ function createTransferHost({
             });
             await Promise.race([call(ENGINE.QUIT, {}).catch(() => {}), waited]);
             clearTimeout(timer);
+            telling = false;
         },
 
         /** Stop the transfer window and the file service, as the app quits: whatever runs there ends with them. */

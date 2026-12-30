@@ -160,11 +160,11 @@ test('quitting waits for an upload its server is still starting to be dropped th
     const dropped = fetchFn(SERVER.url, { method: 'POST' }).then((answer) => answer.text()).then(() => fetchFn(SERVER.url, { method: 'DELETE' }));
     await settled();
     page.send('Quit', { call: 'quit' });
-    await settled();
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
     assert.deepEqual(page.all('answer'), [], 'the answer is still on its way');
     body.resolve();
     await dropped;
-    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
     assert.deepEqual(asked, ['POST', 'DELETE']);
     assert.deepEqual(page.all('answer'), [['quit', {}]]);
 });
@@ -185,5 +185,6 @@ test('quitting tells a direct transfer\'s other device the app closed, whatever 
     assert.equal(direct.client.closing, true);
     assert.equal(direct.options.signal.aborted, false, "not a cancel: the other device is told the app closed");
     assert.deepEqual(new Set(page.all('finished').map(([id, { status }]) => `${id} ${status}`)), new Set([running, opening, hosted].map((id) => `${id} cancelled`)));
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
     assert.equal(page.told.at(-1)[0], 'answer', 'answered once each has ended');
 });

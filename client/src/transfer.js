@@ -208,7 +208,7 @@ const requests = new Set();
 function countedFetch(input, init) {
     const request = fetch(input, init);
     const counted = init?.method === 'POST'
-        ? request.then((answer) => answer.clone().text()).then(() => new Promise((resolve) => { setTimeout(resolve); }))
+        ? request.then((answer) => answer.clone().text())
         : request;
     requests.add(counted);
     counted.then(() => requests.delete(counted), () => requests.delete(counted));
@@ -777,8 +777,11 @@ engine.onQuit(async ({ call }) => {
         else cancel.abort();
     }
     await Promise.allSettled(transfers.map(({ ended }) => ended));
-    // One asked for just now may not have made its request yet.
-    while (requests.size > 0 || accountCalls.size > 0) await Promise.allSettled([...requests, ...accountCalls]);
+    // One asked for, or answered, just now may not have made its next request yet.
+    do {
+        await Promise.allSettled([...requests, ...accountCalls]);
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+    } while (requests.size > 0 || accountCalls.size > 0);
     engine.answer(call, {});
 });
 

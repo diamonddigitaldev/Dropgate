@@ -1420,6 +1420,25 @@ test('a direct send\'s messages are checked both ways: its own snapshot, what it
     await host.close();
 });
 
+test('quitting straight after a hosted transfer is cancelled still asks the transfer window, whose request telling its server may be going', async () => {
+    const setup = setUp();
+    const { main, host } = setup;
+    const page = main.transferPage(null);
+    const id = randomUUID();
+    host.upload(id, SERVER, OPTIONS, [{ path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 }]);
+    const { webContents } = main.windows[0];
+    await main.invoke(ENGINE.READY, { ...page, sender: webContents });
+    await main.invoke(ENGINE.FINISHED, { ...page, sender: webContents }, id, { status: 'cancelled' });
+    assert.equal(host.busy, true);
+    const quit = host.quit();
+    const asked = webContents.sent.findLast(([channel]) => channel === ENGINE.QUIT);
+    assert.ok(asked, 'the transfer window is asked');
+    await main.invoke(ENGINE.ANSWER, { ...page, sender: webContents }, asked[1].call, {});
+    await quit;
+    assert.equal(host.busy, false);
+    await host.close();
+});
+
 test('a direct receive\'s messages are checked both ways: its link kept there until it connects, a code passed on once, the offer, and the output', async () => {
     const setup = setUp();
     const { main, work, host } = setup;
@@ -1441,6 +1460,7 @@ test('a direct receive\'s messages are checked both ways: its link kept there un
         const trying = host.directConnect(randomUUID(), {}, { server: SERVER, code: 'ABCD-1234' });
         await refusesAll(setup, ENGINE.ANSWER, page, [[sent(ENGINE.DIRECT_CONNECT).call, unread]], /Expected (the answer to a call|how an upload running finished)\./);
         assert.equal((await trying).status, 'error', JSON.stringify(unread));
+        assert.deepEqual(sent(ENGINE.CANCEL), { id: sent(ENGINE.DIRECT_CONNECT).id }, 'what it was at is stopped');
     }
 
     const connecting = host.directConnect(id, {});
