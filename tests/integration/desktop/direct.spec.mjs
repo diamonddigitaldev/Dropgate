@@ -16,7 +16,8 @@ import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs'
 import { heldIn } from '../helpers/profile.mjs';
 import { download, openDirectLink, sendDirectFromHomePage, typeTheCode } from '../helpers/webui.mjs';
 
-test.use({ localStun: true, serverHeld: true });
+// Its many transfers in a row aren't what the server's rate limiter is for, and one upload is over its default size.
+test.use({ localStun: true, serverHeld: true, serverEnv: { RATE_LIMIT_MAX_REQUESTS: '0', UPLOAD_MAX_FILE_SIZE_MB: '0' } });
 
 const REFUSED = "Direct transfers can't use a chosen network adapter. Change it in Settings › Network.";
 
@@ -82,20 +83,21 @@ test('files go from the app to a page and back byte for byte, with nothing of th
     await until(window, sent.id, 'done');
     expect(await cardOf(window, sent.id), 'the finished send').toMatchObject({ mode: 'direct', share: null, link: null, canDelete: false });
 
-    // And back, by the link: offered, then taken into the downloads folder.
+    // And back, by the link: offered, then taken into the downloads folder. The home page takes no empty file.
     const sender = await otherContext.newPage();
-    const { link } = await sendDirectFromHomePage(sender, files);
+    const back = files.filter(({ buffer }) => buffer.length > 0);
+    const { link } = await sendDirectFromHomePage(sender, back);
     const id = await addDownload(window, link);
     expect(await cardOf(window, id)).toMatchObject({ state: 'waiting', direct: true, files: [] });
     await start(window, id);
     await expect.poll(async () => (await cardOf(window, id)).offered, { message: 'the files are offered', timeout: 30_000 }).toBe(true);
-    expect((await cardOf(window, id)).files).toEqual(files.map(({ name, buffer }) => ({ name, size: buffer.length })));
+    expect((await cardOf(window, id)).files).toEqual(back.map(({ name, buffer }) => ({ name, size: buffer.length })));
     expect(fs.readdirSync(desktop.downloads), 'nothing is saved until they are accepted').toEqual([]);
     await start(window, id);
     await until(window, id, 'done');
     expect(await cardOf(window, id)).toMatchObject({ assurance: 'saved', canShow: true });
     const [folder] = fs.readdirSync(desktop.downloads);
-    for (const { name, buffer } of files) expect(summary(fs.readFileSync(path.join(desktop.downloads, folder, name))), name).toEqual(summary(buffer));
+    for (const { name, buffer } of back) expect(summary(fs.readFileSync(path.join(desktop.downloads, folder, name))), name).toEqual(summary(buffer));
 
     expect(asked, 'requests the main window made').toEqual([]);
     expect(app.eventsOf('csp'), "what a page's CSP refused").toEqual([]);
@@ -127,7 +129,10 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
     const file = madeUpFile('Cancelled é.bin', 40_000_000, 94);
     desktop.secrets.addFiles([file]);
     const { window } = await launched(desktop);
-    const onDisk = desktop.addFile(file);
+    // Big enough that a second isn't enough to send it.
+    const big = madeUpFile('Cancelled big é.bin', 400_000_000, 98);
+    desktop.secrets.addFiles([big]);
+    const onDisk = desktop.addFile(big);
 
     // In the same breath as it starts, and a little after: before core has it, while its room opens, and once it waits.
     for (const wait of [0, 5, 20, 60, 200, 1_000]) {
@@ -143,9 +148,9 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
         }
     }
     await nothingHeld(server, 'sends cancelled early');
-    const started = server.requests().filter(({ method, url }) => method === 'POST' && url === '/api/v4/uploads').length;
-    const dropped = server.requests().filter(({ method, url }) => method === 'DELETE' && url.startsWith('/api/v4/uploads/')).length;
-    expect(dropped, 'uploads the server was told to drop, of those it began').toBe(started);
+    const asked = (what, path) => server.requests().filter(({ method, url }) => method === what && url === path).length;
+    expect(asked('POST', '/api/v4/uploads'), 'uploads the server began').toBeGreaterThan(0);
+    await expect.poll(() => asked('DELETE', '/api/v4/upload') - asked('POST', '/api/v4/uploads'), { message: 'uploads the server was told to drop, less those it began' }).toBe(0);
 
     // While the files go.
     const sent = await sendDirect(desktop, window, [onDisk]);
@@ -170,6 +175,33 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
     }
     expect(fs.readdirSync(desktop.downloads), 'nothing half-saved').toEqual([]);
     await nothingHeld(server, 'after every one');
+});
+
+test('quitting part-way tells the other device that Dropgate closed, whichever side the app is', async ({ desktop, server, page, otherContext }) => {
+    test.setTimeout(120_000);
+    const file = madeUpFile('Quit é.bin', 45_000_000, 97);
+    desktop.secrets.addFiles([file]);
+
+    const { app, window } = await launched(desktop);
+    const sent = await sendDirect(desktop, window, [desktop.addFile(file)]);
+    await openDirectLink(page, sent.link);
+    await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
+    await page.locator('#download-button').click();
+    await until(window, sent.id, 'running');
+    await app.quit();
+    await expect(page.locator('body')).toContainText('The sender closed Dropgate before the transfer finished.', { timeout: 30_000 });
+
+    const again = await (await desktop.launch()).window();
+    const sender = await otherContext.newPage();
+    const { link } = await sendDirectFromHomePage(sender, [file]);
+    const id = await addDownload(again, link);
+    await start(again, id);
+    await expect.poll(async () => (await cardOf(again, id)).offered, { timeout: 30_000 }).toBe(true);
+    await start(again, id);
+    await until(again, id, 'running');
+    await desktop.runs.at(-1).quit();
+    await expect(sender.locator('body')).toContainText('The recipient closed Dropgate before the transfer finished.', { timeout: 30_000 });
+    await nothingHeld(server, 'after quitting');
 });
 
 test('with a network adapter chosen, sending and receiving directly are refused, saying where to change it, before anything connects', async ({ desktop, server, page }) => {
