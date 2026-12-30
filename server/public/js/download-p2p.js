@@ -163,7 +163,8 @@ function readyToConnect(by) {
     // The secret leaves the address now, kept in this page's memory for Retry.
     clearAddress();
     const link = `${location.origin}${location.pathname}#${by.secret}`;
-    void receive({ link }, { retry: () => receive({ link }) });
+    const connect = () => receive({ link }, { retry: connect });
+    void connect();
   };
 }
 

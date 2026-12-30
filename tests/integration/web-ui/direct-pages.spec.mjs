@@ -230,8 +230,13 @@ test.describe("a link's page", () => {
         await receiverSays(receiver, 'Transfer Failed', 'No transfer has that code or link. It may have ended, or the code was used.');
         await expect(receiver.locator('#retry-button')).toBeVisible();
         expect(new URL(receiver.url()).hash).toBe('');
-        await receiver.locator('#retry-button').click();
-        await receiverSays(receiver, 'Transfer Failed', 'No transfer has that code or link. It may have ended, or the code was used.');
+        // However many times it fails, Retry stays.
+        for (let tries = 1; tries <= 2; tries++) {
+            await receiver.locator('#retry-button').click();
+            await receiverSays(receiver, 'Transfer Failed', 'No transfer has that code or link. It may have ended, or the code was used.');
+            await expect(receiver.locator('#retry-button'), `after ${tries}`).toBeVisible();
+            await expect(receiver.locator('#code-card'), `after ${tries}`).toBeHidden();
+        }
     });
 });
 
