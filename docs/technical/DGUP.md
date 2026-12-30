@@ -465,7 +465,7 @@ If-Range: "<id>"
 - **Every answer with bytes has** `Accept-Ranges: bytes`, `ETag: "<id>"`, `Content-Length`, `Content-Type: application/octet-stream`, `Cache-Control: no-store`, and `Content-Disposition: attachment`, which names the file ([RFC 6266](https://www.rfc-editor.org/rfc/rfc6266)) only for an unencrypted single file.
 - **A range** is `bytes=<first>-<last>`, `bytes=<first>-` (to the end) or `bytes=-<n>` (the last `n` bytes); a last byte past the end means the end.
 - **The `ETag` is the upload's ID:** an object never changes and an ID is never used twice. With `If-Range` naming any other value, the answer is the whole object, `200` ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.5)), which a client resuming a download must not add to what it has.
-- **`HEAD`** gives the same headers and no bytes, and sends nothing that counts.
+- **`HEAD`** gives the same headers and no bytes, and sends nothing that counts. With no `Dropgate-Lease`, it takes no lease, and its answer names none.
 - **A client continuing a dropped download** sends `Range` from where it got to, with `If-Range`, under the same lease, and refuses a `200` ([§8.4](#84-reconnecting-downloads)).
 
 ### 6.5 A Browser's Own Downloads

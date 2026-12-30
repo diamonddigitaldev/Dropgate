@@ -1768,11 +1768,12 @@ const BYTES_HEADERS = ['Accept-Ranges', 'ETag', 'Content-Type', 'Content-Length'
  * Sends `length` bytes of a lease's upload from `offset` (all of it, or one
  * file of a bundle), whole or the one range the request asks for. An If-Range
  * that isn't the upload's ETag gets the whole of them. `name`, when given, is
- * the name the browser saves it under.
+ * the name the browser saves it under. A HEAD with no lease has none (null),
+ * and names the upload in `objectId`.
  */
-const sendObjectBytes = (req, res, lease, { offset, length, name }) => {
+const sendObjectBytes = (req, res, lease, { offset, length, name, objectId = lease.objectId }) => {
     // An object never changes and its ID is never reused, so the ID is its ETag.
-    const etag = `"${lease.objectId}"`;
+    const etag = `"${objectId}"`;
     let first = 0;
     let last = length - 1;
     const range = req.get('Range');
@@ -1794,12 +1795,12 @@ const sendObjectBytes = (req, res, lease, { offset, length, name }) => {
         'Content-Length': String(last - first + 1),
         'Content-Disposition': name ? contentDisposition(name) : 'attachment',
     });
-    renewLease(lease);
+    if (lease) renewLease(lease);
     if (req.method === 'HEAD') return res.end();
     // The client left while its upload was looked up, and nothing would say so again.
     if (req.socket.destroyed) return undefined;
 
-    const stream = fs.createReadStream(path.join(objectsDir, lease.objectId), { start: offset + first, end: offset + last });
+    const stream = fs.createReadStream(path.join(objectsDir, objectId), { start: offset + first, end: offset + last });
     const sending = { res, stream };
     lease.sending.add(sending);
     stream.once('data', () => { lease.served = true; });
@@ -1897,10 +1898,15 @@ if (enableUpload) {
 
     // A download's first request takes its lease and names it in Dropgate-Lease;
     // its later ones (ranges, retries, a bundle's other files) send it back.
+    // Express sends a HEAD here too: it gets no bytes, so it takes no lease.
     v4Router.get('/objects/:id/content', v4ContentAuth, async (req, res) => {
         const leaseId = req.get('Dropgate-Lease');
         let found;
-        if (!leaseId) {
+        if (!leaseId && req.method === 'HEAD') {
+            const record = await getLiveObject(req.params.id);
+            if (!record) return uploadNotFound(res);
+            found = { lease: null, record };
+        } else if (!leaseId) {
             found = await takeLease(req.params.id);
             if (!found) return uploadNotFound(res);
             if (found.busy) return downloadsBusy(res);
@@ -1912,7 +1918,7 @@ if (enableUpload) {
         const { record } = found;
         // Only an unencrypted single file's name is known to the server, so only it is named.
         const name = !record.encrypted && record.files.length === 1 ? record.files[0].name : null;
-        return sendObjectBytes(req, res, found.lease, { offset: 0, length: record.size, name });
+        return sendObjectBytes(req, res, found.lease, { offset: 0, length: record.size, name, objectId: req.params.id });
     });
 
     // A page with no secure context hands an unencrypted download to the

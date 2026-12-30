@@ -647,6 +647,22 @@ describe('the bytes', () => {
         await downloads.release(server, lease);
         assert.equal(recordOf(server, id).downloadCount, 0);
     });
+
+    test('HEAD with no lease gives the same headers and takes no lease', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object, { maxDownloads: 1 });
+        const head = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD' });
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.get('dropgate-lease'), null);
+        // The upload's one download is still free, and has the same headers.
+        const got = await downloads.content(server, id);
+        assert.equal(got.status, 200);
+        for (const name of ['content-type', 'content-length', 'accept-ranges', 'etag', 'cache-control', 'content-disposition']) {
+            assert.equal(head.headers.get(name), got.headers.get(name), name);
+        }
+        assert.deepEqual(Buffer.from(await got.arrayBuffer()), object.bytes);
+        assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${crypto.randomUUID()}/content`, { method: 'HEAD' })).status, 404);
+    });
 });
 
 describe('a browser\'s own downloads, with the lease in the URL', () => {
