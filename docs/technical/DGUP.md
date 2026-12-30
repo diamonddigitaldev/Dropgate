@@ -425,7 +425,7 @@ Unencrypted:
 
 The lease is 32 random bytes, base64url with no padding (43 characters). The last three routes name it in `Dropgate-Lease`, with no body. `etag` is the upload's `ETag` ([§6.4](#64-the-bytes)).
 
-- **A request for the bytes with no `Dropgate-Lease` takes a lease too,** with the same checks as the `POST`, and its answer names it in `Dropgate-Lease` ([§6.4](#64-the-bytes)). The core library takes its leases this way, so nothing is asked between the metadata and the bytes.
+- **A `GET` for the bytes with no `Dropgate-Lease` takes a lease too,** with the same checks as the `POST`, and its answer names it in `Dropgate-Lease` ([§6.4](#64-the-bytes)). The core library takes its leases this way, so nothing is asked between the metadata and the bytes.
 
 - **A lease ends 5 minutes after its last request,** unless it's paused: any request under it renews it, and while its bytes are being sent it isn't quiet. **Paused, it ends when the pause runs out.** A request for its bytes, or a renew, ends a pause.
 - **Leases are in the server's memory only:** each holds the upload's ID, its own, whether it has sent any bytes, whether it's paused, and its deadline. Nothing about who took it. **None survives a restart.**
@@ -437,7 +437,7 @@ The lease is 32 random bytes, base64url with no padding (43 characters). The las
 - **A lease counts as one download once, when it ends, if it sent any byte:** released, or run out. So a finished download counts, and so does one cancelled or abandoned part-way, when its lease ends; a lease that sent nothing counts nothing.
 - **Under one lease, everything is one download:** retries, ranges, a download resumed after a pause, and every file of a bundle. The download page holds one lease while it's open, for a bundle's files one by one and its ZIP ([§9.2](#92-the-download-page)).
 - **At the limit, the upload goes at once:** when a lease's count reaches `maxDownloads`, the object, its record and its storage are removed. A bundle is one object, so nothing of it is left.
-- **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease, by the `POST` or by a request for the bytes with none, is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.
+- **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease, by the `POST` or by a `GET` for the bytes with none, is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.
 - **An upload with no limit** (`maxDownloads` `0`) keeps no count, and downloads never remove it.
 - A lease that had sent bytes when the server stopped never counts, since no lease survives a restart.
 
@@ -452,7 +452,7 @@ If-Range: "<id>"
 
 `Dropgate-Lease`, `Range` and `If-Range` are optional. The whole object comes as stored: for an encrypted upload, the header, then every chunk to the one marked last, padding included.
 
-**With no `Dropgate-Lease`, the request takes a lease** ([§6.2](#62-leases)), and the answer names it in `Dropgate-Lease`. Every later request of the download sends it: a range, a retry, a window, a bundle's other files. An answer under a lease the request named carries none.
+**With no `Dropgate-Lease`, a `GET` takes a lease** ([§6.2](#62-leases)), and the answer names it in `Dropgate-Lease`. Every later request of the download sends it: a range, a retry, a window, a bundle's other files. An answer under a lease the request named carries none.
 
 | Status | Code | When |
 |--------|------|------|
