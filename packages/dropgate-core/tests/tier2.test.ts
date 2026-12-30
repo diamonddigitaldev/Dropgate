@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, it, expect } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RTCPeerConnection as NodeDataChannelPeerConnection } from 'node-datachannel/polyfill';
 import { webCryptoProvider } from '../src/crypto/index.js';
@@ -8,12 +8,14 @@ import { deriveTransferRoomId } from '../src/dgdtp/keys.js';
 import { BLOCK_BYTES, chainBlock, chainStart, encodeMessage, type Message } from '../src/dgdtp/messages.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
+import type { Tier1 } from '../src/dgdtp/recovery.js';
 import { sendDirect, type DirectSender, type SenderSession } from '../src/dgdtp/send.js';
+import type { ReceiverTransferPath } from '../src/dgdtp/transfer-room.js';
 import { webRtcPeer, type RtcPeerConnectionClass } from '../src/dgdtp/webrtc.js';
 import { MemorySink, memoryFile, nextRecord, patterned, recordOf, sameAs } from './helpers/direct.js';
 import { Sockets } from './helpers/test-sockets.js';
 import { relayCandidates, UdpRelay } from './helpers/udp-relay.js';
-import { asAdapterClass, Loopback, loopbackThrough, made, useLoopback } from './helpers/werift-loopback.js';
+import { asAdapterClass, holdMessages, Loopback, loopbackThrough, made, useLoopback } from './helpers/werift-loopback.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 
@@ -177,6 +179,66 @@ describe('tier 2 over werift, through the real server', () => {
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
     expect(t.receiver.generation).toBeGreaterThanOrEqual(1n);
   }, 120_000);
+
+  it("records still on their way when the sender's connection went, heard after its RESUME_ASK: the receiver stays reconnecting, its window running, until the new connection is up", async () => {
+    const t = await underWay(server, 24 * MiB, 14);
+    // Records that reached the receiver's data channel are kept from core, as if they were still on their way.
+    const late = holdMessages(pcOf('receiver'));
+    await until(() => late.kept > 0, 'a record on its way');
+    (relay as UdpRelay).drop(true);
+    await pcOf('sender').close();
+    await until(() => (t.receiver.resumer?.attempts ?? 0) >= 1, 'RESUME_ASK, and the receiver trying');
+    const heard = vi.spyOn(t.receiver.tier1 as Tier1, 'heard');
+    const seen: boolean[] = [];
+    const stop = t.receiver.onChange(() => seen.push(t.receiver.reconnecting));
+    late.release();
+    await until(() => heard.mock.calls.length > 0, 'a late record heard');
+    expect(pcOf('receiver').channel?.readyState).toBe('open');
+    expect([t.receiver.reconnecting, t.receiver.deadline === null]).toEqual([true, false]);
+    expect(seen).not.toContain(false);
+    stop();
+    (relay as UdpRelay).drop(false);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+    expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
+  }, 120_000);
+
+  it("a RESUME_ASK heard once the new connection is up, and no other to be had: the receiver is back once its PING is answered, and the file completes", async () => {
+    const t = await underWay(server, 24 * MiB, 15);
+    await pcOf('receiver').close();
+    await until(() => t.receiver.generation === 1n && session(t).generation === 1n && !t.receiver.reconnecting, 'on the new connection', 60_000);
+    // Slower, so the file is still arriving when the answer comes.
+    t.sink.holdWrite = () => sleep(200);
+    // The ask, late; the resume it starts can't get through.
+    const path = t.receiver.transferPath as ReceiverTransferPath;
+    vi.spyOn(path, 'attempt').mockRejectedValue(new Error('No attempt gets through.'));
+    const writes = t.sink.writes;
+    await (t.receiver.tier1 as Tier1).signal({ type: 'resume-ask' });
+    expect(t.receiver.reconnecting).toBe(true);
+    await until(() => !t.receiver.reconnecting, 'back on the new connection', 5000);
+    expect([t.receiver.state, t.receiver.deadline]).toEqual(['transferring', null]);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+    expect(t.sink.writes).toBeGreaterThan(writes);
+    expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
+    expect(t.receiver.generation).toBe(1n);
+  }, 120_000);
+
+  it("a new connection starts the receiver's reconnect window afresh, before a record is heard on it", async () => {
+    const t = await underWay(server, 24 * MiB, 16);
+    const seen: Array<{ generation: bigint; deadline: number }> = [];
+    t.receiver.onChange(() => {
+      const { reconnecting, generation, deadline } = t.receiver;
+      if (reconnecting && deadline !== null) seen.push({ generation, deadline });
+    });
+    await pcOf('receiver').close();
+    await until(() => t.receiver.generation === 1n && !t.receiver.reconnecting, 'back on the new connection', 60_000);
+    const [before, after] = [seen.find((s) => s.generation === 0n), seen.find((s) => s.generation === 1n)];
+    expect(before).toBeDefined();
+    expect(after?.deadline).toBeGreaterThan(before?.deadline as number);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+  }, 90_000);
 
   it("paused, then through tier 1 (a drop that heals), then tier 2 (a new connection): still paused for whoever paused, and byte for byte once let go", async () => {
     const t = await underWay(server, 24 * MiB, 12);

@@ -395,7 +395,8 @@ export interface DirectOptions {
    * seconds from 10 seconds to an hour, in milliseconds (10,000 to
    * 3,600,000); 2 minutes by default. Each device tells the other its own; a
    * transfer still reconnecting after the smaller of the two, from when it
-   * turned reconnecting, ends `RECOVERY_EXHAUSTED`.
+   * turned reconnecting (or, on the receiver, from a resume's new connection
+   * since), ends `RECOVERY_EXHAUSTED`.
    */
   reconnectWindowMs?: number;
   /**
