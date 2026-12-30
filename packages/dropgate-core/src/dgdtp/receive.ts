@@ -266,6 +266,7 @@ export class DirectReceiver {
       overrun: (err) => this.#fail(err, link.generation),
       silent: () => link === this.#link && this.#silent(),
       heard: () => { if (link === this.#link) this.#tier1?.heard(); },
+      answered: (id) => { if (link === this.#link) this.#tier1?.answered(id); },
     }, this.#timers, this.#turns);
     return link;
   }

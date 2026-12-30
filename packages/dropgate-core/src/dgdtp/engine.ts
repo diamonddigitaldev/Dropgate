@@ -157,6 +157,8 @@ export interface LinkHandlers {
   silent?(): boolean;
   /** Any record heard from the other side, as it arrives. */
   heard?(): void;
+  /** The other side's answer (PONG) to this side's PING `id`, after `heard`. */
+  answered?(id: bigint): void;
   /** The other side's answer to this side's STATUS ask. */
   statusHeard?(answer: StatusAnswer, generation: bigint): void;
   /**
@@ -507,9 +509,9 @@ export class Link {
     return true;
   }
 
-  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. */
-  probe(): void {
-    if (!this.#closed) this.#ping();
+  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. Its ID, unless the link is closed. */
+  probe(): bigint | undefined {
+    return this.#closed ? undefined : this.#ping();
   }
 
   /** Asks the other side where it stands (STATUS): its answer comes to `statusHeard`. */
@@ -523,7 +525,7 @@ export class Link {
     return id;
   }
 
-  #ping(): void {
+  #ping(): bigint {
     const id = this.#takeId();
     this.#pings.set(id, this.#timers.now());
     if (this.#pings.size > MAX_PINGS_WAITING) this.#pings.delete(this.#pings.keys().next().value as bigint);
@@ -531,6 +533,7 @@ export class Link {
     // Queued counts as sent for the next PING's time, so one goes every 5 s while nothing else does.
     this.#lastSent = this.#timers.now();
     this.#pingTimer.arm();
+    return id;
   }
 
   /** A PONG: the round trip into the smoothed RTT (7/8 the old, 1/8 the new). An unknown one is passed over. */
@@ -540,6 +543,7 @@ export class Link {
     this.#pings.delete(id);
     const rtt = this.#timers.now() - sentAt;
     this.#srtt = this.#srtt === undefined ? rtt : (7 * this.#srtt + rtt) / 8;
+    this.#handlers.answered?.(id);
   }
 
   /** Hands the records to the side, one at a time, in order. */

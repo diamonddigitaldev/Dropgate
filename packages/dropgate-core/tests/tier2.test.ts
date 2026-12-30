@@ -10,6 +10,7 @@ import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
 import type { Tier1 } from '../src/dgdtp/recovery.js';
 import { sendDirect, type DirectSender, type SenderSession } from '../src/dgdtp/send.js';
+import type { ReceiverTransferPath } from '../src/dgdtp/transfer-room.js';
 import { webRtcPeer, type RtcPeerConnectionClass } from '../src/dgdtp/webrtc.js';
 import { MemorySink, memoryFile, nextRecord, patterned, recordOf, sameAs } from './helpers/direct.js';
 import { Sockets } from './helpers/test-sockets.js';
@@ -200,6 +201,25 @@ describe('tier 2 over werift, through the real server', () => {
     const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
+  }, 120_000);
+
+  it("a RESUME_ASK heard once the new connection is up, and no other to be had: the receiver is back within a round trip, and the file completes", async () => {
+    const t = await underWay(server, 24 * MiB, 15);
+    await pcOf('receiver').close();
+    await until(() => t.receiver.generation === 1n && session(t).generation === 1n && !t.receiver.reconnecting, 'on the new connection', 60_000);
+    // The ask, late; the resume it starts can't get through.
+    const path = t.receiver.transferPath as ReceiverTransferPath;
+    vi.spyOn(path, 'attempt').mockRejectedValue(new Error('No attempt gets through.'));
+    const writes = t.sink.writes;
+    await (t.receiver.tier1 as Tier1).signal({ type: 'resume-ask' });
+    expect(t.receiver.reconnecting).toBe(true);
+    await until(() => !t.receiver.reconnecting, 'back on the new connection', 5000);
+    expect([t.receiver.state, t.receiver.deadline]).toEqual(['transferring', null]);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+    expect(t.sink.writes).toBeGreaterThan(writes);
+    expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
+    expect(t.receiver.generation).toBe(1n);
   }, 120_000);
 
   it("paused, then through tier 1 (a drop that heals), then tier 2 (a new connection): still paused for whoever paused, and byte for byte once let go", async () => {

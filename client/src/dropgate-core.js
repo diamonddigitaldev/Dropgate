@@ -9958,9 +9958,9 @@ var Link = class {
   get closed() {
     return __privateGet(this, _closed3);
   }
-  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. */
+  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. Its ID, unless the link is closed. */
   probe() {
-    if (!__privateGet(this, _closed3)) __privateMethod(this, _Link_instances, ping_fn).call(this);
+    return __privateGet(this, _closed3) ? void 0 : __privateMethod(this, _Link_instances, ping_fn).call(this);
   }
   /** Asks the other side where it stands (STATUS): its answer comes to `statusHeard`. */
   askStatus() {
@@ -10138,6 +10138,7 @@ ping_fn = function() {
   this.send({ type: "ping", id });
   __privateSet(this, _lastSent, __privateGet(this, _timers3).now());
   __privateGet(this, _pingTimer).arm();
+  return id;
 };
 /** A PONG: the round trip into the smoothed RTT (7/8 the old, 1/8 the new). An unknown one is passed over. */
 pong_fn = function(id) {
@@ -10146,6 +10147,7 @@ pong_fn = function(id) {
   __privateGet(this, _pings).delete(id);
   const rtt = __privateGet(this, _timers3).now() - sentAt;
   __privateSet(this, _srtt, __privateGet(this, _srtt) === void 0 ? rtt : (7 * __privateGet(this, _srtt) + rtt) / 8);
+  __privateGet(this, _handlers).answered?.(id);
 };
 handle_fn = async function() {
   __privateSet(this, _handling, true);
@@ -10562,7 +10564,7 @@ var BROWSER_NETWORK = (changed) => {
   return () => target.removeEventListener?.("online", listener);
 };
 var NO_PATH = Object.freeze({ up: false, signal: async () => false });
-var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _senderGone, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending3, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
+var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _senderGone, _askedPing, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending3, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
 var Tier1 = class {
   constructor(options) {
     __privateAdd(this, _Tier1_instances);
@@ -10578,8 +10580,10 @@ var Tier1 = class {
     __privateAdd(this, _unwatchState);
     /** This side's connection is gone for good: no restart on it, only tier 2. */
     __privateAdd(this, _gone2, false);
-    /** The sender's end of this connection is gone (its RESUME_ASK): what's still heard on it was sent before. */
+    /** The sender's end of the connection is gone, by its RESUME_ASK: what's still heard on it was sent before. */
     __privateAdd(this, _senderGone, false);
+    /** The PING sent as that ask came: an answer to it, or to a later one, says the ask was about an earlier connection. */
+    __privateAdd(this, _askedPing);
     __privateAdd(this, _stopped3, false);
     __privateAdd(this, _reconnecting, false);
     /** Paths seen up: each new one counts. */
@@ -10689,6 +10693,12 @@ var Tier1 = class {
     __privateMethod(this, _Tier1_instances, clearTimer_fn).call(this);
     __privateGet(this, _changed2).call(this);
   }
+  /** This side's PING `id` answered: after RESUME_ASK, one sent since shows the sender's end is there after all. */
+  answered(id) {
+    if (!__privateGet(this, _senderGone) || __privateGet(this, _askedPing) === void 0 || id < __privateGet(this, _askedPing)) return;
+    __privateSet(this, _senderGone, false);
+    this.heard();
+  }
   /** This side's network changed (its own socket closed, or the browser came online): a restart at once. */
   networkChanged() {
     if (__privateGet(this, _stopped3)) return;
@@ -10712,6 +10722,7 @@ var Tier1 = class {
   }
   /** A signalling message on the path, in order. */
   async signal(message) {
+    var _a;
     if (__privateGet(this, _stopped3)) return;
     switch (message.type) {
       case "restart":
@@ -10722,6 +10733,7 @@ var Tier1 = class {
       case "resume-ask":
         if (__privateGet(this, _role2) !== "receiver") return;
         __privateSet(this, _senderGone, true);
+        __privateSet(this, _askedPing, (_a = __privateGet(this, _probe)) == null ? void 0 : _a.call(this));
         __privateMethod(this, _Tier1_instances, turn_fn).call(this);
         __privateMethod(this, _Tier1_instances, tellResume_fn).call(this);
         return;
@@ -10761,6 +10773,7 @@ _unwatch = new WeakMap();
 _unwatchState = new WeakMap();
 _gone2 = new WeakMap();
 _senderGone = new WeakMap();
+_askedPing = new WeakMap();
 _stopped3 = new WeakMap();
 _reconnecting = new WeakMap();
 _pathCount = new WeakMap();
@@ -12145,6 +12158,9 @@ makeLink_fn = function(channel) {
     silent: () => link === __privateGet(this, _link) && __privateMethod(this, _DirectReceiver_instances, silent_fn).call(this),
     heard: () => {
       if (link === __privateGet(this, _link)) __privateGet(this, _tier1)?.heard();
+    },
+    answered: (id) => {
+      if (link === __privateGet(this, _link)) __privateGet(this, _tier1)?.answered(id);
     }
   }, __privateGet(this, _timers10), __privateGet(this, _turns2));
   return link;

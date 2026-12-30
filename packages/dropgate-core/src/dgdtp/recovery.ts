@@ -11,10 +11,12 @@ import { RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.
 //   the liveness window (engine.ts' Link, which no longer ends anything once a
 //   transfer is accepted); the sender's RESTART (or RESUME_ASK) on the path.
 //   It's back as soon as a record is heard again on the link: a drop that
-//   healed by itself, or a restart that worked. After RESUME_ASK only a record
-//   on the new connection counts: the sender's end of this one is gone, and a
-//   record heard on it is one that was still on its way. While it's reconnecting the
-//   sessions send no more of the stream and their stall and STATUS timers
+//   healed by itself, or a restart that worked. After RESUME_ASK a record
+//   doesn't count: the sender's end of the connection is gone, and what's
+//   still heard on it was already on its way. What counts then is a record on
+//   a new connection, or the answer to a PING sent since the ask, for an ask
+//   that came late, once there's a new connection already. While it's
+//   reconnecting the sessions send no more of the stream and their stall and STATUS timers
 //   stop; PING goes on, and one goes at once when ICE says `connected` again.
 //
 //   The restart. The receiver makes offers, so it restarts: when its own ICE
@@ -86,8 +88,8 @@ export interface Tier1Options {
   random: () => number;
   /** The side turned `reconnecting`, or came back. */
   changed: () => void;
-  /** Reconnecting, and ICE says `connected` again: a PING at once, whose answer would show it's back. */
-  probe?: () => void;
+  /** Reconnecting, and ICE says `connected` again, or RESUME_ASK came: a PING at once, whose answer would show it's back. Its ID. */
+  probe?: () => bigint | undefined;
   /** This side's network changes, beside its own socket closing: the browser's `online` event by default. */
   network?: NetworkWatch;
   /** The receiver's tier 2: its connection gone, the sender's RESUME_ASK, or a restart due that its runtime can't make. */
@@ -102,14 +104,16 @@ export class Tier1 {
   readonly #timers: EngineTimers;
   readonly #random: () => number;
   readonly #changed: () => void;
-  readonly #probe: (() => void) | undefined;
+  readonly #probe: (() => bigint | undefined) | undefined;
   readonly #resume: (() => void) | undefined;
   readonly #unwatch: Array<() => void> = [];
   #unwatchState: () => void;
   /** This side's connection is gone for good: no restart on it, only tier 2. */
   #gone = false;
-  /** The sender's end of this connection is gone (its RESUME_ASK): what's still heard on it was sent before. */
+  /** The sender's end of the connection is gone, by its RESUME_ASK: what's still heard on it was sent before. */
   #senderGone = false;
+  /** The PING sent as that ask came: an answer to it, or to a later one, says the ask was about an earlier connection. */
+  #askedPing: bigint | undefined;
   #stopped = false;
   #reconnecting = false;
   /** Paths seen up: each new one counts. */
@@ -231,6 +235,13 @@ export class Tier1 {
     this.#changed();
   }
 
+  /** This side's PING `id` answered: after RESUME_ASK, one sent since shows the sender's end is there after all. */
+  answered(id: bigint): void {
+    if (!this.#senderGone || this.#askedPing === undefined || id < this.#askedPing) return;
+    this.#senderGone = false;
+    this.heard();
+  }
+
   /** This side's network changed (its own socket closed, or the browser came online): a restart at once. */
   networkChanged(): void {
     if (this.#stopped) return;
@@ -267,6 +278,7 @@ export class Tier1 {
         // The sender's connection is gone: tier 2.
         if (this.#role !== 'receiver') return;
         this.#senderGone = true;
+        this.#askedPing = this.#probe?.();
         this.#turn();
         this.#tellResume();
         return;
