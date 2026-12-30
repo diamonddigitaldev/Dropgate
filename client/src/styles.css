@@ -15,6 +15,11 @@ textarea,
     user-select: text;
 }
 
+/* A help line's lines are evened out, so its last word is never left alone on one. */
+.form-text {
+    text-wrap: balance;
+}
+
 /* An icon beside a small button's label (Add Files), at the label's size: the page's CSP allows no inline style. */
 .button-icon {
     font-size: 16px;
