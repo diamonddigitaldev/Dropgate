@@ -53,27 +53,28 @@ jobs:
           npm install
           npm test
 
+  # Any release but version 4's, so a mistyped tag, such as v3.0.15, fails here.
   versions:
     name: Version and branch
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, '3.')
+    if: github.event_name == 'release' && !startsWith(github.event.release.tag_name, '4.')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - *checkout
 
       # The tag must be the version itself, and its commit on master. Version 3
-      # has no pre-releases.
+      # has no pre-releases. That's read now, as a re-run keeps the old answer.
       - name: Check the release
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           for part in server client packages/dropgate-core; do
             version=$(jq -r .version "$part/package.json")
             if [ "$version" != "$TAG" ]; then echo "The release's tag is $TAG, but $part/package.json has $version."; exit 1; fi
           done
-          if [ "$PRERELEASE" != false ] || ! [[ $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          prerelease=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .prerelease)
+          if [ "$prerelease" != false ] || ! [[ $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "$TAG must be a stable version, and not marked as a pre-release."
             exit 1
           fi
@@ -156,8 +157,10 @@ jobs:
 
       - name: Put every tag on an older image
         id: hub
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
         run: |
-          for tag in 2 2.2 3 3.0 latest beta alpha next; do
+          for tag in 2 2.2 "${VERSION%%.*}" "${VERSION%.*}" latest beta alpha next; do
             docker buildx imagetools create -t "$IMAGE:$tag" willtda/dropgate-server:3.0.13
           done
           echo "there=no" >> "$GITHUB_OUTPUT"
@@ -176,7 +179,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           push: true
 
-      # It must have both platforms, and each one, pulled back, is checked again.
+      # It must have both platforms, and the label a re-run knows it by. Each
+      # platform's image, pulled back, is checked again.
       - &image-pushed
         name: Check what was pushed
         id: pushed
@@ -187,6 +191,9 @@ jobs:
           digest=$(jq -r .digest <<< "$index")
           platforms=$(jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' <<< "$index" | sort | tr '\n' ' ')
           echo "$IMAGE:$VERSION  $digest  $platforms"
+          commit=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Image}}' |
+            jq -r '[.[].config.Labels["org.opencontainers.image.revision"]] | unique | join(" ")')
+          if [ "$commit" != "$GITHUB_SHA" ]; then echo "Its label names commit ${commit:-unknown}, not $GITHUB_SHA."; exit 1; fi
           for platform in linux/amd64 linux/arm64; do
             case " $platforms" in *" $platform "*) ;; *) echo "It has no $platform image."; exit 1 ;; esac
             docker pull -q --platform "$platform" "$IMAGE@$digest"
@@ -212,25 +219,43 @@ jobs:
             if [ "$digest" != "$DIGEST" ]; then echo "$tag doesn't name the image just pushed."; exit 1; fi
           done
 
-      # beta moves too, until version 4 has a beta.
+      # Worked out from the releases without the script, so a mistake in it shows.
+      # A ~ sorts a pre-release before its stable version.
       - name: Check which tags moved
         env:
           DIGEST: ${{ steps.pushed.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tags.outputs.version }}
         run: |
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          newest() { printf '%s\n' "$released" "$VERSION" | tr - '~' | grep -E "^$1$" | sort -V | tail -n 1; }
+          stable='[0-9]+\.[0-9]+\.[0-9]+'
           wrong=0
-          for expected in 3:yes 3.0:yes latest:yes 2:no 2.2:no alpha:no next:no; do
-            tag=${expected%:*}
-            digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r .digest)
+          expect() {
+            digest=$(docker buildx imagetools inspect "$IMAGE:$1" --format '{{json .Manifest}}' | jq -r .digest)
             if [ "$digest" = "$DIGEST" ]; then moved=yes; else moved=no; fi
-            echo "$tag moved: $moved"
-            if [ "$moved" != "${expected#*:}" ]; then echo "It should be ${expected#*:}."; wrong=1; fi
-          done
+            if [ "$2" = "$VERSION" ]; then should=yes; else should=no; fi
+            echo "$1 belongs to $2. Moved: $moved"
+            if [ "$moved" != "$should" ]; then echo "  It should be $should."; wrong=1; fi
+          }
+          major=${VERSION%%.*} minor=${VERSION%.*}
+          expect 2 "$(newest '2\.[0-9]+\.[0-9]+')"
+          expect 2.2 "$(newest '2\.2\.[0-9]+')"
+          expect "$major" "$(newest "$major\.[0-9]+\.[0-9]+")"
+          expect "$minor" "$(newest "${minor/./\\.}\.[0-9]+")"
+          expect latest "$(newest "$stable")"
+          expect beta "$(newest "$stable(~beta.*)?")"
+          expect alpha "$(newest "$stable(~.*)?")"
+          expect next "$(newest "$stable(~.*)?")"
           exit "$wrong"
 
   publish:
     name: Publish the image
     if: github.event_name == 'release' && startsWith(github.event.release.tag_name, '3.')
     needs: [tests, versions]
+    # Two runs of one release take turns, so the second finds the first's image.
+    concurrency:
+      group: publish-${{ github.event.release.tag_name }}
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -254,12 +279,14 @@ jobs:
           password: ${{ secrets.DOCKER_TOKEN }}
 
       # A release that's run again goes on with the image it pushed, whose label
-      # names this commit.
+      # names this commit. One withdrawn during the build stops here.
       - name: Look for the image on Docker Hub
         id: hub
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tags.outputs.version }}
         run: |
+          node .github/scripts/release-tags.mjs image-tags "$VERSION" --published > /dev/null
           there=$(node .github/scripts/release-tags.mjs on-docker-hub "$VERSION")
           echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
