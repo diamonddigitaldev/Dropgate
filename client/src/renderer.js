@@ -1455,7 +1455,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         ? `This server doesn't allow unlimited downloads. It allows up to ${countOf(limits.downloads, 'download')}.`
                         : `Too many: This server allows up to ${countOf(limits.downloads, 'download')}.`;
                 } else within.maxDownloads = n;
-                const allows = limits.downloads === 0 ? '0 means unlimited.' : limits.downloads === 1 ? 'This server allows 1 download.' : `Up to ${countOf(limits.downloads, 'download')}.`;
+                const allows = limits.downloads === 0 ? '0 means unlimited.' : limits.downloads === 1 ? 'This server allows 1\u00a0download.' : `Up to ${countOf(limits.downloads, 'download')}.`;
                 setHelp(downloadsField.help, downloadsWhy ?? allows, Boolean(downloadsWhy));
                 return within;
             };
@@ -2491,8 +2491,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             id: 'keep-log-on-disk',
             label: 'Keep log on disk for troubleshooting',
             checked: settings.keepLogOnDisk,
+            // Its no-break spaces keep its last sentence on one line.
             help: {
-                on: 'Saves a log for bug reports, without your file names, folders or links. Turning it off deletes it.',
+                on: 'Saves a log for bug reports, without your file names, folders or links. Turning\u00a0it\u00a0off\u00a0deletes\u00a0it.',
                 off: 'The log is kept in memory until the app closes.',
             },
             onChange: (checked) => kitApi.setSettings({ keepLogOnDisk: checked }),
@@ -3404,7 +3405,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         : `Too many for ${by}, which allows up to ${countOf(limits.downloads, 'download')}.`;
                 }
                 const downloadsAllow = limits.downloads === 0 ? '0 means unlimited downloads.'
-                    : limits.downloads === 1 ? `${by} allows 1 download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
+                    : limits.downloads === 1 ? `${by} allows 1\u00a0download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
                 setHelp(downloadsField.help, downloadsWhy ?? downloadsAllow, Boolean(downloadsWhy));
                 apply.disabled = Boolean(lifeWhy || downloadsWhy);
             };

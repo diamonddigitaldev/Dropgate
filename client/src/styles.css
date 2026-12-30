@@ -15,9 +15,9 @@ textarea,
     user-select: text;
 }
 
-/* A help line's lines are evened out, so its last word is never left alone on one. */
+/* A help line fills its width, but its last word isn't left alone on a line. */
 .form-text {
-    text-wrap: balance;
+    text-wrap: pretty;
 }
 
 /* An icon beside a small button's label (Add Files), at the label's size: the page's CSP allows no inline style. */

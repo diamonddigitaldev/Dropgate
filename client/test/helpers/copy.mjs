@@ -22,6 +22,9 @@ export function literalsIn(code) {
     const found = [];
     const lineAt = (i) => code.slice(0, i).split('\n').length;
 
+    /** What an escape reads as, from its backslash, and its length: a no-break space as the space it's shown as. */
+    const escaped = (i) => (code.startsWith('\\u00a0', i) ? { read: ' ', length: 6 } : { read: code[i + 1], length: 2 });
+
     /** A quoted string from its opening quote: its text, and where it ends. */
     function quoted(start) {
         const quote = code[start];
@@ -29,8 +32,9 @@ export function literalsIn(code) {
         let i = start + 1;
         while (i < code.length && code[i] !== quote) {
             if (code[i] === '\\') {
-                text += code[i + 1];
-                i += 2;
+                const { read, length } = escaped(i);
+                text += read;
+                i += length;
             } else {
                 text += code[i++];
             }
@@ -44,8 +48,9 @@ export function literalsIn(code) {
         let i = start + 1;
         while (i < code.length && code[i] !== '`') {
             if (code[i] === '\\') {
-                text += code[i + 1];
-                i += 2;
+                const { read, length } = escaped(i);
+                text += read;
+                i += length;
             } else if (code[i] === '$' && code[i + 1] === '{') {
                 i = scan(i + 2, true) + 1;
                 text += PLACEHOLDER;

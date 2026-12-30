@@ -4,7 +4,7 @@
 // on Settings > Servers, where each server's row of them is now. The action
 // bars' words never run under their buttons, however narrow the page. And the
 // Servers tab names Share with Dropgate only on Windows, which has it. No help
-// line in Settings leaves its last word alone on a line.
+// line in Settings leaves its last word alone on a line, or much of its width empty.
 import { madeUpFile } from '../helpers/files.mjs';
 import { addLink, expect, openServers, test, uploadLink } from '../helpers/desktop.mjs';
 
@@ -97,30 +97,33 @@ test('at the window\'s smallest, with its page zoomed, the action bars\' words o
     await expect.poll(() => underButtons(window, '#download-action-bar'), { message: "Download's bar" }).toEqual([]);
 });
 
-/** The help lines shown that run to more than one line, and those of them whose last word is alone on its own. */
+/** The help lines shown that run to more than one line; those of them whose last word is alone on its own; and those of them, in a field of 300 px or more, that break with over a third of it empty. */
 const helpLines = (window) => window.evaluate(() => {
     const wrapped = [];
     const alone = [];
+    const early = [];
     for (const line of document.querySelectorAll('.form-text')) {
         if (line.getClientRects().length === 0) continue;
-        const tops = [];
+        const words = [];
         const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             for (const word of node.data.matchAll(/\S+/g)) {
                 const range = document.createRange();
                 range.setStart(node, word.index);
                 range.setEnd(node, word.index + word[0].length);
-                tops.push(range.getBoundingClientRect().bottom);
+                words.push(range.getBoundingClientRect());
             }
         }
-        if (tops.length < 2 || tops.at(-1) - tops[0] < 5) continue;
+        if (words.length < 2 || words.at(-1).bottom - words[0].bottom < 5) continue;
         wrapped.push(line.textContent);
-        if (tops.at(-1) - tops.at(-2) > 5) alone.push(line.textContent);
+        if (words.at(-1).bottom - words.at(-2).bottom > 5) alone.push(line.textContent);
+        const box = line.getBoundingClientRect();
+        if (box.width >= 300 && words.some((word, i) => i > 0 && word.bottom - words[i - 1].bottom > 5 && box.right - words[i - 1].right > box.width / 3)) early.push(line.textContent);
     }
-    return { wrapped, alone };
+    return { wrapped, alone, early };
 });
 
-test('no help line in Settings leaves its last word alone on a line, at the window\'s smallest, its usual size and wider', async ({ desktop }) => {
+test('no help line in Settings leaves its last word alone on a line, or much of its width empty, at the window\'s smallest, its usual size and wider', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await desktop.setUp(window);
@@ -138,7 +141,8 @@ test('no help line in Settings leaves its last word alone on a line, at the wind
         for (const tab of ['Servers', 'Transfers', 'Privacy', 'Network', 'Update']) {
             await window.getByRole('tab', { name: tab }).click();
             const lines = await helpLines(window);
-            expect(lines.alone, `${tab}, its window ${width} wide`).toEqual([]);
+            expect(lines.alone, `last words alone in ${tab}, its window ${width} wide`).toEqual([]);
+            expect(lines.early, `lines that break early in ${tab}, its window ${width} wide`).toEqual([]);
             for (const line of lines.wrapped) wrapped.add(line);
         }
     }
