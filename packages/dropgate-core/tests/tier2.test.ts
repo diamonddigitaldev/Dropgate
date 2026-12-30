@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, it, expect } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RTCPeerConnection as NodeDataChannelPeerConnection } from 'node-datachannel/polyfill';
 import { webCryptoProvider } from '../src/crypto/index.js';
@@ -8,12 +8,13 @@ import { deriveTransferRoomId } from '../src/dgdtp/keys.js';
 import { BLOCK_BYTES, chainBlock, chainStart, encodeMessage, type Message } from '../src/dgdtp/messages.js';
 import { receiveDirect, type DirectReceiver } from '../src/dgdtp/receive.js';
 import { receiverRendezvous, rendezvousUrl, senderRendezvous } from '../src/dgdtp/rendezvous.js';
+import type { Tier1 } from '../src/dgdtp/recovery.js';
 import { sendDirect, type DirectSender, type SenderSession } from '../src/dgdtp/send.js';
 import { webRtcPeer, type RtcPeerConnectionClass } from '../src/dgdtp/webrtc.js';
 import { MemorySink, memoryFile, nextRecord, patterned, recordOf, sameAs } from './helpers/direct.js';
 import { Sockets } from './helpers/test-sockets.js';
 import { relayCandidates, UdpRelay } from './helpers/udp-relay.js';
-import { asAdapterClass, Loopback, loopbackThrough, made, useLoopback } from './helpers/werift-loopback.js';
+import { asAdapterClass, holdMessages, Loopback, loopbackThrough, made, useLoopback } from './helpers/werift-loopback.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 
@@ -176,6 +177,29 @@ describe('tier 2 over werift, through the real server', () => {
     expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
     expect(t.receiver.generation).toBeGreaterThanOrEqual(1n);
+  }, 120_000);
+
+  it("records still on their way when the sender's connection went, heard after its RESUME_ASK: the receiver stays reconnecting, its window running, until the new connection is up", async () => {
+    const t = await underWay(server, 24 * MiB, 14);
+    // Records that reached the receiver's data channel are kept from core, as if they were still on their way.
+    const late = holdMessages(pcOf('receiver'));
+    await until(() => late.kept > 0, 'a record on its way');
+    (relay as UdpRelay).drop(true);
+    await pcOf('sender').close();
+    await until(() => (t.receiver.resumer?.attempts ?? 0) >= 1, 'RESUME_ASK, and the receiver trying');
+    const heard = vi.spyOn(t.receiver.tier1 as Tier1, 'heard');
+    const seen: boolean[] = [];
+    const stop = t.receiver.onChange(() => seen.push(t.receiver.reconnecting));
+    late.release();
+    await until(() => heard.mock.calls.length > 0, 'a late record heard');
+    expect(pcOf('receiver').channel?.readyState).toBe('open');
+    expect([t.receiver.reconnecting, t.receiver.deadline === null]).toEqual([true, false]);
+    expect(seen).not.toContain(false);
+    stop();
+    (relay as UdpRelay).drop(false);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+    expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
   }, 120_000);
 
   it("paused, then through tier 1 (a drop that heals), then tier 2 (a new connection): still paused for whoever paused, and byte for byte once let go", async () => {

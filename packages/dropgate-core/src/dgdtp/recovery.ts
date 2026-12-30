@@ -11,7 +11,9 @@ import { RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.
 //   the liveness window (engine.ts' Link, which no longer ends anything once a
 //   transfer is accepted); the sender's RESTART (or RESUME_ASK) on the path.
 //   It's back as soon as a record is heard again on the link: a drop that
-//   healed by itself, or a restart that worked. While it's reconnecting the
+//   healed by itself, or a restart that worked. After RESUME_ASK only a record
+//   on the new connection counts: the sender's end of this one is gone, and a
+//   record heard on it is one that was still on its way. While it's reconnecting the
 //   sessions send no more of the stream and their stall and STATUS timers
 //   stop; PING goes on, and one goes at once when ICE says `connected` again.
 //
@@ -106,6 +108,8 @@ export class Tier1 {
   #unwatchState: () => void;
   /** This side's connection is gone for good: no restart on it, only tier 2. */
   #gone = false;
+  /** The sender's end of this connection is gone (its RESUME_ASK): what's still heard on it was sent before. */
+  #senderGone = false;
   #stopped = false;
   #reconnecting = false;
   /** Paths seen up: each new one counts. */
@@ -201,6 +205,7 @@ export class Tier1 {
     this.#connection = connection;
     this.#unwatchState = this.#watch(connection);
     this.#gone = false;
+    this.#senderGone = false;
     this.#looping = false;
     this.#waitingForPath = false;
     this.#pending = undefined;
@@ -215,9 +220,9 @@ export class Tier1 {
     this.#turn();
   }
 
-  /** A record heard on the link: if it was reconnecting, it's back. */
+  /** A record heard on the link: if it was reconnecting, it's back, unless the sender's end of the connection is gone. */
   heard(): void {
-    if (!this.#reconnecting || this.#stopped) return;
+    if (!this.#reconnecting || this.#stopped || this.#senderGone) return;
     this.#reconnecting = false;
     this.#looping = false;
     this.#waitingForPath = false;
@@ -261,6 +266,7 @@ export class Tier1 {
       case 'resume-ask':
         // The sender's connection is gone: tier 2.
         if (this.#role !== 'receiver') return;
+        this.#senderGone = true;
         this.#turn();
         this.#tellResume();
         return;

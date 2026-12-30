@@ -10562,7 +10562,7 @@ var BROWSER_NETWORK = (changed) => {
   return () => target.removeEventListener?.("online", listener);
 };
 var NO_PATH = Object.freeze({ up: false, signal: async () => false });
-var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending3, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
+var _role2, _connection, _path, _timers7, _random, _changed2, _probe, _resume, _unwatch, _unwatchState, _gone2, _senderGone, _stopped3, _reconnecting, _pathCount, _looping, _tries, _timer5, _waitingForPath, _pending3, _restarts, _restartWanted, _restartSentOn, _restartsAsked, _resumeWanted, _resumeAskedOn, _resumesAsked, _Tier1_instances, watch_fn, state_fn2, turn_fn, startRestarts_fn, tick_fn, schedule_fn, restartOnce_fn, tellResume_fn, askRestart_fn, sendRestart_fn, sendResumeAsk_fn, clearTimer_fn;
 var Tier1 = class {
   constructor(options) {
     __privateAdd(this, _Tier1_instances);
@@ -10578,6 +10578,8 @@ var Tier1 = class {
     __privateAdd(this, _unwatchState);
     /** This side's connection is gone for good: no restart on it, only tier 2. */
     __privateAdd(this, _gone2, false);
+    /** The sender's end of this connection is gone (its RESUME_ASK): what's still heard on it was sent before. */
+    __privateAdd(this, _senderGone, false);
     __privateAdd(this, _stopped3, false);
     __privateAdd(this, _reconnecting, false);
     /** Paths seen up: each new one counts. */
@@ -10664,6 +10666,7 @@ var Tier1 = class {
     __privateSet(this, _connection, connection);
     __privateSet(this, _unwatchState, __privateMethod(this, _Tier1_instances, watch_fn).call(this, connection));
     __privateSet(this, _gone2, false);
+    __privateSet(this, _senderGone, false);
     __privateSet(this, _looping, false);
     __privateSet(this, _waitingForPath, false);
     __privateSet(this, _pending3, void 0);
@@ -10676,9 +10679,9 @@ var Tier1 = class {
   silent() {
     __privateMethod(this, _Tier1_instances, turn_fn).call(this);
   }
-  /** A record heard on the link: if it was reconnecting, it's back. */
+  /** A record heard on the link: if it was reconnecting, it's back, unless the sender's end of the connection is gone. */
   heard() {
-    if (!__privateGet(this, _reconnecting) || __privateGet(this, _stopped3)) return;
+    if (!__privateGet(this, _reconnecting) || __privateGet(this, _stopped3) || __privateGet(this, _senderGone)) return;
     __privateSet(this, _reconnecting, false);
     __privateSet(this, _looping, false);
     __privateSet(this, _waitingForPath, false);
@@ -10718,6 +10721,7 @@ var Tier1 = class {
         return;
       case "resume-ask":
         if (__privateGet(this, _role2) !== "receiver") return;
+        __privateSet(this, _senderGone, true);
         __privateMethod(this, _Tier1_instances, turn_fn).call(this);
         __privateMethod(this, _Tier1_instances, tellResume_fn).call(this);
         return;
@@ -10756,6 +10760,7 @@ _resume = new WeakMap();
 _unwatch = new WeakMap();
 _unwatchState = new WeakMap();
 _gone2 = new WeakMap();
+_senderGone = new WeakMap();
 _stopped3 = new WeakMap();
 _reconnecting = new WeakMap();
 _pathCount = new WeakMap();

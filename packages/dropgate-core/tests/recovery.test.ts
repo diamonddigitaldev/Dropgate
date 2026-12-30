@@ -530,6 +530,19 @@ describe("tier 2's hand-over (fake clock)", () => {
     expect([sender.t.reconnecting, sender.resumes()]).toEqual([false, 0]);
   });
 
+  it("a record heard on the old connection after the sender's RESUME_ASK was sent before it: still reconnecting, until one is heard on the new connection", async () => {
+    const { t, clock, changes, resumes } = tier1('receiver');
+    await t.signal({ type: 'resume-ask' });
+    t.heard();
+    expect([t.reconnecting, resumes()]).toEqual([true, 1]);
+    expect(changes).toEqual([true]);
+    t.move(new StandInConnection(clock));
+    expect(t.reconnecting).toBe(true);
+    t.heard();
+    expect(t.reconnecting).toBe(false);
+    expect(changes).toEqual([true, false]);
+  });
+
   it("a restart due while reconnecting, and a runtime that can't make one: a resume instead; not under a live connection", async () => {
     const live = tier1('receiver');
     live.connection.canRestart = false;

@@ -76,6 +76,28 @@ export function loopbackThrough(relay: UdpRelay): new (config?: ConstructorParam
 /** The same, as the adapter takes an RTCPeerConnection class. */
 export const asAdapterClass = (relayed: ReturnType<typeof loopbackThrough>) => relayed as unknown as RtcPeerConnectionClass;
 
+/**
+ * Keeps each message `pc`'s data channel gets from now on from its listeners,
+ * as if it were still on its way, until `release()` gives them all, in order.
+ */
+export function holdMessages(pc: LoopbackPeerConnection): { readonly kept: number; release(): void } {
+  const channel = pc.channel;
+  if (!channel) throw new Error('No data channel to hold messages on yet.');
+  const emit = channel.emitIsolated.bind(channel);
+  const kept: Array<Parameters<typeof emit>> = [];
+  channel.emitIsolated = (...args: Parameters<typeof emit>) => {
+    if (args[1] === 'message') kept.push(args);
+    else emit(...args);
+  };
+  return {
+    get kept() { return kept.length; },
+    release() {
+      channel.emitIsolated = emit;
+      for (const args of kept.splice(0)) emit(...args);
+    },
+  };
+}
+
 /** Makes `perTest` certificates before each test, and closes every peer connection it made after. */
 export function useLoopback(perTest: number): void {
   beforeEach(async () => {
