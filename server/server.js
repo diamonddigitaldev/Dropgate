@@ -436,9 +436,7 @@ const createDirIfNotExists = (dir) => {
 // reservations), the database and the format marker don't count.
 const getStoredSize = () => {
     let size = 0;
-    if (fs.existsSync(objectsDir)) {
-        for (const file of fs.readdirSync(objectsDir)) size += fs.statSync(path.join(objectsDir, file)).size;
-    }
+    for (const file of fs.readdirSync(objectsDir)) size += fs.statSync(path.join(objectsDir, file)).size;
     return size;
 };
 

@@ -402,6 +402,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 - Storage capacity at startup.
 - How many uploads a persistent Dropgate 3 server left, when this start deleted them (§2.2): the count, never an ID or name.
 - Rate limit triggers (a `WARN` line, with no client details).
+- "Couldn't remove expired uploads" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when either fails. The server tries again.
 - With accounts on, their settings, and "No admin yet." with an invite for the first admin, once per start until there is one. Treat the log as private until then.
 - "More than 50 sign-ins or invites failed in the last 15 minutes." (a `WARN` line), at most once in that time.
 

@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { startServer } from './helpers/harness.mjs';
+import { startServer, waitFor } from './helpers/harness.mjs';
 import {
     HOUR_MS, SMALL_CHUNKS, answer, downloads, encryptedObject, fileBytes, plainObject, startBody, takeLease, uploadObject, uploads,
 } from './helpers/dgup4.mjs';
@@ -98,6 +98,9 @@ test('the sweep removes an upload\'s object and record once its lifetime has end
     assert.deepEqual(server.records('objects.sqlite').map((r) => r.id), [long.id], 'and its record');
 });
 
+/** Waits for a line in the server's log, which comes on its own pipe. */
+const logged = (server, line) => waitFor(() => line.test(server.output.stdout + server.output.stderr), { what: `the log line ${line}` });
+
 test('an expired upload that can\'t be removed is logged and tried again, and the rest still go', async (t) => {
     const server = await startServer({ env: { ...ENV, UPLOAD_PRESERVE_UPLOADS: 'true' }, clock: true });
     t.after(server.stop);
@@ -111,7 +114,7 @@ test('an expired upload that can\'t be removed is logged and tried again, and th
 
     await server.advanceClock(SWEEP_MS);
     assert.deepEqual(server.records('objects.sqlite').map((r) => r.id), [stuck.id], 'only the one that couldn\'t be removed is left');
-    assert.match(server.output.stdout + server.output.stderr, /Couldn't remove expired uploads \([^)]*EISDIR\)\. Trying again in a minute\./);
+    await logged(server, /Couldn't remove expired uploads \([^)]*EISDIR\)\. Trying again in a minute\./);
     assert.equal((await downloads.metadata(server, stuck.id)).status, 404, 'the server still answers');
 
     fs.rmdirSync(stored);
@@ -123,16 +126,14 @@ test('a check of the storage used that fails is logged, and the next one counts 
     const server = await startServer({ env: { ...ENV, UPLOAD_MAX_STORAGE_GB: '1' }, clock: true });
     t.after(server.stop);
     const start = async () => answer(await uploads.start(server, startBody(plainObject({ files: [{ name: 'a.bin', bytes: fileBytes(1000) }] }))));
-    // A file where the uploads' folder was: it can't be listed.
+    // The uploads' folder can't be reached, as when its disk has gone.
     const objects = path.join(server.uploadsDir, 'objects');
     fs.renameSync(objects, `${objects}-aside`);
-    fs.writeFileSync(objects, '');
 
     await server.advanceClock(CHECK_MS);
     assert.equal((await start()).status, 201, 'the server still takes uploads');
-    assert.match(server.output.stdout + server.output.stderr, /Couldn't check the storage used \([^)]*ENOTDIR\)\. Trying again in 5 minutes\./);
+    await logged(server, /Couldn't check the storage used \(Error, ENOENT\)\. Trying again in 5 minutes\./);
 
-    fs.rmSync(objects);
     fs.renameSync(`${objects}-aside`, objects);
     // As much as the server may store.
     fs.writeFileSync(path.join(objects, 'full'), '');
