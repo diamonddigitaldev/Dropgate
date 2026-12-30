@@ -754,7 +754,7 @@ describe('the accounts file', () => {
             make(file);
             const before = fs.readFileSync(file);
             assert.throws(() => createAccounts({ dataDir: path.dirname(file) }), {
-                name: 'AccountsError', message: `Accounts can't start: this version can't read the accounts file. (${file})`,
+                name: 'AccountsError', message: `Accounts can't start: This version can't read the accounts file. (${file})`,
             }, what);
             assert.ok(fs.readFileSync(file).equals(before), `${what}: the file was changed`);
         }

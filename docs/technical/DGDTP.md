@@ -29,12 +29,12 @@ Dropgate 4's own rendezvous on the Dropgate Server is built, and so is core's cl
 
 ### 1.2 Design Goals
 
-- **Zero server storage** — file data never touches the server's filesystem or memory.
-- **End-to-end security** — only the two devices can read a transfer or the messages that set up its connection, and a server that tampers with either ends the connection instead of reading it. Dropgate 3's transfers relied on DTLS alone, which a malicious signalling server could get between (see [§19.1](#191-transport-encryption)).
-- **Flow control** — the receiver's credit and the data channel's buffer keep a fast sender from overwhelming a slow receiver, and memory bounded on both ([§10](#10-the-pump-credit-and-the-sink)).
-- **Completion only after the save** — the sender hears a transfer completed only once the receiver has every file checked and saved ([§7](#7-one-transfer-end-to-end)).
-- **Minimal signalling** — the server only relays what sets up the connection, as sealed frames it can't read. Once the data channel is established, the server carries no more of the transfer: only, from acceptance, the sealed frames that bring a dropped connection back, and a close sent when the data channel has gone ([§16](#16-recovery)).
-- **Human-readable codes** — peers are identified by short, pronounceable codes rather than opaque UUIDs or IP addresses. Only a code's first two letters ever reach the server.
+- **Zero server storage.** File data never touches the server's filesystem or memory.
+- **End-to-end security.** Only the two devices can read a transfer or the messages that set up its connection, and a server that tampers with either ends the connection instead of reading it. Dropgate 3's transfers relied on DTLS alone, which a malicious signalling server could get between (see [§19.1](#191-transport-encryption)).
+- **Flow control.** The receiver's credit and the data channel's buffer keep a fast sender from overwhelming a slow receiver, and memory bounded on both ([§10](#10-the-pump-credit-and-the-sink)).
+- **Completion only after the save.** The sender hears a transfer completed only once the receiver has every file checked and saved ([§7](#7-one-transfer-end-to-end)).
+- **Minimal signalling.** The server only relays what sets up the connection, as sealed frames it can't read. Once the data channel is established, the server carries no more of the transfer: only, from acceptance, the sealed frames that bring a dropped connection back, and a close sent when the data channel has gone ([§16](#16-recovery)).
+- **Human-readable codes.** Peers are identified by short, pronounceable codes rather than opaque UUIDs or IP addresses. Only a code's first two letters ever reach the server.
 
 ---
 

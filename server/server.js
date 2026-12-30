@@ -885,9 +885,14 @@ if (Number(rateLimitMaxRequests) > 0 && Number(rateLimitWindowMs) > 0) {
             warn: (err) => log('warn', `The rate limiter reported a problem with the server's setup${describeError(err)}.`),
             // The first request came with X-Forwarded-For, which TRUST_PROXY=0 doesn't believe: most likely a
             // reverse proxy the operator hasn't set it for.
-            error: (err) => (err?.code === 'ERR_ERL_UNEXPECTED_X_FORWARDED_FOR'
-                ? log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.')
-                : log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`)),
+            error: (err) => {
+                if (err?.code === 'ERR_ERL_UNEXPECTED_X_FORWARDED_FOR') {
+                    return log('warn', 'A request came with X-Forwarded-For, but TRUST_PROXY is 0. Behind a reverse proxy, set TRUST_PROXY=1, or every client shares one address for the limits.');
+                }
+                // A connection has no address once its client has gone, which says nothing about the setup.
+                if (err?.code === 'ERR_ERL_UNDEFINED_IP_ADDRESS') return log('debug', 'A request had no client address. The client had probably left.');
+                return log('error', `The rate limiter reported a problem with the server's setup${describeError(err)}.`);
+            },
         },
         handler: (_req, res) => {
             log('warn', 'Rate limit triggered. Request blocked.');
@@ -1550,7 +1555,7 @@ if (enableUpload) {
         const id = uuidv4();
         const objectPath = path.join(objectsDir, id);
         try {
-            if (fs.statSync(upload.tempFilePath).size !== upload.size) throw new Error('The upload is not the size it was started with.');
+            if (fs.statSync(upload.tempFilePath).size !== upload.size) throw new Error("The upload isn't the size it was started with.");
             fs.renameSync(upload.tempFilePath, objectPath);
             // The record: only what serving and ending the upload needs. Its ID
             // is the object's file name. No creation time, address or account.
@@ -2142,9 +2147,12 @@ app.use((_req, res) => res.status(404).render('pages/404', { serverName }));
 // would print the stack whatever LOG_LEVEL says.
 app.use((err, req, res, _next) => {
     // A request body that couldn't be read is the client's: body-parser's errors say so.
-    const clientError = err?.expose === true && err.status >= 400 && err.status < 500;
+    // So is an address whose %-encoding is broken: Express's router marks its own
+    // URIError 400, and one from the server's code has no status.
+    const badAddress = err instanceof URIError && err.status === 400;
+    const clientError = badAddress || (err?.expose === true && err.status >= 400 && err.status < 500);
     if (clientError) {
-        log('debug', "Refused a request whose body couldn't be read.");
+        log('debug', `Refused a request whose ${badAddress ? 'address' : 'body'} couldn't be read.`);
     } else {
         const route = res.locals.failedRoute ?? (req.route?.path ? `${req.method} ${req.route.path}` : null);
         log('error', `Unexpected error while answering a request${route ? ` to ${route}` : ''}${describeError(err)}.`);

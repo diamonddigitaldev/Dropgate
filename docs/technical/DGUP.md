@@ -671,7 +671,7 @@ A message never holds an ID, a name, a key, a token, or anything from the reques
 
 | Status | Code | When |
 |--------|------|------|
-| `400` | `INVALID_REQUEST` | A JSON body that can't be read ([§12.3](#123-request-bodies)); or a field missing or wrong, starting an upload ([§5.1](#51-start)), making an invite or changing an account ([§3.6](#36-accounts)). |
+| `400` | `INVALID_REQUEST` | A JSON body that can't be read ([§12.3](#123-request-bodies)); a web address that can't be read; or a field missing or wrong, starting an upload ([§5.1](#51-start)), making an invite or changing an account ([§3.6](#36-accounts)). |
 | `400` | `E2EE_DISABLED` | An encrypted upload, with E2EE off. |
 | `400` | `UNSUPPORTED_OBJECT` | An upload whose header isn't version 4's. |
 | `400` | `CHUNK_SIZE_MISMATCH` | An upload whose header's chunk size isn't the server's. |
