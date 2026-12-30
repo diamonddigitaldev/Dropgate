@@ -16,8 +16,9 @@ import { RECONNECT_BACKOFF_MS, backoffDelay, type EngineTimers } from './timers.
 //   still heard on it was already on its way. What counts then is a record on
 //   a new connection, or the answer to a PING sent since the ask, for an ask
 //   that came late, once there's a new connection already. While it's
-//   reconnecting the sessions send no more of the stream and their stall and STATUS timers
-//   stop; PING goes on, and one goes at once when ICE says `connected` again.
+//   reconnecting the sessions send no more of the stream and their stall and
+//   STATUS timers stop; PING goes on, and one goes at once when ICE says
+//   `connected` again.
 //
 //   The restart. The receiver makes offers, so it restarts: when its own ICE
 //   or connection says `failed`, when its own network changed (its rendezvous

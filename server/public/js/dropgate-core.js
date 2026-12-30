@@ -9958,7 +9958,10 @@ var Link = class {
   get closed() {
     return __privateGet(this, _closed3);
   }
-  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. Its ID, unless the link is closed. */
+  /**
+   * A PING now, outside its 5 s: its answer shows the connection is back, as
+   * any record does except after RESUME_ASK. Its ID, unless the link is closed.
+   */
   probe() {
     return __privateGet(this, _closed3) ? void 0 : __privateMethod(this, _Link_instances, ping_fn).call(this);
   }

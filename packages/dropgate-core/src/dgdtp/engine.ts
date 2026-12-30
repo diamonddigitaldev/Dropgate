@@ -37,8 +37,9 @@ export { GLOBAL_TIMERS, type EngineTimers };
 // round trip feeds a smoothed RTT. Nothing heard from the other side for
 // max(15 s, 6 × the smoothed RTT) ends the connection, CONNECTION_LOST,
 // until the transfer is accepted; from then on it ends nothing, and the side
-// turns reconnecting instead (recovery.ts), and is back once a record is
-// heard. It keeps running while a transfer is held.
+// turns reconnecting instead, and is back once a record is heard (recovery.ts
+// has the exception, after RESUME_ASK). It keeps running while a transfer is
+// held.
 //
 // Memory. At most one PONG and one STATUS answer wait in the pump's queue: a
 // newer one takes the place of the one waiting, so PINGs or STATUS asks that
@@ -509,7 +510,10 @@ export class Link {
     return true;
   }
 
-  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. Its ID, unless the link is closed. */
+  /**
+   * A PING now, outside its 5 s: its answer shows the connection is back, as
+   * any record does except after RESUME_ASK. Its ID, unless the link is closed.
+   */
   probe(): bigint | undefined {
     return this.#closed ? undefined : this.#ping();
   }
