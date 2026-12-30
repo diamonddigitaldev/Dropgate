@@ -145,10 +145,10 @@ const openFile = (dataDir) => {
         return { db, salt };
     } catch (err) {
         db?.close();
-        if (isUnwritable(err)) throw new AccountsError(`Accounts can't start: the data folder isn't writable. (${dataDir})`);
+        if (isUnwritable(err)) throw new AccountsError(`Accounts can't start: The data folder isn't writable. (${dataDir})`);
         // Not an SQLite file, another program's, or a later version's.
         if (err instanceof AccountsError || /^(EISDIR|SQLITE_(NOTADB|CORRUPT|ERROR))$/.test(String(err?.code))) {
-            throw new AccountsError(`Accounts can't start: this version can't read the accounts file. (${file})`);
+            throw new AccountsError(`Accounts can't start: This version can't read the accounts file. (${file})`);
         }
         throw err;
     }

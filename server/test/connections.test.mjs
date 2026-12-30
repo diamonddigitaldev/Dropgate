@@ -93,6 +93,14 @@ describe('requests sent together on one connection', () => {
         await noFilesOpen();
     });
 
+    test("one whose address can't be read is answered in its turn, and so are those after it", async () => {
+        const socket = await connection(server);
+        socket.write(['/api/info', '/%zq7', '/api/v4/objects/%zq7', '/api/info'].map((target) => request(target)).join(''));
+        const answers = await readAnswers(socket, 4);
+        assert.deepEqual(answers.map((a) => [a.status, JSON.parse(a.body).code]), [[200, undefined], [400, 'INVALID_REQUEST'], [400, 'INVALID_REQUEST'], [200, undefined]]);
+        socket.destroy();
+    });
+
     test('are answered one at a time: what the later ones ask for isn\'t opened until their turn', async () => {
         const lease = await takeLease(server, long);
         const socket = await connection(server);

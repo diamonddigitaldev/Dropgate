@@ -197,14 +197,14 @@ test('with accounts on, a data folder that can\'t be written stops the server be
         assert.equal(said.exitCode, 1);
         const errors = linesNaming(said.output, '[ERROR]');
         assert.equal(errors.length, 1);
-        assert.match(errors[0], /^\[ERROR\] Accounts can't start: the data folder isn't writable\. \(.*data\)$/, kept ? 'with a file there' : 'with none');
+        assert.match(errors[0], /^\[ERROR\] Accounts can't start: The data folder isn't writable\. \(.*data\)$/, kept ? 'with a file there' : 'with none');
         assert.deepEqual(linesNaming(said.output, 'Cleaning directory'), []);
     }
     await withServer(ACCOUNTS, async (server) => {
         makeUnwritable(server.dataDir);
         const { exitCode, stdout, stderr } = await server.command(['admin-invite']);
         assert.deepEqual({ exitCode, stdout }, { exitCode: 1, stdout: '' });
-        assert.match(stderr, /^Accounts can't start: the data folder isn't writable\. \(.*data\)\r?\n$/);
+        assert.match(stderr, /^Accounts can't start: The data folder isn't writable\. \(.*data\)\r?\n$/);
     });
 });
 
@@ -218,7 +218,7 @@ test('a file that isn\'t an accounts file stops the server, naming it', async ()
     assert.equal(exitCode, 1);
     const errors = linesNaming(said, '[ERROR]');
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /^\[ERROR\] Accounts can't start: this version can't read the accounts file\. \(.*accounts\.sqlite\)$/);
+    assert.match(errors[0], /^\[ERROR\] Accounts can't start: This version can't read the accounts file\. \(.*accounts\.sqlite\)$/);
 });
 
 test('until there\'s an admin, each start logs one new invite for the first one, at INFO, which the accounts file never holds', async () => {

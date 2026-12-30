@@ -1,6 +1,6 @@
 # @dropgate/core Documentation
 
-**@dropgate/core** is the universal client library for Dropgate. It implements the client side of the Dropgate protocols — [DGUP (Dropgate Upload Protocol)](../technical/DGUP.md) for hosted uploads and [DGDTP (Dropgate Direct Transfer Protocol)](../technical/DGDTP.md) for peer-to-peer transfers — and provides all the core functionality for:
+**@dropgate/core** is the universal client library for Dropgate. It implements the client side of the Dropgate protocols, [DGUP (Dropgate Upload Protocol)](../technical/DGUP.md) for hosted uploads and [DGDTP (Dropgate Direct Transfer Protocol)](../technical/DGDTP.md) for peer-to-peer transfers. It provides the core functionality for:
 
 - Uploading files to Dropgate servers (with optional E2EE)
 - Downloading files from Dropgate servers
@@ -9,7 +9,7 @@
 - Signing in to a server that uses accounts, and managing them
 - Helpers for lifetimes, upload sizes, file names, direct transfer codes and ZIP archives
 
-This package is **headless** and **environment-agnostic** — it contains no DOM manipulation, no browser-specific APIs, and no Node.js-specific code. All environment-specific concerns (where received files are written, the screen, and in Node the `RTCPeerConnection` a direct transfer uses) are handled by the consumer.
+This package is **headless** and **environment-agnostic**. It contains no DOM manipulation, no browser-specific APIs, and no Node.js-specific code. All environment-specific concerns (where received files are written, the screen, and in Node the `RTCPeerConnection` a direct transfer uses) are handled by the consumer.
 
 
 ## Contents
