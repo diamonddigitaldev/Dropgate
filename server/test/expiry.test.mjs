@@ -3,10 +3,12 @@
 // the sweep then removes its bytes.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { startServer } from './helpers/harness.mjs';
 import {
-    HOUR_MS, SMALL_CHUNKS, downloads, encryptedObject, fileBytes, plainObject, takeLease, uploadObject,
+    HOUR_MS, SMALL_CHUNKS, answer, downloads, encryptedObject, fileBytes, plainObject, startBody, takeLease, uploadObject, uploads,
 } from './helpers/dgup4.mjs';
 
 const LIFETIME_MS = 30_000;
@@ -14,6 +16,8 @@ const LIFETIME_MS = 30_000;
 // soon after the server starts, passes the lifetime without running it.
 const PAST_LIFETIME_MS = LIFETIME_MS + 1_000;
 const SWEEP_MS = 60_000;
+// The storage used is checked against the disk this often.
+const CHECK_MS = 5 * 60_000;
 const ENV = { ENABLE_UPLOAD: 'true', UPLOAD_CHUNK_SIZE_BYTES: SMALL_CHUNKS, RATE_LIMIT_MAX_REQUESTS: '0' };
 
 /** An answer's status and type, and its body where it's JSON. (A page's HTML differs by its nonce.) */
@@ -92,4 +96,47 @@ test('the sweep removes an upload\'s object and record once its lifetime has end
     await server.advanceClock(SWEEP_MS);
     assert.deepEqual(server.storedFiles(), [`objects/${long.id}`], 'the expired one\'s object went');
     assert.deepEqual(server.records('objects.sqlite').map((r) => r.id), [long.id], 'and its record');
+});
+
+test('an expired upload that can\'t be removed is logged and tried again, and the rest still go', async (t) => {
+    const server = await startServer({ env: { ...ENV, UPLOAD_PRESERVE_UPLOADS: 'true' }, clock: true });
+    t.after(server.stop);
+    const object = plainObject({ files: [{ name: 'expires.bin', bytes: fileBytes(1000) }] });
+    const stuck = await uploadObject(server, object, { lifetimeMs: LIFETIME_MS });
+    await uploadObject(server, object, { lifetimeMs: LIFETIME_MS });
+    // A folder where its file was: a delete of the file fails.
+    const stored = path.join(server.uploadsDir, 'objects', stuck.id);
+    fs.rmSync(stored);
+    fs.mkdirSync(stored);
+
+    await server.advanceClock(SWEEP_MS);
+    assert.deepEqual(server.records('objects.sqlite').map((r) => r.id), [stuck.id], 'only the one that couldn\'t be removed is left');
+    assert.match(server.output.stdout + server.output.stderr, /Couldn't remove expired uploads \([^)]*EISDIR\)\. Trying again in a minute\./);
+    assert.equal((await downloads.metadata(server, stuck.id)).status, 404, 'the server still answers');
+
+    fs.rmdirSync(stored);
+    await server.advanceClock(SWEEP_MS);
+    assert.deepEqual(server.records('objects.sqlite'), [], 'the next sweep removed it');
+});
+
+test('a check of the storage used that fails is logged, and the next one counts it', async (t) => {
+    const server = await startServer({ env: { ...ENV, UPLOAD_MAX_STORAGE_GB: '1' }, clock: true });
+    t.after(server.stop);
+    const start = async () => answer(await uploads.start(server, startBody(plainObject({ files: [{ name: 'a.bin', bytes: fileBytes(1000) }] }))));
+    // A file where the uploads' folder was: it can't be listed.
+    const objects = path.join(server.uploadsDir, 'objects');
+    fs.renameSync(objects, `${objects}-aside`);
+    fs.writeFileSync(objects, '');
+
+    await server.advanceClock(CHECK_MS);
+    assert.equal((await start()).status, 201, 'the server still takes uploads');
+    assert.match(server.output.stdout + server.output.stderr, /Couldn't check the storage used \([^)]*ENOTDIR\)\. Trying again in 5 minutes\./);
+
+    fs.rmSync(objects);
+    fs.renameSync(`${objects}-aside`, objects);
+    // As much as the server may store.
+    fs.writeFileSync(path.join(objects, 'full'), '');
+    fs.truncateSync(path.join(objects, 'full'), 1024 ** 3);
+    await server.advanceClock(CHECK_MS);
+    assert.equal((await start()).status, 507, 'the next check counted what\'s stored');
 });

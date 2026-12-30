@@ -651,7 +651,14 @@ if (enableUpload) {
     fs.writeFileSync(storageMarker, `${JSON.stringify({ format: STORAGE_FORMAT })}\n`);
 
     currentDiskUsage = getStoredSize();
-    setInterval(() => { currentDiskUsage = getStoredSize(); }, 300000); // Sync every 5 minutes in case of discrepancies
+    // Sync every 5 minutes in case of discrepancies. If it can't be read, the figure stays as it was until the next time.
+    setInterval(() => {
+        try {
+            currentDiskUsage = getStoredSize();
+        } catch (err) {
+            log('error', `Couldn't check the storage used${describeError(err)}. Trying again in 5 minutes.`);
+        }
+    }, 300000);
     if (maxStorageGB !== 0) {
         log('info', `Current server capacity: ${(currentDiskUsage / GIB).toFixed(2)} GB / ${maxStorageGB} GB`);
     }
@@ -2178,18 +2185,24 @@ if (enableUpload) {
     // Every minute, the uploads whose lifetime has ended go: each is one object, a file or a bundle
     // alike. They're already answered as missing; this removes their bytes and records. Their open
     // leases end with them, uncounted.
+    // One that can't be removed is logged and left for the next time, and the rest still go.
     const removeExpiredUploads = async () => {
         const now = Date.now();
-        for (const record of await objectDatabase.all()) {
+        // One line however many fail, with the first one's error.
+        let firstError = null;
+        const failed = (err) => { firstError ??= err; };
+        const records = await objectDatabase.all().catch(failed) ?? [];
+        for (const record of records) {
             if (record.value?.expiresAt && record.value.expiresAt < now) {
                 log('debug', 'Upload expired. Deleting...');
                 await withObjectLock(async () => {
                     // Unless a download or its uploader removed it meanwhile.
                     const current = await objectDatabase.get(record.id);
                     if (current) await removeObject(record.id, current);
-                });
+                }).catch(failed);
             }
         }
+        if (firstError) log('error', `Couldn't remove expired uploads${describeError(firstError)}. Trying again in a minute.`);
     };
     setInterval(removeExpiredUploads, 60000);
 }
