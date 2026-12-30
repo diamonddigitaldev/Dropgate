@@ -686,7 +686,7 @@ export const serverRow = (window, url) => serverRows(window).filter({ has: windo
 /** The default server's row: the one marked Default. */
 export const defaultServerRow = (window) => serverRows(window).filter({ has: window.locator('.pill-default:not([hidden])') });
 
-/** A server row's status line: what its last check found ("Online · Dropgate 4.0.0 · End-to-End Encrypted"), or "Not Checked Yet". */
+/** A server row's status line: what its last check found ("Online · Dropgate 4.0.0 · End-to-End Encrypted"), or "Not Checked". */
 export const serverStatus = (row) => row.locator('.kit-card-status');
 
 /**

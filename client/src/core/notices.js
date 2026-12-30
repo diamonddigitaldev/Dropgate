@@ -47,7 +47,7 @@ function endNotice(ends) {
 
 /**
  * The tray's line for what's going: counts in Title Case between bullets,
- * such as "2 Uploading • 1 Downloading • 1 Paused • 1 Queued", or "Nothing Running".
+ * such as "2 Uploading · 1 Downloading · 1 Paused · 1 Queued", or "Nothing Running".
  * @param {{ running: number, paused: number, queued: number, downloading?: number }} counts
  */
 function countsLine({ running, paused, queued, downloading = 0 }) {
@@ -56,7 +56,7 @@ function countsLine({ running, paused, queued, downloading = 0 }) {
     if (downloading) parts.push(`${downloading} Downloading`);
     if (paused) parts.push(`${paused} Paused`);
     if (queued) parts.push(`${queued} Queued`);
-    return parts.length ? parts.join(' • ') : 'Nothing Running';
+    return parts.length ? parts.join(' · ') : 'Nothing Running';
 }
 
 module.exports = { endNotice, countsLine };

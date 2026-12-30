@@ -77,7 +77,7 @@ test('the log kept on disk holds the downloads, and none of their names, folders
     await first.getByRole('combobox', { name: 'Save to' }).selectOption({ label: 'Choose Folder…' });
     await expect(first.getByRole('combobox', { name: 'Save to' }).locator('option:checked')).toHaveText('Private Downloads Folder');
     await cardButton(first, 'Download').click();
-    await expect(first.locator('.kit-card-status')).toHaveText('Saved to Private Downloads Folder · In a Folder of Its Own', { timeout: 30_000 });
+    await expect(first.locator('.kit-card-status')).toHaveText('Saved to Private Downloads Folder · In Its Own Folder', { timeout: 30_000 });
     // A bundle as one ZIP, into Downloads.
     const second = await added(window, zipLink);
     await second.getByRole('button', { name: 'Advanced Options' }).click();
@@ -130,14 +130,14 @@ test('after uploads, a Delete, downloads saved and one paused at quit, nothing i
     }
     await cardButton(uploadCards(window).last(), 'Delete').click();
     await window.getByRole('alertdialog', { name: 'Delete This Upload?' }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(uploadCards(window).last().locator('.kit-card-status')).toHaveText('Deleted from the server.');
+    await expect(uploadCards(window).last().locator('.kit-card-status')).toHaveText('Deleted');
 
     // A bundle saved as files into a folder chosen for it.
     await pickFolder(app, chosen);
     const saved = await added(window, bundleLink);
     await saved.getByRole('combobox', { name: 'Save to' }).selectOption({ label: 'Choose Folder…' });
     await cardButton(saved, 'Download').click();
-    await expect(saved.locator('.kit-card-status')).toHaveText('Saved to Private Downloads Folder · In a Folder of Its Own', { timeout: 30_000 });
+    await expect(saved.locator('.kit-card-status')).toHaveText('Saved to Private Downloads Folder · In Its Own Folder', { timeout: 30_000 });
 
     // And one paused as the app quits, its bytes slowed to a trickle in the transfer window: it can pause once its lease comes.
     await trickle(await app.transferWindow());

@@ -497,13 +497,16 @@ describe("tier 1 in core's snapshots", () => {
     expect(runningStatus('offered', null, true)).toBe('offered');
   });
 
-  it("\"Reconnecting...\" on both sides; while the other device's socket has gone, waiting for it to come back", () => {
-    expect(runningText('sender', 'reconnecting', null)).toBe('Reconnecting...');
-    expect(runningText('receiver', 'reconnecting', 'peer')).toBe('Reconnecting...');
+  it("\"Reconnecting…\" on both sides; while the other device's socket has gone, waiting for it to come back", () => {
+    expect(runningText('sender', 'reconnecting', null)).toBe('Reconnecting…');
+    expect(runningText('receiver', 'reconnecting', 'peer')).toBe('Reconnecting…');
     expect(runningText('sender', 'reconnecting', null, true)).toBe('Waiting for the recipient to come back.');
     expect(runningText('receiver', 'reconnecting', null, true)).toBe('Waiting for the sender to come back.');
+    // Each step ends in the one ellipsis character.
+    expect([runningText('sender', 'connecting', null), runningText('sender', 'transferring', null), runningText('sender', 'finalising', null), runningText('receiver', 'finalising', null)])
+      .toEqual(['Connecting to the recipient…', 'Sending…', 'Waiting for the recipient to finish saving…', 'Saving…']);
     // Away matters only while reconnecting.
-    expect(runningText('receiver', 'transferring', null, true)).toBe('Receiving...');
+    expect(runningText('receiver', 'transferring', null, true)).toBe('Receiving…');
   });
 });
 

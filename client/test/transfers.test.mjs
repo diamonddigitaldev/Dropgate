@@ -1,7 +1,8 @@
 // Main's registry of transfers (src/core/transfers.js): up to 3 run at once,
 // the rest queued in the order added, a paused one taking no place; Restart
 // Now's busy; quitting starting nothing more; what the window is sent of each;
-// and the pacing that keeps each to 4 updates a second.
+// and the pacing that keeps each one's progress to 4 updates a second, a change
+// of state going at once.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
@@ -12,8 +13,8 @@ const { TRANSFERS } = require('../src/constants.js');
 
 const SERVER = { url: 'https://dropgate.test', allowInsecure: false };
 const OPTIONS = { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true };
-const RUNNING = { status: 'uploading', text: 'Uploading chunk 1 of 3...', percent: 10, canPause: true };
-const PAUSED = { status: 'paused', text: 'Paused.', percent: 10, canPause: true, deadline: 1_800_000_000_000 };
+const RUNNING = { status: 'uploading', text: 'Uploading chunk 1 of 3…', percent: 10, canPause: true };
+const PAUSED = { status: 'paused', text: 'Paused', percent: 10, canPause: true, deadline: 1_800_000_000_000 };
 const DONE = { status: 'success', link: 'https://dropgate.test/0b7e3c51-9d2a-4f6e-8a1c-000000000001#key' };
 
 /** A registry of 3 at once, recording what it starts and resumes in the transfer window. */
@@ -86,8 +87,8 @@ test('resumed with a place free, it keeps that place at once; paused again while
     transfers.ended(ids[3], DONE);
     assert.equal(transfers.resume(ids[0]), true, 'a place is free: resumed now');
     assert.equal(transfers.get(ids[0]).state, 'running');
-    // While the server is asked, core still says paused ("Resuming..."): the place is kept.
-    transfers.updated(ids[0], { ...PAUSED, text: 'Resuming...' });
+    // While the server is asked, core still says paused ("Resuming…"): the place is kept.
+    transfers.updated(ids[0], { ...PAUSED, text: 'Resuming…' });
     assert.equal(transfers.get(ids[0]).state, 'running');
     assert.equal(transfers.counts().running, 3);
     // The transfer window couldn't: once it has answered, its snapshot says paused, and the place goes.
@@ -193,15 +194,15 @@ test('the window is sent a transfer\'s names and sizes and how it\'s going, neve
     const drawn = view(transfers.get(id));
     assert.deepEqual(drawn, {
         id, kind: 'upload', state: 'running', files: [{ name: 'plans.bin', size: 1 }], status: 'uploading',
-        step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null,
+        step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null, reconnecting: false,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false, server: null,
         movedFrom: null, asking: false, signingIn: false,
     });
     assert.doesNotMatch(JSON.stringify(drawn), /secret/);
 });
 
-test('each transfer reaches the window at most 4 times a second, its latest state last, and never after it\'s dropped', () => {
-    assert.equal(TRANSFERS.UPDATES_PER_SECOND, 4);
+/** A pacer on a clock of its own, recording when each value is passed on. */
+function paced() {
     let now = 0;
     const timers = [];
     const sent = [];
@@ -228,6 +229,12 @@ test('each transfer reaches the window at most 4 times a second, its latest stat
         }
         now = until;
     };
+    return { pacer, sent, advance };
+}
+
+test('each transfer\'s progress reaches the window at most 4 times a second, its latest last, and never after it\'s dropped', () => {
+    assert.equal(TRANSFERS.UPDATES_PER_SECOND, 4);
+    const { pacer, sent, advance } = paced();
 
     // Forty updates in one second, to each of two transfers.
     for (let i = 0; i < 40; i++) {
@@ -249,6 +256,64 @@ test('each transfer reaches the window at most 4 times a second, its latest stat
     pacer.drop('a');
     advance(1000);
     assert.notEqual(sent.at(-1)[2], 'y', 'nothing of a dropped transfer is sent');
+});
+
+test('a change of state goes at once, in place of any progress waiting, which never follows it', () => {
+    const { pacer, sent, advance } = paced();
+    pacer.push('a', 'added', { now: true });
+    advance(1);
+    pacer.push('a', 'queued', { now: true });
+    pacer.push('a', 'running', { now: true });
+    assert.deepEqual(sent, [[0, 'a', 'added'], [1, 'a', 'queued'], [1, 'a', 'running']], 'each at once, in order');
+
+    advance(9);
+    pacer.push('a', '10%');
+    advance(10);
+    assert.equal(sent.length, 3, 'progress waits its turn');
+    pacer.push('a', 'done', { now: true });
+    assert.deepEqual(sent.at(-1), [20, 'a', 'done']);
+    advance(1000);
+    assert.equal(sent.length, 4, 'nothing older follows it');
+
+    // Progress after a change of state waits its turn from then.
+    pacer.push('a', 'running', { now: true });
+    pacer.push('a', '20%');
+    advance(249);
+    assert.equal(sent.at(-1)[2], 'running');
+    advance(1);
+    assert.deepEqual(sent.at(-1), [1270, 'a', '20%']);
+});
+
+test('only how far a transfer has got is progress: each other change is told as one of state', () => {
+    const { transfers } = registry();
+    const told = [];
+    transfers.changed = (card, progress) => told.push([card.state, card.snapshot?.status ?? null, Boolean(progress)]);
+    const { id } = transfers.add({ owner: 1, files: [{ path: '/secret/a.bin', name: 'a.bin', size: 1 }], options: OPTIONS });
+    transfers.start(id, SERVER);
+    assert.deepEqual(told.splice(0), [['waiting', null, false], ['queued', null, false], ['running', null, false]]);
+
+    transfers.updated(id, RUNNING);
+    transfers.updated(id, { ...RUNNING, text: 'Uploading chunk 2 of 3…', percent: 40 });
+    assert.deepEqual(told.splice(0), [['running', 'uploading', false], ['running', 'uploading', true]]);
+
+    // The connection goes, and comes back: the card says so at once.
+    transfers.updated(id, { ...RUNNING, text: 'Reconnecting…', percent: 40, deadline: 1_800_000_000_000, reconnecting: true });
+    assert.equal(view(transfers.get(id)).reconnecting, true, 'the window is told');
+    transfers.updated(id, { ...RUNNING, text: 'Reconnecting…', percent: 40, deadline: 1_800_000_000_000, reconnecting: false });
+    transfers.updated(id, { ...RUNNING, percent: 41, deadline: null });
+    transfers.updated(id, { ...RUNNING, percent: 41, deadline: null, canPause: false });
+    assert.deepEqual(told.splice(0).map(([, , progress]) => progress), [false, false, false, false]);
+
+    transfers.pause(id);
+    told.length = 0;
+    transfers.updated(id, PAUSED);
+    assert.deepEqual(told.splice(0), [['paused', 'paused', false]]);
+    transfers.resume(id);
+    transfers.updated(id, RUNNING);
+    transfers.resumed(id);
+    transfers.ended(id, DONE);
+    assert.ok(told.every(([, , progress]) => !progress), JSON.stringify(told));
+    assert.equal(told.at(-1)[0], 'done');
 });
 
 test('a waiting one takes new options and keeps the files chosen, in order; one that has started takes none', () => {

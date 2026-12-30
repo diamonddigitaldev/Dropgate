@@ -251,7 +251,7 @@ function dropgate3DirectCall(opts: unknown): DropgateError | null {
   if (opts === null || typeof opts !== 'object' || !('Peer' in opts)) return null;
   return new DropgateError({
     code: 'INVALID_ARGUMENT',
-    message: "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives.",
+    message: "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives.",
   });
 }
 
@@ -1108,7 +1108,7 @@ export class DropgateClient {
       transport: this.transport,
       signal,
       initial: {
-        status: 'initializing', phase: 'server-info', text: 'Checking server...',
+        status: 'initializing', phase: 'server-info', text: 'Checking server…',
         percent: 0, processedBytes: 0, totalBytes: totalSizeBytes,
       },
       work: (ctx) => {
@@ -1185,7 +1185,7 @@ export class DropgateClient {
           message: 'Web Crypto API not available. Encryption requires a secure context (HTTPS or localhost).',
         });
       }
-      progress({ phase: 'crypto', text: 'Preparing encryption...' });
+      progress({ phase: 'crypto', text: 'Preparing encryption…' });
       try {
         writer = await createObject(this._crypto, { files, chunkSize, maxBytes, cipher: this._chunks });
       } catch (err) {
@@ -1196,7 +1196,7 @@ export class DropgateClient {
       layout = ObjectLayout.plain(totalSize, chunkSize);
     }
 
-    progress({ phase: 'init', text: 'Reserving server storage...' });
+    progress({ phase: 'init', text: 'Reserving server storage…' });
     const start = await send(`${baseUrl}/api/v4/uploads`, {
       method: 'POST',
       timeoutMs: timeouts.initMs ?? 15000,
@@ -1248,7 +1248,7 @@ export class DropgateClient {
       policy: p.policy, window, signal,
       random: (length) => this._crypto.randomBytes(length),
       waiting: ({ remainingMs }) => progress({
-        text: `${route === 'pause' ? 'Pausing' : 'Resuming'} failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s...`,
+        text: `${route === 'pause' ? 'Pausing' : 'Resuming'} failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s…`,
         deadline: window.end,
       }),
       expired: unreachableTooLong,
@@ -1310,7 +1310,7 @@ export class DropgateClient {
       const processedBytes = Math.min(totalSize, i * chunkSize);
       progress({
         phase: 'chunk',
-        text: `Uploading chunk ${i + 1} of ${totalChunks}...`,
+        text: `Uploading chunk ${i + 1} of ${totalChunks}…`,
         percent: (processedBytes / totalSize) * 100,
         processedBytes,
         chunkIndex: i, totalChunks,
@@ -1377,7 +1377,8 @@ export class DropgateClient {
       next = i + 1;
     }
 
-    progress({ status: 'completing', phase: 'complete', text: 'Finalising upload...', percent: 100, processedBytes: totalSize });
+    // The server has every chunk, so a deadline left from the last one's retries goes.
+    progress({ status: 'completing', phase: 'complete', text: 'Finishing…', percent: 100, processedBytes: totalSize, deadline: null });
     // The finish gives the same answer if it's asked again, so it's retried as a chunk is.
     const finish = await retrying(async () => {
       const out = await send(`${baseUrl}/api/v4/upload/complete`, {
@@ -1392,8 +1393,8 @@ export class DropgateClient {
     }, {
       policy: p.policy, window, signal,
       random: (length) => this._crypto.randomBytes(length),
-      waiting: ({ remainingMs }) => progress({ text: `Finalising failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s...`, deadline: window.end }),
-      retrying: () => progress({ text: 'Finalising upload...' }),
+      waiting: () => progress({ text: 'Reconnecting…', deadline: window.end }),
+      retrying: () => progress({ text: 'Finishing…' }),
       expired: unreachableTooLong,
     });
     const id = (finish.json as { id?: unknown } | null)?.id;
@@ -1465,7 +1466,7 @@ export class DropgateClient {
       parent: this._registry.scope,
       transport: this.transport,
       signal,
-      initial: { status: 'initializing', phase: 'server-info', text: 'Checking server...', percent: 0, processedBytes: 0, totalBytes: 0 },
+      initial: { status: 'initializing', phase: 'server-info', text: 'Checking server…', percent: 0, processedBytes: 0, totalBytes: 0 },
       work: (ctx) => this._downloadObject(ctx, { sink, zipped, files: chosenIndexes, timeoutMs, policy, how }),
       finalSnapshot: (outcome, last) => {
         if (outcome.status === 'completed') {
@@ -1712,7 +1713,7 @@ export class DropgateClient {
       baseUrl = compat.baseUrl;
 
       // The metadata, with the files' names opened: no lease yet.
-      progress({ phase: 'metadata', text: 'Fetching file info...' });
+      progress({ phase: 'metadata', text: 'Fetching file info…' });
       const { meta, opened } = await o.how.read(compat, downloadSignal);
       const { files } = meta;
       const id = meta.id;
@@ -1803,13 +1804,13 @@ export class DropgateClient {
       let started = -1;
       // The ZIP member's CRC-32 so far.
       let memberCrc = 0;
-      const downloadingText = () => (several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : 'Downloading...');
+      const downloadingText = () => (several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}…` : 'Downloading…');
       const startFile = async (index: number) => {
         started = index;
         const file = files[index];
         progress({
           phase: several ? 'file-start' : 'downloading',
-          text: several ? `Downloading file ${indexes.indexOf(index) + 1} of ${indexes.length}...` : 'Downloading...',
+          text: several ? `Downloading file ${indexes.indexOf(index) + 1} of ${indexes.length}…` : 'Downloading…',
           percent: (written / totalSize) * 100,
           processedBytes: written,
           ...(several ? { fileIndex: index } : {}),
@@ -1940,7 +1941,7 @@ export class DropgateClient {
             window.heard();
             if (reconnecting) {
               reconnecting = false;
-              progress({ deadline: null });
+              progress({ text: downloadingText(), deadline: null });
             }
             if (ranged) {
               if (res.status === 200) {
@@ -2051,11 +2052,11 @@ export class DropgateClient {
               policy: o.policy, window, signal: pausing.signal,
               random: (length) => this._crypto.randomBytes(length),
               // While it waits, the snapshot gives when the server stops holding the lease.
-              waiting: ({ remainingMs }) => {
+              waiting: () => {
                 reconnecting = true;
-                progress({ text: `The connection was lost. Reconnecting in ${(remainingMs / 1000).toFixed(1)}s...`, deadline: window.end });
+                progress({ text: 'Reconnecting…', deadline: window.end });
               },
-              retrying: () => progress({ text: 'Reconnecting...' }),
+              retrying: () => progress({ text: 'Reconnecting…' }),
             });
             break;
           } catch (err) {
@@ -2081,7 +2082,7 @@ export class DropgateClient {
       await pausing.checkpoint();
 
       // Everything has come, and been checked: the last file, or the ZIP, is finished.
-      progress({ status: 'completing', phase: 'complete', text: 'Finishing the download...' });
+      progress({ status: 'completing', phase: 'complete', text: 'Saving…' });
       if (zip) {
         await zipStep(() => zip.finalize());
         await zipOut!.close();
@@ -2157,7 +2158,7 @@ export class DropgateClient {
       policy: run.policy, window: run.window, signal: run.signal,
       random: (length) => this._crypto.randomBytes(length),
       waiting: ({ remainingMs }) => run.progress({
-        text: `${pausing ? 'Pausing' : 'Resuming'} failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s...`,
+        text: `${pausing ? 'Pausing' : 'Resuming'} failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s…`,
         deadline: run.window.end,
       }),
     });
@@ -2206,7 +2207,6 @@ export class DropgateClient {
     }
   ): Promise<unknown> {
     const { policy, window, timeoutMs, signal, cancelled, progress, chunkIndex, credentials } = opts;
-    const counted = (attempt: number) => (policy.retries !== undefined ? `(${attempt}/${policy.retries})` : `(retry ${attempt})`);
 
     return retrying(async () => {
       for (;;) {
@@ -2245,12 +2245,8 @@ export class DropgateClient {
       policy, window, signal,
       random: (length) => this._crypto.randomBytes(length),
       // While it waits, the snapshot gives when the server stops waiting for the upload.
-      waiting: ({ attempt, remainingMs }) => progress({
-        phase: 'retry-wait',
-        text: `Chunk upload failed. Retrying in ${(remainingMs / 1000).toFixed(1)}s... ${counted(attempt)}`,
-        deadline: window.end,
-      }),
-      retrying: (attempt) => progress({ phase: 'retry', text: `Chunk upload failed. Retrying now... ${counted(attempt)}` }),
+      waiting: () => progress({ phase: 'retry-wait', text: 'Reconnecting…', deadline: window.end }),
+      retrying: () => progress({ phase: 'retry', text: 'Reconnecting…' }),
       expired: unreachableTooLong,
     });
   }

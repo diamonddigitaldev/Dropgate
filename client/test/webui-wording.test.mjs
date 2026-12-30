@@ -12,13 +12,15 @@
 //   what only a browser does (Direct Transfer, Enter Sharing Code, the
 //   browser's own downloads, StreamSaver), and the page's one button for each
 //   step ("Start Upload", "Start Download", "Download All as ZIP"), where the
-//   desktop app has one on each upload's card. So are a tab's title ("42% -
+//   desktop app has one on each upload's card. So are a tab's title ("42% ·
 //   Dropgate", the number first, as a narrow tab shows it), how far an upload
 //   has got ("42% complete.", under a title that says "Uploading…"), and a link from an
 //   older version, which the server can't open and the app can't download.
 // - The Web UI's own words keep the house's rules, as the desktop app's do
 //   (copy.test.mjs): a one-character ellipsis, a capital after a colon, Title
-//   Case between bullets, and no "card".
+//   Case between bullets, no em dash and no "card". Core's messages, which both
+//   apps show, have the one-character ellipsis and no em dash either, and the
+//   server's answers no em dash (its log isn't for either app).
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -90,7 +92,7 @@ const PAIRS = [
     { what: 'the file lifetime field', text: 'File lifetime', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'the download limit field', text: 'Max downloads', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     ...['Minutes', 'Hours', 'Days', 'Unlimited'].map((unit) => ({ what: `the lifetime unit ${unit}`, text: unit, desktop: 'renderer.js', web: 'views/pages/index.ejs' })),
-    { what: 'Unlimited, on a server with a limit', text: 'Unlimited (not allowed by the server)', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'Unlimited, on a server with a limit', text: 'Unlimited (Not allowed by the server)', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a lifetime within the limit', text: `Up to ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server with no time limit', text: 'No time limit on this server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a lifetime too long', text: `Too long: This server keeps files up to ${X}.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
@@ -142,7 +144,8 @@ const PAIRS = [
     { what: "Delete's yes", text: 'Delete', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'a delete that failed', text: `Couldn't delete ${X}: ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a delete that failed with no reason', text: "The upload couldn't be deleted.", desktop: 'transfer.js', web: 'public/js/webui-main.js' },
-    { what: 'an upload deleted', text: 'Deleted from the server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    // The app's is a status on its own; the page's is a line under its title.
+    { what: 'an upload deleted', text: 'Deleted', webText: 'Deleted from the server.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     // The toasts.
     { what: "a toast's close", text: 'Dismiss', desktop: 'kit', web: 'public/js/toasts.js' },
     // Downloads.
@@ -181,6 +184,11 @@ test('the Web UI says what the desktop app says, wherever the two say the same t
     assert.deepEqual(mismatches(PAIRS, realWords), []);
 });
 
+test('both apps tell a lost upload\'s server is back the same way: their copies of upload-connection.js are the same', () => {
+    const read = (base, file) => readFileSync(new URL(file, base), 'utf8').replaceAll('\r\n', '\n');
+    assert.equal(read(CLIENT, 'upload-connection.js'), read(SERVER, 'public/js/upload-connection.js'), 'change both');
+});
+
 test('a change to one app\'s words without the other\'s turns its pair red', () => {
     // As though one of the Web UI's QR code buttons said "Show the QR Code", and the desktop app's Delete prompt something else.
     const planted = (side, file) => {
@@ -199,10 +207,22 @@ test('a change to one app\'s words without the other\'s turns its pair red', () 
     ]);
 });
 
-test('the Web UI\'s own words keep the house\'s copy rules: one-character ellipsis, a capital after a colon, Title Case between bullets, no "card"', () => {
+test('the Web UI\'s own words keep the house\'s copy rules: one-character ellipsis, a capital after a colon, Title Case between bullets, no em dash, no "card"', () => {
     const slips = webSources().flatMap((file) => wordsOf(new URL(file, SERVER))
         // Markup and styles in a script (an icon's <span>, a style="…", a media query) are code, not copy.
         .filter(({ text }) => !/[<>]|[a-z-]+:\s*[^;]+;|^\([a-z-]+: [a-z-]+\)$/.test(text))
         .flatMap(({ text, line }) => copySlips(text).map((reason) => `server/${file}:${line}: ${reason} in ${text}`)));
     assert.deepEqual(slips, []);
+});
+
+test('core\'s own words, and what the server answers, have no em dash, and core\'s no three-dot ellipsis', () => {
+    const CORE = new URL('../../packages/dropgate-core/src/', import.meta.url);
+    const slipsIn = (dir, extension, reasons, label, recursive) => {
+        const files = readdirSync(dir, { recursive }).map((name) => name.replaceAll(path.sep, '/')).filter((name) => name.endsWith(extension));
+        assert.ok(files.length > 0, `${label} read`);
+        return files.flatMap((name) => literalsIn(readFileSync(new URL(name, dir), 'utf8'))
+            .flatMap(({ text, line }) => copySlips(text).filter((reason) => reasons.includes(reason)).map((reason) => `${label}${name}:${line}: ${reason} in ${text}`)));
+    };
+    assert.deepEqual(slipsIn(CORE, '.ts', ['an em dash', 'a three-dot ellipsis'], 'packages/dropgate-core/src/', true), []);
+    assert.deepEqual(slipsIn(SERVER, '.js', ['an em dash'], 'server/', false), []);
 });

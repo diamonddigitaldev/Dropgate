@@ -337,7 +337,7 @@ app.on('web-contents-created', (_event, contents) => {
         if (channel === 'upload:status' && OUTCOMES.includes(push?.type) && !reportedByPage) {
             record({ event: 'upload-finished', status: push.type, error: push.data?.error });
         }
-        if (channel === 'transfer:changed') record({ event: 'transfer-changed', id: push?.id, state: push?.state });
+        if (channel === 'transfer:changed') record({ event: 'transfer-changed', id: push?.id, state: push?.state, step: JSON.stringify([push?.state, push?.status, push?.canPause, push?.deadline, push?.reconnecting]) });
         return send.call(this, channel, ...args);
     };
     // What a page's CSP refused, as Chromium tells its console. (Electron 44 and later give the details on the event.)

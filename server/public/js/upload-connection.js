@@ -1,10 +1,11 @@
 // Whether an upload is connected to its server. Core says when a try failed
 // and when the next one starts, but not how that one is going: its piece is
 // answered only once the server has all of it, which can take most of a minute
-// on a slow link. So as each try starts, the page asks the server for its info
+// on a slow link. So as each try starts, the server is asked for its info
 // too, and an answer is the sign that it's back.
 //
-// Nothing here touches the page or makes a request itself: both are passed in.
+// Nothing here touches a page or makes a request itself: both are passed in.
+// The web page and the desktop app each have a copy of this file, the same.
 
 /** How long the server has to answer, and how far apart it's asked. */
 export const ASK_MS = 5_000;
@@ -20,7 +21,7 @@ export function followConnection({ ask, changed, now = Date.now }) {
   let lost = false;
   /** While it's lost, the server has answered since this try started. */
   let back = false;
-  /** This piece failed after the server had answered once: only its being taken says it's back, so the page doesn't go to and fro. */
+  /** This piece failed after the server had answered once: only its being taken says it's back, so it doesn't go to and fro. */
   let doubted = false;
   let lastPieceDeadline = null;
   /** The try under way: when it started, and when the server first answered since. */

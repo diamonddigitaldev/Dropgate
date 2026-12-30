@@ -276,13 +276,13 @@ export function runningText(side: 'sender' | 'receiver', status: RunningStatus, 
   const other = side === 'sender' ? 'recipient' : 'sender';
   switch (status) {
     case 'waiting': return 'Waiting for the recipient to connect.';
-    case 'connecting': return `Connecting to the ${other}...`;
+    case 'connecting': return `Connecting to the ${other}…`;
     case 'offered': return side === 'sender' ? 'Connected. Waiting for them to accept.' : 'Connected. Waiting for you to accept.';
-    case 'transferring': return side === 'sender' ? 'Sending...' : 'Receiving...';
+    case 'transferring': return side === 'sender' ? 'Sending…' : 'Receiving…';
     case 'paused':
       return pausedBy === 'both' ? 'Paused by both of you.' : pausedBy === 'self' ? 'You paused the transfer.' : `The ${other} paused the transfer.`;
-    case 'finalising': return side === 'sender' ? 'Waiting for the recipient to finish saving...' : 'Saving the files...';
-    case 'reconnecting': return peerAway ? `Waiting for the ${other} to come back.` : 'Reconnecting...';
+    case 'finalising': return side === 'sender' ? 'Waiting for the recipient to finish saving…' : 'Saving…';
+    case 'reconnecting': return peerAway ? `Waiting for the ${other} to come back.` : 'Reconnecting…';
     default: return '';
   }
 }

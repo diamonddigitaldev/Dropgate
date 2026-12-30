@@ -46,7 +46,7 @@
 // Settings > Servers (below, "--- Settings > Servers ---") is a row for each
 // saved server, in order, as main keeps them: its name, its address, its
 // status (what its last check this run found, which main holds in memory, or
-// "Not Checked Yet"), its limits once checked, its settings for new uploads
+// "Not Checked"), its limits once checked, its settings for new uploads
 // (bounded by its limits), its Account box (Sign In, Redeem Invite, Manage
 // Accounts, Rotate Account Number, Sign Out, below, "--- Accounts ---"), Test, Set as Default, Move Up, Move
 // Down and Remove; Add Server checks an address before it's added. The page changes
@@ -291,12 +291,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         /**
          * A saved server's name in a "To" select: its name, with its host
          * where another saved server has the same name (many keep "Dropgate
-         * Server"), and "(default)" on the default.
+         * Server"), and "(Default)" on the default.
          */
         function serverLabel(server) {
             const twin = saved.servers.some((other) => other.id !== server.id && other.name === server.name);
             const name = twin ? `${server.name} (${hostName(server.url)})` : server.name;
-            return server.id === defaultSaved()?.id ? `${name} (default)` : name;
+            return server.id === defaultSaved()?.id ? `${name} (Default)` : name;
         }
 
         /**
@@ -347,14 +347,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Its meta line: the size, and with several files the first's name and how many more. */
         function metaOf(view) {
             const total = view.files.reduce((sum, file) => sum + file.size, 0);
-            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} More` : '';
+            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} more` : '';
             return `${formatBytes(total)}${more}`;
         }
 
-        /** The text core gives with the one-character ellipsis, as the house writes it. */
-        const tidy = (text) => String(text ?? '').replace(/\.\.\.$/, '…');
         /** A reason after a colon starts with a capital. */
         const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
+
+        /** Whether a transfer running has lost its server, which stops waiting for it at its deadline. */
+        const reconnecting = (view) => view.state === 'running' && view.reconnecting && typeof view.deadline === 'number';
+
+        /** Whether an upload is part-way through its files, a piece sent again included. */
+        const partWay = (view) => ['chunk', 'retry-wait', 'retry'].includes(view.phase) && typeof view.percent === 'number';
+
+        /** The status line of one that has: how long is left, as the web pages say it. */
+        const reconnectingStatus = (view) => ({ text: `Reconnecting… ${formatTimeLeft(view.deadline)} left.`, tone: 'warning' });
+
+        /** While any is reconnecting, each is drawn again every second, so its time left counts down with nothing new from main. */
+        let countdown = null;
+        function countDown() {
+            const lost = () => [...shown.values(), ...downloadsShown.values()].map(({ view }) => view).filter(reconnecting);
+            const any = lost().length > 0;
+            if (any && countdown === null) {
+                countdown = setInterval(() => lost().forEach(draw), 1000);
+            } else if (!any && countdown !== null) {
+                clearInterval(countdown);
+                countdown = null;
+            }
+        }
 
         /** Its status line: what it's doing, in the tone of its dot. */
         function statusOf(view) {
@@ -363,16 +383,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const blocked = blockedOf(view);
                     return blocked ? { text: blocked, tone: 'warning' } : { text: 'Ready', tone: 'ready' };
                 }
-                case 'queued': return { text: 'Queued.', tone: 'muted' };
+                case 'queued': return { text: 'Queued', tone: 'muted' };
                 case 'paused':
-                    return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
+                    return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused', tone: 'warning' };
                 case 'running': {
-                    if (view.signingIn) return { text: 'Waiting for your sign-in…', tone: 'warning' };
-                    if (view.phase === 'chunk' && typeof view.percent === 'number') {
+                    if (view.signingIn) return { text: 'Waiting for Sign-In…', tone: 'warning' };
+                    if (reconnecting(view)) return reconnectingStatus(view);
+                    // Resuming, core still says paused, and what it's doing.
+                    if (partWay(view) && view.status === 'uploading') {
                         const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
-                        return { text: `Uploading ${Math.floor(view.percent)}%${of}`, tone: 'running' };
+                        return { text: `Uploading · ${Math.floor(view.percent)}% Complete${of}`, tone: 'running' };
                     }
-                    return { text: tidy(view.step) || 'Starting…', tone: 'running' };
+                    return { text: view.step || 'Starting…', tone: 'running' };
                 }
                 case 'done':
                     // One that fell back says which server took it.
@@ -382,7 +404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return { text: view.options?.encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', tone: 'success' };
                 case 'failed': return { text: `Failed: ${failedText(view, 'The upload stopped.')}`, tone: 'danger' };
                 case 'cancelled': return { text: 'Cancelled', tone: 'muted' };
-                case 'deleted': return { text: 'Deleted from the server.', tone: 'muted' };
+                case 'deleted': return { text: 'Deleted', tone: 'muted' };
                 default: return { text: view.state, tone: 'muted' };
             }
         }
@@ -400,10 +422,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             const plain = view.options?.encrypt === false || (view.state === 'waiting' && compatibilityOf(server, check).compatible && !encryptsBy(check, server));
             const plainHttp = plainHttpOf(server?.url ?? check?.baseUrl ?? '');
             if (plain) {
-                return { text: plainHttp ? 'Not encrypted: This server is plain HTTP.' : "Not encrypted: This server doesn't support it.", tone: 'warning' };
+                return { text: plainHttp ? 'Not Encrypted · Plain HTTP' : 'Not Encrypted · Not Supported', tone: 'warning' };
             }
             if (plainHttp && (view.options?.encrypt === true || view.state === 'waiting')) {
-                return { text: `End-to-end encrypted, but ${view.server.host} is plain HTTP.`, tone: 'warning' };
+                return { text: 'End-to-End Encrypted · Plain HTTP', tone: 'warning' };
             }
             const differs = view.movedFrom ? [`Moved From ${view.movedFrom.name}`] : [];
             const usual = newUploadOptions(view);
@@ -565,6 +587,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function draw(view) {
             if (view.kind === 'download') drawDownload(view);
             else if (view.kind === 'upload') drawUpload(view);
+            countDown();
         }
 
         /** Draw an upload as main says it is now: a new card, or the one it has. */
@@ -608,7 +631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 meta: metaOf(view),
                 settings: settingsOf(view),
                 status: statusOf(view),
-                ...(bar ? { percent: view.phase === 'chunk' || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
+                ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
                 rows: view.state === 'done' && entry.linkRow ? [entry.linkRow] : [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
@@ -640,6 +663,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             drawBars();
             drawDownloadBars();
+            countDown();
         }
 
         /** Remove uploads that can go: waiting or ended. */
@@ -853,7 +877,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function downloadMeta(view) {
             if (view.files.length === 0) return view.host;
             const total = view.files.reduce((sum, file) => sum + file.size, 0);
-            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} More` : '';
+            const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} more` : '';
             return `${formatBytes(total)}${more} · ${view.host}${view.encrypted ? ' · Encrypted' : ''}`;
         }
 
@@ -879,23 +903,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Its status line. */
         function downloadStatus(view) {
             switch (view.state) {
-                case 'reading': return { text: 'Reading the file list…', tone: 'running' };
+                case 'reading': return { text: 'Reading Files…', tone: 'running' };
                 case 'waiting': return { text: 'Ready', tone: 'ready' };
-                case 'queued': return { text: 'Queued.', tone: 'muted' };
+                case 'queued': return { text: 'Queued', tone: 'muted' };
                 case 'paused':
-                    return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused.', tone: 'warning' };
+                    return { text: view.deadline ? `Paused. Kept until ${formatDeadline(view.deadline)}.` : 'Paused', tone: 'warning' };
                 case 'running':
                     // Finishing is moving it into its folder, which on another drive is a copy.
                     if (view.status === 'completing') return { text: 'Saving…', tone: 'running' };
+                    if (reconnecting(view)) return reconnectingStatus(view);
                     if (view.phase === 'downloading' && typeof view.percent === 'number' && view.status === 'downloading') {
-                        return { text: `Downloading ${Math.floor(view.percent)}%${fileOf(view)}`, tone: 'running' };
+                        return { text: `Downloading · ${Math.floor(view.percent)}% Complete${fileOf(view)}`, tone: 'running' };
                     }
-                    return { text: tidy(view.step) || 'Starting…', tone: 'running' };
+                    return { text: view.step || 'Starting…', tone: 'running' };
                 case 'done': {
                     const where = `Saved to ${view.saveTo?.label ?? defaultFolder.label}`;
-                    return { text: view.inFolder ? `${where} · In a Folder of Its Own` : where, tone: 'success' };
+                    return { text: view.inFolder ? `${where} · In Its Own Folder` : where, tone: 'success' };
                 }
-                case 'failed': return { text: `Failed: ${view.code === INTERFACE_UNAVAILABLE ? view.message : sentence(tidy(view.message) || 'The download stopped.')}`, tone: 'danger' };
+                case 'failed': return { text: `Failed: ${view.code === INTERFACE_UNAVAILABLE ? view.message : sentence(view.message || 'The download stopped.')}`, tone: 'danger' };
                 case 'cancelled': return { text: 'Cancelled', tone: 'muted' };
                 default: return { text: view.state, tone: 'muted' };
             }
@@ -1221,12 +1246,12 @@ document.addEventListener('DOMContentLoaded', async () => {
          * @returns {{ items: string[], tone: string, detail?: string }}
          */
         function serverState(server, check) {
-            if (!check) return { items: ['Not Checked Yet'], tone: 'muted' };
-            if (!check.ok) return { items: ["Can't Connect"], tone: 'danger', detail: connectionFailedText(server.url, check) };
+            if (!check) return { items: ['Not Checked'], tone: 'muted' };
+            if (!check.ok) return { items: ['Not Reachable'], tone: 'danger', detail: connectionFailedText(server.url, check) };
             const info = check.serverInfo;
             if (!info?.version || !info?.capabilities) return { items: ['Not a Dropgate Server'], tone: 'danger' };
             const online = ['Online', `Dropgate ${check.serverVersion ?? info.version}`];
-            if (!check.dgup?.compatible) return { items: [...online, 'Needs an Update'], tone: 'danger', detail: check.dgup?.message };
+            if (!check.dgup?.compatible) return { items: [...online, 'Update Needed'], tone: 'danger', detail: check.dgup?.message };
             if (info.capabilities.upload?.enabled === false) return { items: [...online, 'Uploads Off'], tone: 'warning', detail: 'File uploads are disabled on this server.' };
             // Loopback shows as HTTPS does.
             if (plainHttpOf(check.baseUrl ?? server.url)) return { items: [...online, 'Plain HTTP', ...(info.capabilities.upload?.e2ee ? [] : ['Not Encrypted'])], tone: 'warning' };
@@ -1295,7 +1320,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const head = element('div', 'server-head');
             head.append(icon, name, pill, toggle);
             const address = element('div', 'server-address selectable');
-            const status = kit.ui.statusLine({ text: 'Not Checked Yet', tone: 'muted' });
+            const status = kit.ui.statusLine({ text: 'Not Checked', tone: 'muted' });
             const limitsLine = element('div', 'server-limits');
 
             // Its settings for new uploads: no unit allows more than it does, and Unlimited only where it has no limit.
@@ -1430,7 +1455,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         ? `This server doesn't allow unlimited downloads. It allows up to ${countOf(limits.downloads, 'download')}.`
                         : `Too many: This server allows up to ${countOf(limits.downloads, 'download')}.`;
                 } else within.maxDownloads = n;
-                const allows = limits.downloads === 0 ? '0 means unlimited.' : limits.downloads === 1 ? 'This server allows 1 download.' : `Up to ${countOf(limits.downloads, 'download')}.`;
+                const allows = limits.downloads === 0 ? '0 means unlimited.' : limits.downloads === 1 ? 'This server allows 1\u00a0download.' : `Up to ${countOf(limits.downloads, 'download')}.`;
                 setHelp(downloadsField.help, downloadsWhy ?? allows, Boolean(downloadsWhy));
                 return within;
             };
@@ -1462,7 +1487,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const most = limits ? { minutes: limits.hours * 60, hours: limits.hours, days: limits.hours / 24, unlimited: 0 }[option.value] : 0;
                     option.dataset.most = String(most);
                     option.disabled = Boolean(limits) && ((option.value === 'unlimited' && limits.hours !== 0) || (option.value === 'days' && limits.hours !== 0 && limits.hours < 24));
-                    if (option.value === 'unlimited') option.textContent = limits && limits.hours !== 0 ? 'Unlimited (not allowed by the server)' : 'Unlimited';
+                    if (option.value === 'unlimited') option.textContent = limits && limits.hours !== 0 ? 'Unlimited (Not allowed by the server)' : 'Unlimited';
                 }
                 downloads.min = limits?.downloads === 0 ? '0' : '1';
                 if (limits && limits.downloads > 0) downloads.max = String(limits.downloads);
@@ -2233,7 +2258,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             state.at = null;
             const input = textField('new-invite-name');
             input.maxLength = 64;
-            const field = formField('Name (optional)', input, input.id);
+            const field = formField('Name (Optional)', input, input.id);
             setHelp(field.help, 'Shown to them and to admins.');
             const role = element('div');
             const choices = element('div', 'd-flex gap-4');
@@ -2467,7 +2492,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             label: 'Keep log on disk for troubleshooting',
             checked: settings.keepLogOnDisk,
             help: {
-                on: 'Saves the log to a file you can send with a bug report. It holds none of your file names, folders or links. Turning it off deletes the file.',
+                on: 'Saves a log for bug reports, without your file names, folders or links. Turning it off deletes it.',
                 off: 'The log is kept in memory until the app closes.',
             },
             onChange: (checked) => kitApi.setSettings({ keepLogOnDisk: checked }),
@@ -2493,12 +2518,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             network = state;
             const { name, adapters } = network;
             const gone = name !== null && network.present === false;
-            const options = [new Option(`Any interface (as ${OS} chooses)`, '')];
+            const options = [new Option(`Any interface (As ${OS} chooses)`, '')];
             for (const adapter of adapters ?? []) {
                 if (gone && adapter.name === name) continue;
                 options.push(new Option(`${adapter.name} · ${addressOf(adapter)}`, adapter.name));
             }
-            if (gone) options.push(new Option(`${name} (not connected)`, name));
+            if (gone) options.push(new Option(`${name} (Not connected)`, name));
             else if (name !== null && !adapters?.some((adapter) => adapter.name === name)) options.push(new Option(name, name));
             interfaceSelect.replaceChildren(...options);
             interfaceSelect.value = name ?? '';
@@ -3276,7 +3301,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             lifetimeUnit.id = 'options-lifetime-unit';
             lifetimeUnit.setAttribute('aria-label', 'Unit');
             for (const [value, label, most] of [['minutes', 'Minutes', limits.hours * 60], ['hours', 'Hours', limits.hours], ['days', 'Days', limits.hours / 24],
-                ['unlimited', limits.hours === 0 ? 'Unlimited' : 'Unlimited (not allowed by the server)', 0]]) {
+                ['unlimited', limits.hours === 0 ? 'Unlimited' : 'Unlimited (Not allowed by the server)', 0]]) {
                 const option = element('option', '', label);
                 option.value = value;
                 option.dataset.most = String(most);
@@ -3379,7 +3404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         : `Too many for ${by}, which allows up to ${countOf(limits.downloads, 'download')}.`;
                 }
                 const downloadsAllow = limits.downloads === 0 ? '0 means unlimited downloads.'
-                    : limits.downloads === 1 ? `${by} allows 1 download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
+                    : limits.downloads === 1 ? `${by} allows 1\u00a0download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
                 setHelp(downloadsField.help, downloadsWhy ?? downloadsAllow, Boolean(downloadsWhy));
                 apply.disabled = Boolean(lifeWhy || downloadsWhy);
             };
@@ -3452,6 +3477,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
             if (at.toDateString() === tomorrow.toDateString()) return `${time} tomorrow`;
             return at.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+
+        /** How long is left until a deadline, in minutes and seconds, rounded up: "4:32". */
+        function formatTimeLeft(ms) {
+            const seconds = Math.max(0, Math.ceil((ms - Date.now()) / 1000));
+            return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
         }
 
         /** A time of day as the person's clock shows it, always with a 2-digit hour: "03:29", or "03:29 AM". */

@@ -22,7 +22,7 @@ import {
 
 /** What the Adapter card says, on this OS. */
 const OS = process.platform === 'win32' ? 'Windows' : 'Linux';
-const ANY = `Any interface (as ${OS} chooses)`;
+const ANY = `Any interface (As ${OS} chooses)`;
 const ANY_HELP = `${OS} chooses the adapter for each connection.`;
 const CHOSEN_HELP = (name) => `Dropgate connects only through ${name}. If it disconnects, nothing connects until it's back.`;
 const GONE_HELP = (name) => `${name} isn't connected. Connect it again, or choose another adapter.`;
@@ -118,7 +118,7 @@ test.describe('with an adapter chosen', () => {
 
             await cardButton(card, 'Delete').click();
             await window.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-            await expect(uploadStatus(window)).toHaveText('Deleted from the server.');
+            await expect(uploadStatus(window)).toHaveText('Deleted');
 
             // A download, of a link to the server by its name.
             const file = madeUpFile('Bound download.bin', 40_000, 42);
@@ -234,14 +234,14 @@ test.describe('when the chosen adapter goes', () => {
             await openServers(window);
             const row = serverRow(window, url);
             await row.getByRole('button', { name: 'Test' }).click();
-            await expect(serverStatus(row)).toHaveText("Can't Connect");
+            await expect(serverStatus(row)).toHaveText('Not Reachable');
             await expect(serverStatus(row).locator('.kit-status-text')).toHaveAttribute('title', REASON);
             expect(server.requests().length, 'requests during the test').toBe(asked);
 
             // The tab says so, and keeps it chosen.
             await openNetwork(window);
             await expect(networkSelect(window)).toHaveValue(STAND_IN);
-            await expect(networkSelect(window).locator('option:checked')).toHaveText(`${STAND_IN} (not connected)`);
+            await expect(networkSelect(window).locator('option:checked')).toHaveText(`${STAND_IN} (Not connected)`);
             await expect(networkSelect(window)).toHaveClass(/is-invalid/);
             await expect(networkHelp(window)).toHaveText(GONE_HELP(STAND_IN));
             expect((await saved(window)).networkInterface, 'nothing changes it but the person').toBe(STAND_IN);
@@ -370,12 +370,12 @@ test.describe('a launch with the chosen adapter gone', () => {
         const window = await app.window();
         await openNetwork(window);
         await expect(networkSelect(window)).toHaveValue(STAND_IN);
-        await expect(networkSelect(window).locator('option:checked')).toHaveText(`${STAND_IN} (not connected)`);
+        await expect(networkSelect(window).locator('option:checked')).toHaveText(`${STAND_IN} (Not connected)`);
         await expect(networkHelp(window)).toHaveText(GONE_HELP(STAND_IN));
         await openServers(window);
         const row = serverRow(window, server.baseUrl);
         await row.getByRole('button', { name: 'Test' }).click();
-        await expect(serverStatus(row)).toHaveText("Can't Connect");
+        await expect(serverStatus(row)).toHaveText('Not Reachable');
         await expect(serverStatus(row).locator('.kit-status-text')).toHaveAttribute('title', REASON);
     });
 });
@@ -429,7 +429,7 @@ test.describe('when the network service stops', () => {
         await openServers(silent);
         const row = serverRow(silent, server.baseUrl);
         await row.getByRole('button', { name: 'Test' }).click();
-        await expect(serverStatus(row)).toHaveText("Can't Connect");
+        await expect(serverStatus(row)).toHaveText('Not Reachable');
 
         // The page's own request, by a route nothing guards: refused by the proxy setting alone.
         const transfer = await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.webContents.getURL().endsWith('/transfer.html')));

@@ -22,6 +22,9 @@ export function literalsIn(code) {
     const found = [];
     const lineAt = (i) => code.slice(0, i).split('\n').length;
 
+    /** What an escape reads as, from its backslash, and its length: a no-break space as the space it's shown as. */
+    const escaped = (i) => (code.startsWith('\\u00a0', i) ? { read: ' ', length: 6 } : { read: code[i + 1], length: 2 });
+
     /** A quoted string from its opening quote: its text, and where it ends. */
     function quoted(start) {
         const quote = code[start];
@@ -29,8 +32,9 @@ export function literalsIn(code) {
         let i = start + 1;
         while (i < code.length && code[i] !== quote) {
             if (code[i] === '\\') {
-                text += code[i + 1];
-                i += 2;
+                const { read, length } = escaped(i);
+                text += read;
+                i += length;
             } else {
                 text += code[i++];
             }
@@ -44,8 +48,9 @@ export function literalsIn(code) {
         let i = start + 1;
         while (i < code.length && code[i] !== '`') {
             if (code[i] === '\\') {
-                text += code[i + 1];
-                i += 2;
+                const { read, length } = escaped(i);
+                text += read;
+                i += length;
             } else if (code[i] === '$' && code[i + 1] === '{') {
                 i = scan(i + 2, true) + 1;
                 text += PLACEHOLDER;
@@ -142,16 +147,21 @@ function titleCased(word, first) {
 /** Units, after their number ("Latency 18 ms"): a symbol, never a word to recase. */
 const UNITS = new Set(['ms']);
 
-/** The bullet-separated items (" · ", or the tray's " • ") in a text that aren't in Title Case, but those that are sentences. */
+/** After a file's name, how many more there are ("beach.png and 2 more"): in small letters, as the name keeps its own. */
+const MORE_FILES = / and (\d+|X) more$/;
+
+/** The bullet-separated items (" · ") in a text that aren't in Title Case, but those that are sentences. */
 export function untitled(text) {
-    if (!/ [·•] /.test(text)) return [];
-    return text.split(/ [·•] /).map((item) => item.trim()).filter((item) => item && !/[.!?]$/.test(item))
+    if (!/ · /.test(text)) return [];
+    return text.split(/ · /).map((item) => item.trim().replace(MORE_FILES, '')).filter((item) => item && !/[.!?]$/.test(item))
         .filter((item) => !item.split(/\s+/).every((word, i, words) => titleCased(word, i === 0) || (i > 0 && /^\d/.test(words[i - 1]) && UNITS.has(word))));
 }
 
 /**
  * How a text breaks the house's copy rules, as a list of reasons (none when
- * it keeps them): a three-dot ellipsis, the word "card", a small letter
+ * it keeps them): a three-dot ellipsis, an em dash (one on its own, where a
+ * table has nothing to show, is fine), a "•" (one that starts a line, as a
+ * list's marker, is fine), the word "card", a small letter
  * after a colon (a version, "v4.0.0", is a number), and a bullet-separated
  * item not in Title Case. A name in `names` (a file's, a server's address) is
  * read as the placeholder: it's never recased, so it's never checked.
@@ -163,6 +173,8 @@ export function copySlips(text, { names = [] } = {}) {
     for (const name of [...names].sort((a, b) => b.length - a.length)) read = read.split(name).join(PLACEHOLDER);
     const slips = [];
     if (read.includes('...')) slips.push('a three-dot ellipsis');
+    if (read.includes('—') && read.trim() !== '—') slips.push('an em dash');
+    if (/(?!^)•|^•(?!\s+\S)/.test(read)) slips.push('a "•"');
     // A class or a selector ("upload-card", ".kit-card-name") is code, joined to its word by "-", "_" or a "." before more of it.
     if (/(^|[^-._\w])cards?(?![-_\w]|\.\w)/i.test(read)) slips.push('the word "card"');
     if ([...read.matchAll(/:\s+(\S+)/g)].some(([, word]) => /^[a-z]/.test(word) && !/^v(\d|X)/.test(word))) slips.push('a small letter after a colon');

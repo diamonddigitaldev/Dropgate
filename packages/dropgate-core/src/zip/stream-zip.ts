@@ -226,7 +226,7 @@ export class StreamingZipWriter {
    */
   async finalize(): Promise<void> {
     if (this.failed) throw this.failed.error;
-    if (this.current) throw refused('Cannot finalize with an open file. Call endFile() first.');
+    if (this.current) throw refused("Can't finish the ZIP while a file is open. Call endFile() first.");
     if (!this.finalized) {
       this.finalized = true;
       this.writeDirectory();
@@ -331,7 +331,7 @@ export class StreamingZipWriter {
 
   private usable(): void {
     if (this.failed) throw this.failed.error;
-    if (this.finalized) throw refused('ZIP has already been finalized.');
+    if (this.finalized) throw refused('The ZIP is already finished.');
   }
 
   /** Stops the archive: nothing more goes to `onData`, and every call after throws `error`. */

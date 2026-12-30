@@ -2,8 +2,9 @@
 // rest wait as queued and start in the order added as places free, and a
 // paused one takes no place. Restart Now asks while any runs, is paused or is
 // queued. While anything runs the system isn't let suspend the app, and the
-// transfer window's timers are never slowed. Each transfer reaches the window
-// at most 4 times a second.
+// transfer window's timers are never slowed. Each transfer's
+// progress reaches the window at most 4 times a second, and a change of state
+// at once.
 //
 // Proved with Share with Dropgate on five files, one after another, while the
 // app is open: each share is a transfer of its own. Their chunks are held in
@@ -87,11 +88,12 @@ test('five shares at once: three run and two wait as queued, starting in order a
     for (const link of links) desktop.secrets.addLink(link);
     expect(server.storedFiles(), 'files the server holds').toHaveLength(4);
 
-    // Each transfer reached the window at most 4 times a second.
+    // Each transfer's progress reached the window at most 4 times a second. A change of state went at once.
     const sends = Map.groupBy(app.eventsOf('transfer-changed'), (e) => e.id);
     expect([...sends.keys()].sort(), 'the transfers the window was sent').toEqual([...ids].sort());
     for (const [id, sent] of sends) {
         for (let i = 1; i < sent.length; i++) {
+            if (sent[i].step !== sent[i - 1].step) continue;
             expect(sent[i].at - sent[i - 1].at, `the time between two of ${id}'s`).toBeGreaterThanOrEqual(245);
         }
     }

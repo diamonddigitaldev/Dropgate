@@ -934,7 +934,7 @@ describe("Dropgate 3's direct transfers: none of its codes, links or calls works
     }
     const client = clientOf(server);
     const before = server.requests().length;
-    const words = "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives.";
+    const words = "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives.";
     for (const call of [
       () => client.direct.send({ file: memoryFile('a.bin', patterned(3, 1)), Peer: V3Peer, onCode: () => {} } as never),
       () => client.direct.send({ files: memoryFile('a.bin', patterned(3, 1)), Peer: V3Peer } as never),

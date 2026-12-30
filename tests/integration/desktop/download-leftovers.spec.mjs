@@ -76,7 +76,7 @@ test('cancelled while it runs, a download leaves nothing: one file, a bundle wit
             : shape === 'zip' ? (sizes) => sizes.length === 1 && sizes[0] > 60_000 : (sizes) => sizes.length === 1 && sizes[0] > 0;
         await expect.poll(() => begun(sizesIn(partialsOf(desktop))), { message: `${shape}: part-way, in the partial folder`, timeout: 20_000 }).toBe(true);
         expect(listing(partialsOf(desktop)).every((name) => UUID.test(name))).toBe(true);
-        await expect(downloadStatus(window), `${shape}: still going`).toHaveText(/^Downloading \d+%/);
+        await expect(downloadStatus(window), `${shape}: still going`).toHaveText(/^Downloading · \d+% Complete/);
         expect(listing(desktop.downloads), `${shape}: Downloads, while it runs`).toEqual([]);
 
         await cardButton(card, 'Cancel').click();

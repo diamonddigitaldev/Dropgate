@@ -82,8 +82,8 @@ test('an upload to a plain-HTTP server, once saved, is end-to-end encrypted with
     const host = new URL(lanUrl).host;
 
     const { file, card } = await newUpload(desktop, window, 'Over the LAN é.bin', 801);
+    await expect(card.locator('.kit-card-settings')).toHaveText('End-to-End Encrypted · Plain HTTP');
     const amber = `End-to-end encrypted, but ${host} is plain HTTP.`;
-    await expect(card.locator('.kit-card-settings')).toHaveText(amber);
     await expect(card.locator('.kit-card-settings')).toHaveClass(/\bkit-card-settings-warning\b/);
     await card.getByRole('button', { name: 'Advanced Options' }).click();
     const options = window.getByRole('dialog', { name: 'Advanced Options' });

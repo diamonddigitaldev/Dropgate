@@ -225,7 +225,7 @@ test.describe('from two places at once', () => {
         await newUpload(desktop, window, 'After the web UI rotated é.bin', 511);
         await uploadButton(window).click();
         await expect(signInDialog(window)).toBeVisible();
-        await expect(uploadStatus(window)).toHaveText('Waiting for your sign-in…');
+        await expect(uploadStatus(window)).toHaveText('Waiting for Sign-In…');
         const old = await enter(window, will.number);
         await expect(old).toContainText('No account has that number.');
         await expect(await enter(window, second)).toBeHidden();
@@ -473,7 +473,7 @@ test('an upload with no sign-in asks for one, and waits; cancelled, it fails wit
     const dialog = signInDialog(window);
     await expect(dialog).toContainText('Sign in to share Space to start your upload.');
     await expect(dialog.getByText('If you cancel, the next server is tried.')).toBeHidden();
-    await expect(uploadStatus(window)).toHaveText('Waiting for your sign-in…');
+    await expect(uploadStatus(window)).toHaveText('Waiting for Sign-In…');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(uploadStatus(window)).toHaveText('Failed: share Space needs a sign-in.');
     expect(uploadsStarted(server)).toHaveLength(0);

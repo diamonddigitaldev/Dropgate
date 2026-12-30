@@ -276,7 +276,7 @@ test.describe('a download', () => {
         }, { message: 'how far past a whole percent it is' }).toBeGreaterThanOrEqual(0.6);
         const whole = Math.floor(await far());
         await expect(page.locator('#status-message')).toHaveText(`${whole}% complete.`);
-        await expect(page).toHaveTitle(new RegExp(`^${whole}% - `));
+        await expect(page).toHaveTitle(new RegExp(`^${whole}% · `));
 
         // Every icon in the card is one glyph of the font, not its name in letters.
         const wide = await page.locator('#status-card .material-icons-round:visible').evaluateAll((all) => all
@@ -723,8 +723,8 @@ test.describe('an upload that loses its connection', () => {
         secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
         const said = await page.evaluate(() => window.said);
         expect(said.filter((text) => /failed|Retrying/i.test(text))).toEqual([]);
-        const steps = said.filter((text) => /^Reconnecting|Finalising/.test(text));
-        expect(steps).toEqual(['Reconnecting… | left.', 'Uploading… | Finalising upload…', 'Reconnecting… | left.']);
+        const steps = said.filter((text) => /^Reconnecting|Finishing/.test(text));
+        expect(steps).toEqual(['Reconnecting… | left.', 'Uploading… | Finishing…', 'Reconnecting… | left.']);
         await page.unrouteAll({ behavior: 'ignoreErrors' });
     });
 

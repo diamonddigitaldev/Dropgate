@@ -608,9 +608,9 @@ The Web UI's upload, of one file or several, has **Pause** beside **Cancel** whi
 
 ### 9.5 An Upload That Loses Its Connection
 
-While it can't reach the server, the Web UI's upload says "Reconnecting…" with the time left until the server drops it.
+While it can't reach the server, an upload says "Reconnecting…" with the time left until the server drops it, in the Web UI and the desktop app alike.
 
-- **The server answering ends it,** not a new try starting. A chunk is answered only once the server has all of it, so as each try starts, the page also asks for `HEAD /api/info`, and again every 5 seconds until it's answered or the try ends. Any answer but a `5xx` will do. It carries nothing of the upload.
+- **The server answering ends it,** not a new try starting. A chunk is answered only once the server has all of it, so as each try starts, the page or the app also asks for `HEAD /api/info`, and again every 5 seconds until it's answered or the try ends. Any answer but a `5xx` or a redirect will do. It carries nothing of the upload.
 - **If the chunk then fails again,** it says "Reconnecting…" until the server has taken the chunk, so it doesn't switch back and forth.
 
 ---

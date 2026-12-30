@@ -141,7 +141,7 @@ test('uploads and downloads count together: at one at once, a download waits beh
     await addLink(window, link);
     await expect(downloadStatus(window)).toHaveText('Ready');
     await cardButton(downloadCard(window), 'Download').click();
-    await expect(downloadStatus(window)).toHaveText('Queued.');
+    await expect(downloadStatus(window)).toHaveText('Queued');
     await window.waitForTimeout(500);
     await expect(downloadStatus(window), 'still waiting its turn').toHaveText(/^Queued/);
 

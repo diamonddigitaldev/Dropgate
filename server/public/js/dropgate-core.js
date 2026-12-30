@@ -373,7 +373,7 @@ function parseServerUrl(urlStr) {
   try {
     url = new URL(normalized);
   } catch (err) {
-    throw new DropgateError({ code: "INVALID_ARGUMENT", message: "The server address is not a valid URL.", cause: err });
+    throw new DropgateError({ code: "INVALID_ARGUMENT", message: "The server address isn't a valid URL.", cause: err });
   }
   return {
     host: url.hostname,
@@ -1458,7 +1458,7 @@ var X25519_BYTES = 32;
 var HKDF_MAX_BYTES = 255 * 32;
 var invalid = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
 var notBytes = (what, length) => invalid(`${what} is ${length} bytes.`);
-var lowOrder = () => invalid("That X25519 public value is a low-order point: the shared secret would be all zeros.");
+var lowOrder = () => invalid("That X25519 public value is a low-order point. The shared secret would be all zeros.");
 function checkContentKey(raw) {
   if (raw.byteLength !== CONTENT_KEY_BYTES) throw invalid("A content key is 32 bytes.");
 }
@@ -4626,7 +4626,7 @@ var PauseControl = class {
     const hooks = __privateGet(this, _hooks);
     __privateSet(this, _state, "pausing");
     ({ status: __privateWrapper(this, _status)._, text: __privateWrapper(this, _text)._ } = __privateGet(this, _snapshot).call(this));
-    __privateGet(this, _update).call(this, { text: "Pausing..." });
+    __privateGet(this, _update).call(this, { text: "Pausing\u2026" });
     const stopped = new Promise((resolve) => {
       __privateSet(this, _stopped, resolve);
     });
@@ -4654,7 +4654,7 @@ var PauseControl = class {
     const deadline = __privateGet(this, _deadline);
     __privateSet(this, _state, "resuming");
     __privateMethod(this, _PauseControl_instances, disarm_fn).call(this);
-    __privateGet(this, _update).call(this, { text: "Resuming..." });
+    __privateGet(this, _update).call(this, { text: "Resuming\u2026" });
     try {
       await __privateMethod(this, _PauseControl_instances, untilEnded_fn).call(this, hooks.resume());
     } catch (err) {
@@ -4730,7 +4730,7 @@ ending_fn = function(err) {
 paused_fn = function(deadline) {
   __privateSet(this, _state, "paused");
   __privateSet(this, _deadline, deadline);
-  __privateGet(this, _update).call(this, { status: "paused", pausedBy: "self", deadline, text: "Paused." });
+  __privateGet(this, _update).call(this, { status: "paused", pausedBy: "self", deadline, text: "Paused" });
   __privateMethod(this, _PauseControl_instances, arm_fn).call(this);
 };
 /** Back to running: a new segment for the steps from here, and the work goes on. */
@@ -5823,7 +5823,7 @@ var StreamingZipWriter = class {
    */
   async finalize() {
     if (this.failed) throw this.failed.error;
-    if (this.current) throw refused("Cannot finalize with an open file. Call endFile() first.");
+    if (this.current) throw refused("Can't finish the ZIP while a file is open. Call endFile() first.");
     if (!this.finalized) {
       this.finalized = true;
       this.writeDirectory();
@@ -5879,7 +5879,7 @@ var StreamingZipWriter = class {
   }
   usable() {
     if (this.failed) throw this.failed.error;
-    if (this.finalized) throw refused("ZIP has already been finalized.");
+    if (this.finalized) throw refused("The ZIP is already finished.");
   }
   /** Stops the archive: nothing more goes to `onData`, and every call after throws `error`. */
   fail(error) {
@@ -11956,7 +11956,7 @@ var DirectReceiver = class {
     if (__privateGet(this, _phase) !== "offered") throw noLongerOffered();
     const { sink, asZip = false, handOff = false } = options ?? {};
     if (typeof sink !== "function" && !isDownloadSink(sink)) {
-      throw new DropgateError({ code: "INVALID_ARGUMENT", message: "A direct transfer is received into a sink: one, or a function giving one for each file." });
+      throw new DropgateError({ code: "INVALID_ARGUMENT", message: "A direct transfer needs a sink, or a function giving one for each file." });
     }
     if (__privateGet(this, _files).length > 1 && !asZip && typeof sink !== "function") {
       throw new DropgateError({ code: "INVALID_ARGUMENT", message: "Several files received apart need a function giving a sink for each file." });
@@ -14695,17 +14695,17 @@ function runningText(side, status, pausedBy, peerAway = false) {
     case "waiting":
       return "Waiting for the recipient to connect.";
     case "connecting":
-      return `Connecting to the ${other}...`;
+      return `Connecting to the ${other}\u2026`;
     case "offered":
       return side === "sender" ? "Connected. Waiting for them to accept." : "Connected. Waiting for you to accept.";
     case "transferring":
-      return side === "sender" ? "Sending..." : "Receiving...";
+      return side === "sender" ? "Sending\u2026" : "Receiving\u2026";
     case "paused":
       return pausedBy === "both" ? "Paused by both of you." : pausedBy === "self" ? "You paused the transfer." : `The ${other} paused the transfer.`;
     case "finalising":
-      return side === "sender" ? "Waiting for the recipient to finish saving..." : "Saving the files...";
+      return side === "sender" ? "Waiting for the recipient to finish saving\u2026" : "Saving\u2026";
     case "reconnecting":
-      return peerAway ? `Waiting for the ${other} to come back.` : "Reconnecting...";
+      return peerAway ? `Waiting for the ${other} to come back.` : "Reconnecting\u2026";
     default:
       return "";
   }
@@ -15572,7 +15572,7 @@ function dropgate3DirectCall(opts) {
   if (opts === null || typeof opts !== "object" || !("Peer" in opts)) return null;
   return new DropgateError({
     code: "INVALID_ARGUMENT",
-    message: "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives."
+    message: "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives."
   });
 }
 function receiveLimitHere(given) {
@@ -16201,7 +16201,7 @@ var DropgateClient = class {
       initial: {
         status: "initializing",
         phase: "server-info",
-        text: "Checking server...",
+        text: "Checking server\u2026",
         percent: 0,
         processedBytes: 0,
         totalBytes: totalSizeBytes
@@ -16256,7 +16256,7 @@ var DropgateClient = class {
           message: "Web Crypto API not available. Encryption requires a secure context (HTTPS or localhost)."
         });
       }
-      progress({ phase: "crypto", text: "Preparing encryption..." });
+      progress({ phase: "crypto", text: "Preparing encryption\u2026" });
       try {
         writer = await createObject(this._crypto, { files, chunkSize, maxBytes, cipher: this._chunks });
       } catch (err) {
@@ -16266,7 +16266,7 @@ var DropgateClient = class {
     } else {
       layout = ObjectLayout.plain(totalSize, chunkSize);
     }
-    progress({ phase: "init", text: "Reserving server storage..." });
+    progress({ phase: "init", text: "Reserving server storage\u2026" });
     const start = await send(`${baseUrl}/api/v4/uploads`, {
       method: "POST",
       timeoutMs: timeouts.initMs ?? 15e3,
@@ -16311,7 +16311,7 @@ var DropgateClient = class {
       signal,
       random: (length) => this._crypto.randomBytes(length),
       waiting: ({ remainingMs }) => progress({
-        text: `${route === "pause" ? "Pausing" : "Resuming"} failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s...`,
+        text: `${route === "pause" ? "Pausing" : "Resuming"} failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s\u2026`,
         deadline: window.end
       }),
       expired: unreachableTooLong
@@ -16363,7 +16363,7 @@ var DropgateClient = class {
       const processedBytes = Math.min(totalSize, i * chunkSize);
       progress({
         phase: "chunk",
-        text: `Uploading chunk ${i + 1} of ${totalChunks}...`,
+        text: `Uploading chunk ${i + 1} of ${totalChunks}\u2026`,
         percent: processedBytes / totalSize * 100,
         processedBytes,
         chunkIndex: i,
@@ -16420,7 +16420,7 @@ var DropgateClient = class {
       sending = null;
       next = i + 1;
     }
-    progress({ status: "completing", phase: "complete", text: "Finalising upload...", percent: 100, processedBytes: totalSize });
+    progress({ status: "completing", phase: "complete", text: "Finishing\u2026", percent: 100, processedBytes: totalSize, deadline: null });
     const finish = await retrying(async () => {
       const out = await send(`${baseUrl}/api/v4/upload/complete`, {
         method: "POST",
@@ -16436,8 +16436,8 @@ var DropgateClient = class {
       window,
       signal,
       random: (length) => this._crypto.randomBytes(length),
-      waiting: ({ remainingMs }) => progress({ text: `Finalising failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s...`, deadline: window.end }),
-      retrying: () => progress({ text: "Finalising upload..." }),
+      waiting: () => progress({ text: "Reconnecting\u2026", deadline: window.end }),
+      retrying: () => progress({ text: "Finishing\u2026" }),
       expired: unreachableTooLong
     });
     const id = finish.json?.id;
@@ -16497,7 +16497,7 @@ var DropgateClient = class {
       parent: this._registry.scope,
       transport: this.transport,
       signal,
-      initial: { status: "initializing", phase: "server-info", text: "Checking server...", percent: 0, processedBytes: 0, totalBytes: 0 },
+      initial: { status: "initializing", phase: "server-info", text: "Checking server\u2026", percent: 0, processedBytes: 0, totalBytes: 0 },
       work: (ctx) => this._downloadObject(ctx, { sink, zipped, files: chosenIndexes, timeoutMs, policy, how }),
       finalSnapshot: (outcome, last) => {
         if (outcome.status === "completed") {
@@ -16716,7 +16716,7 @@ var DropgateClient = class {
       progress({ phase: "server-compat", text: compat.dgup.message });
       this._requireCompatible(compat, "dgup");
       baseUrl = compat.baseUrl;
-      progress({ phase: "metadata", text: "Fetching file info..." });
+      progress({ phase: "metadata", text: "Fetching file info\u2026" });
       const { meta, opened } = await o.how.read(compat, downloadSignal);
       const { files } = meta;
       const id = meta.id;
@@ -16789,13 +16789,13 @@ var DropgateClient = class {
       let current = null;
       let started = -1;
       let memberCrc = 0;
-      const downloadingText = () => several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}...` : "Downloading...";
+      const downloadingText = () => several ? `Downloading file ${indexes.indexOf(started) + 1} of ${indexes.length}\u2026` : "Downloading\u2026";
       const startFile = async (index) => {
         started = index;
         const file = files[index];
         progress({
           phase: several ? "file-start" : "downloading",
-          text: several ? `Downloading file ${indexes.indexOf(index) + 1} of ${indexes.length}...` : "Downloading...",
+          text: several ? `Downloading file ${indexes.indexOf(index) + 1} of ${indexes.length}\u2026` : "Downloading\u2026",
           percent: written / totalSize * 100,
           processedBytes: written,
           ...several ? { fileIndex: index } : {}
@@ -16897,7 +16897,7 @@ var DropgateClient = class {
             window.heard();
             if (reconnecting) {
               reconnecting = false;
-              progress({ deadline: null });
+              progress({ text: downloadingText(), deadline: null });
             }
             if (ranged) {
               if (res.status === 200) {
@@ -17001,11 +17001,11 @@ var DropgateClient = class {
               signal: pausing.signal,
               random: (length) => this._crypto.randomBytes(length),
               // While it waits, the snapshot gives when the server stops holding the lease.
-              waiting: ({ remainingMs }) => {
+              waiting: () => {
                 reconnecting = true;
-                progress({ text: `The connection was lost. Reconnecting in ${(remainingMs / 1e3).toFixed(1)}s...`, deadline: window.end });
+                progress({ text: "Reconnecting\u2026", deadline: window.end });
               },
-              retrying: () => progress({ text: "Reconnecting..." })
+              retrying: () => progress({ text: "Reconnecting\u2026" })
             });
             break;
           } catch (err) {
@@ -17026,7 +17026,7 @@ var DropgateClient = class {
       if (finished !== indexes.length) throw new DropgateError({ code: "INTEGRITY_FAILED", message: "The data ended before the last file did." });
       pausing.allow(null);
       await pausing.checkpoint();
-      progress({ status: "completing", phase: "complete", text: "Finishing the download..." });
+      progress({ status: "completing", phase: "complete", text: "Saving\u2026" });
       if (zip2) {
         await zipStep(() => zip2.finalize());
         await zipOut.close();
@@ -17105,7 +17105,7 @@ var DropgateClient = class {
       signal: run.signal,
       random: (length) => this._crypto.randomBytes(length),
       waiting: ({ remainingMs }) => run.progress({
-        text: `${pausing ? "Pausing" : "Resuming"} failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s...`,
+        text: `${pausing ? "Pausing" : "Resuming"} failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s\u2026`,
         deadline: run.window.end
       })
     });
@@ -17137,7 +17137,6 @@ var DropgateClient = class {
    */
   async _attemptChunkUpload(url, fetchOptions, opts) {
     const { policy, window, timeoutMs, signal, cancelled, progress, chunkIndex, credentials } = opts;
-    const counted = (attempt) => policy.retries !== void 0 ? `(${attempt}/${policy.retries})` : `(retry ${attempt})`;
     return retrying(async () => {
       for (; ; ) {
         if (signal.aborted) throw signal.reason;
@@ -17175,12 +17174,8 @@ var DropgateClient = class {
       signal,
       random: (length) => this._crypto.randomBytes(length),
       // While it waits, the snapshot gives when the server stops waiting for the upload.
-      waiting: ({ attempt, remainingMs }) => progress({
-        phase: "retry-wait",
-        text: `Chunk upload failed. Retrying in ${(remainingMs / 1e3).toFixed(1)}s... ${counted(attempt)}`,
-        deadline: window.end
-      }),
-      retrying: (attempt) => progress({ phase: "retry", text: `Chunk upload failed. Retrying now... ${counted(attempt)}` }),
+      waiting: () => progress({ phase: "retry-wait", text: "Reconnecting\u2026", deadline: window.end }),
+      retrying: () => progress({ phase: "retry", text: "Reconnecting\u2026" }),
       expired: unreachableTooLong
     });
   }

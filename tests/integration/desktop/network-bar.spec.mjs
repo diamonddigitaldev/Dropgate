@@ -299,7 +299,7 @@ test('18.17: every sentence that names the OS names the one it runs on: the adap
     const window = await app.window();
     await openNetwork(window);
     await barSwitch(window).check();
-    await expect(window.locator('#network-interface option').first()).toHaveText(`Any interface (as ${OS} chooses)`);
+    await expect(window.locator('#network-interface option').first()).toHaveText(`Any interface (As ${OS} chooses)`);
     await expect(window.locator('#network-interface-help')).toHaveText(`${OS} chooses the adapter for each connection.`);
     await expect(window.locator('#network-interface-note')).toContainText(`Dropgate doesn't use ${OS === 'Windows' ? "Windows'" : "Linux's"} proxy settings`);
     await expect(window.locator('#connection-status .kit-status-text')).toHaveAttribute('title', `Connected. ${OS} chooses the adapter.`);

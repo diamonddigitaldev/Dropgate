@@ -60,7 +60,7 @@ test.describe('on a server that keeps files up to 24 hours and allows up to 5 do
         const downloads = dialog.getByLabel('Max downloads');
         const apply = dialog.getByRole('button', { name: 'Apply', exact: true });
         expect(await optionsOf(unit), 'the units, Unlimited greyed out').toEqual([
-            ['minutes', 'Minutes', false], ['hours', 'Hours', false], ['days', 'Days', false], ['unlimited', 'Unlimited (not allowed by the server)', true],
+            ['minutes', 'Minutes', false], ['hours', 'Hours', false], ['days', 'Days', false], ['unlimited', 'Unlimited (Not allowed by the server)', true],
         ]);
         await expect(lifetime).toHaveValue('24');
         await expect(unit).toHaveValue('hours');

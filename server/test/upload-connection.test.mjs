@@ -11,9 +11,9 @@ let changes;
 let connection;
 
 const DEADLINE = 300_000;
-const piece = () => ({ status: 'uploading', phase: 'chunk', deadline: null, text: 'Uploading chunk 2 of 9...' });
-const wait = () => ({ status: 'uploading', phase: 'retry-wait', deadline: DEADLINE, text: 'Chunk upload failed. Retrying in 1.0s...' });
-const retry = () => ({ status: 'uploading', phase: 'retry', deadline: DEADLINE, text: 'Chunk upload failed. Retrying now...' });
+const piece = () => ({ status: 'uploading', phase: 'chunk', deadline: null, text: 'Uploading chunk 2 of 9…' });
+const wait = () => ({ status: 'uploading', phase: 'retry-wait', deadline: DEADLINE, text: 'Reconnecting…' });
+const retry = () => ({ status: 'uploading', phase: 'retry', deadline: DEADLINE, text: 'Reconnecting…' });
 const settled = () => new Promise((resolve) => { setImmediate(resolve); });
 const says = (snapshot) => connection.follow(snapshot).reconnecting;
 /** The server's answer to the last time it was asked. */
@@ -117,11 +117,11 @@ test('a pause that fails, told over and over in the same phase, asks nothing mor
     says(piece());
     says(wait());
     says(retry());
-    assert.equal(says({ ...retry(), text: 'Pausing...' }), true);
-    for (let i = 0; i < 20; i++) assert.equal(says({ ...retry(), text: 'Pausing failed. Retrying in 1.0s...' }), true);
+    assert.equal(says({ ...retry(), text: 'Pausing…' }), true);
+    for (let i = 0; i < 20; i++) assert.equal(says({ ...retry(), text: 'Pausing failed. Retrying in 1.0s…' }), true);
     assert.equal(asked.length, 1);
     assert.equal(asked[0].signal.aborted, true);
-    assert.equal(says({ ...retry(), status: 'paused', text: 'Paused.' }), false);
+    assert.equal(says({ ...retry(), status: 'paused', text: 'Paused' }), false);
 });
 
 test('a piece sent again is timed from when its try began, only if the server answered soon after', async () => {
@@ -146,7 +146,7 @@ test('the finish: a deadline left from the last piece says nothing, and a new on
     says(piece());
     says(wait());
     says(retry());
-    const finishing = { status: 'completing', phase: 'complete', deadline: DEADLINE, text: 'Finalising upload...' };
+    const finishing = { status: 'completing', phase: 'complete', deadline: DEADLINE, text: 'Finishing…' };
     assert.equal(says(finishing), false);
     assert.equal(says({ ...finishing, deadline: DEADLINE + 5 }), true);
     assert.equal(asked.length, 1);

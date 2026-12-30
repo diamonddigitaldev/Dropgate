@@ -243,7 +243,7 @@ test('an admin manages accounts and invites with the web admin page off', async 
     await press(list, 'New Invite');
     const form = window.getByRole('dialog', { name: 'New Invite' });
     await expect(form.getByRole('radio', { name: 'User' })).toBeChecked();
-    await form.getByLabel('Name (optional)').fill('  Ada  ');
+    await form.getByLabel('Name (Optional)').fill('  Ada  ');
     await form.getByRole('radio', { name: 'Admin' }).check();
     await press(form, 'Make Invite');
     const ready = window.getByRole('dialog', { name: 'Invite Ready' });

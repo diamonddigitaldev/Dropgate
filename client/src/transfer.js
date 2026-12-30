@@ -1,4 +1,5 @@
 import { DropgateClient, DropgateError, lifetime } from './dropgate-core.js';
+import { followConnection } from './upload-connection.js';
 
 // The transfer window's page: hidden, sandboxed, in a session of its own, with
 // no bridge but window.engine (transfer-preload.js). It runs core, holds every
@@ -346,12 +347,25 @@ const finished = new Map();
  */
 const links = new Map();
 
-/** What main hears of a snapshot: core's own fields, which never name a file or hold a key. */
+/** What main hears of a snapshot: core's own fields, which never name a file or hold a key, and whether it's reconnecting. */
 const SNAPSHOT_FIELDS = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline'];
-const pick = (snapshot) => Object.fromEntries(SNAPSHOT_FIELDS.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]]));
+const pick = (snapshot, reconnecting) => ({ ...Object.fromEntries(SNAPSHOT_FIELDS.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]])), reconnecting });
 
 /** A change of step goes to main at once; progress alone at most every UPDATE_EVERY_MS. */
-const stepOf = ({ status, phase, text, canPause, deadline, fileIndex }) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex]);
+const stepOf = ({ status, phase, text, canPause, deadline, fileIndex }, reconnecting) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex, reconnecting]);
+
+/** Whether an upload's server answers now, with nothing of the upload in the asking. A redirect is no answer: like core's requests, it's never followed. It never rejects. */
+async function serverAnswers(server, signal) {
+    try {
+        const res = await countedFetch(new URL('/api/info', server.url), { method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
+        return res.status < 500;
+    } catch {
+        return false;
+    }
+}
+
+/** A download is reconnecting while core gives a deadline: it's paused with one too. */
+const downloadConnection = { follow: ({ status, deadline }) => ({ reconnecting: status === 'downloading' && typeof deadline === 'number' }) };
 
 /**
  * Why a transfer failed, for main: core's reason, its code, and whether the
@@ -367,13 +381,16 @@ const failure = (error, begun) => ({
  * Follow a transfer that has started in core: main hears each snapshot, and
  * its one outcome, then `done` is given it. Once core says an upload is
  * uploading, its server has taken its start (core's status after its POST is
- * answered), and it has begun.
+ * answered), and it has begun. Given an upload's server, that's asked whether
+ * it's back while the upload is reconnecting (upload-connection.js).
  */
-async function follow(id, operation, done) {
-    const transfer = { operation, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null }, begun: false };
+async function follow(id, operation, done, server = null) {
+    const transfer = { operation, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null }, begun: false, reconnecting: false };
+    const connection = server ? followConnection({ ask: (signal) => serverAnswers(server, signal), changed: () => report(operation.snapshot) }) : downloadConnection;
     running.set(id, transfer);
     const report = (snapshot) => {
         if (!['initializing', 'failed', 'cancelled'].includes(snapshot.status)) transfer.begun = true;
+        transfer.reconnecting = connection.follow(snapshot).reconnecting;
         send(id, transfer, snapshot);
     };
     report(operation.snapshot);
@@ -409,7 +426,7 @@ engine.onUpload(async ({ id, server, options, files }) => {
     await follow(id, operation, (value) => {
         finished.set(id, { server, upload: value.id, manageToken: value.manageToken });
         engine.finished(id, { status: 'success', link: value.downloadUrl });
-    });
+    }, server);
 });
 
 // A download's link: read its list of files from its server, with no lease,
@@ -459,18 +476,19 @@ engine.onDownload(async ({ id, output, files, asZip }) => {
 
 /** Tell main where a transfer is: a new step at once, progress alone at most every UPDATE_EVERY_MS. */
 function send(id, transfer, snapshot, { now = false } = {}) {
-    const { status, text, deadline } = snapshot;
-    // Paused, the server holds it until its deadline, and nothing resumes it but Resume.
+    const { status, canPause, deadline } = snapshot;
+    // Paused, the server holds it until its deadline, and nothing resumes it but Resume. Core lets a paused one
+    // pause again, but not while it's still asking the server to resume it.
     if (status !== 'paused') warnBeforeDeadline(id, transfer, null);
-    if (status === 'paused' && text === 'Paused.' && deadline) warnBeforeDeadline(id, transfer, deadline);
+    if (status === 'paused' && canPause && deadline) warnBeforeDeadline(id, transfer, deadline);
 
-    const step = stepOf(snapshot);
+    const step = stepOf(snapshot, transfer.reconnecting);
     clearTimeout(transfer.trailing);
     const wait = transfer.lastSent + UPDATE_EVERY_MS - Date.now();
     if (now || step !== transfer.sent || wait <= 0) {
         transfer.sent = step;
         transfer.lastSent = Date.now();
-        engine.update(id, pick(snapshot));
+        engine.update(id, pick(snapshot, transfer.reconnecting));
     } else {
         transfer.trailing = setTimeout(() => send(id, transfer, transfer.operation.snapshot, { now: true }), wait);
     }

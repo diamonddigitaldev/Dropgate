@@ -54,11 +54,11 @@ test('every title is Title Case, and no notification carries anything but counts
 });
 
 test('the tray says how many are going, in Title Case between bullets', () => {
-    assert.equal(countsLine({ running: 2, paused: 1, queued: 1 }), '2 Uploading • 1 Paused • 1 Queued');
+    assert.equal(countsLine({ running: 2, paused: 1, queued: 1 }), '2 Uploading · 1 Paused · 1 Queued');
     assert.equal(countsLine({ running: 1, paused: 0, queued: 0 }), '1 Uploading');
     assert.equal(countsLine({ running: 0, paused: 0, queued: 0 }), 'Nothing Running');
-    assert.equal(countsLine({ running: 3, paused: 0, queued: 1, downloading: 2 }), '1 Uploading • 2 Downloading • 1 Queued');
-    assert.equal(countsLine({ running: 1, paused: 1, queued: 0, downloading: 1 }), '1 Downloading • 1 Paused');
+    assert.equal(countsLine({ running: 3, paused: 0, queued: 1, downloading: 2 }), '1 Uploading · 2 Downloading · 1 Queued');
+    assert.equal(countsLine({ running: 1, paused: 1, queued: 0, downloading: 1 }), '1 Downloading · 1 Paused');
 });
 
 test('a download ending is told of as its own, with no link, and never its name or its folder', () => {
