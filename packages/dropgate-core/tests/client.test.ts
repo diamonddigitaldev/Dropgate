@@ -2289,8 +2289,13 @@ describe('client.hosted.open()', () => {
     const server = fakeServer();
     await threeFiles(server, false);
     let answers = 0;
-    // The first request for the bytes gets no answer.
-    server.answer(CONTENT, async (init) => (answers++ === 0 ? noAnswer(init) : (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!));
+    const refused = gate();
+    // The first request for the bytes is refused, once its download is cancelled.
+    server.answer(CONTENT, async (init) => {
+      if (answers++ > 0) return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+      await refused.promise;
+      return new Response(null, { status: 503 });
+    });
     const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
     const taking = opened.download({ files: [0], sink: recordingSink().sink });
     await expect.poll(() => server.takes()).toBe(1);
@@ -2300,11 +2305,42 @@ describe('client.hosted.open()', () => {
 
     taking.cancel();
     expect(codeOf(await taking.result)).toBe('cancelled');
+    refused.open();
     expect(codeOf(await waiting.result)).toBe('completed');
     expect(server.takes(), 'the second took it').toBe(2);
     expect(server.given).toHaveLength(1);
     await opened.close();
     expect(server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
+  });
+
+  it('a download cancelled while it takes the lease leaves it to the others, which are one download; closed meanwhile, it is released', async () => {
+    for (const closing of [false, true]) {
+      const server = fakeServer();
+      await threeFiles(server, false);
+      const answered = gate();
+      let answers = 0;
+      server.answer(CONTENT, async (init) => {
+        const res = (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+        if (answers++ === 0) await answered.promise;
+        return res;
+      });
+      const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
+      const taking = opened.download({ files: [0], sink: recordingSink().sink });
+      await expect.poll(() => server.takes()).toBe(1);
+      const waiting = opened.download({ files: [1], sink: recordingSink().sink });
+      taking.cancel();
+      expect(codeOf(await taking.result)).toBe('cancelled');
+      if (closing) await opened.close();
+      answered.open();
+      expect(codeOf(await waiting.result)).toBe(closing ? 'cancelled' : 'completed');
+      expect(server.takes(), 'no other lease').toBe(1);
+      if (!closing) {
+        expect(server.paths(), 'not released under the one using it').not.toContain(RELEASE);
+        await opened.close();
+      }
+      await expect.poll(() => server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
+      expect(server.given).toHaveLength(1);
+    }
   });
 
   it('close() cancels its downloads still running, then releases the lease; after it, a download is refused', async () => {

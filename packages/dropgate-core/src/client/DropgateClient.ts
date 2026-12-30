@@ -467,8 +467,12 @@ interface DownloadSource {
     pause(baseUrl: string, taken: TakenLease, run: LeaseRun): Promise<number | null>;
     /** The download goes on: the lease is renewed, which ends its pause. */
     resume(baseUrl: string, taken: TakenLease, run: LeaseRun): Promise<void>;
-    /** The download has ended, however it ended, paused or not: `taken` is null if it never had a lease. */
-    done(baseUrl: string, taken: TakenLease | null, run: LeaseRun | null, paused: boolean): Promise<void>;
+    /**
+     * The download has ended, however it ended, paused or not: `taken` is null
+     * if it never had a lease. Stopped while its first request was taking one,
+     * `unheard` gives that lease once the answer comes, or null.
+     */
+    done(baseUrl: string, taken: TakenLease | null, run: LeaseRun | null, paused: boolean, unheard: Promise<TakenLease | null> | null): Promise<void>;
   };
 }
 
@@ -1436,8 +1440,9 @@ export class DropgateClient {
         took: () => { },
         pause: (baseUrl, taken, run) => this._pauseLease(baseUrl, taken, run),
         resume: (baseUrl, taken, run) => this._renewLease(baseUrl, taken, run),
-        done: async (baseUrl, taken) => {
+        done: async (baseUrl, taken, _run, _paused, unheard) => {
           if (taken) void this._releaseLease(baseUrl, taken.lease);
+          else void unheard?.then((got) => (got ? this._releaseLease(baseUrl, got.lease) : undefined));
         },
       },
     });
@@ -1642,14 +1647,18 @@ export class DropgateClient {
       },
       // Downloads share the lease: only close() releases it. The last one
       // running to end, with another paused, leaves the lease paused.
-      done: async (_leaseUrl, taken, run, wasPaused) => {
+      done: async (_leaseUrl, taken, run, wasPaused, unheard) => {
         if (wasPaused) {
           if (run) paused.delete(run);
           return;
         }
         active--;
-        // Its first request was taking the lease and ended without it: another download's request tries.
-        if (!taken) return settleTaking(null);
+        if (!taken) {
+          // Its first request was taking the lease: the others have it once it's answered, or another's request tries.
+          if (unheard) void unheard.then((got) => (got ? shared.took(got) : settleTaking(null)));
+          else settleTaking(null);
+          return;
+        }
         if (active === 0 && paused.size > 0 && lease === taken && !closed) await pauseLease(taken, null);
       },
     };
@@ -1716,6 +1725,8 @@ export class DropgateClient {
     // What the lease's pause and resume run with, and whether this download is paused.
     let leaseRun: LeaseRun | null = null;
     let paused = false;
+    // Stopped while its first request was taking the lease: the lease, once that's answered.
+    let unheard: Promise<TakenLease | null> | null = null;
     // The sink being written, to abort if the download doesn't complete.
     let open: SinkWriter | null = null;
 
@@ -1941,10 +1952,14 @@ export class DropgateClient {
                 signal: heard?.signal ?? waitSignal,
               }), waitSignal));
               // From here it stops with the wait, as any other does.
-              if (heard) waitSignal.addEventListener('abort', () => heard.stop(waitSignal.reason), { once: true });
+              if (heard) {
+                const stop = () => heard.stop(waitSignal.reason);
+                if (waitSignal.aborted) stop();
+                else waitSignal.addEventListener('abort', stop, { once: true });
+              }
               heard?.done();
             } catch (err) {
-              if (heard && asking && pausing.signal.aborted) void this._releaseUnheard(baseUrl, asking, heard);
+              if (heard && asking && pausing.signal.aborted) unheard = this._unheardLease(asking, heard);
               else {
                 heard?.done();
                 heard?.stop(err);
@@ -2128,7 +2143,7 @@ export class DropgateClient {
       await open?.abort(downloadSignal.aborted ? downloadSignal.reason : err);
       throw toDropgateError(err, 'CONNECTION_LOST');
     } finally {
-      if (taken || takesLease) await o.how.lease.done(baseUrl, taken, leaseRun, paused);
+      if (taken || takesLease) await o.how.lease.done(baseUrl, taken, leaseRun, paused, unheard);
     }
   }
 
@@ -2145,15 +2160,18 @@ export class DropgateClient {
     } catch { /* The lease runs out by itself. */ }
   }
 
-  /** Releases the lease of a download stopped before the answer that names it, once that comes. None of its bytes are read. */
-  private async _releaseUnheard(baseUrl: string, asking: Promise<Response>, heard: HeardOut): Promise<void> {
+  /** The lease of a download stopped before the answer that names it, once that comes, or null. None of its bytes are read. */
+  private async _unheardLease(asking: Promise<Response>, heard: HeardOut): Promise<TakenLease | null> {
     try {
       const res = await asking;
-      const lease = res.ok ? res.headers.get('Dropgate-Lease') : null;
-      if (lease) await this._releaseLease(baseUrl, lease);
-    } catch { /* No answer: a lease the server gave runs out by itself. */ }
-    heard.done();
-    heard.stop();
+      return res.ok ? leaseFrom(res, this.base64) : null;
+    } catch {
+      // No answer: a lease the server gave runs out by itself.
+      return null;
+    } finally {
+      heard.done();
+      heard.stop();
+    }
   }
 
   /**
