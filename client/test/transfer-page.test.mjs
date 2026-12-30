@@ -1,7 +1,9 @@
 // The transfer window's page (src/transfer.js), with a stand-in for core and
 // for main (helpers/transfer-page.mjs):
 // - a transfer cancelled at any step from the moment the page is told of it
-//   ends cancelled, once, with nothing of it left going.
+//   ends cancelled, once, with nothing of it left going;
+// - quitting tells a direct transfer's other device, and waits for what the
+//   server is still to be told of an upload.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -141,6 +143,30 @@ test('files offered are taken into the output main granted, or turned down; file
     assert.equal(failed.op.cancelled, true);
     const [[, { status, message }]] = failed.page.all('finished');
     assert.deepEqual([status, message], ['error', "The file couldn't be saved."]);
+});
+
+test('quitting waits for an upload its server is still starting to be dropped there', async (t) => {
+    const body = deferred();
+    const asked = [];
+    t.mock.method(globalThis, 'fetch', async (_url, { method }) => {
+        asked.push(method);
+        return new Response(method === 'POST' ? new ReadableStream({ start: (stream) => { body.promise.then(() => { stream.enqueue(new TextEncoder().encode('{}')); stream.close(); }); } }) : null);
+    });
+    const page = await transferPage();
+    page.send('Upload', { id: randomUUID(), server: SERVER, options: OPTIONS, files: FILES });
+    await settled();
+    // As core does it: what the server started is dropped once its answer has been read.
+    const { fetchFn } = page.clients.at(-1).options;
+    const dropped = fetchFn(SERVER.url, { method: 'POST' }).then((answer) => answer.text()).then(() => fetchFn(SERVER.url, { method: 'DELETE' }));
+    await settled();
+    page.send('Quit', { call: 'quit' });
+    await settled();
+    assert.deepEqual(page.all('answer'), [], 'the answer is still on its way');
+    body.resolve();
+    await dropped;
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    assert.deepEqual(asked, ['POST', 'DELETE']);
+    assert.deepEqual(page.all('answer'), [['quit', {}]]);
 });
 
 test('quitting tells a direct transfer\'s other device the app closed, whatever its step, and waits for every one', async () => {

@@ -508,6 +508,17 @@ test('a direct transfer paused gives its place up, and resumed by either device 
     assert.deepEqual([transfers.get(id).state, view(transfers.get(id)).peerAway], ['running', true]);
 });
 
+test("Share with Dropgate's own object stays on its upload to the end, and never reaches the page", () => {
+    const { transfers } = registry();
+    const share = { notice: { close() {} } };
+    const { id } = transfers.add({ owner: null, share, files: [{ path: '/secret/plans.bin', name: 'plans.bin', size: 1 }], options: OPTIONS });
+    assert.equal(view(transfers.get(id)).share, null);
+    transfers.start(id, SERVER);
+    const card = transfers.ended(id, { status: 'success', link: 'https://dropgate.test/abc' });
+    assert.equal(card.share, share, 'main ends the share by it');
+    assert.equal(view(card).share, null);
+});
+
 test('what a direct send gives out is on its card only until a recipient is accepted, or it ends', () => {
     const { transfers } = registry();
     const id = sendDirect(transfers);

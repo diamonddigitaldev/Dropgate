@@ -200,13 +200,18 @@ const keyOf = (server) => `${server.allowInsecure ? 'insecure' : 'secure'} ${ser
 /**
  * Every request core has going, so quitting can wait for them: a cancelled
  * upload tells its server as it ends, and the request that does isn't part of
- * its outcome.
+ * its outcome. A POST counts until core has read its answer, which is short:
+ * an upload cancelled as its server starts it is dropped only once that answer
+ * has said which it is.
  */
 const requests = new Set();
 function countedFetch(input, init) {
     const request = fetch(input, init);
-    requests.add(request);
-    request.then(() => requests.delete(request), () => requests.delete(request));
+    const counted = init?.method === 'POST'
+        ? request.then((answer) => answer.clone().text()).then(() => new Promise((resolve) => { setTimeout(resolve); }))
+        : request;
+    requests.add(counted);
+    counted.then(() => requests.delete(counted), () => requests.delete(counted));
     return request;
 }
 

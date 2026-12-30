@@ -760,6 +760,8 @@ async function connectByCode(owner, { server, host: serverHost, code }) {
     // Offered as it was cancelled: it goes, and its end is nobody's to hear.
     if (answer.files) host.cancel(id);
     else stopped.delete(id);
+    // The app may have waited only for this.
+    if (wanted) settle();
     if (why) return why;
     if (answer.status === 'error') return { message: answer.message, ...(answer.code ? { code: answer.code } : {}) };
     return { cancelled: true, ...(answer.by ? { by: answer.by } : {}) };
@@ -1176,7 +1178,7 @@ function runTransfer(card) {
 /**
  * A direct transfer starts: a send opens on its server, and a download's link
  * connects to its sender, whose files are then offered. Core's own settings
- * hold for each. With an adapter chosen the transfer window never hears of it.
+ * hold for each. With an adapter chosen the transfer window isn't told to start.
  */
 function runDirect(card) {
     const { id } = card;
@@ -1587,10 +1589,10 @@ const staysInTray = () => process.platform === 'linux' && transfers.list().some(
  * to the tray, as it would have when it closed, unless it stays there for its
  * links (staysInTray()). A link just copied reaches the
  * clipboard first, and what arrives meanwhile, such as another share, goes
- * ahead: the app isn't quitting yet.
+ * ahead: the app isn't quitting yet. Nor is it while it connects by a code.
  */
 function settle() {
-    if (quitting || going()) return;
+    if (quitting || going() || codeTry) return;
     if (copies.size > 0) {
         Promise.all(copies).then(settle);
         return;

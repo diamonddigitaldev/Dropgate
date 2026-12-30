@@ -36,7 +36,7 @@ const { randomUUID } = require('crypto');
 // running, even with every place taken: it counts in them from then, so the
 // queued wait for it. Paused, it gives its place up, and resumed by either
 // device it runs at once, as the other one won't wait for a place here. Its
-// link and code, on the side that sends, are here (share) only until a
+// link and code, on the side that sends, are here (gives) only until a
 // recipient is accepted; a download's link never is.
 //
 // It runs nothing itself: `start` and `resume` hand a transfer to the
@@ -57,7 +57,7 @@ const ENDED_AS = Object.freeze({ success: 'done', error: 'failed', cancelled: 'c
 const isDirect = (card) => card.mode === 'direct' || card.direct === true;
 
 /** What a direct transfer has of its own that a new try starts without. */
-const DIRECT_FRESH = Object.freeze({ offered: false, accepted: false, share: null, assurance: null, endedBy: null, declined: false });
+const DIRECT_FRESH = Object.freeze({ offered: false, accepted: false, gives: null, assurance: null, endedBy: null, declined: false });
 
 /**
  * The state a direct transfer's snapshot puts it in: sharing until it's
@@ -240,7 +240,7 @@ class Transfers {
     shared(id, share) {
         const card = this.#cards.get(id);
         if (!card || card.kind !== 'upload' || card.state !== 'sharing') return;
-        card.share = share && { ...share };
+        card.gives = share && { ...share };
         this.changed(card);
     }
 
@@ -281,7 +281,7 @@ class Transfers {
         if (isDirect(card)) {
             const state = directState(card, snapshot);
             // A recipient accepted: the link and code are nobody else's to use.
-            if (state !== 'sharing') card.share = null;
+            if (state !== 'sharing') card.gives = null;
             this.#set(card, state, { always: true, progress });
             if (state === 'paused') this.#pump();
             return;
@@ -374,7 +374,7 @@ class Transfers {
         // A finished upload's manage token stays in the transfer window, for its Delete.
         card.deletable = outcome.status === 'success' && card.kind === 'upload' && !isDirect(card);
         // A direct one's: nothing left to give out, how sure it is of the files, and whether the other device ended it.
-        card.share = null;
+        card.gives = null;
         card.assurance = outcome.assurance ?? null;
         card.endedBy = outcome.by ?? null;
         card.declined = outcome.declined === true;
@@ -670,7 +670,7 @@ function view(card) {
             asking: Boolean(card.ask),
             // How it goes, and while a direct one waits for its recipient, what to give them.
             mode: card.mode,
-            share: card.share ? { ...card.share } : null,
+            share: card.gives ? { link: card.gives.link, code: card.gives.code, codeState: card.gives.codeState, lastTry: card.gives.lastTry } : null,
             signingIn: card.signingIn === true,
         } : {}),
         // A download's: its server's host, whether it's encrypted (once read), where it's saved, the files it

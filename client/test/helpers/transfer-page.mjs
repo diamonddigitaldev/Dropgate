@@ -66,6 +66,8 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
     const told = [];
     /** Every operation and call the page made of core, in order. */
     const operations = [];
+    /** Every client the page made, with its options. */
+    const clients = [];
     /** What a test puts in the way of core's calls, by name: each is awaited before the call goes on. */
     const holds = {};
     const heard = {};
@@ -81,6 +83,7 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
     class DropgateClient {
         constructor(options) {
             this.options = options;
+            clients.push(this);
             this.server = { baseUrl: options.server, connect: async () => ({ serverVersion: '4.0.0', serverInfo: null, dgup: { compatible: true, message: '' } }) };
             this.hosted = {
                 upload: (opts) => started('upload', opts, { status: 'initializing', deadline: null }),
@@ -161,7 +164,7 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
     }
 
     return {
-        told, operations, holds,
+        told, operations, clients, holds,
         /** Main sends the page work: `send('Upload', {…})`. */
         send: (what, work) => { heard[`on${what}`](work); },
         /** What the page told main by one method: each one's arguments. */

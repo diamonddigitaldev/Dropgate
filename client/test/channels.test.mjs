@@ -289,7 +289,7 @@ test('transfer:add-upload takes handles this window holds, and nothing else: its
         mode: 'standard',
         offered: false,
         accepted: false,
-        share: null,
+        gives: null,
         assurance: null,
         endedBy: null,
         declined: false,
@@ -1432,14 +1432,20 @@ test('a direct receive\'s messages are checked both ways: its link kept there un
     assert.deepEqual(sent(ENGINE.DIRECT_LINK), { id, link: DIRECT_LINK });
     await assert.rejects(host.directConnect(randomUUID(), {}), /Paste the link again\./, 'a link that was never handed over');
 
+    // An offer or an end that can't be read fails its connecting: nothing waits on it for good.
+    const files = [{ name: 'a.bin', size: 1 }, { name: 'b.bin', size: 2 }];
+    for (const unread of [
+        undefined, {}, { files: [] }, { files, link: DIRECT_LINK }, { files, encrypted: true }, { files: [{ name: 'a.bin', size: -1 }] }, { files: [{ ...files[0], path: FILE }] },
+        { message: 'No.' }, { status: 'success', assurance: 'saved' }, { status: 'error' }, { status: 'cancelled', by: 'someone', declined: false },
+    ]) {
+        const trying = host.directConnect(randomUUID(), {}, { server: SERVER, code: 'ABCD-1234' });
+        await refusesAll(setup, ENGINE.ANSWER, page, [[sent(ENGINE.DIRECT_CONNECT).call, unread]], /Expected (the answer to a call|how an upload running finished)\./);
+        assert.equal((await trying).status, 'error', JSON.stringify(unread));
+    }
+
     const connecting = host.directConnect(id, {});
     const { call, ...asked } = sent(ENGINE.DIRECT_CONNECT);
     assert.deepEqual(asked, { id, direct: {} }, 'the link is there already');
-    const files = [{ name: 'a.bin', size: 1 }, { name: 'b.bin', size: 2 }];
-    await refusesAll(setup, ENGINE.ANSWER, page, [
-        [call], [call, {}], [call, { files: [] }], [call, { files, link: DIRECT_LINK }], [call, { files, encrypted: true }], [call, { files: [{ name: 'a.bin', size: -1 }] }], [call, { files: [{ ...files[0], path: FILE }] }],
-        [call, { message: 'No.' }], [call, { status: 'success', assurance: 'saved' }], [call, { status: 'error' }], [call, { status: 'cancelled', by: 'someone', declined: false }],
-    ], /Expected (the answer to a call|how an upload running finished)\./);
     await main.invoke(ENGINE.ANSWER, page, call, { files });
     assert.deepEqual(await connecting, { files });
     assert.equal(host.keeping, false, 'connected, its link is spent');

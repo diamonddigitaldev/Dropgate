@@ -167,8 +167,8 @@ function createTransferHost({
         try {
             checked = answerOf(answer.kind, value);
         } catch (error) {
-            // A server's own answer can be refused here: what asked would wait for good.
-            if (answer.account) {
+            // A server's own answer can be refused here, or a sender's offer: what asked would wait for good.
+            if (answer.account || answer.kind === 'offer') {
                 calls.delete(call);
                 answer.reject(error);
                 idleSoon();
