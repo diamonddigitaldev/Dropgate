@@ -352,6 +352,27 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(plain.getByLabel('Max downloads')).toBeDisabled();
 });
 
+test('a saved server whose name is blank or gone is shown by its host, and the window still loads', async ({ desktop, lanUrl }) => {
+    let app = await desktop.launch();
+    let window = await app.window();
+    await desktop.setUp(window);
+    await desktop.setUp(window, { url: lanUrl });
+    await expect.poll(() => storedList(desktop).urls.length).toBe(2);
+    await app.quit();
+
+    const file = path.join(desktop.profile, 'config.json');
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    config.settings.servers[0].name = '';
+    delete config.settings.servers[1].name;
+    fs.writeFileSync(file, JSON.stringify(config));
+
+    app = await desktop.launch();
+    window = await app.window();
+    await openServers(window);
+    await expect(serverRows(window).locator('.kit-settings-card-title')).toHaveText([new URL(desktop.serverUrl).host, new URL(lanUrl).host]);
+    await expect(serverStatus(serverRow(window, desktop.serverUrl)), 'its check, made as the window opened').toHaveText(ENCRYPTED);
+});
+
 test('the profile names a saved server in config.json alone, and one only checked, or used and removed, nowhere: the app\'s own browser files hold no server\'s address', async ({ desktop, lanUrl }) => {
     const secureHost = new URL(desktop.serverUrl).host;
     const plainHost = new URL(lanUrl).host;

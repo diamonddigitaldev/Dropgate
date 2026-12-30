@@ -1393,7 +1393,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const button of [up, down]) button.classList.replace('icon-btn', 'kit-icon-button');
             const card = kit.ui.settingsCard({
                 icon: 'dns',
-                title: savedById(id).name,
+                title: titleOf(savedById(id)),
                 summary: [address, status.element, limitsLine],
                 body: [heading, fields, fallback.element, account.element],
                 footer: [test, makeDefault, up, down, remove],
@@ -1504,7 +1504,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const check = saved.checks[server.id] ?? null;
                 const busy = checking.has(server.id);
                 const isDefault = server.id === defaultSaved()?.id;
-                card.set({ icon: plainHttpOf(server.url) ? 'lan' : 'dns', title: server.name, badge: isDefault ? 'Default' : '' });
+                card.set({ icon: plainHttpOf(server.url) ? 'lan' : 'dns', title: titleOf(server), badge: isDefault ? 'Default' : '' });
                 address.textContent = server.url;
                 address.title = server.url;
                 const state = busy ? { items: ['Checking…'], tone: 'running' } : serverState(server, check);
@@ -1932,8 +1932,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         // nobody has used, as the web UI's Accounts view has them. The kit shows
         // one dialog at a time, so New Invite, Rename and Remove close the list,
         // and it opens again after; what they ask of the server is asked from the
-        // list, one request at a time, and what went wrong is said there too, as
-        // toasts are behind a dialog.
+        // list, one request at a time, and what went wrong is said there too, where
+        // it stays until the next.
 
         /** Whether an admin is signed in to a saved server, as far as main knows. */
         const isAdmin = (id) => saved.signIns[id]?.role === 'admin';
@@ -2427,6 +2427,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 dialog.close(answer.server.id);
                 if (before.has(answer.server.id)) kit.ui.toast(`${answer.server.name} is saved already.`, { type: 'info' });
             });
+        }
+
+        /** A server's name on its card, which must have one: its host, if its saved name is blank or gone. */
+        function titleOf(server) {
+            return String(server.name || hostName(server.url));
         }
 
         /** An address's host, as the client reads it (one with no scheme is HTTPS): a server's name until it gives its own. */
