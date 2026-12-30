@@ -190,26 +190,26 @@ const onlyReleased = (versions, releases) => versions.filter((v) => releases.som
  * @param {{ versions: string[], tags: Record<string, string> }} npm
  * @param {{ now: number, justReleased?: string }} options
  * @returns {{ problems: { problem: string, fix?: string }[], waiting: string[], replaced: string[] }}
- *   replaced: releases that aren't on npm, and that a newer release has replaced, even if that isn't on npm yet
- *   either. Approving both could move the tag back.
+ *   replaced: releases that never reached npm, and that a newer version has replaced. One can't be staged
+ *   again, and approving it would move its tag back.
  */
 export function checkNpm(releases, { versions, tags }, options) {
     const released = onlyReleased(versions, releases);
     const ours = releases.filter((r) => compare(r.version, FIRST_PACKAGE) >= 0 && !NOT_ON_NPM.has(r.version));
     const { waiting, missing } = findMissing(ours, (v) => versions.includes(v), options);
-    const newestOnes = channelTags([...released, ...ours.map((r) => r.version)]);
-    const isReplaced = (v) => newestOnes[kindOf(v)] !== v;
+    const isReplaced = (v) => channelTags([...released, v])[kindOf(v)] !== v;
     // The version that has to be there is a problem even so.
     const isExcused = (v) => isReplaced(v) && v !== options.justReleased;
     return {
         waiting: waiting.filter((v) => !isReplaced(v)),
         replaced: [...waiting, ...missing].filter(isExcused),
         problems: [
-            ...missing.filter((v) => !isExcused(v)).map((v) => ({
+            // Oldest first, the order to approve them in: the other way round, a tag would move back.
+            ...missing.filter((v) => !isExcused(v)).sort(compare).map((v) => ({
                 problem: `${v} is released, but isn't on npm.`,
                 fix: isReplaced(v)
-                    ? 'A newer release has replaced it. If it\'s staged, reject it.'
-                    : 'If it\'s staged, approve it on npmjs.com. If it was given up on, add it to NOT_ON_NPM in release-tags.mjs.',
+                    ? 'A newer version has replaced it. If it\'s staged, reject it.'
+                    : 'If it\'s staged, approve it on npmjs.com, before any newer one. If it was given up on, add it to NOT_ON_NPM in release-tags.mjs.',
             })),
             ...wrongNpmTags(tags, released),
         ],
@@ -346,7 +346,7 @@ export async function check(which, { justReleased, wait = 0 } = {}) {
         console.log(`${registry.name}:${problems.length || waiting.length ? '' : ' every tag is right.'}`);
         for (const { problem, fix } of problems) console.log(`  ${problem}${fix ? `\n      ${fix}` : ''}`);
         for (const version of waiting) console.log(`  ${version} was released under a day ago and isn't there yet, so its tags weren't checked.`);
-        for (const version of replaced) console.log(`  ${version} isn't there, and a newer release has replaced it. If it's still staged, reject it.`);
+        for (const version of replaced) console.log(`  ${version} never got there, and a newer version has. If it's still staged, reject it.`);
         if (problems.length) right = false;
     }
     return right;

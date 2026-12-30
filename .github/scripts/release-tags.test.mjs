@@ -218,11 +218,11 @@ test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn
     const named = checkNpm(releases(RELEASED), { versions: RELEASED.filter((v) => v !== '3.0.12'), tags: right }, { now: NOW, justReleased: '3.0.12' });
     assert.deepEqual(problems(named), ['3.0.12 is released, but isn\'t on npm.']);
     assert.match(fixes(named)[0], /reject it/);
-    // Two staged, and neither approved: only the newer one should be.
-    const both = onNpm(right, RELEASED, releases([...RELEASED, '4.0.0-alpha.5', '4.0.0-alpha.6']));
-    assert.deepEqual(problems(both), ['4.0.0-alpha.6 is released, but isn\'t on npm.']);
-    assert.match(fixes(both)[0], /approve it/);
-    assert.deepEqual(both.replaced, ['4.0.0-alpha.5']);
+    // Two staged, and neither approved: the older one goes first, whatever GitHub's order.
+    const both = onNpm(right, RELEASED, releases(['4.0.0-alpha.6', '4.0.0-alpha.5', ...RELEASED]));
+    assert.deepEqual(problems(both), ['4.0.0-alpha.5 is released, but isn\'t on npm.', '4.0.0-alpha.6 is released, but isn\'t on npm.']);
+    assert.match(fixes(both)[0], /approve it on npmjs\.com, before any newer one/);
+    assert.deepEqual(both.replaced, []);
     // 2.0.0 was released before core went on npm.
     assert.deepEqual(problems(onNpm(right, RELEASED, releases(['2.0.0', ...RELEASED]))), []);
 

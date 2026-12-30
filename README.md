@@ -175,7 +175,7 @@ node .github/scripts/release-tags.mjs check --released 4.0.0-alpha.1
 > A release made by hand isn't finished until this passes with its version named.
 
 > [!WARNING]
-> Reject an older staged version of core before approving a newer one. Approving the older one later would move its tag back.
+> Approve or reject an older staged version of core before approving a newer one. Approving the older one later would move its tag back.
 
 ### Source archives
 

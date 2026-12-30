@@ -729,7 +729,7 @@ jobs:
               echo
             fi
             echo "Then check them all: node .github/scripts/release-tags.mjs check npm --released $TAG"
-            echo "If an older version is still staged, reject it first. Approving it later would move its tag back."
+            echo "If an older version is still staged, approve or reject it first. Approving it later would move its tag back."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - *npm-copies
