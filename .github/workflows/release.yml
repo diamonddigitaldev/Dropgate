@@ -18,7 +18,7 @@ name: Release
 #
 # A release can be withdrawn while it's being built, or published again. Runs of
 # one release take turns, and check-release.sh stops one just before it attaches,
-# pushes or stages anything if its release is no longer the one that's published.
+# pushes or stages anything if its release is no longer the one that started it.
 #
 # Its dry run does all of that but attach, push and publish: it lists every
 # file the release would attach, and runs npm's dry run of core's package. It
@@ -53,9 +53,11 @@ on:
 permissions:
   contents: read
 
-# Runs of one release take turns. A dry run waits for nothing.
+# Runs of one release take turns, and none that's waiting is dropped. A dry run
+# waits for nothing.
 concurrency:
   group: release-${{ github.event.release.tag_name || github.run_id }}
+  queue: max
 
 jobs:
   versions:
@@ -175,8 +177,9 @@ jobs:
           echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
             # Asked a second way, as a push would replace one that's there.
-            if docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
-              echo "Docker Hub both has and hasn't $TAG, so nothing was pushed. Run this again."
+            if second=$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1) || [[ $second != *"$IMAGE:$TAG: not found"* ]]; then
+              echo "Docker Hub isn't sure whether it has $TAG, so nothing was pushed. Run this again. It said:"
+              echo "$second"
               exit 1
             fi
             echo "The image for $TAG isn't on Docker Hub yet."
