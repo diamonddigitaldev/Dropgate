@@ -1,36 +1,339 @@
-name: Build and Publish Dropgate Server to Docker Hub
+name: Server image
+
+# Publishing a GitHub release from master pushes the server's image to Docker
+# Hub as its exact version, points the release's other tags at it, and checks
+# where every tag points. release-tags.mjs works out the tags.
+#
+# A push or pull request to master rehearses that on a registry that exists only
+# inside its run. It signs in to nothing and publishes nothing.
+#
+# Only a version 3 release's job runs in the "release" environment, which holds
+# the Docker Hub secrets and opens only to a release's tag. Version 4 has a
+# workflow of its own.
+#
+# The desktop app and @dropgate/core are released by hand. Put core on npm and
+# move its tags before publishing the release: the last job checks them. If a
+# release fails, re-run it. An exact version is pushed once, and never replaced.
+
 on:
-  [workflow_dispatch]
+  release:
+    types: [published]
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
 jobs:
-  publish_image:
+  tests:
+    name: Tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Get version from package.json
-        id: version
-        run: echo "VERSION=$(jq -r .version server/package.json)" >> $GITHUB_OUTPUT
+      # The image's Node.js.
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      # Nothing here reads the real tags.
+      - name: Test the tags a release gets
+        run: node --test --test-reporter=spec ".github/scripts/*.test.mjs"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Test the server
+        working-directory: server
+        run: |
+          npm install
+          npm test
+
+  # Any release but version 4's, so a mistyped tag, such as v3.0.15, fails here.
+  versions:
+    name: Version and branch
+    if: github.event_name == 'release' && !startsWith(github.event.release.tag_name, '4.')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+
+      # The tag must be the version itself, and its commit on master. Version 3
+      # has no pre-releases. That's read now, as a re-run keeps the old answer.
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for part in server client packages/dropgate-core; do
+            version=$(jq -r .version "$part/package.json")
+            if [ "$version" != "$TAG" ]; then echo "The release's tag is $TAG, but $part/package.json has $version."; exit 1; fi
+          done
+          prerelease=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .prerelease)
+          if [ "$prerelease" != false ] || ! [[ $TAG =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$TAG must be a stable version, and not marked as a pre-release."
+            exit 1
+          fi
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...master" --jq .status)
+          case "$status" in
+            identical|ahead) echo "Releasing $TAG from master, at $GITHUB_SHA." ;;
+            *) echo "The tag's commit, $GITHUB_SHA, isn't on master: GitHub compares them as $status."; exit 1 ;;
+          esac
+
+  # The release's own steps, on a registry inside this job. Its tags start on an
+  # older image, as Docker Hub's would.
+  rehearsal:
+    name: Rehearse the release
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      registry:
+        image: registry:3
+        ports: ['127.0.0.1:5000:5000']
+    env:
+      IMAGE: localhost:5000/dropgate-server
+      PUBLISHED: ''
+    steps:
+      - *checkout
+      - *node
+
+      - &image-tags
+        name: Work out the tags
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version server/package.json)
+          tags=$(node .github/scripts/release-tags.mjs image-tags "$version" $PUBLISHED)
+          echo "$version gets:" $tags
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - &image-labels
+        name: Work out the labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: type=raw,value=${{ steps.tags.outputs.version }}
+          labels: |
+            org.opencontainers.image.licenses=AGPL-3.0-only
+
+      - &image-qemu
+        uses: docker/setup-qemu-action@v4
+
+      # The host's network, so the rehearsal can reach its registry.
+      - &image-buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: network=host
+
+      # Both platforms, kept in the build cache only.
+      - &image-build
+        name: Build for linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=cacheonly
+
+      # Each platform's image, from that cache. linux/arm64 runs under emulation.
+      - &image-check
+        name: Check each platform's image
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx build --platform "$platform" --load -t "dropgate-server:${platform#linux/}" server/
+            bash .github/scripts/check-server-image.sh "dropgate-server:${platform#linux/}" "$platform"
+          done
+
+      - name: Put every tag on an older image
+        id: hub
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          for tag in 2 2.2 3.0 "${VERSION%%.*}" "${VERSION%.*}" latest beta alpha next; do
+            docker buildx imagetools create -t "$IMAGE:$tag" willtda/dropgate-server:3.0.13
+          done
+          echo "there=no" >> "$GITHUB_OUTPUT"
+
+      # The images just checked, from the build cache.
+      - &image-push
+        name: Push the image
+        if: steps.hub.outputs.there == 'no'
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+
+      # It must have both platforms, and the label a re-run knows it by. Each
+      # platform's image, pulled back, is checked again.
+      - &image-pushed
+        name: Check what was pushed
+        id: pushed
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          index=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}')
+          digest=$(jq -r .digest <<< "$index")
+          platforms=$(jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' <<< "$index" | sort | tr '\n' ' ')
+          echo "$IMAGE:$VERSION  $digest  $platforms"
+          commit=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Image}}' |
+            jq -r '[.[].config.Labels["org.opencontainers.image.revision"]] | unique | join(" ")')
+          if [ "$commit" != "$GITHUB_SHA" ]; then echo "Its label names commit ${commit:-unknown}, not $GITHUB_SHA."; exit 1; fi
+          for platform in linux/amd64 linux/arm64; do
+            case " $platforms" in *" $platform "*) ;; *) echo "It has no $platform image."; exit 1 ;; esac
+            docker pull -q --platform "$platform" "$IMAGE@$digest"
+            bash .github/scripts/check-server-image.sh "$IMAGE@$digest" "$platform"
+          done
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # Worked out again, in case a newer release came out during the build. A
+      # release never gets one that a newer image on Docker Hub has. Each
+      # is pointed at the image just pushed, so it must then have its digest.
+      - &image-move
+        name: Move the other tags
+        env:
+          DIGEST: ${{ steps.pushed.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          tags=$(node .github/scripts/release-tags.mjs image-tags "$VERSION" $PUBLISHED)
+          for tag in $(tail -n +2 <<< "$tags"); do
+            docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
+            digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r .digest)
+            echo "$IMAGE:$tag  $digest"
+            if [ "$digest" != "$DIGEST" ]; then echo "$tag doesn't name the image just pushed."; exit 1; fi
+          done
+
+      # Worked out from the releases without the script, so a mistake in it shows.
+      # A ~ sorts a pre-release before its stable version. A release added to the
+      # script's NO_IMAGE must be left out here too, even when it's $VERSION.
+      - name: Check which tags moved
+        env:
+          DIGEST: ${{ steps.pushed.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          released=$(gh api --paginate repos/diamonddigitaldev/Dropgate/releases --jq '.[] | select(.draft | not) | .tag_name')
+          newest() { printf '%s\n' "$released" "$VERSION" | tr - '~' | grep -E "^$1$" | sort -V | tail -n 1; }
+          stable='[0-9]+\.[0-9]+\.[0-9]+'
+          wrong=0
+          expect() {
+            digest=$(docker buildx imagetools inspect "$IMAGE:$1" --format '{{json .Manifest}}' | jq -r .digest)
+            if [ "$digest" = "$DIGEST" ]; then moved=yes; else moved=no; fi
+            if [ "$2" = "$VERSION" ]; then should=yes; else should=no; fi
+            echo "$1 belongs to $2. Moved: $moved"
+            if [ "$moved" != "$should" ]; then echo "  It should be $should."; wrong=1; fi
+          }
+          major=${VERSION%%.*} minor=${VERSION%.*}
+          expect 2 "$(newest '2\.[0-9]+\.[0-9]+')"
+          expect 2.2 "$(newest '2\.2\.[0-9]+')"
+          expect 3.0 "$(newest '3\.0\.[0-9]+')"
+          expect "$major" "$(newest "$major\.[0-9]+\.[0-9]+")"
+          expect "$minor" "$(newest "${minor/./\\.}\.[0-9]+")"
+          expect latest "$(newest "$stable")"
+          expect beta "$(newest "$stable(~beta.*)?")"
+          expect alpha "$(newest "$stable(~.*)?")"
+          expect next "$(newest "$stable(~.*)?")"
+          exit "$wrong"
+
+  publish:
+    name: Publish the image
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, '3.')
+    needs: [tests, versions]
+    # Two runs of one release take turns, so the second finds the first's image.
+    concurrency:
+      group: publish-${{ github.event.release.tag_name }}
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: willtda/dropgate-server
+      PUBLISHED: --published
+    steps:
+      - *checkout
+      - *node
+      - *image-tags
+      - *image-labels
+      - *image-qemu
+      - *image-buildx
+      - *image-build
+      - *image-check
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      - name: Build and push multi-arch image
+      # A release that's run again goes on with the image it pushed, whose label
+      # names this commit. One withdrawn during the build, or whose tag has moved
+      # to another commit, stops here.
+      - name: Look for the image on Docker Hub
+        id: hub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tags.outputs.version }}
         run: |
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            -t willtda/dropgate-server:latest \
-            -t willtda/dropgate-server:${{ steps.version.outputs.VERSION }} \
-            --push \
-            ./server/
+          node .github/scripts/release-tags.mjs image-tags "$VERSION" --published > /dev/null
+          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$VERSION" --jq .sha)
+          if [ "$now" != "$GITHUB_SHA" ]; then echo "The tag $VERSION now names $now, not $GITHUB_SHA, so nothing was pushed."; exit 1; fi
+          there=$(node .github/scripts/release-tags.mjs on-docker-hub "$VERSION")
+          echo "there=$there" >> "$GITHUB_OUTPUT"
+          if [ "$there" = no ]; then
+            # Asked a second way, as a push would replace one that's there.
+            if second=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1) || [[ $second != *"$IMAGE:$VERSION: not found"* ]]; then
+              echo "Docker Hub isn't sure whether it has $VERSION, so nothing was pushed. Run this again. It said:"
+              echo "$second"
+              exit 1
+            fi
+            exit 0
+          fi
+          commit=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Image}}' |
+            jq -r '[.[].config.Labels["org.opencontainers.image.revision"]] | unique | join(" ")')
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "$VERSION is already on Docker Hub, from commit ${commit:-unknown}. An exact version never moves, so nothing was pushed."
+            exit 1
+          fi
+          echo "$VERSION is on Docker Hub, from this commit."
+
+      - *image-push
+      - *image-pushed
+      - *image-move
+
+  # Every tag, this release's or not, must point where it should. This only
+  # reads. It prints the command that puts a wrong tag right.
+  check-tags:
+    name: Check every tag, ${{ matrix.registry }}
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, '3.')
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [image, npm]
+    steps:
+      - *checkout
+      - *node
+
+      - name: Check the tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ matrix.registry }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: node .github/scripts/release-tags.mjs check "$REGISTRY" --released "$TAG"
