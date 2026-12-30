@@ -37,8 +37,9 @@ export { GLOBAL_TIMERS, type EngineTimers };
 // round trip feeds a smoothed RTT. Nothing heard from the other side for
 // max(15 s, 6 × the smoothed RTT) ends the connection, CONNECTION_LOST,
 // until the transfer is accepted; from then on it ends nothing, and the side
-// turns reconnecting instead (recovery.ts), and is back once a record is
-// heard. It keeps running while a transfer is held.
+// turns reconnecting instead, and is back once a record is heard (recovery.ts
+// has the exception, after RESUME_ASK). It keeps running while a transfer is
+// held.
 //
 // Memory. At most one PONG and one STATUS answer wait in the pump's queue: a
 // newer one takes the place of the one waiting, so PINGs or STATUS asks that
@@ -157,6 +158,8 @@ export interface LinkHandlers {
   silent?(): boolean;
   /** Any record heard from the other side, as it arrives. */
   heard?(): void;
+  /** The other side's answer (PONG) to this side's PING `id`, after `heard`. */
+  answered?(id: bigint): void;
   /** The other side's answer to this side's STATUS ask. */
   statusHeard?(answer: StatusAnswer, generation: bigint): void;
   /**
@@ -507,9 +510,12 @@ export class Link {
     return true;
   }
 
-  /** A PING now, outside its 5 s: its answer, or any record, shows the connection is back. */
-  probe(): void {
-    if (!this.#closed) this.#ping();
+  /**
+   * A PING now, outside its 5 s: its answer shows the connection is back, as
+   * any record does except after RESUME_ASK. Its ID, unless the link is closed.
+   */
+  probe(): bigint | undefined {
+    return this.#closed ? undefined : this.#ping();
   }
 
   /** Asks the other side where it stands (STATUS): its answer comes to `statusHeard`. */
@@ -523,7 +529,7 @@ export class Link {
     return id;
   }
 
-  #ping(): void {
+  #ping(): bigint {
     const id = this.#takeId();
     this.#pings.set(id, this.#timers.now());
     if (this.#pings.size > MAX_PINGS_WAITING) this.#pings.delete(this.#pings.keys().next().value as bigint);
@@ -531,6 +537,7 @@ export class Link {
     // Queued counts as sent for the next PING's time, so one goes every 5 s while nothing else does.
     this.#lastSent = this.#timers.now();
     this.#pingTimer.arm();
+    return id;
   }
 
   /** A PONG: the round trip into the smoothed RTT (7/8 the old, 1/8 the new). An unknown one is passed over. */
@@ -540,6 +547,7 @@ export class Link {
     this.#pings.delete(id);
     const rtt = this.#timers.now() - sentAt;
     this.#srtt = this.#srtt === undefined ? rtt : (7 * this.#srtt + rtt) / 8;
+    this.#handlers.answered?.(id);
   }
 
   /** Hands the records to the side, one at a time, in order. */
@@ -843,7 +851,8 @@ export class Holds {
 /**
  * A side's reconnect window: from when it turns reconnecting, the smaller of
  * the two hellos' windows. Running out calls `exhausted`; a pause doesn't
- * stretch it. Each new drop counts afresh.
+ * stretch it. Each new drop counts afresh, and on the receiver a resume's new
+ * connection does too.
  */
 export class RecoveryWindow {
   readonly #timers: EngineTimers;

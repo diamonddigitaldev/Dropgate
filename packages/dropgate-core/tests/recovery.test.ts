@@ -118,7 +118,10 @@ function tier1(role: SignalRole, options: { path?: RecoveryPath } = {}) {
   const t: Tier1 = new Tier1({
     role, connection, path: options.path ?? path, timers: clock, random: () => 0.5,
     changed: () => changes.push(t.reconnecting),
-    probe: () => { probes += 1; },
+    probe: () => {
+      probes += 1;
+      return BigInt(probes);
+    },
     network: (changed) => {
       networkChanged = changed;
       return () => { unwatched += 1; };
@@ -528,6 +531,48 @@ describe("tier 2's hand-over (fake clock)", () => {
     const sender = tier1('sender');
     await sender.t.signal({ type: 'resume-ask' });
     expect([sender.t.reconnecting, sender.resumes()]).toEqual([false, 0]);
+  });
+
+  it("a record heard on the old connection after the sender's RESUME_ASK was sent before it: still reconnecting, until one is heard on the new connection", async () => {
+    const { t, clock, changes, resumes } = tier1('receiver');
+    await t.signal({ type: 'resume-ask' });
+    t.heard();
+    expect([t.reconnecting, resumes()]).toEqual([true, 1]);
+    expect(changes).toEqual([true]);
+    t.move(new StandInConnection(clock));
+    expect(t.reconnecting).toBe(true);
+    t.heard();
+    expect(t.reconnecting).toBe(false);
+    expect(changes).toEqual([true, false]);
+  });
+
+  it("a RESUME_ASK that comes late, once there's a new connection: a PING at once, and its answer, or a later one's, makes it back; an earlier one's doesn't", async () => {
+    const { t, clock, connection, changes, probes } = tier1('receiver');
+    // PING 1 went before the ask.
+    connection.tell('disconnected');
+    connection.tell('connected');
+    expect(probes()).toBe(1);
+    await t.signal({ type: 'resume-ask' });
+    expect(probes()).toBe(2);
+    t.heard();
+    t.answered(1n);
+    expect(t.reconnecting).toBe(true);
+    t.answered(2n);
+    expect(t.reconnecting).toBe(false);
+    expect(changes).toEqual([true, false]);
+    // The next drop heals on any record, as before the ask.
+    connection.tell('disconnected');
+    t.heard();
+    expect(t.reconnecting).toBe(false);
+    // Asked again, the first PING's answer lost: a later one's counts.
+    await t.signal({ type: 'resume-ask' });
+    t.answered(9n);
+    expect(t.reconnecting).toBe(false);
+    // On a new connection an old ask is over.
+    await t.signal({ type: 'resume-ask' });
+    t.move(new StandInConnection(clock));
+    t.heard();
+    expect(t.reconnecting).toBe(false);
   });
 
   it("a restart due while reconnecting, and a runtime that can't make one: a resume instead; not under a live connection", async () => {
