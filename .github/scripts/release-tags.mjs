@@ -22,7 +22,8 @@
 // that release's check fails until it's gone, and can then be re-run.
 //
 //   node .github/scripts/release-tags.mjs image-tags <version>     the image's tags, its version first (with
-//                                                                  --published, only if it's a published release)
+//                                                                  --published, only if it's a published release,
+//                                                                  and none that a newer image on Docker Hub has)
 //   node .github/scripts/release-tags.mjs on-docker-hub <version>  whether its image is there: yes or no
 //   node .github/scripts/release-tags.mjs npm-tag <version>        the tag to stage core with
 //   node .github/scripts/release-tags.mjs npm-after <version>      the commands to run once it's approved
@@ -131,6 +132,18 @@ export function tagsForImage(version, released) {
     if (!parse(version)) throw new Error(`"${version}" isn't a version.`);
     const targets = imageTags([...released, version]);
     return [version, ...Object.keys(targets).filter((tag) => targets[tag] === version)];
+}
+
+/**
+ * The same for a published release, going by Docker Hub's images too. So running
+ * an old release again can't move a tag back when a newer one was withdrawn.
+ * check then says where each tag should point, and that's done by hand.
+ * @param {string} version
+ */
+export async function tagsToPublish(version) {
+    const released = (await readReleases()).map((r) => r.version);
+    if (!released.includes(version)) throw new Error(`${version} isn't a published release.`);
+    return tagsForImage(version, [...released, ...(await readDockerHub()).keys()]);
 }
 
 /** The tag for a version's own kind. */
@@ -359,9 +372,8 @@ if (import.meta.main) {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: { released: { type: 'string' }, published: { type: 'boolean' } } });
     const [command, argument] = positionals;
     if (command === 'image-tags') {
-        const released = (await readReleases()).map((r) => r.version);
-        if (values.published && !released.includes(argument)) throw new Error(`${argument} isn't a published release.`);
-        console.log(tagsForImage(argument, released).join('\n'));
+        const tags = values.published ? await tagsToPublish(argument) : tagsForImage(argument, (await readReleases()).map((r) => r.version));
+        console.log(tags.join('\n'));
     } else if (command === 'on-docker-hub') {
         if (!parse(argument)) throw new Error(`"${argument}" isn't a version.`);
         console.log(await read(`https://hub.docker.com/v2/repositories/${IMAGE}/tags/${argument}`) ? 'yes' : 'no');

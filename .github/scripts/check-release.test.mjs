@@ -1,0 +1,65 @@
+// A release that was withdrawn, or whose tag moved, during its build gets no
+// files (check-release.sh, attach-release-files.sh). gh is a stand-in here.
+//
+//   node --test ".github/scripts/*.test.mjs"
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+
+// Answers as gh does with --jq, and notes each upload.
+const GH = `#!/usr/bin/env bash
+case "$*" in
+    'api repos/o/r/releases/tags/4.0.0 --jq .draft') if [ "$PUBLISHED" = yes ]; then echo false; else echo '{"message":"Not Found"}'; exit 1; fi ;;
+    'api repos/o/r/commits/tags/4.0.0 --jq .sha') echo "$COMMIT" ;;
+    'api repos/o/r/releases/tags/4.0.0 --jq .assets'*) echo "$ASSETS" ;;
+    'release upload 4.0.0 '*) echo "$*" >> "$UPLOADS" ;;
+    *) echo "Unexpected: gh $*" >&2; exit 9 ;;
+esac
+`;
+
+function run(t, script, { published = 'yes', commit = 'aaa' } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-release-'));
+    t.after(() => fs.rmSync(dir, { recursive: true }));
+    fs.writeFileSync(path.join(dir, 'gh'), GH, { mode: 0o755 });
+    const file = path.join(dir, 'app.exe');
+    fs.writeFileSync(file, 'an app');
+    const uploads = path.join(dir, 'uploads');
+    const { status, stdout } = spawnSync('bash', [path.join(HERE, script), '4.0.0', ...(script.startsWith('attach') ? [file] : [])], {
+        encoding: 'utf8',
+        env: {
+            ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: 'aaa',
+            PUBLISHED: published, COMMIT: commit, UPLOADS: uploads,
+            ASSETS: `app.exe 6 sha256:${createHash('sha256').update('an app').digest('hex')} uploaded`,
+        },
+    });
+    return { status, stdout, uploaded: fs.existsSync(uploads) };
+}
+
+// On Windows, bash may be WSL's, which can't see the stand-in.
+const skip = process.platform === 'win32';
+
+test('a release that\'s still published from this commit goes on, and gets its files', { skip }, (t) => {
+    const checked = run(t, 'check-release.sh');
+    assert.equal(checked.status, 0, checked.stdout);
+    const attached = run(t, 'attach-release-files.sh');
+    assert.equal(attached.status, 0, attached.stdout);
+    assert.equal(attached.uploaded, true);
+});
+
+test('one that was withdrawn, or whose tag has moved, stops before anything is attached', { skip }, (t) => {
+    for (const [change, says] of [[{ published: 'no' }, /isn't a published release now/], [{ commit: 'bbb' }, /names bbb now/]]) {
+        for (const script of ['check-release.sh', 'attach-release-files.sh']) {
+            const { status, stdout, uploaded } = run(t, script, change);
+            assert.equal(status, 1);
+            assert.match(stdout, says);
+            assert.equal(uploaded, false);
+        }
+    }
+});

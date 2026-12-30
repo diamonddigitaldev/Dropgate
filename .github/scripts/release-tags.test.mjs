@@ -4,7 +4,7 @@
 //   node --test ".github/scripts/*.test.mjs"
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, tagsForImage } from './release-tags.mjs';
+import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, tagsForImage, tagsToPublish } from './release-tags.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-29T12:00:00Z');
@@ -234,14 +234,19 @@ test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn
     assert.deepEqual(onNpm(right, RELEASED, staged), { problems: [], waiting: ['4.0.0-alpha.5'], replaced: [] });
 });
 
-/** Runs check() against made-up answers from GitHub, Docker Hub and npm. */
-async function runCheck(t, answers, which = ['image', 'npm'], options) {
-    const lines = [];
-    t.mock.method(console, 'log', (line) => lines.push(line));
+/** Has GitHub, Docker Hub and npm give made-up answers. */
+function mockFetch(t, answers) {
     t.mock.method(globalThis, 'fetch', async (url) => {
         const { status = 200, body } = answers(new URL(url));
         return new Response(JSON.stringify(body), { status });
     });
+}
+
+/** Runs check() against made-up answers. */
+async function runCheck(t, answers, which = ['image', 'npm'], options) {
+    const lines = [];
+    t.mock.method(console, 'log', (line) => lines.push(line));
+    mockFetch(t, answers);
     return { right: await check(which, options), lines };
 }
 
@@ -289,4 +294,16 @@ test('the whole check stops when it can\'t read something, rather than pass', as
         t.mock.restoreAll();
     }
     await assert.rejects(runCheck(t, good, ['image'], { justReleased: '9.9.9' }), /9\.9\.9 isn't a published release/);
+});
+
+test('running an old release again moves no tag back, even when a newer one was withdrawn', async (t) => {
+    // 3.0.14 is the newest release, with its tags.
+    mockFetch(t, answers());
+    assert.deepEqual((await tagsToPublish('3.0.14')).sort(), ['3', '3.0', '3.0.14', 'beta', 'latest']);
+    assert.deepEqual(await tagsToPublish('3.0.13'), ['3.0.13']);
+    await assert.rejects(tagsToPublish('3.0.15'), /3\.0\.15 isn't a published release/);
+    t.mock.restoreAll();
+    // 3.0.15 was withdrawn, and its image is still there.
+    mockFetch(t, answers({ hubTags: hub([...RELEASED, '3.0.15']) }));
+    assert.deepEqual(await tagsToPublish('3.0.14'), ['3.0.14']);
 });

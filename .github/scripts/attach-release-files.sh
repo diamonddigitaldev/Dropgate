@@ -6,6 +6,8 @@
 # The release workflow runs it in each job that attaches files, with GH_TOKEN
 # set to a token that can write the repository's contents.
 #
+# - The release must still be published, from this run's commit
+#   (check-release.sh).
 # - It never replaces a file the release already has: gh fails instead, and so
 #   does the job. To run such a job again, delete its files from the release
 #   first.
@@ -20,6 +22,7 @@ fi
 tag=$1
 shift
 
+bash "$(dirname "$0")/check-release.sh" "$tag"
 gh release upload "$tag" "$@" --repo "$GITHUB_REPOSITORY"
 
 # GitHub works out each file's SHA-256 as it takes it, so this gives it a few

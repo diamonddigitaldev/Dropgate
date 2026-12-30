@@ -16,6 +16,10 @@ name: Release
 # Once the image is up, the same script checks where all of the image's tags
 # point.
 #
+# A release can be withdrawn while it's being built, or published again. Runs of
+# one release take turns, and check-release.sh stops one just before it attaches,
+# pushes or stages anything if its release is no longer the one that's published.
+#
 # Its dry run does all of that but attach, push and publish: it lists every
 # file the release would attach, and runs npm's dry run of core's package. It
 # runs by hand (gh workflow run release.yml --ref 4.0.0), optionally pretending
@@ -48,6 +52,10 @@ on:
 
 permissions:
   contents: read
+
+# Runs of one release take turns. A dry run waits for nothing.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.run_id }}
 
 jobs:
   versions:
@@ -166,6 +174,11 @@ jobs:
           there=$(node .github/scripts/release-tags.mjs on-docker-hub "$TAG")
           echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
+            # Asked a second way, as a push would replace one that's there.
+            if docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+              echo "Docker Hub both has and hasn't $TAG, so nothing was pushed. Run this again."
+              exit 1
+            fi
             echo "The image for $TAG isn't on Docker Hub yet."
             exit 0
           fi
@@ -583,6 +596,12 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
+      - name: Check the release is still published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versions.outputs.tag }}
+        run: bash .github/scripts/check-release.sh "$TAG"
+
       # As at the start: it's pushed once, and a release that's run again goes on
       # with the one it pushed.
       - name: Look for the image on Docker Hub
@@ -624,13 +643,15 @@ jobs:
 
       # Each of the release's other tags is pointed at that image as it is, so
       # every one of them must then have its digest. They're worked out again here,
-      # in case a newer release came out during the build.
+      # in case a newer release came out during the build. A release never gets one
+      # that a newer image on Docker Hub has.
       - name: Move the other tags
         env:
           DIGEST: ${{ steps.pushed.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.versions.outputs.tag }}
         run: |
+          bash .github/scripts/check-release.sh "$TAG"
           tags=$(node .github/scripts/release-tags.mjs image-tags "$TAG" --published)
           for tag in $(tail -n +2 <<< "$tags"); do
             docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
@@ -715,6 +736,7 @@ jobs:
         run: |
           dist_tag=$(node ../../.github/scripts/release-tags.mjs npm-tag "$TAG")
           commands=$(node ../../.github/scripts/release-tags.mjs npm-after "$TAG")
+          bash ../../.github/scripts/check-release.sh "$TAG"
           npm stage publish --provenance --access public --tag "$dist_tag"
           {
             echo "@dropgate/core $TAG is staged on npm, to be tagged $dist_tag, and isn't published yet."
