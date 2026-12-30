@@ -11,9 +11,9 @@ let changes;
 let connection;
 
 const DEADLINE = 300_000;
-const piece = () => ({ status: 'uploading', phase: 'chunk', deadline: null, text: 'Uploading chunk 2 of 9...' });
-const wait = () => ({ status: 'uploading', phase: 'retry-wait', deadline: DEADLINE, text: 'Chunk upload failed. Retrying in 1.0s...' });
-const retry = () => ({ status: 'uploading', phase: 'retry', deadline: DEADLINE, text: 'Chunk upload failed. Retrying now...' });
+const piece = () => ({ status: 'uploading', phase: 'chunk', deadline: null, text: 'Uploading chunk 2 of 9…' });
+const wait = () => ({ status: 'uploading', phase: 'retry-wait', deadline: DEADLINE, text: 'Reconnecting…' });
+const retry = () => ({ status: 'uploading', phase: 'retry', deadline: DEADLINE, text: 'Reconnecting…' });
 const settled = () => new Promise((resolve) => { setImmediate(resolve); });
 const says = (snapshot) => connection.follow(snapshot).reconnecting;
 /** The server's answer to the last time it was asked. */

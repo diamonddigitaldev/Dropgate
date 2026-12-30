@@ -451,7 +451,7 @@ Dropgate 4's direct transfers work with nothing of Dropgate 3's, and each part o
 - **A Dropgate 3 link** (`/p2p/<code>`, its code in the path): the server answers it with its older-version page, 410 ([§4.16](#416-in-the-web-ui)). Core's `links.resolve()` gives its path, which opens that page; `client.direct.receive({ link })` refuses it with `INVALID_ARGUMENT` before anything is sent.
 - **A Dropgate 3 code:** it looks like a Dropgate 4 one, but no Dropgate 4 room has it, so a receive by it ends `NOT_FOUND`, "No transfer has that code or link. It may have ended, or the code was used."
 - **A Dropgate 3 server, for a Dropgate 4 app:** its `/api/info` gives no protocol versions, so every call is refused with `VERSION_UNSUPPORTED`, saying the server needs updating, and nothing more is asked of it.
-- **Dropgate 3's calls to core:** a `client.direct.send()` or `receive()` that passes PeerJS's `Peer` is refused with `INVALID_ARGUMENT`, "Dropgate 4's direct transfers take no Peer option: use the handle that send() or receive() gives.", before anything is made or sent.
+- **Dropgate 3's calls to core:** a `client.direct.send()` or `receive()` that passes PeerJS's `Peer` is refused with `INVALID_ARGUMENT`, "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives.", before anything is made or sent.
 
 ### 4.14 Constants
 
