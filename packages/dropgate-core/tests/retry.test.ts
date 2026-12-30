@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { DropgateError } from '../src/index.js';
-import { backoffMs, isRecoverable, retryPolicy, RetryWindow, QUIET_MS } from '../src/retry.js';
+import { backoffMs, isRecoverable, retrying, retryPolicy, RetryWindow, QUIET_MS } from '../src/retry.js';
 
 // Core's one retry policy, on its own: what can recover, and how long it waits.
 
@@ -47,5 +47,35 @@ describe('The retry policy', () => {
     expect(window.end).toBeGreaterThanOrEqual(now + QUIET_MS);
     window.heard('soon');
     expect(window.end).toBeGreaterThanOrEqual(now + QUIET_MS);
+  });
+});
+
+describe("A retry's wait in a hidden tab, whose timers the browser holds back", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** The times of each try, in seconds, with the server unreachable until `backAfter` and no timer firing sooner than `floorMs`. */
+  async function triesWith(floorMs: number, backAfter: number): Promise<number[]> {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const onTime = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms = 0) => onTime(fn, Math.max(ms, floorMs))) as typeof setTimeout;
+    const tries: number[] = [];
+    const done = retrying(async () => {
+      tries.push((Date.now() - start) / 1000);
+      if (Date.now() - start < backAfter * 1000) throw new DropgateError({ code: 'SERVER_UNREACHABLE' });
+    }, { policy: retryPolicy(), window: new RetryWindow(), signal: new AbortController().signal, random: bytes(0xff) });
+    const settled = done.then(() => 'went on', (err: DropgateError) => err.code);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(await settled).toBe('went on');
+    return tries;
+  }
+
+  it('lasts as long as it should, with timers held to one a second', async () => {
+    // 1, 2, 4, 8 and 16 s after each other, as in a tab that's shown.
+    expect(await triesWith(1000, 30)).toEqual([0, 1, 3, 7, 15, 31]);
+  });
+
+  it('ends at the first timer after it, with timers held to one a minute, so the server is still waiting', async () => {
+    expect(await triesWith(60_000, 100)).toEqual([0, 60, 120]);
   });
 });
