@@ -772,6 +772,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 select.value = folder;
             }
             const ids = views().filter(saveable).map((view) => view.id);
+            // A download that started or ended while its folder was being chosen keeps the one it had.
+            if (ids.length === 0 && select !== saveAllTo) {
+                folder = views()[0]?.saveTo?.folder ?? 'default';
+                select.value = folder;
+                return folder;
+            }
             try {
                 if (ids.length > 0) await api.saveDownloadsTo(ids, folder);
             } catch {

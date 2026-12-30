@@ -180,7 +180,9 @@ test('Save to shows the folder just chosen while it still has the focus, on a do
     const window = await app.window();
     for (const [name, seed] of [['one.bin', 65], ['two.bin', 66]]) {
         const { link } = await uploaded(desktop, server, name, 1_000, seed);
+        const before = await downloadCards(window).count();
         await addLink(window, link);
+        await expect(downloadCards(window)).toHaveCount(before + 1);
         await expect(downloadStatus(window)).toHaveText('Ready');
     }
     const cardSaveTo = downloadCard(window).getByRole('combobox', { name: 'Save to' });
