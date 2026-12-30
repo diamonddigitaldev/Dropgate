@@ -1440,6 +1440,8 @@ test('quitting straight after a hosted transfer is cancelled still asks the tran
 });
 
 test('a quit the transfer window has not answered in time leaves it to be asked again; answered, it is not', async (t) => {
+    // From the start: the timer that closes the idle transfer window would otherwise be a real one, and hold the test open.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { main, host } = setUp();
     const page = main.transferPage(null);
     const id = randomUUID();
@@ -1450,7 +1452,6 @@ test('a quit the transfer window has not answered in time leaves it to be asked 
     await main.invoke(ENGINE.FINISHED, from, id, { status: 'cancelled' });
     const asked = () => webContents.sent.filter(([channel]) => channel === ENGINE.QUIT);
 
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     const late = host.quit();
     t.mock.timers.tick(TRANSFERS.QUIT_WAIT_MS);
     await late;
