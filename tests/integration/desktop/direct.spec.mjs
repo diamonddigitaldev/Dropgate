@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { STAND_IN, STAND_IN_ADDRESS, expect, saved, test } from '../helpers/desktop.mjs';
-import { madeUpBytes, madeUpFile, readZip, summary } from '../helpers/files.mjs';
+import { madeUpBytes, madeUpFile, readZip, sparseFile, summary } from '../helpers/files.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import { download, openDirectLink, sendDirectFromHomePage, typeTheCode } from '../helpers/webui.mjs';
 
@@ -129,52 +129,57 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
     const file = madeUpFile('Cancelled é.bin', 40_000_000, 94);
     desktop.secrets.addFiles([file]);
     const { window } = await launched(desktop);
-    // Big enough that a second isn't enough to send it.
-    const big = madeUpFile('Cancelled big é.bin', 400_000_000, 98);
-    desktop.secrets.addFiles([big]);
-    const onDisk = desktop.addFile(big);
+    // Big enough that a second isn't enough to send it. Its bytes are never compared, so it's a sparse one.
+    const name = 'Cancelled big é.bin';
+    const big = sparseFile(name, 400_000_000);
+    desktop.secrets.addFiles([{ name }]);
+    const onDisk = big.path;
 
-    // In the same breath as it starts, and a little after: before core has it, while its room opens, and once it waits.
-    for (const wait of [0, 5, 20, 60, 200, 1_000]) {
-        for (const mode of ['direct', 'standard']) {
-            const id = await addUpload(window, [onDisk], mode);
-            await window.evaluate(async ([one, ms, word]) => {
-                const started = window.electronAPI.startTransfers([one], word ?? undefined);
-                if (ms) await new Promise((resolve) => { setTimeout(resolve, ms); });
-                await Promise.all([started, window.electronAPI.cancelTransfer(one)]);
-            }, [id, wait, mode === 'direct' ? null : true]);
-            await expect.poll(() => stateOf(window, id), { message: `${mode}, cancelled after ${wait} ms` }).toMatch(/^(cancelled|done)$/);
-            expect(await stateOf(window, id), `${mode}, cancelled after ${wait} ms`).toBe('cancelled');
+    try {
+        // In the same breath as it starts, and a little after: before core has it, while its room opens, and once it waits.
+        for (const wait of [0, 5, 20, 60, 200, 1_000]) {
+            for (const mode of ['direct', 'standard']) {
+                const id = await addUpload(window, [onDisk], mode);
+                await window.evaluate(async ([one, ms, word]) => {
+                    const started = window.electronAPI.startTransfers([one], word ?? undefined);
+                    if (ms) await new Promise((resolve) => { setTimeout(resolve, ms); });
+                    await Promise.all([started, window.electronAPI.cancelTransfer(one)]);
+                }, [id, wait, mode === 'direct' ? null : true]);
+                await expect.poll(() => stateOf(window, id), { message: `${mode}, cancelled after ${wait} ms` }).toMatch(/^(cancelled|done)$/);
+                expect(await stateOf(window, id), `${mode}, cancelled after ${wait} ms`).toBe('cancelled');
+            }
         }
-    }
-    await nothingHeld(server, 'sends cancelled early');
-    const asked = (what, path) => server.requests().filter(({ method, url }) => method === what && url === path).length;
-    expect(asked('POST', '/api/v4/uploads'), 'uploads the server began').toBeGreaterThan(0);
-    await expect.poll(() => asked('DELETE', '/api/v4/upload') - asked('POST', '/api/v4/uploads'), { message: 'uploads the server was told to drop, less those it began' }).toBe(0);
+        await nothingHeld(server, 'sends cancelled early');
+        const asked = (what, path) => server.requests().filter(({ method, url }) => method === what && url === path).length;
+        expect(asked('POST', '/api/v4/uploads'), 'uploads the server began').toBeGreaterThan(0);
+        await expect.poll(() => asked('DELETE', '/api/v4/upload') - asked('POST', '/api/v4/uploads'), { message: 'uploads the server was told to drop, less those it began' }).toBe(0);
 
-    // While the files go.
-    const sent = await sendDirect(desktop, window, [onDisk]);
-    await openDirectLink(page, sent.link);
-    await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
-    await page.locator('#download-button').click();
-    await until(window, sent.id, 'running');
-    await cancel(window, sent.id);
-    await until(window, sent.id, 'cancelled');
+        // While the files go.
+        const sent = await sendDirect(desktop, window, [onDisk]);
+        await openDirectLink(page, sent.link);
+        await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
+        await page.locator('#download-button').click();
+        await until(window, sent.id, 'running');
+        await cancel(window, sent.id);
+        await until(window, sent.id, 'cancelled');
 
-    // Receiving: as it connects, once offered, and while the files come.
-    for (const step of ['connecting', 'offered', 'running']) {
-        const sender = await otherContext.newPage();
-        const { link } = await sendDirectFromHomePage(sender, [file]);
-        const id = await addDownload(window, link);
-        await start(window, id);
-        if (step !== 'connecting') await expect.poll(async () => (await cardOf(window, id)).offered, { timeout: 30_000 }).toBe(true);
-        if (step === 'running') await start(window, id);
-        await cancel(window, id);
-        await until(window, id, 'cancelled');
-        await sender.close();
+        // Receiving: as it connects, once offered, and while the files come.
+        for (const step of ['connecting', 'offered', 'running']) {
+            const sender = await otherContext.newPage();
+            const { link } = await sendDirectFromHomePage(sender, [file]);
+            const id = await addDownload(window, link);
+            await start(window, id);
+            if (step !== 'connecting') await expect.poll(async () => (await cardOf(window, id)).offered, { timeout: 30_000 }).toBe(true);
+            if (step === 'running') await start(window, id);
+            await cancel(window, id);
+            await until(window, id, 'cancelled');
+            await sender.close();
+        }
+        expect(fs.readdirSync(desktop.downloads), 'nothing half-saved').toEqual([]);
+        await nothingHeld(server, 'after every one');
+    } finally {
+        big.remove();
     }
-    expect(fs.readdirSync(desktop.downloads), 'nothing half-saved').toEqual([]);
-    await nothingHeld(server, 'after every one');
 });
 
 test('quitting part-way tells the other device that Dropgate closed, whichever side the app is', async ({ desktop, server, page, otherContext }) => {

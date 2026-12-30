@@ -47,7 +47,13 @@ function readNetLog(file) {
  * @param {{ constants: any, events: any[] }} log - What readNetLog() gave.
  */
 function netLog({ constants, events }) {
-    const name = (table, value) => Object.keys(constants[table]).find((key) => constants[table][key] === value) ?? String(value);
+    // Each table turned round once, the first name for a value kept: a long direct transfer logs hundreds of thousands of events.
+    const tables = new Map();
+    const namesOf = (table) => {
+        if (!tables.has(table)) tables.set(table, new Map(Object.entries(constants[table]).reverse().map(([key, value]) => [value, key])));
+        return tables.get(table);
+    };
+    const name = (table, value) => namesOf(table).get(value) ?? String(value);
     const type = (e) => name('logEventTypes', e.type);
     const begin = constants.logEventPhase.PHASE_BEGIN;
     const end = constants.logEventPhase.PHASE_END;
