@@ -918,9 +918,13 @@ const noteRoute = (err, req, res, next) => {
     next(err);
 };
 
-// An upload is gone the moment it expires: every route answers as if it had
-// never existed, and the expiry sweep removes its bytes later.
-const isLive = (record) => Boolean(record) && !(record.expiresAt && record.expiresAt <= Date.now());
+/** Whether an upload has had every download it may have. */
+const isUsedUp = (record) => record.maxDownloads > 0 && (record.downloadCount || 0) >= record.maxDownloads;
+
+// An upload is gone the moment it expires or is used up: every route answers as
+// if it had never existed. The sweep removes an expired one's bytes later, and
+// those of a used-up one that couldn't be removed at once.
+const isLive = (record) => Boolean(record) && !(record.expiresAt && record.expiresAt <= Date.now()) && !isUsedUp(record);
 
 // ===== Dropgate 4's uploads =====
 // One upload is one object, a file or a bundle alike: started, sent in chunks
@@ -1631,6 +1635,7 @@ const getLiveObject = async (id, { anyEncryption = false } = {}) => {
     return record.encrypted && !uploadEnableE2EE && !anyEncryption ? null : record;
 };
 
+/** The places leases hold in an upload's limit: those open, and those whose download isn't counted yet. */
 const openLeases = (objectId) => v4LeasesByObject.get(objectId)?.size ?? 0;
 
 /** A new lease on a stored upload: which one, how far it has got, and its deadline. Nothing about who took it. */
@@ -1665,13 +1670,10 @@ const renewLease = (lease) => {
     setLeaseDeadline(lease, LEASE_QUIET_MS);
 };
 
-/** Takes a lease out of memory, and stops anything it's sending. It counts nothing. */
-const forgetLease = (lease) => {
+/** Stops a lease, and anything it's sending: no request can use it. It keeps its place in its upload's limit until it's forgotten. */
+const stopLease = (lease) => {
     clearTimeout(lease.timer);
     v4Leases.delete(lease.id);
-    const leases = v4LeasesByObject.get(lease.objectId);
-    leases?.delete(lease);
-    if (leases?.size === 0) v4LeasesByObject.delete(lease.objectId);
     for (const { res, stream } of lease.sending) {
         stream.destroy();
         res.destroy();
@@ -1679,35 +1681,71 @@ const forgetLease = (lease) => {
     lease.sending.clear();
 };
 
-/** Removes a stored upload at once: its bytes, its record, its storage, and every lease on it, uncounted. */
+/** Stops a lease and gives its place back. It counts nothing. */
+const forgetLease = (lease) => {
+    stopLease(lease);
+    const leases = v4LeasesByObject.get(lease.objectId);
+    leases?.delete(lease);
+    if (leases?.size === 0) v4LeasesByObject.delete(lease.objectId);
+};
+
+/**
+ * Removes a stored upload at once: its bytes, its record, its storage, and
+ * every lease on it, uncounted. If it can't, the leases have still stopped, and
+ * the sweep counts them.
+ */
 const removeObject = async (id, record) => {
-    for (const lease of [...(v4LeasesByObject.get(id) ?? [])]) forgetLease(lease);
+    const leases = [...(v4LeasesByObject.get(id) ?? [])];
+    for (const lease of leases) stopLease(lease);
     fs.rmSync(path.join(objectsDir, id), { force: true, maxRetries: 3 });
     await objectDatabase.delete(id);
     currentDiskUsage = Math.max(0, currentDiskUsage - record.size);
+    for (const lease of leases) forgetLease(lease);
 };
+
+/** Removes an upload that has had every download it may have. */
+const removeUsedUp = async (id, record) => {
+    await removeObject(id, record);
+    log('debug', `Upload deleted at its download limit (${record.downloadCount}/${record.maxDownloads} downloads).${capacityNote()}`);
+};
+
+/**
+ * Counts a stopped lease's download, if it served any byte, and gives its place
+ * back once that's saved. At its limit the upload goes. A failure throws, and
+ * the sweep tries again: a count that isn't saved keeps its place until it is.
+ */
+const countDownload = (lease) => withObjectLock(async () => {
+    // Counted already, or gone with its upload.
+    if (!v4LeasesByObject.get(lease.objectId)?.has(lease)) return;
+    const record = lease.served ? await getLiveObject(lease.objectId, { anyEncryption: true }) : null;
+    if (!(record?.maxDownloads > 0)) {
+        forgetLease(lease);
+        if (record) log('debug', 'Download counted (unlimited downloads).');
+        return;
+    }
+    const counted = { ...record, downloadCount: (record.downloadCount || 0) + 1 };
+    try {
+        await objectDatabase.set(lease.objectId, counted);
+        forgetLease(lease);
+    } catch (err) {
+        // The last download's count needn't be saved if the upload can go, which also makes room on a full disk.
+        if (!isUsedUp(counted)) throw err;
+    }
+    if (isUsedUp(counted)) await removeUsedUp(lease.objectId, counted);
+    else log('debug', `Download counted (${counted.downloadCount}/${counted.maxDownloads} downloads).`);
+});
+
+const logUncounted = (err) => log('error', `Couldn't count a download, or remove an upload at its download limit${describeError(err)}. Trying again in a minute.`);
 
 /** Ends a lease, released or run out. If it served any byte, that's one download. */
 const endLease = (lease) => {
     if (v4Leases.get(lease.id) !== lease) return Promise.resolve();
-    forgetLease(lease);
-    if (!lease.served) return Promise.resolve();
-    return withObjectLock(async () => {
-        const record = await getLiveObject(lease.objectId, { anyEncryption: true });
-        if (!record) return;
-        if (!(record.maxDownloads > 0)) {
-            log('debug', 'Download counted (unlimited downloads).');
-            return;
-        }
-        const count = (record.downloadCount || 0) + 1;
-        if (count >= record.maxDownloads && openLeases(lease.objectId) === 0) {
-            await removeObject(lease.objectId, record);
-            log('debug', `Upload deleted at its download limit (${count}/${record.maxDownloads} downloads).${capacityNote()}`);
-        } else {
-            await objectDatabase.set(lease.objectId, { ...record, downloadCount: count });
-            log('debug', `Download counted (${count}/${record.maxDownloads} downloads).`);
-        }
-    });
+    if (!lease.served) {
+        forgetLease(lease);
+        return Promise.resolve();
+    }
+    stopLease(lease);
+    return countDownload(lease).catch(logUncounted);
 };
 
 /**
@@ -2183,26 +2221,34 @@ if (enableUpload) {
     // Every minute, the uploads whose lifetime has ended go: each is one object, a file or a bundle
     // alike. They're already answered as missing; this removes their bytes and records. Their open
     // leases end with them, uncounted.
-    // One that can't be removed is logged and left for the next time, and the rest still go.
-    const removeExpiredUploads = async () => {
+    // What failed as a download ended is tried again too: its count, or removing an upload at its limit.
+    // What can't be done is logged and left for the next time, and the rest still goes.
+    const sweep = async () => {
         const now = Date.now();
-        // One line however many fail, with the first one's error.
-        let firstError = null;
-        const failed = (err) => { firstError ??= err; };
-        const records = await objectDatabase.all().catch(failed) ?? [];
-        for (const record of records) {
-            if (record.value?.expiresAt && record.value.expiresAt < now) {
+        // One line of each kind however many fail, with the first one's error.
+        let uncounted = null;
+        let unremoved = null;
+        for (const lease of [...v4LeasesByObject.values()].flatMap((leases) => [...leases])) {
+            if (!v4Leases.has(lease.id)) await countDownload(lease).catch((err) => { uncounted ??= err; });
+        }
+        const records = await objectDatabase.all().catch((err) => { unremoved = err; }) ?? [];
+        // Unless a download or its uploader removed it meanwhile.
+        const removeWith = (remove, id) => withObjectLock(async () => {
+            const current = await objectDatabase.get(id);
+            if (current) await remove(id, current);
+        });
+        for (const { id, value } of records) {
+            if (value?.expiresAt && value.expiresAt < now) {
                 log('debug', 'Upload expired. Deleting...');
-                await withObjectLock(async () => {
-                    // Unless a download or its uploader removed it meanwhile.
-                    const current = await objectDatabase.get(record.id);
-                    if (current) await removeObject(record.id, current);
-                }).catch(failed);
+                await removeWith(removeObject, id).catch((err) => { unremoved ??= err; });
+            } else if (value && isUsedUp(value)) {
+                await removeWith(removeUsedUp, id).catch((err) => { uncounted ??= err; });
             }
         }
-        if (firstError) log('error', `Couldn't remove expired uploads${describeError(firstError)}. Trying again in a minute.`);
+        if (uncounted) logUncounted(uncounted);
+        if (unremoved) log('error', `Couldn't remove expired uploads${describeError(unremoved)}. Trying again in a minute.`);
     };
-    setInterval(removeExpiredUploads, 60000);
+    setInterval(sweep, 60000);
 }
 
 // Not being able to listen, such as when the port is taken, stops the server.

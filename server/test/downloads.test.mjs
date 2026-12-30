@@ -4,9 +4,10 @@
 // uploader's delete. Every error is JSON with a code.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
-import { startServer } from './helpers/harness.mjs';
+import { after, afterEach, before, describe, test } from 'node:test';
+import { startServer, waitFor } from './helpers/harness.mjs';
 import {
     HOUR_MS, MINUTE_MS, QUIET_MS, SMALL_CHUNKS, answer, bytesOf, downloads, encryptedObject, fileBytes, manageToken,
     openChunk, plainObject, startBody, takeLease, uploadObject, uploads,
@@ -662,6 +663,98 @@ describe('the bytes', () => {
         }
         assert.deepEqual(Buffer.from(await got.arrayBuffer()), object.bytes);
         assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${crypto.randomUUID()}/content`, { method: 'HEAD' })).status, 404);
+    });
+});
+
+describe('a download that ends while the disk or the database gives an error', () => {
+    let server;
+    before(async () => { server = await startServer({ env: BASE, clock: true }); });
+    after(() => server?.stop());
+
+    /** Run `sql` on the server's own database, from another connection. */
+    const inDatabase = (sql) => {
+        const Database = createRequire(path.join(server.uploadsDir, '..', '..', 'server.js'))('better-sqlite3');
+        const db = new Database(path.join(server.uploadsDir, 'db', 'objects.sqlite'));
+        try {
+            db.exec(sql);
+        } finally {
+            db.close();
+        }
+    };
+    const refuse = (what) => inDatabase(`CREATE TRIGGER no_${what} BEFORE ${what} ON json BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+    const allow = (what) => inDatabase(`DROP TRIGGER IF EXISTS no_${what}`);
+    afterEach(() => ['update', 'delete'].forEach(allow));
+
+    /** An upload of one file, downloaded whole once, its lease not yet ended. */
+    const downloaded = async (maxDownloads) => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object, { maxDownloads });
+        const lease = await takeLease(server, id);
+        assert.deepEqual(await fetchAll(server, id, lease), object.bytes);
+        return { id, lease };
+    };
+    const FAILED = /Couldn't count a download, or remove an upload at its download limit \([^)]+\)\. Trying again in a minute\./;
+    /** Ends the lease, and waits for the line that says it failed. */
+    const endAndFail = async (lease) => {
+        const mark = server.mark();
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        await waitFor(() => FAILED.test(server.since(mark).stdout + server.since(mark).stderr), { what: 'the log line' });
+    };
+
+    test('at its limit, an upload that can\'t be removed is gone all the same, and a later sweep removes it', async () => {
+        const { id, lease } = await downloaded(1);
+        // A folder where its file was: a delete of the file fails.
+        fs.rmSync(objectFile(server, id));
+        fs.mkdirSync(objectFile(server, id));
+        await endAndFail(lease);
+        assert.equal(recordOf(server, id).downloadCount, 1);
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+        assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
+
+        fs.rmdirSync(objectFile(server, id));
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+    });
+
+    test('a count that can\'t be saved keeps its place until a later sweep saves it', async () => {
+        const { id, lease } = await downloaded(2);
+        refuse('update');
+        await endAndFail(lease);
+        assert.equal(recordOf(server, id).downloadCount, 0);
+        const second = await takeLease(server, id);
+        assert.equal((await downloads.take(server, id)).status, 423, 'one place is held, and one taken');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal((await downloads.take(server, id)).status, 423, 'still, after a sweep that fails too');
+
+        allow('update');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id).downloadCount, 1);
+        await downloads.release(server, second);
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id).downloadCount, 1, 'counted once');
+        assert.equal((await downloads.take(server, id)).status, 201, 'its other download is free');
+    });
+
+    test('the last download\'s count can\'t be saved: the upload still goes', async () => {
+        const { id, lease } = await downloaded(1);
+        refuse('update');
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        allow('update');
+        assert.equal(recordOf(server, id), undefined);
+        assert.equal(fs.existsSync(objectFile(server, id)), false);
+    });
+
+    test('nothing can be saved or removed: the upload\'s place stays held, and a later sweep removes it', async () => {
+        const { id, lease } = await downloaded(1);
+        refuse('update');
+        refuse('delete');
+        await endAndFail(lease);
+        assert.equal((await downloads.take(server, id)).status, 423);
+        allow('update');
+        allow('delete');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+        assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
     });
 });
 

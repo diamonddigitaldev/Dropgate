@@ -437,6 +437,7 @@ The lease is 32 random bytes, base64url with no padding (43 characters). The las
 - **A lease counts as one download once, when it ends, if it sent any byte:** released, or run out. So a finished download counts, and so does one cancelled or abandoned part-way, when its lease ends; a lease that sent nothing counts nothing.
 - **Under one lease, everything is one download:** retries, ranges, a download resumed after a pause, and every file of a bundle. The download page holds one lease while it's open, for a bundle's files one by one and its ZIP ([§9.2](#92-the-download-page)).
 - **At the limit, the upload goes at once:** when a lease's count reaches `maxDownloads`, the object, its record and its storage are removed. A bundle is one object, so nothing of it is left.
+- **A count that can't be saved is tried again every minute,** and its download keeps its place in the limit until it is. An upload at its limit that can't be removed is answered as gone, and removing it is tried again every minute.
 - **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease, by the `POST` or by a `GET` for the bytes with none, is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.
 - **An upload with no limit** (`maxDownloads` `0`) keeps no count, and downloads never remove it.
 - A lease that had sent bytes when the server stopped never counts, since no lease survives a restart.
