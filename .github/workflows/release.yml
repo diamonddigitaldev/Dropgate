@@ -154,22 +154,30 @@ jobs:
               ;;
           esac
 
-      # An exact version's image is pushed once. A release stops here if its own
-      # is already there, unless it's being run again after pushing it.
+      # An exact version's image is pushed once, so a release stops here if it's
+      # already there. A release that's run again goes on with the one it pushed,
+      # whose label names this commit.
       - name: Look the version up on Docker Hub
+        id: hub
         env:
+          IMAGE: willtda/dropgate-server
           TAG: ${{ steps.release.outputs.tag }}
-        run: |
+        run: &hub-run |
           there=$(node .github/scripts/release-tags.mjs on-docker-hub "$TAG")
+          echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
             echo "The image for $TAG isn't on Docker Hub yet."
+            exit 0
+          fi
+          commit=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Image}}' |
+            jq -r '[.[].config.Labels["org.opencontainers.image.revision"]] | unique | join(" ")')
+          if [ "$commit" = "$GITHUB_SHA" ]; then
+            echo "The image for $TAG is on Docker Hub, from this commit."
           elif [ "$GITHUB_EVENT_NAME" != release ]; then
             echo "::warning title=Already on Docker Hub::The image for $TAG is already on Docker Hub, so a real release of it would stop here. The dry run goes on."
-          elif [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
-            echo "::error title=Already on Docker Hub::The image for $TAG is already on Docker Hub, and an exact version never moves. Nothing was attached, pushed or published."
-            exit 1
           else
-            echo "The image for $TAG was pushed by an earlier run of this release, so it's kept."
+            echo "::error title=Already on Docker Hub::The image for $TAG is already on Docker Hub, from commit ${commit:-unknown}. An exact version never moves, so nothing was pushed."
+            exit 1
           fi
 
       # A version that would move its npm tag back is refused here too.
@@ -315,7 +323,6 @@ jobs:
 
       - &image-tags
         name: Work out the tags
-        id: tags
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.versions.outputs.tag }}
@@ -324,7 +331,6 @@ jobs:
           echo "The release would push $IMAGE:$TAG, then point these at it:"
           others=$(tail -n +2 <<< "$tags" | tr '\n' ' ')
           echo "  ${others:-none}"
-          echo "others=$others" >> "$GITHUB_OUTPUT"
 
       # The license label is the Dockerfile's: without it here, the action would
       # put GitHub's reading of the repository's license, AGPL-3.0, over it.
@@ -576,16 +582,13 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      # An exact version's image is pushed once. If an earlier run of this release
-      # pushed it, this one goes on with that image.
+      # As at the start: it's pushed once, and a release that's run again goes on
+      # with the one it pushed.
       - name: Look for the image on Docker Hub
         id: hub
         env:
           TAG: ${{ needs.versions.outputs.tag }}
-        run: |
-          there=$(node .github/scripts/release-tags.mjs on-docker-hub "$TAG")
-          echo "$IMAGE:$TAG is on Docker Hub: $there"
-          echo "there=$there" >> "$GITHUB_OUTPUT"
+        run: *hub-run
 
       # The images just checked, from the build cache.
       - name: Push the image
@@ -619,13 +622,16 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # Each of the release's other tags is pointed at that image as it is, so
-      # every one of them must then have its digest.
+      # every one of them must then have its digest. They're worked out again here,
+      # in case a newer release came out during the build.
       - name: Move the other tags
         env:
           DIGEST: ${{ steps.pushed.outputs.digest }}
-          OTHERS: ${{ steps.tags.outputs.others }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versions.outputs.tag }}
         run: |
-          for tag in $OTHERS; do
+          tags=$(node .github/scripts/release-tags.mjs image-tags "$TAG" --published)
+          for tag in $(tail -n +2 <<< "$tags"); do
             docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
             digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r .digest)
             echo "$IMAGE:$tag  $digest"
@@ -720,7 +726,8 @@ jobs:
               echo '```'
               echo
             fi
-            echo "Then check them all: node .github/scripts/release-tags.mjs check npm"
+            echo "Then check them all: node .github/scripts/release-tags.mjs check npm --released $TAG"
+            echo "If an older version is still staged, reject it first. Approving it later would move its tag back."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - *npm-copies

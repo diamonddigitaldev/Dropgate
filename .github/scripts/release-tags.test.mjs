@@ -148,6 +148,14 @@ test('an exact version must not have moved', () => {
     assert.deepEqual(problems(checkImage(releases(RELEASED), moved, { now: NOW })), ['3.0.12 and 3.0.13 are the same image, and an exact version must never move.']);
 });
 
+test('an image that isn\'t a published release\'s is wrong, once it\'s a day old', () => {
+    const tags = hub(RELEASED);
+    tags.set('3.0.99', { digest: 'sha256:3.0.99', pushed: NOW - 2 * DAY });
+    assert.deepEqual(problems(checkImage(releases(RELEASED), tags, { now: NOW })), ['3.0.99 has an image, but isn\'t a published release.']);
+    tags.set('3.0.99', { digest: 'sha256:3.0.99', pushed: NOW - DAY / 2 });
+    assert.deepEqual(problems(checkImage(releases(RELEASED), tags, { now: NOW })), []);
+});
+
 test('a release under a day old may still be on its way, and holds up only its own tags', () => {
     const versions = [...RELEASED, '4.0.0-alpha.5'];
     const new5 = releases(versions, { '4.0.0-alpha.5': 0.5 });
@@ -159,7 +167,7 @@ test('a release under a day old may still be on its way, and holds up only its o
     const all = ['4.0.0-alpha.5 is released, but has no image.', 'alpha points to 4.0.0-alpha.4, and should point to 4.0.0-alpha.5.', 'next points to 4.0.0-alpha.4, and should point to 4.0.0-alpha.5.'];
     const finishing = checkImage(new5, hub(RELEASED), { now: NOW, justReleased: '4.0.0-alpha.5' });
     assert.deepEqual(problems(finishing), all);
-    assert.deepEqual(fixes(finishing), ['Re-run its release.', undefined, undefined]);
+    assert.deepEqual(fixes(finishing), ['Re-run its release, or add it to ABANDONED in release-tags.mjs.', undefined, undefined]);
     assert.deepEqual(problems(checkImage(releases(versions, { '4.0.0-alpha.5': 1.1 }), hub(RELEASED), { now: NOW })), all);
 });
 
@@ -182,7 +190,7 @@ test('once core is approved, the commands move every other tag that\'s behind, a
         'npm dist-tag add @dropgate/core@4.0.0-alpha.5 next',
     ]);
     const right = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
-    assert.deepEqual(commandsAfter('3.0.15', right, RELEASED), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
+    assert.deepEqual(commandsAfter('3.0.15', { ...right, v2: '2.2.1' }, RELEASED), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
     assert.deepEqual(commandsAfter('4.0.0', right, RELEASED), [
         'npm dist-tag add @dropgate/core@4.0.0 beta',
         'npm dist-tag add @dropgate/core@4.0.0 alpha',
@@ -193,7 +201,7 @@ test('once core is approved, the commands move every other tag that\'s behind, a
 test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn\'t have', () => {
     const right = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
     const onNpm = (tags, versions = RELEASED, released = releases(RELEASED)) => checkNpm(released, { versions, tags }, { now: NOW });
-    assert.deepEqual(onNpm(right), { problems: [], waiting: [] });
+    assert.deepEqual(onNpm(right), { problems: [], waiting: [], replaced: [] });
     for (const tag of Object.keys(right)) {
         assert.deepEqual(onNpm({ ...right, [tag]: '3.0.13' }).problems, [
             { problem: `${tag} points to 3.0.13, and should point to ${right[tag]}.`, fix: `npm dist-tag add @dropgate/core@${right[tag]} ${tag}` },
@@ -202,13 +210,19 @@ test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn
         assert.deepEqual(problems(onNpm(without)), [`${tag} points to nothing, and should point to ${right[tag]}.`]);
     }
     assert.deepEqual(onNpm({ ...right, stable: '3.0.14' }).problems, [{ problem: 'stable points to 3.0.14, and should be gone.', fix: 'npm dist-tag rm @dropgate/core stable' }]);
-    assert.deepEqual(problems(onNpm(right, RELEASED.filter((v) => v !== '3.0.12'))), ['3.0.12 is released, but isn\'t on npm.']);
+    // Not on npm, and nothing newer is: it should be approved. If something newer is, it never can be.
+    const late = releases([...RELEASED, '4.0.0-alpha.5']);
+    assert.deepEqual(problems(onNpm(right, RELEASED, late)), ['4.0.0-alpha.5 is released, but isn\'t on npm.']);
+    assert.deepEqual(onNpm(right, RELEASED.filter((v) => v !== '3.0.12')), { problems: [], waiting: [], replaced: ['3.0.12'] });
     // 2.0.0 was released before core went on npm.
     assert.deepEqual(problems(onNpm(right, RELEASED, releases(['2.0.0', ...RELEASED]))), []);
 
+    // A version put on npm by mistake takes no tag, though npm publish gives it latest.
+    assert.deepEqual(problems(onNpm({ ...right, latest: '9.0.0' }, [...RELEASED, '9.0.0'])), ['latest points to 9.0.0, and should point to 3.0.14.']);
+
     // Staged and not approved yet: the tags stay right until it is.
     const staged = releases([...RELEASED, '4.0.0-alpha.5'], { '4.0.0-alpha.5': 0.5 });
-    assert.deepEqual(onNpm(right, RELEASED, staged), { problems: [], waiting: ['4.0.0-alpha.5'] });
+    assert.deepEqual(onNpm(right, RELEASED, staged), { problems: [], waiting: ['4.0.0-alpha.5'], replaced: [] });
 });
 
 /** Runs check() against made-up answers from GitHub, Docker Hub and npm. */

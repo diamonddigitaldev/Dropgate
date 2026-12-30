@@ -12,14 +12,17 @@
 // that line's tags. An exact version's tag is made once, and never moves.
 //
 // The image's tags go by the published releases, whether or not each has its
-// image. If a newer release's image failed, re-run that release.
+// image. If a newer release's image failed, re-run that release, or if it's been
+// given up on, add it to ABANDONED below.
 //
 // Publishing to npm sets one tag, and staging can't change another. A version is
 // staged with the one npm-tag gives, and the rest are moved by hand once it's
 // approved, with the commands npm-after or check prints. Nothing here can delete
-// next from Docker Hub either: once 4.0.0 is out, delete it there by hand.
+// next from Docker Hub either. Once 4.0.0's image is up, delete it there by hand:
+// that release's check fails until it's gone, and can then be re-run.
 //
-//   node .github/scripts/release-tags.mjs image-tags <version>     the image's tags, its version first
+//   node .github/scripts/release-tags.mjs image-tags <version>     the image's tags, its version first (with
+//                                                                  --published, only if it's a published release)
 //   node .github/scripts/release-tags.mjs on-docker-hub <version>  whether its image is there: yes or no
 //   node .github/scripts/release-tags.mjs npm-tag <version>        the tag to stage core with
 //   node .github/scripts/release-tags.mjs npm-after <version>      the commands to run once it's approved
@@ -28,7 +31,8 @@
 // check fails when any tag is wrong, and says what it points to and what it
 // should. A release under a day old may still be on its way, so its version can
 // be missing. With --released, that version must be there, and Docker Hub gets a
-// few minutes to show it.
+// few minutes to show it. Docker Hub keeps no history, so an exact version that
+// was replaced within a week of its release isn't noticed.
 //
 // Plain Node, with nothing to install. It reads GitHub, Docker Hub and npm with
 // no credentials (GH_TOKEN only raises GitHub's rate limit), and changes nothing.
@@ -45,6 +49,13 @@ const FIRST_PACKAGE = '2.1.0';
 
 // The stable release that ends next.
 const NEXT_ENDS = '4.0.0';
+
+// Releases that failed and were given up on, so they have no image and aren't on
+// npm. They count for nothing.
+const ABANDONED = new Set([]);
+
+// Releases whose image was first pushed over a week late, so it wasn't moved.
+const PUSHED_LATE = new Set([]);
 
 const DAY = 24 * 60 * 60 * 1000;
 // An exact tag pushed this long after its release was moved, not just late.
@@ -87,7 +98,7 @@ const newest = (versions) => versions.reduce((best, v) => (best === null || comp
  * @returns {Record<string, string | null>}
  */
 export function channelTags(versions) {
-    const all = versions.filter(parse);
+    const all = versions.filter((v) => parse(v) && !ABANDONED.has(v));
     const stable = newest(all.filter(isStable));
     const alpha = newest(all);
     return {
@@ -100,7 +111,7 @@ export function channelTags(versions) {
 
 /** The same for the image, which also has a tag for each major and minor. */
 export function imageTags(versions) {
-    const stable = versions.filter((v) => parse(v) && isStable(v));
+    const stable = versions.filter((v) => parse(v) && isStable(v) && !ABANDONED.has(v));
     const lines = {};
     for (const version of stable) {
         const [major, minor] = parse(version).numbers;
@@ -121,14 +132,17 @@ export function tagsForImage(version, released) {
     return [version, ...Object.keys(targets).filter((tag) => targets[tag] === version)];
 }
 
+/** The tag for a version's own kind. */
+const kindOf = (version) => (isStable(version) ? 'latest' : isForBeta(version) ? 'beta' : 'alpha');
+
 /**
  * The one tag to stage a version of core with: its own kind's.
  * @param {string} version
- * @param {string[]} onNpm Every version on npm
+ * @param {string[]} onNpm Every published release that's on npm
  */
 export function npmTag(version, onNpm) {
     if (!parse(version)) throw new Error(`"${version}" isn't a version.`);
-    const tag = isStable(version) ? 'latest' : isForBeta(version) ? 'beta' : 'alpha';
+    const tag = kindOf(version);
     const target = channelTags([...onNpm, version])[tag];
     if (target !== version) throw new Error(`${version} can't be staged: npm needs a tag for it, and ${tag} belongs to ${target}, which is newer.`);
     return tag;
@@ -137,7 +151,9 @@ export function npmTag(version, onNpm) {
 /** The commands that are left once core has been staged, approved and published with its own tag. */
 export function commandsAfter(version, tags, onNpm) {
     const versions = [...new Set([...onNpm, version])];
-    return wrongNpmTags({ ...tags, [npmTag(version, onNpm)]: version }, versions).map(({ fix }) => fix);
+    // Only the tags above: check names any other, and a release never removes one.
+    const own = Object.fromEntries(Object.entries(tags).filter(([tag]) => tag in channelTags([])));
+    return wrongNpmTags({ ...own, [npmTag(version, onNpm)]: version }, versions).map(({ fix }) => fix);
 }
 
 function wrongNpmTags(tags, versions) {
@@ -159,25 +175,33 @@ function wrongNpmTags(tags, versions) {
  * way, and those that are missing.
  */
 function findMissing(releases, isThere, { now, justReleased }) {
-    const missing = releases.filter(({ version }) => !isThere(version));
+    const missing = releases.filter(({ version }) => !isThere(version) && !ABANDONED.has(version));
     const waiting = missing.filter(({ version, at }) => version !== justReleased && now - at < DAY);
     return { waiting: waiting.map((r) => r.version), missing: missing.filter((r) => !waiting.includes(r)).map((r) => r.version) };
 }
+
+/** The versions that are published releases, so one put on npm by mistake takes no tag. */
+const onlyReleased = (versions, releases) => versions.filter((v) => releases.some((r) => r.version === v));
 
 /**
  * What's wrong with core's versions and tags on npm.
  * @param {{ version: string, at: number }[]} releases Every published release, and when it was
  * @param {{ versions: string[], tags: Record<string, string> }} npm
  * @param {{ now: number, justReleased?: string }} options
- * @returns {{ problems: { problem: string, fix?: string }[], waiting: string[] }}
+ * @returns {{ problems: { problem: string, fix?: string }[], waiting: string[], replaced: string[] }}
+ *   replaced: releases that never reached npm, and that a newer version has replaced. One can't be staged
+ *   again, and approving it would move its tag back.
  */
 export function checkNpm(releases, { versions, tags }, options) {
+    const released = onlyReleased(versions, releases);
     const { waiting, missing } = findMissing(releases.filter((r) => compare(r.version, FIRST_PACKAGE) >= 0), (v) => versions.includes(v), options);
+    const isReplaced = (v) => channelTags([...released, v])[kindOf(v)] !== v;
     return {
-        waiting,
+        waiting: waiting.filter((v) => !isReplaced(v)),
+        replaced: [...waiting, ...missing].filter(isReplaced),
         problems: [
-            ...missing.map((v) => ({ problem: `${v} is released, but isn't on npm.`, fix: 'If it\'s staged, approve it on npmjs.com.' })),
-            ...wrongNpmTags(tags, versions),
+            ...missing.filter((v) => !isReplaced(v)).map((v) => ({ problem: `${v} is released, but isn't on npm.`, fix: 'If it\'s staged, approve it on npmjs.com. If it was given up on, add it to ABANDONED in release-tags.mjs.' })),
+            ...wrongNpmTags(tags, released),
         ],
     };
 }
@@ -192,13 +216,21 @@ export function checkNpm(releases, { versions, tags }, options) {
 export function checkImage(releases, tags, options) {
     const ours = releases.filter((r) => compare(r.version, FIRST_IMAGE) >= 0);
     const { waiting, missing } = findMissing(ours, (v) => tags.has(v), options);
-    const problems = missing.map((v) => ({ problem: `${v} is released, but has no image.`, fix: 'Re-run its release.' }));
+    const problems = missing.map((v) => ({ problem: `${v} is released, but has no image.`, fix: 'Re-run its release, or add it to ABANDONED in release-tags.mjs.' }));
 
     // An exact tag that moved was pushed again long after its release, or now
     // names another version's image.
     for (const { version, at } of ours) {
         const pushed = tags.get(version)?.pushed;
-        if (pushed - at > LATE) problems.push({ problem: `${version} was pushed ${Math.floor((pushed - at) / DAY)} days after its release, and an exact version must never move.` });
+        if (pushed - at > LATE && !PUSHED_LATE.has(version)) problems.push({
+            problem: `${version} was pushed ${Math.floor((pushed - at) / DAY)} days after its release, and an exact version must never move.`,
+            fix: 'If that was its first push, add it to PUSHED_LATE in release-tags.mjs.',
+        });
+    }
+    // Left behind by a release that was withdrawn, or pushed by hand.
+    const released = new Set(releases.map((r) => r.version));
+    for (const [version, { pushed }] of tags) {
+        if (parse(version) && !released.has(version) && options.now - pushed >= DAY) problems.push({ problem: `${version} has an image, but isn't a published release.` });
     }
     const versionsOf = Map.groupBy([...tags.keys()].filter(parse), (v) => tags.get(v).digest);
     for (const same of versionsOf.values()) {
@@ -284,14 +316,14 @@ const REGISTRIES = {
 /**
  * Checks each registry, and prints what it finds.
  * @param {string[]} which
- * @param {{ justReleased?: string, wait?: number }} options wait: how long to give a registry to catch up, in ms
+ * @param {{ justReleased?: string, wait?: number }} options wait: how long to give the registries to catch up, in ms
  * @returns {Promise<boolean>} Whether every tag is right
  */
 export async function check(which, { justReleased, wait = 0 } = {}) {
     let right = true;
+    const until = Date.now() + wait;
     for (const key of which) {
         const registry = REGISTRIES[key];
-        const until = Date.now() + wait;
         let result;
         for (;;) {
             const releases = await readReleases();
@@ -300,29 +332,35 @@ export async function check(which, { justReleased, wait = 0 } = {}) {
             if (!result.problems.length || Date.now() >= until) break;
             await sleep(15_000);
         }
-        const { problems, waiting } = result;
-        console.log(problems.length ? `${registry.name}:` : `${registry.name}: every tag is right.`);
+        const { problems, waiting, replaced = [] } = result;
+        console.log(`${registry.name}:${problems.length || waiting.length ? '' : ' every tag is right.'}`);
         for (const { problem, fix } of problems) console.log(`  ${problem}${fix ? `\n      ${fix}` : ''}`);
         for (const version of waiting) console.log(`  ${version} was released under a day ago and isn't there yet, so its tags weren't checked.`);
+        for (const version of replaced) console.log(`  ${version} never got there, and a newer version has. If it's still staged, reject it.`);
         if (problems.length) right = false;
     }
     return right;
 }
 
+// Older versions of Node would skip what's below, and look like a pass.
+if (import.meta.main === undefined) throw new Error('release-tags.mjs needs Node.js 24.2 or later.');
+
 if (import.meta.main) {
-    const { positionals, values } = parseArgs({ allowPositionals: true, options: { released: { type: 'string' } } });
+    const { positionals, values } = parseArgs({ allowPositionals: true, options: { released: { type: 'string' }, published: { type: 'boolean' } } });
     const [command, argument] = positionals;
     if (command === 'image-tags') {
         const released = (await readReleases()).map((r) => r.version);
+        if (values.published && !released.includes(argument)) throw new Error(`${argument} isn't a published release.`);
         console.log(tagsForImage(argument, released).join('\n'));
     } else if (command === 'on-docker-hub') {
         if (!parse(argument)) throw new Error(`"${argument}" isn't a version.`);
         console.log(await read(`https://hub.docker.com/v2/repositories/${IMAGE}/tags/${argument}`) ? 'yes' : 'no');
     } else if (command === 'npm-tag') {
-        console.log(npmTag(argument, (await readNpm()).versions));
+        const [{ versions }, releases] = await Promise.all([readNpm(), readReleases()]);
+        console.log(npmTag(argument, onlyReleased(versions, releases)));
     } else if (command === 'npm-after') {
-        const { versions, tags } = await readNpm();
-        console.log(commandsAfter(argument, tags, versions).join('\n'));
+        const [{ versions, tags }, releases] = await Promise.all([readNpm(), readReleases()]);
+        console.log(commandsAfter(argument, tags, onlyReleased(versions, releases)).join('\n'));
     } else if (command === 'check' && (argument === undefined || Object.hasOwn(REGISTRIES, argument))) {
         const right = await check(argument ? [argument] : Object.keys(REGISTRIES), { justReleased: values.released, wait: values.released ? 5 * 60_000 : 0 });
         process.exitCode = right ? 0 : 1;

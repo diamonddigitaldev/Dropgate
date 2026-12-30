@@ -165,8 +165,17 @@ None of them ever moves to an older version, so a fix to an old version moves on
 node .github/scripts/release-tags.mjs check
 ```
 
+It needs Node.js 24.2 or later. A release under a day old may still be on its way, so it doesn't fail for that one's missing image or package. Name the version you've just released to check it too:
+
+```bash
+node .github/scripts/release-tags.mjs check --released 4.0.0-alpha.1
+```
+
 > [!IMPORTANT]
-> A release made by hand isn't finished until this passes.
+> A release made by hand isn't finished until this passes with its version named.
+
+> [!WARNING]
+> Reject an older staged version of core before approving a newer one. Approving the older one later would move its tag back.
 
 ### Source archives
 
