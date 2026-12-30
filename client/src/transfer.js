@@ -1,4 +1,4 @@
-import { DropgateClient, DropgateError, lifetime } from './dropgate-core.js';
+import { DropgateClient, DropgateError, TransferStats, formatEta, lifetime } from './dropgate-core.js';
 import { followConnection } from './upload-connection.js';
 
 // The transfer window's page: hidden, sandboxed, in a session of its own, with
@@ -29,6 +29,9 @@ const PAUSE_WARNING_MS = 5 * 60 * 1000;
 
 /** How often a transfer's progress alone is passed on: a change of step goes at once. */
 const UPDATE_EVERY_MS = 250;
+
+/** How often a transfer's speed and ETA are worked out: they change with time alone, too. */
+const SPEED_EVERY_MS = 1000;
 
 /** The statuses a transfer has while it's still going. */
 const GOING = ['initializing', 'uploading', 'downloading', 'paused', 'completing'];
@@ -347,9 +350,14 @@ const finished = new Map();
  */
 const links = new Map();
 
-/** What main hears of a snapshot: core's own fields, which never name a file or hold a key, and whether it's reconnecting. */
+/**
+ * What main hears of a snapshot: core's own fields, which never name a file or
+ * hold a key, whether it's reconnecting, and its speed and ETA, once known.
+ */
 const SNAPSHOT_FIELDS = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline'];
-const pick = (snapshot, reconnecting) => ({ ...Object.fromEntries(SNAPSHOT_FIELDS.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]])), reconnecting });
+const pick = (snapshot, { reconnecting, speed }) => ({
+    ...Object.fromEntries(SNAPSHOT_FIELDS.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]])), reconnecting, ...speed,
+});
 
 /** A change of step goes to main at once; progress alone at most every UPDATE_EVERY_MS. */
 const stepOf = ({ status, phase, text, canPause, deadline, fileIndex }, reconnecting) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex, reconnecting]);
@@ -366,6 +374,33 @@ async function serverAnswers(server, signal) {
 
 /** A download is reconnecting while core gives a deadline: it's paused with one too. */
 const downloadConnection = { follow: ({ status, deadline }) => ({ reconnecting: status === 'downloading' && typeof deadline === 'number' }) };
+
+/**
+ * Whether bytes are on their way, by the web page's rules: an upload's piece is
+ * being sent, or a download's bytes have started to come. Paused, reconnecting,
+ * finishing or sending a piece again, a transfer has no speed.
+ */
+const uploadMoving = ({ status, phase, deadline }) => status === 'uploading' && phase === 'chunk' && deadline === null;
+const downloadMoving = ({ status, processedBytes, deadline }) => status === 'downloading' && processedBytes > 0 && typeof deadline !== 'number';
+
+/**
+ * Work out a transfer's speed and ETA from here, as core does for the web page
+ * too. The ETA goes as text: core writes it, and the app's window runs no core.
+ * With no end known, or once it has stalled, there's neither.
+ */
+function measure(transfer, now) {
+    const { speed, endsAt } = transfer.stats.read(now);
+    transfer.speed = speed && endsAt !== null ? { rate: Math.round(speed), eta: formatEta(endsAt, now) } : null;
+}
+
+/** Take a snapshot into its transfer's speed. `since`: what has come since the last one took from then. */
+function count(transfer, { processedBytes = 0, totalBytes = 0 }, moving, since) {
+    const now = Date.now();
+    if (since !== undefined) transfer.stats.update(transfer, { done: transfer.done, total: totalBytes, state: 'moving' }, since);
+    transfer.stats.update(transfer, { done: processedBytes, total: totalBytes, state: moving ? 'moving' : 'waiting' }, now);
+    transfer.done = processedBytes;
+    if (!moving) transfer.speed = null;
+}
 
 /**
  * Why a transfer failed, for main: core's reason, its code, and whether the
@@ -385,20 +420,30 @@ const failure = (error, begun) => ({
  * it's back while the upload is reconnecting (upload-connection.js).
  */
 async function follow(id, operation, done, server = null) {
-    const transfer = { operation, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null }, begun: false, reconnecting: false };
+    const transfer = { operation, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null }, begun: false, reconnecting: false, stats: new TransferStats(), done: 0, speed: null };
     const connection = server ? followConnection({ ask: (signal) => serverAnswers(server, signal), changed: () => report(operation.snapshot) }) : downloadConnection;
+    const isMoving = server ? uploadMoving : downloadMoving;
     running.set(id, transfer);
     const report = (snapshot) => {
         if (!['initializing', 'failed', 'cancelled'].includes(snapshot.status)) transfer.begun = true;
-        transfer.reconnecting = connection.follow(snapshot).reconnecting;
+        const { reconnecting, since } = connection.follow(snapshot);
+        transfer.reconnecting = reconnecting;
+        count(transfer, snapshot, isMoving(snapshot), since);
         send(id, transfer, snapshot);
     };
     report(operation.snapshot);
     operation.subscribe(report);
+    // Its speed and ETA, whether or not anything new has come.
+    const measuring = setInterval(() => {
+        const before = transfer.speed;
+        measure(transfer, Date.now());
+        if (transfer.speed?.rate !== before?.rate || transfer.speed?.eta !== before?.eta) send(id, transfer, operation.snapshot, { now: true });
+    }, SPEED_EVERY_MS);
 
     // Its one outcome: completed, cancelled or failed.
     const outcome = await operation.result;
     running.delete(id);
+    clearInterval(measuring);
     clearTimeout(transfer.trailing);
     warnBeforeDeadline(id, transfer, null);
     if (outcome.status === 'completed') done(outcome.value);
@@ -488,7 +533,7 @@ function send(id, transfer, snapshot, { now = false } = {}) {
     if (now || step !== transfer.sent || wait <= 0) {
         transfer.sent = step;
         transfer.lastSent = Date.now();
-        engine.update(id, pick(snapshot, transfer.reconnecting));
+        engine.update(id, pick(snapshot, transfer));
     } else {
         transfer.trailing = setTimeout(() => send(id, transfer, transfer.operation.snapshot, { now: true }), wait);
     }

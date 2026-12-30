@@ -363,6 +363,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** The status line of one that has: how long is left, as the web pages say it. */
         const reconnectingStatus = (view) => ({ text: `Reconnecting… ${formatTimeLeft(view.deadline)} left.`, tone: 'warning' });
 
+        /** Its speed and ETA, under its bar: only while it's moving, and once they're known. */
+        function speedRows(entry) {
+            const { state, rate, eta } = entry.view;
+            if (state !== 'running' || rate === null || eta === null) return [];
+            entry.speedLine ??= element('div', 'speed-line');
+            entry.speedLine.textContent = `${formatBytes(rate)}/s · ETA ${eta}`;
+            return [entry.speedLine];
+        }
+
         /** While any is reconnecting, each is drawn again every second, so its time left counts down with nothing new from main. */
         let countdown = null;
         function countDown() {
@@ -633,7 +642,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 status: statusOf(view),
                 ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
-                rows: view.state === 'done' && entry.linkRow ? [entry.linkRow] : [],
+                rows: view.state === 'done' && entry.linkRow ? [entry.linkRow] : speedRows(entry),
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
                 locked: !editable(view),
                 canRemove: removable(view),
@@ -987,6 +996,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 settings: downloadSettings(view),
                 status: downloadStatus(view),
                 ...(bar ? { percent: view.status === 'completing' ? null : view.percent ?? null, paused: view.state === 'paused' } : {}),
+                rows: speedRows(entry),
                 actions: downloadButtons(view),
                 // Save to, while its list is read and it waits; hidden until there's a file to save.
                 ...(view.files.length === 0 ? { route: false } : {}),

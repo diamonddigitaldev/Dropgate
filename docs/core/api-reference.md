@@ -1,6 +1,6 @@
 # API Reference
 
-Core's API is grouped by feature, and called as `client.<feature>.<method>()`: `client.hosted.upload()`, `client.links.resolve()`. The standalone helpers are grouped the same way, as `<group>.<name>()`: `lifetime.toMs()`, `codes.isLike()`.
+Core's API is grouped by feature, and called as `client.<feature>.<method>()`: `client.hosted.upload()`, `client.links.resolve()`. The standalone [helpers](#helpers) are grouped the same way, as `<group>.<name>()`: `lifetime.toMs()`, `codes.isLike()`. Only `TransferStats` and `formatEta()` stand on their own.
 
 ## DropgateClient
 
@@ -519,6 +519,36 @@ A FileSource of your own that reads files on disk should refuse a file that has 
 | `codes.isLike(value)` | Whether a value is a direct transfer code as someone might type it: spaces anywhere and lower case are fine, and the dash may be left out (`abcd 1234` is `ABCD-1234`); an I or an O, or any other character, isn't. `codes` makes no codes: a code is made by a send, its first letters from the server |
 | `hosts.isLocalhost(hostname)` | Whether a hostname is this machine (`localhost`, `127.0.0.1` or `::1`, also as `[::1]`) |
 | `zip.writer(onData)` | A streaming ZIP writer (below) |
+| `new TransferStats()` | A transfer's speed, and when it ends ([below](#transferstats)) |
+| `formatEta(endsAt, now, locale?)` | When a transfer ends, on the device's own clock and always in 24 hours: `14:32`, with the day once it's past midnight (`Sat 00:20`), or the date alone a week or more away (`3 Jan`). Both times are in milliseconds since 1970, and `locale` is the device's own if left out |
+
+## TransferStats
+
+Works out how fast transfers go and when the last of them ends, from their progress. The Web UI and the desktop app both use it. It makes no requests, starts no timers and keeps nothing of a transfer once it has ended.
+
+```javascript
+import { TransferStats, formatEta } from '@dropgate/core';
+
+const stats = new TransferStats();
+upload.subscribe(({ processedBytes, totalBytes, status, phase, deadline }) => {
+  const moving = status === 'uploading' && phase === 'chunk' && deadline === null;
+  stats.update('upload', { done: processedBytes, total: totalBytes, state: moving ? 'moving' : 'waiting' }, Date.now());
+});
+
+const timer = setInterval(() => {
+  const now = Date.now();
+  const { speed, endsAt } = stats.read(now);
+  if (speed && endsAt !== null) console.log(`${Math.round(speed / 1024)} KB/s · ETA ${formatEta(endsAt, now)}`);
+}, 1000);
+
+await upload.result;
+clearInterval(timer);
+stats.end('upload');
+```
+
+- **`update(key, { done, total, state }, now)`** takes a transfer's progress, in bytes, as often as it comes. `key` is any value of your own that tells the transfer from others. `state` is `moving`, `stalled` (its connection says nothing is coming) or `waiting` (paused, reconnecting or finishing). Time and bytes from before a pause or a stall aren't counted.
+- **`read(now)`** gives `{ speed, endsAt }` for every transfer together: `speed` in bytes a second, averaged over about the last 5 seconds, and `endsAt` in milliseconds since 1970, rounded up to the minute. Each is `null` when it isn't known. `speed` is 0 once nothing has come for 30 seconds. The speed changes with time alone, so read it about once a second.
+- **`end(key)`** takes a transfer out, however it ended.
 
 ## zip.writer()
 

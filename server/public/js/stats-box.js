@@ -1,5 +1,5 @@
+import { TransferStats, formatEta } from './dropgate-core.js';
 import { formatBytes, plainHttp } from './page-common.js';
-import { TransferStats, encryptionOf, formatEta } from './transfer-stats.js';
 
 // The stats box: the speed, the ETA and the encryption of what's transferring,
 // in the bottom of the card that shows it. It comes out a second after the
@@ -22,6 +22,20 @@ export function directState({ status, stalled }) {
   return status === 'finalising' ? 'finishing' : 'waiting';
 }
 
+/** What the Encryption tile says. Each has an icon of its own, so it never goes by colour alone. */
+const ENCRYPTION = Object.freeze({
+  endToEnd: { text: 'End-to-End', icon: 'lock', tone: 'good' },
+  // Over plain HTTP, someone on the network could change the page itself.
+  plainHttp: { text: 'End-to-End', icon: 'gpp_maybe', tone: 'warn' },
+  none: { text: 'None', icon: 'no_encryption', tone: 'bad' },
+});
+
+/** How a transfer is encrypted, for its tile. A direct transfer always is. */
+export function encryptionOf({ encrypted, plainHttp }) {
+  if (!encrypted) return ENCRYPTION.none;
+  return plainHttp ? ENCRYPTION.plainHttp : ENCRYPTION.endToEnd;
+}
+
 /** How long a transfer runs before the box comes out, so a short one never shows it. */
 export const SHOW_AFTER_MS = 1_000;
 const REFRESH_MS = 1_000;
@@ -38,6 +52,8 @@ export function mountStatsBox() {
   const el = (id) => document.getElementById(id);
 
   const stats = new TransferStats();
+  // The device's date formats are slow to make, so they're made with the page, not mid-transfer.
+  formatEta(Date.now(), Date.now());
   /** The transfers that have started moving. */
   const started = new Set();
   let showTimer = null;

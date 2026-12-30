@@ -1,5 +1,5 @@
 // The stats box in the bottom of a transfer's card: its speed, its ETA and how
-// it's encrypted. Its sums are the server's own tests' (transfer-stats.test.mjs);
+// it's encrypted. Its sums are core's own tests' (transfer-stats.test.ts);
 // here is what the pages do with it.
 //
 // - It comes out a second after a transfer starts moving, on an upload, a
