@@ -136,15 +136,48 @@ Each release is built and published from its tag by one workflow, [`release.yml`
 
 * it checks that the release's target is `master`, or `4.0.0` until that's merged, and that the tag's commit is on that branch;
 * it checks that the release's tag is the version, and that the release is a pre-release exactly when the version has a pre-release part, such as `4.0.0-alpha.1`, so a pre-release can never become the latest release;
-* it looks the version up on npm, which never takes a version twice, and stops there if npm already has it, before anything is attached, pushed or published;
+* it looks the version up on npm, which never takes a version twice, and stops there if npm already has it, before anything is attached, pushed or published. It stops for an image already on Docker Hub too, and for a version older than the one its npm tag is on;
 * it runs every test and builds the client, as CI does;
 * it builds the client again on Windows and on Ubuntu, and attaches each platform's files to the release, straight from the build that made them: the NSIS installer and its `.blockmap`, the AppImage, the `.deb` and the `.rpm` ([`desktop-release-files.mjs`](./.github/scripts/desktop-release-files.mjs)). Any other file the build writes fails the run, until it's decided whether a release attaches it;
 * it makes the server's and core's source archives, `dropgate-server-<version>.tar.gz` and `dropgate-core-<version>.tar.gz`: each folder as it is at the release's commit, from `git archive`, with its line endings as committed and every file dated at that commit, so the same commit gives the same archive on any machine (see below). Each is unpacked on its own, away from the repository, then installed and tested (core is also typechecked and built), so each stands alone. Then both are attached;
-* it builds the server's Docker image for `linux/amd64` and `linux/arm64`, checks each platform's image as CI checks its own (below), and pushes it to `willtda/dropgate-server` with the release's tags. A stable release is tagged with its version, its major and minor version, its major version and `latest` (`4.0.0`, `4.0`, `4` and `latest`). A pre-release is tagged only with its version and `next` (`4.0.0-alpha.1` and `next`), never `latest`. Then every tag must name the image just pushed, with both platforms, and each platform's image, pulled back from Docker Hub, is checked again;
+* it builds the server's Docker image for `linux/amd64` and `linux/arm64`, checks each platform's image as CI checks its own (below), and pushes it to `willtda/dropgate-server` as its exact version. Each platform's image, pulled back from Docker Hub, is checked again. Then the release's other [tags](#tags) are moved to that image, and every tag on Docker Hub is checked;
 * it attaches the client's update files, `latest.yml` for Windows and `latest-linux.yml` for Linux, which the installed app reads to update itself, after every other file and the image, so the app never finds one before everything it names is there. Each must name only files its own build attached, with the same size and SHA-512. A pre-release attaches both too: the app's Beta and Alpha channels read a pre-release's, and its Stable channel never offers one;
-* last of all, it stages core on npm, tagged `latest` for a stable release and `next` for a pre-release, with provenance, through npm's trusted publishing: npm swaps the job's GitHub ID token for a token that can only stage `@dropgate/core`, so GitHub keeps no npm token. **Nothing is on npm until a maintainer approves it there, with two-factor authentication** (on npmjs.com, or with `npm stage approve`). First it checks what provenance needs ([`check-npm-provenance.mjs`](./.github/scripts/check-npm-provenance.mjs)): npm 11.15.0 or later, the package's `repository` naming this repository and its folder, the repository and the package public, and the workflow being `release.yml`.
+* last of all, it stages core on npm, tagged `latest` for a stable release, `beta` for a beta and `alpha` for any other pre-release, with provenance, through npm's trusted publishing: npm swaps the job's GitHub ID token for a token that can only stage `@dropgate/core`, so GitHub keeps no npm token. **Nothing is on npm until a maintainer approves it there, with two-factor authentication** (on npmjs.com, or with `npm stage approve`). First it checks what provenance needs ([`check-npm-provenance.mjs`](./.github/scripts/check-npm-provenance.mjs)): npm 11.15.0 or later, the package's `repository` naming this repository and its folder, the repository and the package public, and the workflow being `release.yml`.
 
 Each file attached is then checked against GitHub's own size and SHA-256 for it, and a file the release already has is never replaced: the job fails instead ([`attach-release-files.sh`](./.github/scripts/attach-release-files.sh)). To run a job that attaches files again, delete its files from the release first. Since the files are attached after the release is published, the repository's immutable releases setting stays off. Nothing is uploaded as a workflow artifact.
+
+### Tags
+
+Docker Hub and npm have the same tags:
+
+| Tag | Points to |
+|---|---|
+| `latest` | The newest stable release |
+| `4`, `4.0` | The newest stable release of that major or minor (Docker only) |
+| `beta` | The newest beta or stable release |
+| `alpha` | The newest release of any kind |
+
+None of them ever moves to an older version, so a fix to an old version moves only that version's own tags. An exact version, such as `4.0.0-alpha.1`, never moves at all.
+
+[`release-tags.mjs`](./.github/scripts/release-tags.mjs) works out where each one should point. The release workflow publishes by it, and checks every image tag with it once the image is up. Core is staged with one tag, and the others are moved by hand once it's approved on npm, with the commands in the run's summary. Then check them all, on Docker Hub and npm. It fails if one is wrong, and prints the command that puts it right:
+
+```bash
+node .github/scripts/release-tags.mjs check
+```
+
+It needs Node.js 24.2 or later. A release under a day old may still be on its way, so it doesn't fail for that one's missing image or package. Name the version you've just released to check it too:
+
+```bash
+node .github/scripts/release-tags.mjs check --released 4.0.0-alpha.1
+```
+
+> [!IMPORTANT]
+> A release made by hand isn't finished until this passes with its version named.
+
+> [!WARNING]
+> Approve or reject an older staged version of core before approving a newer one. Approving the older one later would move its tag back.
+
+### Source archives
 
 A release's source archive can be made again from its tag, to compare with the one attached. For the server's (core's is `packages/dropgate-core`, named `dropgate-core-`):
 
@@ -152,6 +185,8 @@ A release's source archive can be made again from its tag, to compare with the o
 v=4.0.0-alpha.1
 git -c core.autocrlf=false archive --format=tar.gz --prefix=dropgate-server-$v/ --mtime="$(git log -1 --format=%cI $v)" -o dropgate-server-$v.tar.gz $v:server
 ```
+
+### Permissions and the dry run
 
 A job's permissions can't depend on what started it, so each job that attaches, pushes or publishes has a copy that only a published release runs, with the permissions it needs, and that runs the dry run's own steps first (below). The image and npm jobs run in the repository's `release` environment, which only a tag can deploy to: it holds the Docker Hub secrets, and npm's trusted publisher for `@dropgate/core` names it, with this repository and `release.yml`, and allows staging only.
 

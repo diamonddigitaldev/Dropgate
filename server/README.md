@@ -126,7 +126,18 @@ Everything the server keeps is in `/app/data`, so that's the one folder to map, 
 
 The image holds only what the server runs, and its license: the Dockerfile copies the package files, `server.js`, `accounts.js`, `address-counts.js`, `rendezvous.js`, `views/`, `public/`, `LICENSE` and `entrypoint.sh`, and `.dockerignore` keeps the tests, `test/`, out of the build context altogether. Its `org.opencontainers.image.licenses` label is `AGPL-3.0-only`, as `package.json` gives it.
 
-Images are built for `linux/amd64` and `linux/arm64`. Each release's image is tagged with its version. A stable release also moves `latest`, and its major and minor tags, so `3` and `3.0` always give the newest 3.x release; pin one of those to stay on a major version. A pre-release is tagged `next` as well, and never `latest`. See [Releases](../README.md#releases) for how an image is built and checked before it's pushed, and checked again after.
+Images are built for `linux/amd64` and `linux/arm64`. Which one you get depends on the tag:
+
+| Tag | Image |
+|---|---|
+| `latest` | The newest stable release |
+| `beta` | The newest beta or stable release |
+| `alpha` | The newest release of any kind |
+| `3` | The newest stable 3.x release |
+| `3.0` | The newest stable 3.0.x release |
+| `3.0.14` | That exact version |
+
+None of the tags ever moves to an older version. Pin a major, such as `3`, to stay on it. See [Releases](../README.md#releases) for how an image is built and checked.
 
 
 ## Environment Variables
