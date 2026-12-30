@@ -152,7 +152,7 @@ test('every switch\'s help line says what its state does, and changes as it\'s f
     await expect(keep).not.toBeChecked();
     expect(await help(keep)).toBe('The log is kept in memory until the app closes.');
     await keep.click();
-    expect(await help(keep)).toBe('Saves a log for bug reports, without your file names, folders or links. Turning\u00a0it\u00a0off\u00a0deletes\u00a0it.');
+    expect(await help(keep)).toBe('Saves a log for bug reports, without your file names, folders or links. Turning it off deletes it.');
     await keep.click();
     expect(await help(keep)).toBe('The log is kept in memory until the app closes.');
 

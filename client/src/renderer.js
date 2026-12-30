@@ -2491,9 +2491,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             id: 'keep-log-on-disk',
             label: 'Keep log on disk for troubleshooting',
             checked: settings.keepLogOnDisk,
-            // Its no-break spaces keep its last sentence on one line.
             help: {
-                on: 'Saves a log for bug reports, without your file names, folders or links. Turning\u00a0it\u00a0off\u00a0deletes\u00a0it.',
+                on: 'Saves a log for bug reports, without your file names, folders or links. Turning it off deletes it.',
                 off: 'The log is kept in memory until the app closes.',
             },
             onChange: (checked) => kitApi.setSettings({ keepLogOnDisk: checked }),
