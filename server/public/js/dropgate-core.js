@@ -16186,7 +16186,8 @@ var DropgateClient = class {
         timeouts,
         policy,
         started: (uploadId) => {
-          currentObjectUpload = uploadId;
+          if (effectiveSignal.aborted) void cancelObjectUpload(uploadId);
+          else currentObjectUpload = uploadId;
         },
         finished: () => {
           currentObjectUpload = null;
@@ -16267,10 +16268,10 @@ var DropgateClient = class {
       layout = ObjectLayout.plain(totalSize, chunkSize);
     }
     progress({ phase: "init", text: "Reserving server storage\u2026" });
-    const start = await send(`${baseUrl}/api/v4/uploads`, {
+    signal.throwIfAborted();
+    const starting = send(`${baseUrl}/api/v4/uploads`, {
       method: "POST",
       timeoutMs: timeouts.initMs ?? 15e3,
-      signal,
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         encrypted,
@@ -16280,13 +16281,17 @@ var DropgateClient = class {
         ...p.maxDownloads !== void 0 ? { maxDownloads: p.maxDownloads } : {},
         manageTokenHash
       })
+    }).then((answer) => {
+      const id2 = answer.json?.uploadId;
+      if (answer.res.ok && typeof id2 === "string" && id2) p.started(id2);
+      return answer;
     });
+    const start = await untilAborted2(starting, signal);
     if (!start.res.ok) throw errorFromStatus(start.res.status, start.json, "The server refused to start the upload.");
     const { uploadId, chunks, deadline } = start.json ?? {};
     if (typeof uploadId !== "string" || !uploadId || chunks !== layout.chunkCount) {
       throw new DropgateError({ code: "INVALID_RESPONSE", message: "The server's answer to starting the upload wasn't understood." });
     }
-    p.started(uploadId);
     const window = new RetryWindow();
     window.heard(deadline);
     const sizes2 = files.map((f) => f.size);

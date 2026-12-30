@@ -249,6 +249,28 @@ describe('DropgateClient', () => {
     expect(external.signal.aborted).toBe(false);
   });
 
+  it('an upload cancelled while the server is asked to start it ends at once, and the server is told to drop what it started', async () => {
+    const server = fakeServer();
+    let asked = () => {};
+    const starting = new Promise<void>((resolve) => { asked = resolve; });
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.answer(START, async (init) => {
+      asked();
+      await held;
+      return (await server.v4.handle('POST', '/api/v4/uploads', init))!;
+    });
+    const drops = () => server.requests.filter((r) => r.method === 'DELETE' && r.url.endsWith('/api/v4/upload')).length;
+    const upload = createClient(server.fetchFn).hosted.upload({ files: fileNamed('one.txt'), lifetimeMs: 60_000, encrypt: false });
+    await starting;
+    upload.cancel();
+    expect((await upload.result).status).toBe('cancelled');
+    expect(drops(), 'before the server has said which').toBe(0);
+    answer();
+    await expect.poll(drops).toBe(1);
+    expect(server.requests.filter((r) => r.url.includes('/chunks/')), 'chunks sent').toEqual([]);
+  });
+
   it('aborting the AbortSignal passed in cancels the upload by signal, as its own cancel() would', async () => {
     const server = fakeServer();
     const external = new AbortController();

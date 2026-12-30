@@ -370,6 +370,8 @@ Dropgate-Upload: <uploadId>
 
 Responds `204`, with no body: the temporary file, the reservation and the upload go. An upload that isn't in progress, finished ones included, is `404`; cancelling never removes a finished upload.
 
+The core library cancels an upload even while the server is starting it: it waits for that answer, which has the upload's ID, then sends the cancel.
+
 ### 5.7 How Long an Upload Lasts
 
 - **5 minutes after its last new chunk,** or after its start until one comes, unless a pause holds it. Only a chunk the server didn't hold renews it: the status, a resume, a finish asked too early, a chunk refused, or one it already held sent again, don't. A chunk still arriving isn't quiet. So an upload that sends nothing can't keep the storage it reserved from others by asking about itself.

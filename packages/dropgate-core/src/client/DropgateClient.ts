@@ -1097,7 +1097,11 @@ export class DropgateClient {
       return this._uploadObject({
         files, names: filenames, encrypted: effectiveEncrypt, lifetimeMs, maxDownloads,
         compat, progress, signal: effectiveSignal, pausing: ctx.pausing, send, credentials, timeouts, policy,
-        started: (uploadId) => { currentObjectUpload = uploadId; },
+        started: (uploadId) => {
+          // Cancelled while the server was asked to start it: it's told now that it has an ID.
+          if (effectiveSignal.aborted) void cancelObjectUpload(uploadId);
+          else currentObjectUpload = uploadId;
+        },
         finished: () => { currentObjectUpload = null; },
       });
     };
@@ -1197,10 +1201,12 @@ export class DropgateClient {
     }
 
     progress({ phase: 'init', text: 'Reserving server storage…' });
-    const start = await send(`${baseUrl}/api/v4/uploads`, {
+    // Once asked, it's heard out even if the upload is cancelled meanwhile: the
+    // server may have started it, and only its answer says which to drop.
+    signal.throwIfAborted();
+    const starting = send(`${baseUrl}/api/v4/uploads`, {
       method: 'POST',
       timeoutMs: timeouts.initMs ?? 15000,
-      signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         encrypted,
@@ -1212,13 +1218,17 @@ export class DropgateClient {
         ...(p.maxDownloads !== undefined ? { maxDownloads: p.maxDownloads } : {}),
         manageTokenHash,
       }),
+    }).then((answer) => {
+      const id = (answer.json as { uploadId?: unknown } | null)?.uploadId;
+      if (answer.res.ok && typeof id === 'string' && id) p.started(id);
+      return answer;
     });
+    const start = await untilAborted(starting, signal);
     if (!start.res.ok) throw errorFromStatus(start.res.status, start.json, 'The server refused to start the upload.');
     const { uploadId, chunks, deadline } = (start.json ?? {}) as { uploadId?: unknown; chunks?: unknown; deadline?: unknown };
     if (typeof uploadId !== 'string' || !uploadId || chunks !== layout.chunkCount) {
       throw new DropgateError({ code: 'INVALID_RESPONSE', message: "The server's answer to starting the upload wasn't understood." });
     }
-    p.started(uploadId);
     // How long the server waits for the next request: every answer moves it on.
     const window = new RetryWindow();
     window.heard(deadline);
