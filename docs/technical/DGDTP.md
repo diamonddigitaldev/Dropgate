@@ -916,7 +916,7 @@ No timer moves a working connection to a resume. The receiver makes it: a `JOIN`
 | Firefox | Its association ends at its own `failed`, 25 to 40 seconds in: a resume |
 | node-datachannel | It can't restart ICE: its data channel closes at 13 to 30 seconds, and a resume brings it back once the network does |
 
-**The window.** Each device has its own reconnect window, 2 minutes unless its client's `direct.reconnectWindowMs` sets another (10 seconds to an hour), and says it in its hello in whole seconds. A device's window starts when it turns reconnecting and lasts the smaller of the two; once it's back, the next drop starts it afresh. While it's reconnecting, the snapshot's `deadline` is the window's end, or a pause limit's if that's earlier: the two clocks are separate, so a pause doesn't stretch the window, and a pause limit keeps counting through it. Whichever runs out first ends the transfer by its own reason.
+**The window.** Each device has its own reconnect window, 2 minutes unless its client's `direct.reconnectWindowMs` sets another (10 seconds to an hour), and says it in its hello in whole seconds. A device's window starts when it turns reconnecting and lasts the smaller of the two; once it's back, the next drop starts it afresh, and so does a resume's new connection on the receiver. While it's reconnecting, the snapshot's `deadline` is the window's end, or a pause limit's if that's earlier: the two clocks are separate, so a pause doesn't stretch the window, and a pause limit keeps counting through it. Whichever runs out first ends the transfer by its own reason.
 
 **The ends while reconnecting.** Never "cancelled" unless someone cancelled:
 

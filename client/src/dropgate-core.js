@@ -12318,6 +12318,10 @@ switchTo_fn = async function(channel) {
   });
   link.start();
   __privateGet(this, _tier1)?.move(channel.connection);
+  if (this.reconnecting) {
+    __privateGet(this, _window).stop();
+    __privateGet(this, _window).start();
+  }
   const path = __privateGet(this, _path4);
   if (path) {
     channel.connection.route((message) => path.signal(message));

@@ -203,10 +203,12 @@ describe('tier 2 over werift, through the real server', () => {
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
   }, 120_000);
 
-  it("a RESUME_ASK heard once the new connection is up, and no other to be had: the receiver is back within a round trip, and the file completes", async () => {
+  it("a RESUME_ASK heard once the new connection is up, and no other to be had: the receiver is back once its PING is answered, and the file completes", async () => {
     const t = await underWay(server, 24 * MiB, 15);
     await pcOf('receiver').close();
     await until(() => t.receiver.generation === 1n && session(t).generation === 1n && !t.receiver.reconnecting, 'on the new connection', 60_000);
+    // Slower, so the file is still arriving when the answer comes.
+    t.sink.holdWrite = () => sleep(200);
     // The ask, late; the resume it starts can't get through.
     const path = t.receiver.transferPath as ReceiverTransferPath;
     vi.spyOn(path, 'attempt').mockRejectedValue(new Error('No attempt gets through.'));
@@ -221,6 +223,22 @@ describe('tier 2 over werift, through the real server', () => {
     expect(sameAs(t.sink.bytes, t.file)).toBe('the same');
     expect(t.receiver.generation).toBe(1n);
   }, 120_000);
+
+  it("a new connection starts the receiver's reconnect window afresh, before a record is heard on it", async () => {
+    const t = await underWay(server, 24 * MiB, 16);
+    const seen: Array<{ generation: bigint; deadline: number }> = [];
+    t.receiver.onChange(() => {
+      const { reconnecting, generation, deadline } = t.receiver;
+      if (reconnecting && deadline !== null) seen.push({ generation, deadline });
+    });
+    await pcOf('receiver').close();
+    await until(() => t.receiver.generation === 1n && !t.receiver.reconnecting, 'back on the new connection', 60_000);
+    const [before, after] = [seen.find((s) => s.generation === 0n), seen.find((s) => s.generation === 1n)];
+    expect(before).toBeDefined();
+    expect(after?.deadline).toBeGreaterThan(before?.deadline as number);
+    const [r, s] = await Promise.all([t.receiver.done, t.sender.done]);
+    expect(`${said(r)} / ${said(s)}`).toBe('completed / completed');
+  }, 90_000);
 
   it("paused, then through tier 1 (a drop that heals), then tier 2 (a new connection): still paused for whoever paused, and byte for byte once let go", async () => {
     const t = await underWay(server, 24 * MiB, 12);

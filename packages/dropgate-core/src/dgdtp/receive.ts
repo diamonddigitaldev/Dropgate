@@ -65,6 +65,7 @@ import { turnsFor, type TurnOptions, type Turns } from './turns.js';
 // hellos' reconnect windows: a recovery that hasn't worked by then ends the
 // receive RECOVERY_EXHAUSTED, the sender told with CLOSE{RECOVERY_EXHAUSTED}
 // on the path if it's up; hearing the sender's, the receive ends the same. A
+// resume's new connection starts it afresh. A
 // pause doesn't stretch it, and a pause limit keeps counting through it;
 // while reconnecting, `deadline` is the earlier of the two. A receive that
 // ends while reconnecting (a cancel, the app closing, a pause limit) tells
@@ -524,6 +525,11 @@ export class DirectReceiver {
     });
     link.start();
     this.#tier1?.move(channel.connection);
+    // The sender was there for the handshake: the window counts afresh, though it isn't back until a record is heard.
+    if (this.reconnecting) {
+      this.#window.stop();
+      this.#window.start();
+    }
     const path = this.#path;
     if (path) {
       channel.connection.route((message) => path.signal(message));
