@@ -1,9 +1,8 @@
-// The stats box's sums (public/js/transfer-stats.js): the speed, the ETA and
-// what the Encryption tile says. Every time is given, so nothing waits and the
-// machine's own clock is never read.
+// The speed and the ETA the web page and the desktop app show. Every time is
+// given, so nothing waits and the machine's own clock is never read.
 import assert from 'node:assert/strict';
-import { afterEach, describe, test } from 'node:test';
-import { TransferStats, encryptionOf, formatEta } from '../public/js/transfer-stats.js';
+import { afterEach, describe, test } from 'vitest';
+import { TransferStats, formatEta } from '../src/index.js';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -417,12 +416,4 @@ describe('the ETA as text', () => {
         assert.equal(eta('Europe/London', '2027-04-01T22:30Z', '2027-03-26T00:30Z'), 'Thu 23:30');
         assert.equal(eta('Europe/London', '2027-11-05T00:10Z', '2027-10-29T22:50Z'), '5 Nov');
     });
-});
-
-test('the Encryption tile says how it really is, each with an icon of its own', () => {
-    assert.deepEqual(encryptionOf({ encrypted: true, plainHttp: false }), { text: 'End-to-End', icon: 'lock', tone: 'good' });
-    assert.deepEqual(encryptionOf({ encrypted: true, plainHttp: true }), { text: 'End-to-End', icon: 'gpp_maybe', tone: 'warn' });
-    for (const plainHttp of [false, true]) {
-        assert.deepEqual(encryptionOf({ encrypted: false, plainHttp }), { text: 'None', icon: 'no_encryption', tone: 'bad' });
-    }
 });

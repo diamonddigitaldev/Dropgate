@@ -2532,24 +2532,24 @@ function createCurveFields(type, CURVE, curveOpts = {}, FpFnLE) {
     throw new Error(`expected valid ${type} CURVE object`);
   validateObject(curveOpts);
   const _b = type === "weierstrass" ? "b" : "d";
-  const own2 = {};
+  const own3 = {};
   for (const p of ["p", "n", "h", "Gx", "Gy", "a", _b]) {
     const val = _getOwnOption(CURVE, p);
     if (val !== void 0)
-      own2[p] = val;
+      own3[p] = val;
   }
   for (const p of ["p", "n", "h"]) {
-    const val = own2[p];
+    const val = own3[p];
     if (!(isPosBig(val) && val !== _0n3))
       throw new Error(`CURVE.${p} must be positive bigint`);
   }
-  const Fp2 = createField(own2.p, _getOwnOption(curveOpts, "Fp"), FpFnLE);
-  const Fn = createField(own2.n, _getOwnOption(curveOpts, "Fn"), FpFnLE);
+  const Fp2 = createField(own3.p, _getOwnOption(curveOpts, "Fp"), FpFnLE);
+  const Fn = createField(own3.n, _getOwnOption(curveOpts, "Fn"), FpFnLE);
   for (const p of ["Gx", "Gy", "a", _b]) {
-    if (!Fp2.isValid(own2[p]))
+    if (!Fp2.isValid(own3[p]))
       throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
   }
-  CURVE = Object.freeze({ ...CURVE, ...own2 });
+  CURVE = Object.freeze({ ...CURVE, ...own3 });
   return { CURVE, Fp: Fp2, Fn };
 }
 function createKeygen(randomSecretKey, getPublicKey) {
@@ -4781,7 +4781,7 @@ function newOperationId() {
 }
 function startOperation(opts) {
   const scope = opts.scope ?? new CancelScope(opts.kind, { parent: opts.parent, signal: opts.signal });
-  const own2 = opts.ownPausing;
+  const own3 = opts.ownPausing;
   const listeners = /* @__PURE__ */ new Set();
   const idle = { canPause: false, pausedBy: null, deadline: null };
   let snapshot = Object.freeze({ ...opts.initial, ...idle, transport: opts.transport });
@@ -4796,7 +4796,7 @@ function startOperation(opts) {
     }
   };
   const update = (patch) => {
-    if (!ended) publish({ ...snapshot, ...patch, canPause: own2 ? own2.canPause : pausing.canPause, transport: opts.transport });
+    if (!ended) publish({ ...snapshot, ...patch, canPause: own3 ? own3.canPause : pausing.canPause, transport: opts.transport });
   };
   const pausing = new PauseControl(scope.signal, (patch) => update(patch), () => snapshot);
   const ctx = { scope, signal: scope.signal, update, pausing };
@@ -4845,8 +4845,8 @@ function startOperation(opts) {
     cancel() {
       scope.cancel();
     },
-    pause: stamped2(() => own2 ? own2.pause() : pausing.pause()),
-    resume: stamped2(() => own2 ? own2.resume() : pausing.resume())
+    pause: stamped2(() => own3 ? own3.pause() : pausing.pause()),
+    resume: stamped2(() => own3 ? own3.resume() : pausing.resume())
   };
   return Object.assign(handle, opts.extend?.() ?? {});
 }
@@ -6300,23 +6300,23 @@ function cpaceInitiator(provider, options) {
   if (!isBytes4(options.attemptId, CPACE_ATTEMPT_ID_BYTES)) throw invalid4(`An attempt ID is ${CPACE_ATTEMPT_ID_BYTES} bytes.`);
   const attemptId = new Uint8Array(options.attemptId);
   const sid = concat(settings.roomNonce, attemptId);
-  let own2;
+  let own3;
   const turn = stepper(() => {
     settings.password.forget();
-    own2 = void 0;
+    own3 = void 0;
   }, () => invalid4("That CPace message is out of turn."));
   return Object.freeze({
     writeMessage1() {
       return turn.run("ready", "sent", async () => {
-        own2 = await ownShare(provider, settings.password, settings.ci, sid);
-        return concat(attemptId, own2.share, settings.ad);
+        own3 = await ownShare(provider, settings.password, settings.ci, sid);
+        return concat(attemptId, own3.share, settings.ad);
       });
     },
     async readMessage2(message, handOn2) {
       checkHandOn(handOn2);
       return turn.run("sent", "done", async () => {
-        const { scalar, share: ya } = own2;
-        own2 = void 0;
+        const { scalar, share: ya } = own3;
+        own3 = void 0;
         if (!isBytes4(message, CPACE_MESSAGE2_BYTES)) throw mismatch();
         const yb = message.slice(0, FIELD_BYTES2);
         const adB = message.slice(FIELD_BYTES2, FIELD_BYTES2 + AD_BYTES);
@@ -8073,7 +8073,7 @@ function closeChannel(options) {
   const ctx = { roomNonce: keys.roomNonce, attemptId: keys.attemptId, kind: CLOSE_KIND };
   const out = { ...ctx, direction: DIRECTION[role] };
   const into = { ...ctx, direction: DIRECTION[otherSide(role)] };
-  let own2;
+  let own3;
   let sealed;
   warmAesGcm(SMALL_BUCKET_BYTES);
   const letGo = (key) => key?.fill(0);
@@ -8081,14 +8081,14 @@ function closeChannel(options) {
     seal(body) {
       if (!(body instanceof Uint8Array)) throw invalid8("A close's body is bytes.");
       if (body.byteLength > MAX_CLOSE_BODY_BYTES) throw invalid8(`A close's body is at most ${MAX_CLOSE_BODY_BYTES} bytes.`);
-      if (own2 && !(own2.byteLength === body.byteLength && own2.every((byte, i) => byte === body[i]))) {
+      if (own3 && !(own3.byteLength === body.byteLength && own3.every((byte, i) => byte === body[i]))) {
         throw invalid8("A connection has one close each way.");
       }
       if (sealed) return sealed;
       const key = sendKey;
       if (!key) throw invalid8("A connection has one close each way.");
-      own2 = new Uint8Array(body);
-      const padded = inside(CLOSE_TYPE, own2);
+      own3 = new Uint8Array(body);
+      const padded = inside(CLOSE_TYPE, own3);
       try {
         sealed = concat4(header(out, 0), sealAesGcmNow(key, nonceOf2(0), padded, associatedData2(out, 0)));
         return sealed;
@@ -8196,9 +8196,9 @@ function senderHelloOf(bytes, ownMajor) {
     throw insecure4();
   }
 }
-function otherVersion(role, own2, theirs) {
+function otherVersion(role, own3, theirs) {
   const other = role === "receiver" ? "sender" : "recipient";
-  const older = theirs < own2;
+  const older = theirs < own3;
   return new DropgateError({
     code: "VERSION_UNSUPPORTED",
     origin: "peer",
@@ -8655,7 +8655,7 @@ closeKeys_fn = async function(closeSecret) {
   }
 };
 /** The channel, up: the set-up's timer stopped, the channel handed over to its owner, who closes it. */
-opened_fn = function(hello, own2) {
+opened_fn = function(hello, own3) {
   if (__privateGet(this, _ended)) throw __privateGet(this, _error) ?? insecure4();
   __privateGet(this, _timers2).clearTimeout(__privateGet(this, _timer2));
   __privateSet(this, _timer2, void 0);
@@ -8671,7 +8671,7 @@ opened_fn = function(hello, own2) {
   const attempt = this;
   const ended = () => __privateGet(attempt, _error) ?? insecure4();
   const peerHello = Object.freeze({ ...hello });
-  const ownHello = Object.freeze({ ...own2 });
+  const ownHello = Object.freeze({ ...own3 });
   return Object.freeze({
     role: __privateGet(this, _role),
     mode: keys.mode,
@@ -17275,13 +17275,166 @@ var zip = Object.freeze({
    */
   writer: (onData) => new StreamingZipWriter(onData)
 });
+
+// src/transfer-stats.ts
+var WINDOW_MS = 5e3;
+var LEAST_MS = 2e3;
+var STOPPED_MS = 3e4;
+var TOGETHER_MS = 200;
+var MINUTE = 6e4;
+var DAY = 24 * 60 * MINUTE;
+var _points, _longest, _before, _Speed_instances, measured_fn, together_fn, lost_fn5;
+var Speed = class {
+  constructor() {
+    __privateAdd(this, _Speed_instances);
+    __privateAdd(this, _points, []);
+    /** The longest gap between two of them. */
+    __privateAdd(this, _longest, 0);
+    /** The speed as the last point came. */
+    __privateAdd(this, _before, null);
+  }
+  /** Measures afresh from here, so a pause, or what was already there, isn't counted. */
+  restart(done, now) {
+    __privateSet(this, _points, [{ from: now, at: now, done }]);
+    __privateSet(this, _longest, 0);
+    __privateSet(this, _before, null);
+  }
+  add(done, now) {
+    const points = __privateGet(this, _points);
+    const last = points.at(-1);
+    if (!last || now < last.at || __privateMethod(this, _Speed_instances, lost_fn5).call(this, now)) {
+      this.restart(done, now);
+      return;
+    }
+    if (done === last.done) return;
+    if (done < last.done) {
+      for (const point of points) point.done -= last.done - done;
+      return;
+    }
+    if (__privateMethod(this, _Speed_instances, together_fn).call(this, last, now)) {
+      Object.assign(last, { at: now, done });
+      return;
+    }
+    __privateSet(this, _before, this.at(now));
+    points.push({ from: now, at: now, done });
+    while (points.length > 2 && points[1].at <= now - WINDOW_MS) points.shift();
+    __privateSet(this, _longest, Math.max(...points.slice(1).map((point, i) => point.at - points[i].at)));
+  }
+  /** Bytes a second, 0 once it has stopped, or null when it isn't known. */
+  at(now) {
+    const [first] = __privateGet(this, _points);
+    const last = __privateGet(this, _points).at(-1);
+    if (!first || !last || !__privateMethod(this, _Speed_instances, measured_fn).call(this)) return null;
+    const quiet = now - last.at;
+    if (quiet < TOGETHER_MS && __privateMethod(this, _Speed_instances, together_fn).call(this, last, now)) return __privateGet(this, _before);
+    if (__privateMethod(this, _Speed_instances, lost_fn5).call(this, now)) return quiet > STOPPED_MS ? 0 : null;
+    return (last.done - first.done) / (last.at - first.at + Math.max(0, quiet - __privateGet(this, _longest))) * 1e3;
+  }
+};
+_points = new WeakMap();
+_longest = new WeakMap();
+_before = new WeakMap();
+_Speed_instances = new WeakSet();
+measured_fn = function() {
+  const [first] = __privateGet(this, _points);
+  const last = __privateGet(this, _points).at(-1);
+  return first !== void 0 && last !== void 0 && __privateGet(this, _points).length > 1 && last.at - first.at >= LEAST_MS;
+};
+/** The longer the gaps between pieces, the longer one may take to be written. */
+together_fn = function(last, now) {
+  return now - last.from < Math.max(TOGETHER_MS, __privateGet(this, _longest) / 4);
+};
+/** Nothing has come for so long that what was measured says nothing about now. */
+lost_fn5 = function(now) {
+  const last = __privateGet(this, _points).at(-1);
+  return last !== void 0 && __privateMethod(this, _Speed_instances, measured_fn).call(this) && now - last.at > Math.max(WINDOW_MS, __privateGet(this, _longest) * 2);
+};
+var _running2, _held2, _TransferStats_instances, steady_fn;
+var TransferStats = class {
+  constructor() {
+    __privateAdd(this, _TransferStats_instances);
+    __privateAdd(this, _running2, /* @__PURE__ */ new Map());
+    /** The estimate the ETA shown came from, and the ETA itself. */
+    __privateAdd(this, _held2, null);
+  }
+  /** Takes a transfer's progress, as often as it comes. */
+  update(key, { done, total, state }, now) {
+    const before = __privateGet(this, _running2).get(key);
+    const measured = before?.measured ?? new Speed();
+    if (state === "moving") {
+      if (before?.state === "moving") measured.add(done, now);
+      else measured.restart(done, now);
+    }
+    __privateGet(this, _running2).set(key, { done, total, state, measured });
+    if (![...__privateGet(this, _running2).values()].some((t) => t.state === "moving")) __privateSet(this, _held2, null);
+  }
+  /** A transfer is over, however it ended: its speed and its bytes go with it. */
+  end(key) {
+    __privateGet(this, _running2).delete(key);
+    if (__privateGet(this, _running2).size === 0) __privateSet(this, _held2, null);
+  }
+  /**
+   * The speed and when the last transfer ends, as of now. It changes with time
+   * alone, so read it about once a second.
+   */
+  read(now) {
+    let speed = null;
+    let left = 0;
+    let told = true;
+    for (const { measured, state, done, total } of __privateGet(this, _running2).values()) {
+      left += Math.max(0, total - done);
+      const own3 = state === "moving" ? measured.at(now) : state === "stalled" ? 0 : null;
+      if (own3 !== null) speed = (speed ?? 0) + own3;
+      if (!own3 && done < total) told = false;
+    }
+    if (!speed || !left || !told) {
+      __privateSet(this, _held2, null);
+      return { speed, endsAt: null };
+    }
+    return { speed, endsAt: __privateMethod(this, _TransferStats_instances, steady_fn).call(this, now + left / speed * 1e3, now) };
+  }
+};
+_running2 = new WeakMap();
+_held2 = new WeakMap();
+_TransferStats_instances = new WeakSet();
+/** The end already shown, until the estimate is a minute, or a twentieth of what's left, away from it. */
+steady_fn = function(estimate, now) {
+  const held = __privateGet(this, _held2);
+  const slack = Math.max(MINUTE, (estimate - now) / 20);
+  if (held && held.endsAt >= now && Math.abs(estimate - held.estimate) <= slack) return held.endsAt;
+  const endsAt = Math.ceil(estimate / MINUTE) * MINUTE;
+  __privateSet(this, _held2, { estimate, endsAt });
+  return endsAt;
+};
+var formatsFor = (locale) => ({
+  date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }),
+  day: new Intl.DateTimeFormat(locale, { weekday: "short" }),
+  time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+});
+var own2 = null;
+var ownFormats = (offset) => {
+  if (own2?.offset !== offset) own2 = { offset, formats: formatsFor() };
+  return own2.formats;
+};
+function formatEta(endsAt, now, locale) {
+  const at = new Date(endsAt);
+  const today = new Date(now);
+  const formats = locale ? formatsFor(locale) : ownFormats(today.getTimezoneOffset());
+  const dayOf = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
+  const days = dayOf(at) - dayOf(today);
+  if (days >= 7) return formats.date.format(at);
+  const time = formats.time.format(at);
+  return days <= 0 ? time : `${formats.day.format(at)} ${time}`;
+}
 export {
   DropgateClient,
   DropgateError,
   ERROR_CODES,
   INSECURE_RECEIVE_LIMIT,
+  TransferStats,
   codes,
   filenames,
+  formatEta,
   hosts,
   lifetime,
   sizes,

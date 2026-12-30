@@ -12,6 +12,10 @@ export type { Transport } from './transport.js';
 // Standalone helpers, by what they're for
 export { sources, lifetime, sizes, filenames, codes, hosts, zip } from './helpers.js';
 
+// A transfer's speed, and when it ends
+export { TransferStats, formatEta } from './transfer-stats.js';
+export type { TransferProgress, TransferSpeed } from './transfer-stats.js';
+
 // Credentials, for a server that needs one to accept an upload
 export type { CredentialProvider, Credential, CredentialRequest, CredentialOperation } from './credentials.js';
 
