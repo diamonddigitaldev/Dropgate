@@ -42,7 +42,7 @@ test('three run at once; the rest wait as queued, and start in the order added a
     const ids = startMany(5);
     assert.deepEqual(states(ids), ['running', 'running', 'running', 'queued', 'queued']);
     assert.deepEqual(started, ids.slice(0, 3));
-    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 2, downloading: 0 });
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 2, sharing: 0, downloading: 0 });
 
     transfers.ended(ids[1], DONE);
     assert.deepEqual(states(ids), ['running', 'done', 'running', 'running', 'queued']);
@@ -147,7 +147,7 @@ test('an ended one stays, with its link or its reason, until it\'s removed; a fa
     assert.equal(transfers.get(ids[1]).message, 'The server closed the connection.');
     assert.equal(transfers.ended(ids[0], { status: 'cancelled' }), null, 'it ends once');
     assert.equal(transfers.busy(), true, 'one still runs');
-    assert.deepEqual(transfers.counts(), { running: 1, paused: 0, queued: 0, downloading: 0 }, 'ended ones are counted nowhere');
+    assert.deepEqual(transfers.counts(), { running: 1, paused: 0, queued: 0, sharing: 0, downloading: 0 }, 'ended ones are counted nowhere');
     assert.equal(transfers.withdraw(ids[3]), null, 'an ended one isn\'t taken back, it\'s removed');
 
     // Remove takes waiting and ended ones; one going stays.
@@ -196,7 +196,7 @@ test('the window is sent a transfer\'s names and sizes and how it\'s going, neve
         id, kind: 'upload', state: 'running', files: [{ name: 'plans.bin', size: 1 }], status: 'uploading',
         step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false, server: null,
-        movedFrom: null, asking: false, signingIn: false,
+        movedFrom: null, asking: false, mode: 'standard', share: null, signingIn: false,
     });
     assert.doesNotMatch(JSON.stringify(drawn), /secret/);
 });
@@ -390,7 +390,7 @@ test('a download reads its list of files, then waits; Save to changes until it s
     // Two uploads run; the download takes the third place, and counts as one downloading.
     startMany(2);
     transfers.start(card.id, SERVER);
-    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 0, downloading: 1 });
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 0, sharing: 0, downloading: 1 });
     assert.equal(started.at(-1), card.id);
     transfers.saveTo([card.id], { folder: 'default', label: 'Downloads' });
     assert.deepEqual(view(card).saveTo, { folder: 'a-folder-id', label: 'Projects' }, 'started: its folder stays');
@@ -453,4 +453,132 @@ test('a download whose list couldn\'t be read fails, with no Retry; one that fai
     // Removed while it reads: it goes, and nothing of it is left.
     const reading = addDownload(transfers);
     assert.deepEqual(transfers.remove([reading.id]).map(({ id }) => id), [reading.id]);
+});
+
+const directStatus = (status, change = {}) => ({ status, text: '', percent: 10, canPause: status === 'transferring', pausedBy: null, stalled: false, peerAway: false, ...change });
+const SHARED = { link: `https://dropgate.test/p2p#${'s'.repeat(43)}`, code: 'ABCD-1234', codeState: 'ready', lastTry: null };
+
+/** A direct send added and started. */
+function sendDirect(transfers) {
+    const { id } = transfers.add({ owner: null, files: [{ path: '/secret/plans.bin', name: 'plans.bin', size: 1 }], options: OPTIONS });
+    transfers.setOptions(id, { mode: 'direct' });
+    transfers.start(id, SERVER);
+    return id;
+}
+
+test('a direct send waits in no place and isn\'t queued; accepted, it runs with every place taken, and the queued wait for it', () => {
+    const { transfers, started, startMany, states } = registry();
+    const hosted = startMany(4);
+    const id = sendDirect(transfers);
+    assert.equal(started.at(-1), id, 'started at once, with every place taken');
+    for (const status of ['waiting', 'connecting', 'offered']) {
+        transfers.updated(id, directStatus(status));
+        assert.equal(transfers.get(id).state, 'sharing', status);
+    }
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 1, sharing: 1, downloading: 0 });
+    assert.equal(transfers.busy(), true);
+
+    transfers.updated(id, directStatus('transferring'));
+    assert.deepEqual(transfers.counts(), { running: 4, paused: 0, queued: 1, sharing: 0, downloading: 0 });
+    transfers.ended(hosted[0], DONE);
+    assert.deepEqual(states(hosted), ['done', 'running', 'running', 'queued'], 'its place counts: three still run');
+    transfers.ended(hosted[1], DONE);
+    assert.deepEqual(states(hosted), ['done', 'done', 'running', 'running']);
+});
+
+test('a direct transfer paused gives its place up, and resumed by either device it runs at once, never queued', () => {
+    const { transfers, resumed, startMany, states } = registry();
+    const id = sendDirect(transfers);
+    transfers.updated(id, directStatus('transferring'));
+    const hosted = startMany(3);
+    assert.deepEqual(states(hosted), ['running', 'running', 'queued']);
+    transfers.updated(id, directStatus('paused', { pausedBy: 'peer' }));
+    assert.deepEqual(states([id, ...hosted]), ['paused', 'running', 'running', 'running'], 'the queued one took its place');
+    assert.equal(transfers.pause(id), true, 'held by the other device, it can be held here too');
+    assert.equal(transfers.resume(id), true, 'asked in the transfer window, with every place taken');
+    assert.equal(transfers.get(id).state, 'paused', 'until it says it runs');
+    // The other device resumed it.
+    transfers.updated(id, directStatus('transferring'));
+    assert.deepEqual(states([id, ...hosted]), ['running', 'running', 'running', 'running']);
+    assert.deepEqual(resumed, []);
+    // Held while it reconnects, it stays paused; otherwise reconnecting, it keeps its place.
+    transfers.updated(id, directStatus('reconnecting', { pausedBy: 'self' }));
+    assert.equal(transfers.get(id).state, 'paused');
+    transfers.updated(id, directStatus('reconnecting', { peerAway: true }));
+    assert.deepEqual([transfers.get(id).state, view(transfers.get(id)).peerAway], ['running', true]);
+});
+
+test('what a direct send gives out is on its card only until a recipient is accepted, or it ends', () => {
+    const { transfers } = registry();
+    const id = sendDirect(transfers);
+    const share = () => view(transfers.get(id)).share;
+    assert.equal(share(), null);
+    transfers.shared(id, SHARED);
+    transfers.updated(id, directStatus('connecting'));
+    assert.deepEqual(share(), SHARED, 'someone connecting may still fail');
+    transfers.shared(id, null);
+    assert.equal(share(), null);
+    transfers.shared(id, SHARED);
+    transfers.updated(id, directStatus('transferring'));
+    assert.equal(share(), null);
+    transfers.shared(id, SHARED);
+    assert.equal(share(), null, 'nor from then on');
+
+    const other = sendDirect(transfers);
+    transfers.shared(other, SHARED);
+    transfers.ended(other, { status: 'cancelled', by: 'peer', declined: true });
+    const ended = view(transfers.get(other));
+    assert.deepEqual([ended.state, ended.share, ended.endedBy, ended.declined], ['cancelled', null, 'peer', true]);
+    transfers.ended(id, { status: 'success', assurance: 'handed-off' });
+    const done = view(transfers.get(id));
+    assert.deepEqual([done.state, done.assurance, done.link, done.canDelete], ['done', 'handed-off', null, false], 'nothing on a server to delete');
+});
+
+test('a direct download connects, is offered its files, and runs once they are accepted; its link can be tried again only until then', () => {
+    const { transfers, started, startMany } = registry();
+    startMany(3);
+    const add = (fields) => transfers.add({ kind: 'download', direct: true, owner: 1, server: SERVER, host: 'dropgate.test', files: [], options: null, saveTo: { folder: 'default', label: 'Downloads' }, ...fields });
+    const { id } = add({});
+    assert.equal(transfers.get(id).state, 'waiting', 'nothing is read of a server');
+    transfers.start(id, SERVER);
+    assert.deepEqual([started.at(-1), transfers.get(id).state, transfers.canAccept(id)], [id, 'sharing', false]);
+    assert.equal(transfers.accept(id), null, 'nothing offered yet');
+
+    // It failed before any offer: its link still works.
+    transfers.ended(id, { status: 'error', error: 'The sender is busy.' });
+    assert.ok(transfers.retry(id, 1));
+    transfers.start(id, SERVER);
+    transfers.offered(id, [{ name: 'a.bin', size: 1 }, { name: 'b.bin', size: 2 }]);
+    transfers.updated(id, directStatus('offered'));
+    assert.deepEqual([view(transfers.get(id)).offered, view(transfers.get(id)).files.length, transfers.counts().sharing], [true, 2, 1]);
+    assert.ok(transfers.choose(id, { asZip: true }));
+    assert.equal(transfers.choose(id, { files: [0] }), null, 'all its files or none');
+
+    assert.equal(transfers.accept(id).id, id);
+    // Its last word as an offer comes after.
+    transfers.updated(id, directStatus('offered'));
+    assert.deepEqual([transfers.get(id).state, transfers.counts().running, transfers.counts().downloading], ['running', 4, 1]);
+    assert.equal(transfers.choose(id, { asZip: false }), null);
+    transfers.ended(id, { status: 'error', error: 'The connection was lost.' });
+    assert.equal(transfers.retry(id, 1), null, 'the link is spent');
+
+    const byCode = add({ id: 'an-id-main-made', offered: true, files: [{ name: 'a.bin', size: 1 }] });
+    assert.deepEqual([byCode.id, byCode.state, transfers.canAccept(byCode.id)], ['an-id-main-made', 'sharing', true]);
+    transfers.ended(byCode.id, { status: 'cancelled' });
+    assert.equal(transfers.retry(byCode.id, 1), null);
+});
+
+test('a direct one\'s pause, stall and other device gone reach the window at once; its progress is paced', () => {
+    const told = [];
+    const transfers = new Transfers({ atOnce: 3, start() {}, resume() {}, changed: (_card, progress) => told.push(progress) });
+    const id = sendDirect(transfers);
+    transfers.updated(id, directStatus('transferring'));
+    for (const change of [{ stalled: true }, { stalled: true, peerAway: true }, { stalled: true, peerAway: true, pausedBy: 'peer' }]) {
+        told.length = 0;
+        transfers.updated(id, directStatus('transferring', change));
+        assert.deepEqual(told, [false], JSON.stringify(change));
+    }
+    told.length = 0;
+    transfers.updated(id, directStatus('transferring', { stalled: true, peerAway: true, pausedBy: 'peer', percent: 11 }));
+    assert.deepEqual(told, [true]);
 });

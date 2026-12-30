@@ -31,6 +31,12 @@ const LIFETIME_UNIT_MS = Object.freeze({ minutes: 60_000, hours: 3_600_000, days
 /** An upload's or a download's statuses, as core gives them: the steps while it runs, then its outcome's. */
 const TRANSFER_STATUSES = Object.freeze(['initializing', 'uploading', 'downloading', 'paused', 'completing', 'completed', 'cancelled', 'failed']);
 
+/** A direct transfer's: core's steps while it runs, then its outcome's. */
+const DIRECT_STATUSES = Object.freeze(['waiting', 'connecting', 'offered', 'transferring', 'paused', 'reconnecting', 'finalising', 'completed', 'cancelled', 'failed']);
+
+/** How an upload goes: through its server, or straight to the other device. */
+const UPLOAD_MODES = Object.freeze(['standard', 'direct']);
+
 /** The most bytes a received file's name takes in UTF-16 code units: core refuses one over 255 bytes of UTF-8. */
 const MAX_NAME = 255;
 
@@ -42,6 +48,13 @@ const MAX_NAME = 255;
  */
 const HOSTED_PATH = /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECRET = /^#[A-Za-z0-9_-]{43}$/;
+
+/** A direct transfer's link: /p2p on its server, and always its secret after the #. */
+const DIRECT_PATH = '/p2p';
+
+/** A direct transfer's code as core writes it (ABCD-1234, with no I or O), and as someone may type it. */
+const CODE = /^[A-HJ-NP-Z]{4}-[0-9]{4}$/;
+const TYPED_CODE = /^[A-HJ-NP-Z]{4}-?[0-9]{4}$/i;
 
 const isId = (value) => typeof value === 'string' && UUID.test(value);
 
@@ -130,7 +143,8 @@ function uploadOptions(options) {
 
 /**
  * transfer:set-options: Advanced Options on one of this window's uploads
- * waiting: its lifetime, its download limit, its Allow Fallback, and the files
+ * waiting: its lifetime, its download limit, its Allow Fallback, its mode
+ * (standard or direct), and the files
  * it keeps (their indexes in it, in order, at least one), any of them, at
  * least one. Or its
  * "To", alone: the server it goes to, a saved server by its ID (never an
@@ -141,7 +155,7 @@ function uploadOptions(options) {
  * @param {(id: string) => boolean} own - Whether it's an upload of this window's, waiting.
  * @param {(id: string) => number} fileCount - How many files it has.
  * @param {(id: string) => boolean} saved - Whether main has saved a server by this ID.
- * @returns {{ id: string, options: { lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, files?: number[], server?: string } }}
+ * @returns {{ id: string, options: { lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', files?: number[], server?: string } }}
  */
 function optionsOf(request, own, fileCount, saved) {
     if (!isRecord(request, ['id', 'options']) || !isId(request.id) || !own(request.id)) throw new Error('Expected an upload of this window\'s waiting to start.');
@@ -150,16 +164,18 @@ function optionsOf(request, own, fileCount, saved) {
         if (!isId(options.server) || !saved(options.server)) throw new Error('Expected a saved server.');
         return { id: request.id, options: { server: options.server } };
     }
-    const keys = ['lifetime', 'maxDownloads', 'allowFallback', 'files'];
+    const keys = ['lifetime', 'maxDownloads', 'allowFallback', 'mode', 'files'];
     if (!isRecord(options, keys, []) || Object.keys(options).length === 0) throw new Error('Expected an upload\'s options.');
     if (Object.hasOwn(options, 'lifetime') && !isLifetime(options.lifetime)) throw new Error('Expected a file lifetime.');
     if (Object.hasOwn(options, 'maxDownloads') && !isCount(options.maxDownloads)) throw new Error('Expected a download limit.');
     if (Object.hasOwn(options, 'allowFallback') && typeof options.allowFallback !== 'boolean') throw new Error('Expected whether to allow fallback.');
+    if (Object.hasOwn(options, 'mode') && !UPLOAD_MODES.includes(options.mode)) throw new Error('Expected how it goes.');
     if (Object.hasOwn(options, 'files') && !indexesOf(options.files, fileCount(request.id))) throw new Error('Expected the files it keeps.');
     const copy = {};
     if (options.lifetime) copy.lifetime = { value: options.lifetime.value, unit: options.lifetime.unit };
     if (Object.hasOwn(options, 'maxDownloads')) copy.maxDownloads = options.maxDownloads;
     if (Object.hasOwn(options, 'allowFallback')) copy.allowFallback = options.allowFallback;
+    if (Object.hasOwn(options, 'mode')) copy.mode = options.mode;
     if (options.files) copy.files = [...options.files];
     return { id: request.id, options: copy };
 }
@@ -313,8 +329,9 @@ function linkOf(link) {
  * transfer:add-download: a link to a hosted upload, as Dropgate makes it
  * (HOSTED_PATH, SECRET), from a page that holds it until it's sent. Main
  * passes the link on to the transfer window, and keeps only where it points:
- * the server's address (its origin) and host, never the ID or the secret.
- * @returns {{ link: string, server: { url: string, allowInsecure: boolean }, host: string }}
+ * the server's address (its origin) and host, never the ID or the secret. Or
+ * a direct transfer's link (`direct`), the same way.
+ * @returns {{ link: string, server: { url: string, allowInsecure: boolean }, host: string, direct?: true }}
  */
 function downloadLink(request) {
     const link = isRecord(request, ['link']) ? request.link : null;
@@ -326,9 +343,38 @@ function downloadLink(request) {
             url = null;
         }
     }
-    const ok = url && !url.username && !url.password && url.search === '' && HOSTED_PATH.test(url.pathname) && (url.hash === '' || SECRET.test(url.hash));
+    const plain = url && !url.username && !url.password && url.search === '';
+    const direct = plain && url.pathname === DIRECT_PATH && SECRET.test(url.hash);
+    const ok = direct || (plain && HOSTED_PATH.test(url.pathname) && (url.hash === '' || SECRET.test(url.hash)));
     if (!ok) throw new Error('Expected a link to an upload.');
-    return { link, server: { url: url.origin, allowInsecure: url.protocol === 'http:' }, host: url.host };
+    return { link, server: { url: url.origin, allowInsecure: url.protocol === 'http:' }, host: url.host, ...(direct ? { direct } : {}) };
+}
+
+/**
+ * transfer:connect-code: a direct transfer's code, as typed, and the saved
+ * server it's on.
+ * @param {(id: string) => boolean} saved - Whether main has saved a server by this ID.
+ * @returns {{ server: string, code: string }}
+ */
+function codeToConnect(request, saved) {
+    // Never what was sent: it's someone's code.
+    const ok = isRecord(request, ['server', 'code']) && isId(request.server) && saved(request.server) && isText(request.code, 9) && TYPED_CODE.test(request.code);
+    if (!ok) throw new Error('Expected a saved server, and a code.');
+    return { server: request.server, code: request.code };
+}
+
+/** transfer:cancel-code: nothing with it. */
+function nothingWith(request) {
+    if (request !== undefined) throw new Error('Expected nothing.');
+}
+
+/**
+ * transfer:decline: a direct transfer of this window's whose files are offered.
+ * @param {(id: string) => boolean} offered
+ */
+function offerOf(request, offered) {
+    if (!isRecord(request, ['id']) || !isId(request.id) || !offered(request.id)) throw new Error('Expected files offered to this window.');
+    return request.id;
 }
 
 /**
@@ -370,22 +416,49 @@ function failureOf(result) {
 // --- The transfer window's ---
 
 /** engine:update: core's snapshot of an upload, its own fields only, which never name a file or hold a key, whether it's reconnecting, and its speed (bytes a second) and ETA ("14:32"), which come together. */
-function snapshotOf(snapshot) {
-    const fields = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline', 'reconnecting', 'rate', 'eta'];
+function snapshotOf(snapshot, { direct = false } = {}) {
+    // A direct transfer's also says who paused it, whether the files are stuck, and whether the other device has left; its
+    // status says it's reconnecting. Never its link or code: those have a message of their own (shareOf()).
+    const fields = ['status', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline', 'rate', 'eta',
+        ...(direct ? ['pausedBy', 'stalled', 'peerAway'] : ['phase', 'reconnecting'])];
     const optional = (value, ok) => value === undefined || ok(value);
     const ok = isRecord(snapshot, fields, ['status'])
-        && TRANSFER_STATUSES.includes(snapshot.status)
+        && (direct ? DIRECT_STATUSES : TRANSFER_STATUSES).includes(snapshot.status)
         && optional(snapshot.phase, (v) => isText(v, 64))
         && optional(snapshot.text, (v) => isText(v, MAX_TEXT))
         && optional(snapshot.percent, (v) => typeof v === 'number' && v >= 0 && v <= 100)
         && ['processedBytes', 'totalBytes', 'fileIndex', 'totalFiles'].every((field) => optional(snapshot[field], isCount))
-        && ['canPause', 'reconnecting'].every((field) => optional(snapshot[field], (v) => typeof v === 'boolean'))
+        && optional(snapshot.pausedBy, (v) => v === null || ['self', 'peer', 'both'].includes(v))
+        && ['canPause', 'reconnecting', 'stalled', 'peerAway'].every((field) => optional(snapshot[field], (v) => typeof v === 'boolean'))
         && optional(snapshot.deadline, (v) => v === null || isCount(v))
         && optional(snapshot.rate, isCount)
         && optional(snapshot.eta, (v) => isText(v, 32))
         && (snapshot.rate === undefined) === (snapshot.eta === undefined);
     if (!ok) throw new Error('Expected a snapshot of an upload running.');
     return Object.fromEntries(fields.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]]));
+}
+
+/**
+ * engine:direct-share: what a direct send's sender gives out: its link, its
+ * code while there's one (ready), none is free (unavailable) or its server has
+ * codes off (off), and how the last try by code ended. Or null: a recipient has
+ * been accepted, or it's over.
+ */
+function shareOf(share) {
+    if (share === null) return null;
+    const ok = isRecord(share, ['link', 'code', 'codeState', 'lastTry']) && isDirectLink(share.link)
+        && ['ready', 'unavailable', 'off'].includes(share.codeState)
+        && (share.codeState === 'ready' ? isText(share.code, 9) && CODE.test(share.code) : share.code === null)
+        && [null, 'wrong', 'failed', 'connected'].includes(share.lastTry);
+    if (!ok) throw new Error('Expected what a direct send running gives out.');
+    return { link: share.link, code: share.code, codeState: share.codeState, lastTry: share.lastTry };
+}
+
+/** Whether it's a direct transfer's link, whole. */
+function isDirectLink(link) {
+    if (!isWebLink(link, MAX_LINK) || !URL.canParse(link)) return false;
+    const url = new URL(link);
+    return !url.username && !url.password && url.search === '' && url.pathname === DIRECT_PATH && SECRET.test(url.hash);
 }
 
 /** engine:pause-ending: when a paused upload's server drops it, in ms since 1970. */
@@ -401,10 +474,20 @@ const isCode = (value) => typeof value === 'string' && /^[A-Z][A-Z_]{0,63}$/.tes
  * engine:finished: a transfer's one outcome: an upload's link, a download's
  * completion (no link: its file is in its folder), cancelled, or core's
  * reason, with its code if it has one, and for an upload, whether its server
- * had taken its start (begun) when it failed. Which kind may end how is
- * main's to check (transfer-host.js).
+ * had taken its start (begun) when it failed. A direct transfer's: how sure
+ * it is of the files (assurance), or whether the other device ended it (by),
+ * and by declining it. Which kind may end how is main's to check
+ * (transfer-host.js).
  */
-function outcomeOf(result) {
+function outcomeOf(result, { direct = false } = {}) {
+    if (direct && result?.status === 'success') {
+        if (!isRecord(result, ['status', 'assurance']) || !['saved', 'handed-off'].includes(result.assurance)) throw new Error('Expected how an upload running finished.');
+        return { status: 'success', assurance: result.assurance };
+    }
+    if (direct && result?.status === 'cancelled' && Object.hasOwn(result, 'by')) {
+        if (!isRecord(result, ['status', 'by', 'declined']) || result.by !== 'peer' || typeof result.declined !== 'boolean') throw new Error('Expected how an upload running finished.');
+        return { status: 'cancelled', by: 'peer', declined: result.declined };
+    }
     if (isRecord(result, ['status', 'link']) && result.status === 'success' && isWebLink(result.link, MAX_LINK)) {
         return { status: 'success', link: result.link };
     }
@@ -422,9 +505,11 @@ function outcomeOf(result) {
  * each name (core's file name rule: at most 255 bytes, so as many UTF-16
  * units) and size, at least one file, and whether it's encrypted.
  */
-const isFileList = (value) => isRecord(value, ['files', 'encrypted']) && typeof value.encrypted === 'boolean'
-    && Array.isArray(value.files) && value.files.length > 0 && value.files.length <= MAX_FILES
-    && value.files.every((file) => isRecord(file, ['name', 'size']) && isText(file.name, MAX_NAME) && file.name.length > 0 && isCount(file.size));
+const isFileList = (value) => isRecord(value, ['files', 'encrypted']) && typeof value.encrypted === 'boolean' && isFiles(value.files);
+
+/** Its files alone, as a direct transfer's sender offers them too. */
+const isFiles = (files) => Array.isArray(files) && files.length > 0 && files.length <= MAX_FILES
+    && files.every((file) => isRecord(file, ['name', 'size']) && isText(file.name, MAX_NAME) && file.name.length > 0 && isCount(file.size));
 
 // --- Accounts ---
 
@@ -533,17 +618,18 @@ function numberOf(number) {
 }
 
 /**
- * engine:credential: an upload running there whose server wants a sign-in:
+ * engine:credential: an upload running there, or a direct send opening
+ * (which operation is main's to check too), whose server wants a sign-in:
  * for its start (required), or because the last one has ended (expired), and
  * whether its server had taken its start (begun). Which server is main's to
  * say: a token goes nowhere but where main sent the upload.
- * @returns {{ id: string, reason: 'required' | 'expired', begun: boolean }}
+ * @returns {{ id: string, operation: 'hosted.upload' | 'direct.send', reason: 'required' | 'expired', begun: boolean }}
  */
 function credentialRequest(request) {
-    const ok = isRecord(request, ['id', 'operation', 'reason', 'begun']) && isId(request.id) && request.operation === 'hosted.upload'
+    const ok = isRecord(request, ['id', 'operation', 'reason', 'begun']) && isId(request.id) && ['hosted.upload', 'direct.send'].includes(request.operation)
         && ['required', 'expired'].includes(request.reason) && typeof request.begun === 'boolean';
     if (!ok) throw new Error('Expected what a sign-in is for.');
-    return { id: request.id, reason: request.reason, begun: request.begun };
+    return { id: request.id, operation: request.operation, reason: request.reason, begun: request.begun };
 }
 
 /** Why an account call failed: core's reason, its code, and how long to wait after too many attempts. */
@@ -604,13 +690,19 @@ const ACCOUNT_ANSWERS = Object.freeze({
 /**
  * engine:answer: a server check's answer; a metadata read's (the list of
  * files, or why it couldn't be read); an account call's (what it gave, or why
- * it couldn't); or a pause's, a resume's, a delete's or a quit's (core's
+ * it couldn't); a direct connect's (the files offered, or how it ended without
+ * them); or a pause's, a resume's, a delete's or a quit's (core's
  * reason when it couldn't, or nothing).
  */
 function answerOf(kind, value) {
     if (Object.hasOwn(ACCOUNT_ANSWERS, kind)) {
         if (!isAccountFailure(value)) return ACCOUNT_ANSWERS[kind](value);
         return { message: value.message, code: value.code, ...(value.retryAfterMs === undefined ? {} : { retryAfterMs: value.retryAfterMs }) };
+    }
+    if (kind === 'offer') {
+        if (isRecord(value, ['files']) && isFiles(value.files)) return { files: value.files.map(({ name, size }) => ({ name, size })) };
+        if (!['cancelled', 'error'].includes(value?.status)) throw new Error('Expected the answer to a call.');
+        return outcomeOf(value, { direct: true });
     }
     const reason = isRecord(value, ['message'], []) && (value.message === undefined || isText(value.message, MAX_TEXT));
     let ok;
@@ -677,10 +769,14 @@ module.exports = {
     serverOptionsOf,
     linkOf,
     downloadLink,
+    codeToConnect,
+    nothingWith,
+    offerOf,
     saveToOf,
     defaultFolderOf,
     failureOf,
     snapshotOf,
+    shareOf,
     deadlineOf,
     outcomeOf,
     answerOf,

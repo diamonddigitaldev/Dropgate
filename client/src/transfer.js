@@ -15,6 +15,12 @@ import { followConnection } from './upload-connection.js';
 // hands this page, by the grant or output main made for it: never through
 // main, and never by path.
 //
+// A direct transfer goes straight between this page and the other device, over
+// WebRTC, which core finds through its server. A direct send's link and code go
+// to main in a message of their own, never in a snapshot, and stop the moment
+// core accepts a recipient. A link to receive one by stays here, as a
+// download's does, until it has connected.
+//
 // Accounts: this page makes core's account calls for main, each with the
 // number or the token main gives it, and keeps neither. An upload whose server
 // wants a sign-in asks main for it, and holds the token only as long as it runs.
@@ -34,7 +40,7 @@ const UPDATE_EVERY_MS = 250;
 const SPEED_EVERY_MS = 1000;
 
 /** The statuses a transfer has while it's still going. */
-const GOING = ['initializing', 'uploading', 'downloading', 'paused', 'completing'];
+const GOING = ['initializing', 'uploading', 'downloading', 'paused', 'completing', 'waiting', 'connecting', 'offered', 'transferring', 'reconnecting', 'finalising'];
 
 // --- The file service ---
 
@@ -333,8 +339,37 @@ async function answerAccount({ call, server, action, ...secret }) {
 
 // --- Transfers ---
 
-/** The uploads and downloads running, by the ID main gave each. */
+/**
+ * Every transfer main has handed over and that hasn't ended, by the ID main
+ * gave it, from the moment this page is told of it: so a Cancel or a quit
+ * reaches one that core doesn't have yet. `cancel` aborts the signal core is
+ * given with it; `operation` is core's, once there is one; `ended` settles
+ * once main has been told how it ended.
+ */
 const running = new Map();
+
+/** Run a transfer from the moment main hands it over, whatever comes of it. */
+function run(id, work) {
+    const transfer = {
+        cancel: new AbortController(), client: null, operation: null, ended: null, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null },
+        begun: false, reconnecting: false, stats: new TransferStats(), done: 0, speed: null, share: null,
+    };
+    running.set(id, transfer);
+    transfer.ended = work(transfer).finally(() => running.delete(id));
+}
+
+/** Wait for `promise`, but no longer than the transfer's own life: cancelled first, it rejects at once. */
+function whileWanted({ cancel: { signal } }, promise) {
+    return new Promise((resolve, reject) => {
+        const stop = () => reject(signal.reason);
+        if (signal.aborted) stop();
+        signal.addEventListener('abort', stop, { once: true });
+        promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+}
+
+/** How a transfer that never started in core ended: cancelled, or why it couldn't. */
+const neverStarted = (transfer, error) => (transfer.cancel.signal.aborted || DropgateError.is(error, 'OPERATION_CANCELLED') ? { status: 'cancelled' } : failure(error, false));
 
 /**
  * Each finished upload's server, its ID there and its manage token, by the ID
@@ -346,21 +381,26 @@ const finished = new Map();
 /**
  * Each download's server, the upload's ID there and the secret from its link,
  * by the ID main gave it: from the moment main handed over the link until its
- * card is gone (engine:forget) or the app quits. Main never keeps the link.
+ * card is gone (engine:forget) or the app quits. Main never keeps the link. A
+ * direct transfer's is the link whole (direct), until it has connected: it
+ * works no more after.
  */
 const links = new Map();
 
 /**
  * What main hears of a snapshot: core's own fields, which never name a file or
- * hold a key, whether it's reconnecting, and its speed and ETA, once known.
+ * hold a key, whether it's reconnecting, and its speed and ETA, once known. A
+ * direct transfer's status says it's reconnecting, and its code's state goes
+ * with the code (tellShare()).
  */
+const DIRECT_FIELDS = ['status', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline', 'pausedBy', 'stalled', 'peerAway'];
 const SNAPSHOT_FIELDS = ['status', 'phase', 'text', 'percent', 'processedBytes', 'totalBytes', 'fileIndex', 'totalFiles', 'canPause', 'deadline'];
-const pick = (snapshot, { reconnecting, speed }) => ({
-    ...Object.fromEntries(SNAPSHOT_FIELDS.filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]])), reconnecting, ...speed,
+const pick = (snapshot, { rules: { direct }, reconnecting, speed }) => ({
+    ...Object.fromEntries((direct ? DIRECT_FIELDS : SNAPSHOT_FIELDS).filter((field) => snapshot[field] !== undefined).map((field) => [field, snapshot[field]])), ...(direct ? {} : { reconnecting }), ...speed,
 });
 
 /** A change of step goes to main at once; progress alone at most every UPDATE_EVERY_MS. */
-const stepOf = ({ status, phase, text, canPause, deadline, fileIndex }, reconnecting) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex, reconnecting]);
+const stepOf = ({ status, phase, text, canPause, deadline, fileIndex, pausedBy, stalled, peerAway }, reconnecting) => JSON.stringify([status, phase, text, canPause, deadline, fileIndex, pausedBy, stalled, peerAway, reconnecting]);
 
 /** Whether an upload's server answers now, with nothing of the upload in the asking. A redirect is no answer: like core's requests, it's never followed. It never rejects. */
 async function serverAnswers(server, signal) {
@@ -378,10 +418,17 @@ const downloadConnection = { follow: ({ status, deadline }) => ({ reconnecting: 
 /**
  * Whether bytes are on their way, by the web page's rules: an upload's piece is
  * being sent, or a download's bytes have started to come. Paused, reconnecting,
- * finishing or sending a piece again, a transfer has no speed.
+ * finishing or sending a piece again, a transfer has no speed. Nor has a direct
+ * one whose files are stuck.
  */
 const uploadMoving = ({ status, phase, deadline }) => status === 'uploading' && phase === 'chunk' && deadline === null;
 const downloadMoving = ({ status, processedBytes, deadline }) => status === 'downloading' && processedBytes > 0 && typeof deadline !== 'number';
+const directMoving = ({ status, stalled }) => status === 'transferring' && !stalled;
+
+/** What differs between the kinds: when each is moving, and what its connection is followed by. */
+const UPLOAD = { isMoving: uploadMoving };
+const DOWNLOAD = { isMoving: downloadMoving, connection: downloadConnection };
+const DIRECT = { isMoving: directMoving, connection: { follow: () => ({ reconnecting: false }) }, direct: true };
 
 /**
  * Work out a transfer's speed and ETA from here, as core does for the web page
@@ -414,21 +461,22 @@ const failure = (error, begun) => ({
 
 /**
  * Follow a transfer that has started in core: main hears each snapshot, and
- * its one outcome, then `done` is given it. Once core says an upload is
+ * its one outcome is given back, as main is told of it (`done` puts a
+ * completed one's). Once core says an upload is
  * uploading, its server has taken its start (core's status after its POST is
  * answered), and it has begun. Given an upload's server, that's asked whether
  * it's back while the upload is reconnecting (upload-connection.js).
  */
-async function follow(id, operation, done, server = null) {
-    const transfer = { operation, sent: null, lastSent: 0, trailing: null, pauseEnding: { timer: null, deadline: null }, begun: false, reconnecting: false, stats: new TransferStats(), done: 0, speed: null };
-    const connection = server ? followConnection({ ask: (signal) => serverAnswers(server, signal), changed: () => report(operation.snapshot) }) : downloadConnection;
-    const isMoving = server ? uploadMoving : downloadMoving;
-    running.set(id, transfer);
+async function follow(id, transfer, operation, rules, done, server = null) {
+    Object.assign(transfer, { operation, rules });
+    const connection = server ? followConnection({ ask: (signal) => serverAnswers(server, signal), changed: () => report(operation.snapshot) }) : rules.connection;
     const report = (snapshot) => {
         if (!['initializing', 'failed', 'cancelled'].includes(snapshot.status)) transfer.begun = true;
         const { reconnecting, since } = connection.follow(snapshot);
         transfer.reconnecting = reconnecting;
-        count(transfer, snapshot, isMoving(snapshot), since);
+        count(transfer, snapshot, rules.isMoving(snapshot), since);
+        // Before the snapshot that says so: the moment a recipient is accepted, there's nothing to give out.
+        if (operation.share) tellShare(id, transfer, snapshot);
         send(id, transfer, snapshot);
     };
     report(operation.snapshot);
@@ -446,33 +494,36 @@ async function follow(id, operation, done, server = null) {
     clearInterval(measuring);
     clearTimeout(transfer.trailing);
     warnBeforeDeadline(id, transfer, null);
-    if (outcome.status === 'completed') done(outcome.value);
-    else if (outcome.status === 'cancelled') engine.finished(id, { status: 'cancelled' });
-    else engine.finished(id, failure(outcome.error, transfer.begun));
+    if (outcome.status === 'completed') return done(outcome.value);
+    if (outcome.status === 'failed') return failure(outcome.error, transfer.begun);
+    // The other device's doing is said as such: whoever cancelled it here knows.
+    const { by, declined } = outcome.cancellation ?? {};
+    return { status: 'cancelled', ...(rules.direct && by === 'peer' ? { by, declined: declined === true } : {}) };
 }
 
-engine.onUpload(async ({ id, server, options, files }) => {
+/** Core's credential provider for one upload or direct send: main gives the sign-in it has for its server, or asks the person for one. */
+const signInFor = (id, transfer) => ({ operation, reason }) => engine.credential({ id, operation, reason, begun: transfer.begun });
+
+engine.onUpload(({ id, server, options, files }) => run(id, async (transfer) => {
     let operation;
     try {
         const sources = files.map((file) => new GrantedFile(file));
-        // Its server wants a sign-in: main gives the one it has, or asks the person for one.
-        const auth = ({ operation: what, reason }) => engine.credential({ id, operation: what, reason, begun: running.get(id)?.begun === true });
-        operation = (await clientForUpload(server, auth)).hosted.upload({
+        operation = (await whileWanted(transfer, clientForUpload(server, signInFor(id, transfer)))).hosted.upload({
             files: sources.length === 1 ? sources[0] : sources,
             lifetimeMs: lifetime.toMs(options.lifetime.value, options.lifetime.unit),
             maxDownloads: options.maxDownloads,
             encrypt: options.encrypt,
+            signal: transfer.cancel.signal,
         });
     } catch (error) {
-        // Only an upload that never started gets here.
-        engine.finished(id, failure(error, false));
+        engine.finished(id, neverStarted(transfer, error));
         return;
     }
-    await follow(id, operation, (value) => {
+    engine.finished(id, await follow(id, transfer, operation, UPLOAD, (value) => {
         finished.set(id, { server, upload: value.id, manageToken: value.manageToken });
-        engine.finished(id, { status: 'success', link: value.downloadUrl });
-    }, server);
-});
+        return { status: 'success', link: value.downloadUrl };
+    }, server));
+}));
 
 // A download's link: read its list of files from its server, with no lease,
 // so nothing is counted, and keep the link for its download. One that can't be
@@ -481,15 +532,17 @@ engine.onMetadata(async ({ id, call, link }) => {
     let value;
     try {
         const url = new URL(link);
+        // Kept from now, so a card gone while its list is read takes it with it.
         const kept = {
             server: { url: url.origin, allowInsecure: url.protocol === 'http:' },
             upload: url.pathname.slice(1).toLowerCase(),
             secret: url.hash.slice(1) || undefined,
         };
-        const meta = await (await clientFor(kept.server)).hosted.metadata({ id: kept.upload, secret: kept.secret });
         links.set(id, kept);
+        const meta = await (await clientFor(kept.server)).hosted.metadata({ id: kept.upload, secret: kept.secret });
         value = { files: meta.files.map(({ name, size }) => ({ name, size })), encrypted: meta.encrypted };
     } catch (error) {
+        links.delete(id);
         value = { message: error?.message || "The link's list of files couldn't be read." };
     }
     engine.answer(call, value);
@@ -499,33 +552,127 @@ engine.onMetadata(async ({ id, call, link }) => {
 // file service: core takes a lease, counted as one download, and gives each
 // file to a sink there as it starts, or, as one ZIP, its ZIP writer's bytes to
 // one sink. Of a bundle, only the files chosen (by index) are asked for.
-engine.onDownload(async ({ id, output, files, asZip }) => {
+engine.onDownload(({ id, output, files, asZip }) => run(id, async (transfer) => {
     const kept = links.get(id);
     let operation;
     try {
         if (!kept) throw new Error('Paste the link again.');
-        operation = (await clientFor(kept.server)).hosted.download({
+        operation = (await whileWanted(transfer, clientFor(kept.server))).hosted.download({
             id: kept.upload,
             secret: kept.secret,
             ...(files ? { files } : {}),
             asZip,
-            sink: asZip ? new ZipSink(output) : (file) => OutputSink.open(output, file),
+            sink: sinkOf(output, asZip),
+            signal: transfer.cancel.signal,
         });
     } catch (error) {
-        // Only a download that never started gets here.
-        engine.finished(id, { status: 'error', message: error?.message || String(error) });
+        engine.finished(id, neverStarted(transfer, error));
         return;
     }
-    await follow(id, operation, () => engine.finished(id, { status: 'success' }));
+    engine.finished(id, await follow(id, transfer, operation, DOWNLOAD, () => ({ status: 'success' })));
+}));
+
+/** Core's sink for an output main granted: one ZIP's, or one for each file as it starts. */
+const sinkOf = (output, asZip) => (asZip ? new ZipSink(output) : (file) => OutputSink.open(output, file));
+
+// --- Direct transfers ---
+
+/** How sure a completed direct transfer is of the files: core's word. */
+const delivered = ({ assurance }) => ({ status: 'success', assurance });
+
+/**
+ * A direct transfer's client: one of its own, so quitting ends that transfer
+ * alone, and a send's sign-in is asked for on its own card.
+ */
+async function directClient(transfer, server, auth) {
+    const client = await whileWanted(transfer, makeClient(server, auth));
+    transfer.client = client;
+    return client.direct;
+}
+
+/** Tell main what a direct send gives out, whenever that changes: its link and code, or null once core has accepted a recipient or it's over. */
+function tellShare(id, transfer, { code: codeState, lastCodeTry: lastTry }) {
+    const { link, code } = transfer.operation.share();
+    const share = link === null ? null : { link, code, codeState: code === null && codeState === 'ready' ? 'unavailable' : codeState, lastTry };
+    const now = JSON.stringify(share);
+    if (now === transfer.share || (share === null && transfer.share === null)) return;
+    transfer.share = share === null ? null : now;
+    engine.directShare(id, share);
+}
+
+// Send files straight to another device: core opens it on the server (asking
+// for a sign-in, if sending there needs one), then gives the link and code.
+engine.onDirectSend(({ id, server, direct, files }) => run(id, async (transfer) => {
+    let operation;
+    try {
+        const { send: sendDirect } = await directClient(transfer, server, signInFor(id, transfer));
+        operation = await sendDirect({ files: files.map((file) => new GrantedFile(file)), direct, signal: transfer.cancel.signal });
+    } catch (error) {
+        engine.finished(id, neverStarted(transfer, error));
+        return;
+    }
+    engine.finished(id, await follow(id, transfer, operation, DIRECT, delivered));
+}));
+
+// A direct transfer's link: kept for when it connects. Its server is asked nothing.
+engine.onDirectLink(({ id, link }) => {
+    const { origin, protocol } = new URL(link);
+    links.set(id, { server: { url: origin, allowInsecure: protocol === 'http:' }, direct: link });
+});
+
+// Connect to a direct transfer's sender, by the link kept for it or by a code,
+// and answer with the files it offers. One that ends without offering any is
+// answered with how, and nothing more is told of it.
+engine.onDirectConnect(({ id, call, direct, server, code }) => run(id, async (transfer) => {
+    const kept = links.get(id);
+    let operation;
+    try {
+        if (!code && !kept?.direct) throw new Error('Paste the link again.');
+        const { receive } = await directClient(transfer, code ? server : kept.server);
+        operation = await receive({ ...(code ? { code } : { link: kept.direct }), direct, signal: transfer.cancel.signal });
+    } catch (error) {
+        engine.answer(call, neverStarted(transfer, error));
+        return;
+    }
+    const outcome = follow(id, transfer, operation, DIRECT, delivered);
+    // An offer that's too large ends it, as does anything that stops it before it's in.
+    const offer = await operation.offer().catch(() => null);
+    if (!offer || offer.tooLarge) {
+        engine.answer(call, await outcome);
+        return;
+    }
+    links.delete(id);
+    engine.answer(call, { files: offer.files.map(({ name, size }) => ({ name, size })) });
+    // Main makes a code's card only now, so it's told where it is again.
+    if (running.get(id) === transfer) send(id, transfer, operation.snapshot, { now: true });
+    const ended = await outcome;
+    engine.finished(id, transfer.failed ?? ended);
+}));
+
+// Take the files, into the output main granted. One that can't be taken ends, with why.
+engine.onDirectAccept(async ({ id, output, asZip }) => {
+    const transfer = running.get(id);
+    try {
+        await transfer?.operation?.accept({ sink: sinkOf(output, asZip), asZip });
+    } catch (error) {
+        transfer.failed = failure(error, true);
+        transfer.cancel.abort();
+    }
+});
+
+// Turn the files down: the sender is told.
+engine.onDirectDecline(({ id }) => {
+    const transfer = running.get(id);
+    transfer?.operation?.decline?.().catch(() => transfer.cancel.abort());
 });
 
 /** Tell main where a transfer is: a new step at once, progress alone at most every UPDATE_EVERY_MS. */
 function send(id, transfer, snapshot, { now = false } = {}) {
     const { status, canPause, deadline } = snapshot;
     // Paused, the server holds it until its deadline, and nothing resumes it but Resume. Core lets a paused one
-    // pause again, but not while it's still asking the server to resume it.
+    // pause again, but not while it's still asking the server to resume it. No server holds a direct one.
     if (status !== 'paused') warnBeforeDeadline(id, transfer, null);
-    if (status === 'paused' && canPause && deadline) warnBeforeDeadline(id, transfer, deadline);
+    if (status === 'paused' && canPause && deadline && !transfer.rules.direct) warnBeforeDeadline(id, transfer, deadline);
 
     const step = stepOf(snapshot, transfer.reconnecting);
     clearTimeout(transfer.trailing);
@@ -560,7 +707,7 @@ function warnBeforeDeadline(id, transfer, deadline) {
 async function pauseOrResume({ id, call }, pause) {
     const transfer = running.get(id);
     let value = {};
-    if (transfer) {
+    if (transfer?.operation) {
         const { operation } = transfer;
         try {
             await (pause ? operation.pause() : operation.resume());
@@ -581,7 +728,7 @@ async function pauseOrResume({ id, call }, pause) {
 
 engine.onPause((work) => pauseOrResume(work, true));
 engine.onResume((work) => pauseOrResume(work, false));
-engine.onCancel(({ id }) => running.get(id)?.operation.cancel());
+engine.onCancel(({ id }) => running.get(id)?.cancel.abort());
 
 // Delete a finished upload from its server, with its manage token, which then
 // goes. One the server no longer has (it expired, or reached its download
@@ -612,16 +759,19 @@ engine.onForget(({ id }) => {
 // The app is quitting: every finished upload's manage token and every
 // download's link are forgotten, every transfer is cancelled (an upload's
 // server asked to drop it, a download's file deleted and its lease
-// released), and main is answered once they've all ended and every request
-// still going has finished: the ones telling the servers among them. Nothing
-// here outlives the app.
+// released, a direct transfer's other device told the app closed), and main is
+// answered once they've all ended and every request still going has finished:
+// the ones telling the servers among them. Nothing here outlives the app.
 engine.onQuit(async ({ call }) => {
     finished.clear();
     links.clear();
-    // Each transfer's own operation: a check makes a new client, so a transfer's may no longer be in clients.
-    const operations = [...running.values()].map(({ operation }) => operation);
-    for (const operation of operations) operation.cancel();
-    await Promise.allSettled(operations.map((operation) => operation.result));
+    const transfers = [...running.values()];
+    for (const { client, cancel } of transfers) {
+        // A direct one core has: its own client ends it, whatever its step.
+        if (client) client.direct.appClosing();
+        else cancel.abort();
+    }
+    await Promise.allSettled(transfers.map(({ ended }) => ended));
     // One asked for just now may not have made its request yet.
     while (requests.size > 0 || accountCalls.size > 0) await Promise.allSettled([...requests, ...accountCalls]);
     engine.answer(call, {});

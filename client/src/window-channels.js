@@ -3,11 +3,11 @@
 const fs = require('fs');
 const { IPC } = require('./constants');
 const {
-    accountToChange, accountToRemove, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
-    optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
+    accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
+    nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
 const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
-const { ENDED, view } = require('./core/transfers');
+const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
 // Each is answered through kit.ipc.handle(), for the app's own page in the UI
@@ -45,6 +45,9 @@ const { ENDED, view } = require('./core/transfers');
  * @param {(contents: Electron.WebContents) => void} main.numberShown - A window's page shows an account's new number.
  * @param {(number: string) => Promise<void>} main.copyNumber - Copy an account number, the same way.
  * @param {(owner: number, download: { link: string, server: object, host: string }) => { id: string }} main.addDownload - A download of a link: its list of files read in the transfer window.
+ * @param {(owner: number, by: { server: { url: string, allowInsecure: boolean }, host: string, code: string }) => Promise<{ id: string } | { cancelled: true } | { message: string, code?: string }>} main.connectByCode - Connect to a direct transfer's sender by its code: the download, once its files are offered.
+ * @param {(owner: number) => void} main.cancelCode - Stop this window's connecting by code.
+ * @param {(id: string) => void} main.decline - Turn down the files a direct transfer's sender offers.
  * @param {(ids: string[], folder: string, owner: number) => void} main.saveTo - Where downloads waiting are saved.
  * @param {(id: string) => void} main.show - Show a finished download in its folder.
  * @param {(sender: Electron.WebContents) => Promise<{ folder: string, label: string } | null>} main.chooseFolder - The system's folder picker.
@@ -279,23 +282,29 @@ function answerWindowChannels(main) {
     // down the saved order instead as it gets its place (main.fallBack()),
     // with no word on encryption of the window's: none was asked for it, so
     // it goes encrypted, or the window is asked first.
+    //
+    // A direct one needs no word on encryption, as every one is encrypted, and
+    // never moves to another server. A direct download's link connects now, and
+    // one whose files are offered is accepted.
     kit.ipc.handle(IPC.TRANSFER_START, (event, request) => {
         const sender = event.sender.id;
         const startable = (id) => {
             const upload = transfers.get(id);
-            return Boolean(upload) && upload.state === 'waiting' && (upload.owner === sender || upload.ask?.owner === sender);
+            return Boolean(upload) && (upload.state === 'waiting' || transfers.canAccept(id)) && (upload.owner === sender || upload.ask?.owner === sender);
         };
         const { ids, encrypt } = uploadsToStart(request, startable);
         // A download needs no word on encryption: its upload decided that.
         const own = ids.filter((id) => transfers.get(id).owner === sender && transfers.get(id).kind === 'upload');
-        if (own.length > 0 && encrypt === undefined) throw new Error('Expected whether to encrypt.');
+        const direct = (id) => isDirect(transfers.get(id));
+        if (own.some((id) => !direct(id)) && encrypt === undefined) throw new Error('Expected whether to encrypt.');
         // One the window was asked about as it fell back goes to the server it was asked about, or nowhere.
         const targetOf = (upload) => servers.get(upload.savedServer?.id) ?? (upload.ask ? null : servers.default());
         const targets = new Map(own.map((id) => [id, targetOf(transfers.get(id))]));
         if ([...targets.values()].some((target) => !target) || ids.some((id) => !targets.has(id) && !transfers.get(id).server)) {
             throw new Error('No server. Add one in Settings › Servers.');
         }
-        for (const target of targets.values()) {
+        for (const [id, target] of targets) {
+            if (direct(id)) continue;
             const check = checks.get(target.id);
             if (check && encryptsBy(check, target) !== encrypt) throw new Error(`${target.name} was checked again since: Try again.`);
         }
@@ -304,6 +313,10 @@ function answerWindowChannels(main) {
             upload.savedServer = uploadServerOf(target);
             // Where it goes, read from its saved server now: never an address from the page.
             upload.server = serverOf(target.url);
+            if (direct(id)) {
+                delete upload.fallFrom;
+                continue;
+            }
             const can = upload.options.allowFallback ? canTake(checks.get(target.id), upload, { limits: true }) : { ok: true };
             if (can.ok) {
                 upload.options.encrypt = encrypt;
@@ -322,14 +335,30 @@ function answerWindowChannels(main) {
     // (the server's address and host), never the link: not stored, not logged.
     kit.ipc.handle(IPC.TRANSFER_ADD_DOWNLOAD, (event, request) => main.addDownload(event.sender.id, downloadLink(request)));
 
-    // Save to, on downloads of this window's waiting (or reading their list):
+    // A direct transfer's code, on a saved server: passed to the transfer
+    // window to connect with, once, and not kept. Its card is made once the
+    // sender's files are offered.
+    kit.ipc.handle(IPC.TRANSFER_CONNECT_CODE, (event, request) => {
+        const { server: id, code } = codeToConnect(request, saved);
+        const { url } = servers.get(id);
+        return main.connectByCode(event.sender.id, { server: serverOf(url), host: new URL(url).host, code });
+    });
+    kit.ipc.handle(IPC.TRANSFER_CANCEL_CODE, (event, request) => {
+        nothingWith(request);
+        main.cancelCode(event.sender.id);
+    });
+
+    // Decline, on a direct transfer's files offered to this window.
+    kit.ipc.handle(IPC.TRANSFER_DECLINE, (event, request) => main.decline(offerOf(request, (id) => transfers.canAccept(id) && transfers.get(id).owner === event.sender.id)));
+
+    // Save to, on downloads of this window's waiting (or reading their list, or connecting to their sender, or offered by it):
     // Settings > Transfers' folder, or one this window chose with the system's
     // picker, by the ID main made for it. Never a path from the page.
     kit.ipc.handle(IPC.TRANSFER_SAVE_TO, (event, request) => {
         const owner = event.sender.id;
         const own = (id) => {
             const download = transfers.get(id);
-            return download?.kind === 'download' && download.owner === owner && ['reading', 'waiting'].includes(download.state);
+            return download?.kind === 'download' && download.owner === owner && canSaveTo(download);
         };
         const { ids, folder } = saveToOf(request, own, (chosen) => main.chose(owner, chosen));
         main.saveTo(ids, folder, owner);
@@ -358,7 +387,7 @@ function answerWindowChannels(main) {
     });
 
     // Advanced Options (and Bulk Edit, one call each) on a transfer of this
-    // window's waiting: an upload's lifetime, download limit, Allow Fallback
+    // window's waiting: an upload's lifetime, download limit, Allow Fallback, mode
     // and the files it keeps (a share's, or one being asked about, is the
     // share's own, or the fallback's), or its
     // "To" (and the bulk bar's "Upload all to"): a saved server, by its ID,
@@ -371,7 +400,8 @@ function answerWindowChannels(main) {
         };
         const fileCount = (id) => transfers.get(id).files.length;
         if (isId(request?.id) && transfers.get(request.id)?.kind === 'download') {
-            const { id, options } = downloadOptionsOf(request, own('download'), fileCount);
+            const ownDownload = (id) => own('download')(id) || (transfers.canAccept(id) && transfers.get(id).owner === event.sender.id);
+            const { id, options } = downloadOptionsOf(request, ownDownload, fileCount);
             if (!transfers.choose(id, options)) throw new Error('Expected a download of this window\'s waiting to start.');
             return;
         }

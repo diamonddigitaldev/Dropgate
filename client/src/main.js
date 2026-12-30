@@ -5,7 +5,7 @@ const path = require('path');
 const { countOf } = require('@diamonddigitaldev/electron-kit/format');
 
 const {
-    APP_NAME, AT_ONCE_RANGE, INTERFACE_CHANGED, INTERFACE_UNAVAILABLE, IPC, MAIN_ONLY_SETTINGS, PARTIAL_FOLDER, SETTINGS_CHECKS, SETTINGS_DEFAULTS, SETTINGS_SCHEMA_VERSION, SIGN_INS_FILE, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS,
+    APP_NAME, AT_ONCE_RANGE, DIRECT_NEEDS_ANY_INTERFACE, DIRECT_REFUSED, INTERFACE_CHANGED, INTERFACE_UNAVAILABLE, IPC, MAIN_ONLY_SETTINGS, PARTIAL_FOLDER, SETTINGS_CHECKS, SETTINGS_DEFAULTS, SETTINGS_SCHEMA_VERSION, SIGN_INS_FILE, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS,
     TRANSFERS, migrateSettings,
 } = require('./constants');
 const { menuItems } = require('./menu');
@@ -19,7 +19,7 @@ const {
 const { shareUpload } = require('./core/share');
 const { LinkCopies, isPlainKey } = require('./core/link-copies');
 const { SignIns, vaultOf } = require('./core/sign-ins');
-const { GOING, Pacer, Transfers, inFolder, view } = require('./core/transfers');
+const { GOING, Pacer, Transfers, inFolder, isDirect, view } = require('./core/transfers');
 const { createNetworkHost } = require('./network-host');
 const { createTransferHost } = require('./transfer-host');
 const { createTray } = require('./tray');
@@ -295,8 +295,11 @@ const transfers = new Transfers({
     },
 });
 
-/** The transfers going: running, paused or queued. Waiting and ended ones aren't. */
-const goingTransfers = () => transfers.list().filter((card) => GOING.includes(card.state));
+/** The transfers going: running, paused or queued. Waiting and ended ones aren't, nor is a direct one until it's accepted. */
+const goingTransfers = () => transfers.list().filter((card) => GOING.includes(card.state) && card.state !== 'sharing');
+
+/** The connection by code under way, if any: the ID its download will have, and the window that asked. */
+let codeTry = null;
 
 // Each transfer as the window draws it: a change of state at once, its progress at most TRANSFERS.UPDATES_PER_SECOND times a second.
 const pacer = new Pacer(TRANSFERS.UPDATES_PER_SECOND, (_id, card) => sendTo(mainWindow(), IPC.TRANSFER_CHANGED, card));
@@ -387,7 +390,7 @@ function createWindow({ show } = {}) {
 /** Whether Share with Dropgate has anything under way: files gathering, or shares being checked, asked about, queued or uploading. */
 const sharing = () => shares.size > 0 || batchFiles.length > 0 || batchTimer !== null;
 
-/** Whether anything keeps the app going with no window: a transfer running, paused or queued, or a share under way. */
+/** Whether anything keeps the app going with no window: a transfer running, paused, queued or shared directly, or a share under way. */
 const going = () => transfers.busy() || sharing();
 
 /** Whether the person is looking at the main window: it's shown and in front. */
@@ -427,8 +430,9 @@ function watchWindow(win) {
         if (!toldOfTray) {
             toldOfTray = true;
             // A share still being checked is going too, though it isn't a transfer yet.
-            const count = Math.max(1, goingTransfers().length);
-            const noun = goingTransfers().every((card) => card.kind === 'upload') ? 'upload' : goingTransfers().every((card) => card.kind === 'download') ? 'download' : 'transfer';
+            const kinds = transfers.list().filter((card) => GOING.includes(card.state)).map((card) => card.kind);
+            const count = Math.max(1, kinds.length);
+            const noun = kinds.every((kind) => kind === 'upload') ? 'upload' : kinds.every((kind) => kind === 'download') ? 'download' : 'transfer';
             showNotification('Still Running in the Tray', `${countOf(count, noun)} ${count === 1 ? 'goes' : 'go'} on in the background. Open or quit ${APP_NAME} from its tray icon.`);
         }
     });
@@ -449,6 +453,7 @@ function watchWindow(win) {
         network?.watch(false);
         handles.dropOwner(owner);
         declineQuestionsOf(owner);
+        cancelCode(owner);
         for (const card of transfers.list()) {
             if (card.owner === owner && ['reading', 'waiting'].includes(card.state)) transfers.withdraw(card.id);
         }
@@ -540,18 +545,24 @@ if (kit.primary) {
             network,
             appInfo: { name: APP_NAME, version: app.getVersion() },
             onUpdate: (id, snapshot) => transfers.updated(id, snapshot),
+            onShare: (id, share) => transfers.shared(id, share),
             onPauseEnding: pauseEnding,
             onTokensLost: tokensLost,
             onSaved: (id, filePath) => transfers.saved(id, filePath),
             onCredential: (id, { reason, begun }) => {
                 const card = transfers.get(id);
                 // Cancelled, it moves on: only where it allows that, nothing was sent, and there's a server below.
-                const fallback = card.options.allowFallback === true && !begun && serversBelow(servers.list().servers, card.savedServer.id).length > 0;
+                const fallback = !isDirect(card) && card.options.allowFallback === true && !begun && serversBelow(servers.list().servers, card.savedServer.id).length > 0;
                 return accounts.credential(id, card.savedServer.id, { reason, fallback }, () => !quitting && transfers.has(id) && GOING.includes(transfers.get(id).state));
             },
             partials,
             onFinished: (id, finished) => {
                 accounts.release(id);
+                const transfer = transfers.get(id);
+                if (!transfer || isDirect(transfer)) {
+                    endDirect(id, finished);
+                    return;
+                }
                 // Stopped for the adapter, or failed with it gone: that's why, whatever the transfer window saw.
                 const why = stopped.get(id) ?? (finished.status === 'error' && network.refusal() ? { message: network.refusal(), code: INTERFACE_UNAVAILABLE } : null);
                 stopped.delete(id);
@@ -559,13 +570,11 @@ if (kit.primary) {
                 const { status, link } = outcome;
                 // An upload asks for a sign-in again once: one that ends after that needs another as much as one never given.
                 const code = outcome.code === 'AUTH_EXPIRED' ? SIGN_IN_NEEDED : outcome.code;
-                const upload = transfers.get(id);
-                // No sign-in was given: said of its server by name, not in core's words.
-                const message = code === SIGN_IN_NEEDED && upload?.savedServer ? `${upload.savedServer.name} needs a sign-in.` : outcome.message;
+                const message = messageOf(transfer, outcome.message, code);
                 // Refused before any byte was sent, an upload that allows it moves on.
-                if (upload?.kind === 'upload' && !quitting && movesOn(upload, outcome)) {
+                if (transfer.kind === 'upload' && !quitting && movesOn(transfer, outcome)) {
                     kit.log.info(`An upload's server couldn't take it (${outcome.code}): Trying the next saved server.`);
-                    fallBackOrFail(upload, message, code);
+                    fallBackOrFail(transfer, message, code);
                     return;
                 }
                 const result = status === 'error' ? { status, error: message, ...(code ? { code } : {}) } : { status, ...(link ? { link } : {}) };
@@ -616,6 +625,9 @@ answerWindowChannels({
         return copyPrivately(number.replace(/(\d{4})(?=\d)/g, '$1 '));
     },
     addDownload,
+    connectByCode,
+    cancelCode,
+    decline: (id) => host.directDecline(id),
     saveTo: (ids, folder, owner) => transfers.saveTo(ids, saveToOf(folder, owner)),
     show: showSaved,
     chooseFolder,
@@ -702,18 +714,63 @@ function setDefaultFolder(owner, folder) {
  * list of files in the transfer window (with no lease: nothing is counted),
  * then waits for Download, saved to the default folder unless it's changed.
  * The link goes to the transfer window, and main keeps none of it: only the
- * server's address and host, for the card.
+ * server's address and host, for the card. A direct transfer's link waits to
+ * connect, and its server is asked nothing until then.
  * @param {number} owner
- * @param {{ link: string, server: { url: string, allowInsecure: boolean }, host: string }} download
+ * @param {{ link: string, server: { url: string, allowInsecure: boolean }, host: string, direct?: true }} download
  */
-function addDownload(owner, { link, server, host: linkHost }) {
-    const card = transfers.add({ kind: 'download', owner, server, host: linkHost, files: [], options: null, saveTo: saveToOf('default', owner) });
+function addDownload(owner, { link, server, host: linkHost, direct = false }) {
+    const card = transfers.add({ kind: 'download', direct, owner, server, host: linkHost, files: [], options: null, saveTo: saveToOf('default', owner) });
     const { id } = card;
+    if (direct) {
+        host.keepLink(id, link);
+        return { id };
+    }
     host.metadata(id, link).then((answer) => {
         if (answer.message) transfers.ended(id, { status: 'error', error: answer.message });
         else transfers.read(id, answer);
     }, () => transfers.ended(id, { status: 'error', error: "The link's list of files couldn't be read." }));
     return { id };
+}
+
+/** Whether an adapter is chosen: no direct transfer runs then, as WebRTC can't be held to one. */
+const adapterChosen = () => Boolean(network && network.state().name !== null);
+
+/**
+ * Connect to a direct transfer's sender by its code, for a window: the code
+ * goes to the transfer window, and main keeps none of it. Its download is made
+ * once the files are offered. One at a time: a new one cancels the last.
+ * @param {number} owner
+ * @param {{ server: { url: string, allowInsecure: boolean }, host: string, code: string }} by
+ * @returns {Promise<{ id: string } | { cancelled: true, by?: 'peer' } | { message: string, code?: string }>}
+ */
+async function connectByCode(owner, { server, host: serverHost, code }) {
+    if (codeTry) cancelCode(codeTry.owner);
+    if (adapterChosen()) return { message: DIRECT_REFUSED, code: DIRECT_NEEDS_ANY_INTERFACE };
+    const id = randomUUID();
+    codeTry = { id, owner };
+    const answer = await host.directConnect(id, {}, { server, code });
+    const wanted = codeTry?.id === id;
+    if (wanted) codeTry = null;
+    const why = stopped.get(id);
+    if (answer.files && wanted && !why) {
+        transfers.add({ id, kind: 'download', direct: true, offered: true, owner, server, host: serverHost, files: answer.files, options: null, saveTo: saveToOf('default', owner) });
+        return { id };
+    }
+    // Offered as it was cancelled: it goes, and its end is nobody's to hear.
+    if (answer.files) host.cancel(id);
+    else stopped.delete(id);
+    if (why) return why;
+    if (answer.status === 'error') return { message: answer.message, ...(answer.code ? { code: answer.code } : {}) };
+    return { cancelled: true, ...(answer.by ? { by: answer.by } : {}) };
+}
+
+/** Stop a window's connecting by code, if it is. */
+function cancelCode(owner) {
+    if (codeTry?.owner !== owner) return;
+    const { id } = codeTry;
+    codeTry = null;
+    host.cancel(id);
 }
 
 /**
@@ -1089,13 +1146,23 @@ function windowReady(contents) {
 function startUpload(id, server) {
     const upload = transfers.get(id);
     delete upload.ask;
-    transfers.start(id, server);
+    if (transfers.canAccept(id)) acceptOffer(upload);
+    else transfers.start(id, server);
+}
+
+/** Accept a direct transfer's files, into its Save to folder: it runs from now. With no such folder, they stay offered. */
+function acceptOffer(card) {
+    const folder = folderFor(card);
+    transfers.accept(card.id);
+    host.directAccept(card.id, folder, card.asZip, card.files.length);
 }
 
 /** The registry gave a transfer its place: it runs in the transfer window now, unless the chosen adapter's gone: then it fails, at its turn. */
 function runTransfer(card) {
     const refused = network?.refusal();
-    if (refused) {
+    if (isDirect(card)) {
+        runDirect(card);
+    } else if (refused) {
         // Once the registry has finished starting what it's starting.
         const result = { status: 'error', error: refused, code: INTERFACE_UNAVAILABLE };
         setImmediate(() => (card.kind === 'download' ? finishDownload : finishUpload)(result, transfers.ended(card.id, result)));
@@ -1107,20 +1174,82 @@ function runTransfer(card) {
 }
 
 /**
+ * A direct transfer starts: a send opens on its server, and a download's link
+ * connects to its sender, whose files are then offered. Core's own settings
+ * hold for each. With an adapter chosen the transfer window never hears of it.
+ */
+function runDirect(card) {
+    const { id } = card;
+    if (adapterChosen()) {
+        // Once the registry has finished starting it.
+        setImmediate(() => endDirect(id, { status: 'error', message: DIRECT_REFUSED, code: DIRECT_NEEDS_ANY_INTERFACE }));
+    } else if (card.kind === 'upload') {
+        host.directSend(id, card.server, {}, card.files);
+    } else {
+        host.directConnect(id, {}).then((answer) => {
+            if (answer.files) transfers.offered(id, answer.files);
+            else endDirect(id, answer);
+        }, (error) => endDirect(id, { status: 'error', message: error.message }));
+    }
+}
+
+/** A failed transfer's reason: no sign-in was given is said of its server by name, not in core's words. */
+const messageOf = (card, message, code) => (code === SIGN_IN_NEEDED && card.savedServer ? `${card.savedServer.name} needs a sign-in.` : message);
+
+/**
+ * A direct transfer's one outcome, however it came: its card says it, and the
+ * window title and taskbar follow. Nothing is copied, as its link is over. One
+ * connected by a code that was cancelled has no card.
+ * @param {string} id
+ * @param {{ status: 'success', assurance: string } | { status: 'cancelled', by?: 'peer', declined?: boolean } | { status: 'error', message: string, code?: string }} finished
+ */
+function endDirect(id, finished) {
+    const why = stopped.get(id);
+    stopped.delete(id);
+    const outcome = why && finished.status !== 'success' ? { status: 'error', ...why } : finished;
+    const code = outcome.code === 'AUTH_EXPIRED' ? SIGN_IN_NEEDED : outcome.code;
+    const transfer = transfers.get(id);
+    const card = transfer && transfers.ended(id, outcome.status === 'error' ? { status: 'error', error: messageOf(transfer, outcome.message, code), ...(code ? { code } : {}) } : outcome);
+    if (!card) return;
+    kit.log.info(`Direct ${card.kind} finished: ${outcome.status}`);
+    const main = mainWindow();
+    if (main && goingTransfers().length > 0) {
+        showProgress();
+    } else if (main) {
+        main.setTitle(APP_NAME);
+        main.setProgressBar(-1);
+    }
+    tellOfEnds();
+    settle();
+}
+
+/**
  * Stop what's running in the transfer window, because of the adapter: each
  * ends as a failure, with this reason, as its outcome comes back, and its
  * place goes to the next queued, which meets the same at its turn. One between
  * servers in a fallback has nothing running: its next check says why. Paused
- * ones hold no connection, and stay as they are.
+ * ones hold no connection, and stay as they are; but a direct one always holds
+ * one, whatever its step, and so does connecting by a code.
  * @param {string} message
  * @param {string} code
  */
 function stopRunning(message, code) {
     for (const card of transfers.list()) {
-        if (card.state !== 'running' || card.snapshot?.phase === 'fallback') continue;
+        if (isDirect(card) ? !['sharing', 'running', 'paused'].includes(card.state) : card.state !== 'running' || card.snapshot?.phase === 'fallback') continue;
         stopped.set(card.id, { message, code });
         host?.cancel(card.id);
     }
+    if (codeTry) {
+        stopped.set(codeTry.id, { message, code });
+        host?.cancel(codeTry.id);
+    }
+}
+
+/** The folder a download's Save to is now. */
+function folderFor({ saveTo }) {
+    const folder = !saveTo || saveTo.folder === 'default' ? defaultFolder().path : chosenFolders.get(saveTo.folder)?.path;
+    if (!folder) throw new Error("The folder to save to isn't there any more.");
+    return folder;
 }
 
 /**
@@ -1128,10 +1257,8 @@ function stopRunning(message, code) {
  * file service is granted that folder, and the transfer window the output.
  */
 function runDownload(card) {
-    const folder = card.saveTo?.folder === 'default' || !card.saveTo ? defaultFolder().path : chosenFolders.get(card.saveTo.folder)?.path;
     try {
-        if (!folder) throw new Error("The folder to save to isn't there any more.");
-        host.download(card.id, folder, { files: card.chosen, asZip: card.asZip }, card.files.length);
+        host.download(card.id, folderFor(card), { files: card.chosen, asZip: card.asZip }, card.files.length);
     } catch (error) {
         // Once the registry has finished starting what it's starting.
         const result = { status: 'error', error: error.message };
@@ -1452,7 +1579,7 @@ function endShare(share) {
  * it copied leaves the clipboard with it, so it stays while a finished
  * upload's card has its link, until the person opens or quits it.
  */
-const staysInTray = () => process.platform === 'linux' && transfers.list().some((card) => card.kind === 'upload' && card.state === 'done');
+const staysInTray = () => process.platform === 'linux' && transfers.list().some((card) => card.kind === 'upload' && card.state === 'done' && !isDirect(card));
 
 /**
  * Once nothing is going: an app with no window (a launch made only for
