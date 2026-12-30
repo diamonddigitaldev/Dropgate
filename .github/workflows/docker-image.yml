@@ -296,8 +296,9 @@ jobs:
           echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
             # Asked a second way, as a push would replace one that's there.
-            if docker buildx imagetools inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
-              echo "Docker Hub both has and hasn't $VERSION, so nothing was pushed. Run this again."
+            if second=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1) || [[ $second != *"$IMAGE:$VERSION: not found"* ]]; then
+              echo "Docker Hub isn't sure whether it has $VERSION, so nothing was pushed. Run this again. It said:"
+              echo "$second"
               exit 1
             fi
             exit 0

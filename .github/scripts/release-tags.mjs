@@ -152,7 +152,7 @@ const kindOf = (version) => (isStable(version) ? 'latest' : isForBeta(version) ?
 /**
  * The one tag to stage a version of core with: its own kind's.
  * @param {string} version
- * @param {string[]} onNpm Every published release that's on npm
+ * @param {string[]} onNpm The versions on npm to go by
  */
 export function npmTag(version, onNpm) {
     if (!parse(version)) throw new Error(`"${version}" isn't a version.`);
@@ -160,6 +160,15 @@ export function npmTag(version, onNpm) {
     const target = channelTags([...onNpm, version])[tag];
     if (target !== version) throw new Error(`${version} can't be staged: npm needs a tag for it, and ${tag} belongs to ${target}, which is newer.`);
     return tag;
+}
+
+/**
+ * The same, going by every version on npm. So running an old release again can't
+ * stage it with a tag that a newer one has, even when that one was withdrawn.
+ * @param {string} version
+ */
+export async function npmTagToStage(version) {
+    return npmTag(version, (await readNpm()).versions);
 }
 
 /** The commands that are left once core has been staged, approved and published with its own tag. */
@@ -378,8 +387,7 @@ if (import.meta.main) {
         if (!parse(argument)) throw new Error(`"${argument}" isn't a version.`);
         console.log(await read(`https://hub.docker.com/v2/repositories/${IMAGE}/tags/${argument}`) ? 'yes' : 'no');
     } else if (command === 'npm-tag') {
-        const [{ versions }, releases] = await Promise.all([readNpm(), readReleases()]);
-        console.log(npmTag(argument, onlyReleased(versions, releases)));
+        console.log(await npmTagToStage(argument));
     } else if (command === 'npm-after') {
         const [{ versions, tags }, releases] = await Promise.all([readNpm(), readReleases()]);
         console.log(commandsAfter(argument, tags, onlyReleased(versions, releases)).join('\n'));
