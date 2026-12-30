@@ -157,6 +157,13 @@ textarea,
     box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.35);
 }
 
+/* A transfer's speed and ETA, under its bar. Its figures keep their width, so it doesn't jitter. */
+.speed-line {
+    font-size: 0.78rem;
+    color: var(--bs-secondary-color);
+    font-variant-numeric: tabular-nums;
+}
+
 /* A finished upload's link, on its card: selectable, in the mono face. */
 .input-group-sm > .card-link {
     font-size: 0.75rem;

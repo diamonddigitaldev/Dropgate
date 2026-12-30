@@ -506,10 +506,10 @@ class Transfers {
 
 /**
  * Whether a snapshot says only how far a transfer has got since the one
- * before: its percentage, its file, and core's words and phase for them, which
- * change with every chunk. Its status, whether it can be paused, its deadline
- * and whether it's reconnecting are what a card's buttons and its status line
- * go by.
+ * before: its percentage, its file, its speed and ETA, and core's words and
+ * phase for them, which change with every chunk. Its status, whether it can be
+ * paused, its deadline and whether it's reconnecting are what a card's buttons
+ * and its status line go by.
  */
 const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline', 'reconnecting'].every((field) => before[field] === after[field]);
 
@@ -537,6 +537,9 @@ function view(card) {
         canPause: snapshot?.canPause === true,
         deadline: snapshot?.deadline ?? null,
         reconnecting: snapshot?.reconnecting === true,
+        // Its speed, in bytes a second, and when it ends ("14:32"): both, or neither while they aren't known.
+        rate: snapshot?.rate ?? null,
+        eta: snapshot?.eta ?? null,
         options: card.options
             ? { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads, encrypt: card.options.encrypt ?? null, allowFallback: card.options.allowFallback === true }
             : null,

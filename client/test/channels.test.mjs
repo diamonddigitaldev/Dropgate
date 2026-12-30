@@ -867,7 +867,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
     const list = await setup.main.invoke(IPC.TRANSFERS_LIST, page);
     assert.deepEqual(list, [{
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
-        step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false,
+        step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
         server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, signingIn: false,
     }]);
@@ -913,6 +913,9 @@ test('the transfer window\'s channels take its own page only, an upload running 
         [id, snapshot({ totalBytes: -1 })], [id, snapshot({ fileIndex: 0.5 })], [id, snapshot({ percent: 101 })], [id, snapshot({ percent: NaN })],
         [id, snapshot({ deadline: 1.5 })], [id, snapshot({ reconnecting: 'yes' })], [id, snapshot({ text: 42 })], [id, snapshot({ text: 'x'.repeat(1_001) })],
         [id, snapshot({ canPause: 'yes' })], [id, snapshot({ fileName: 'Secret plans é.bin' })], [id, snapshot({ path: FILE })],
+        // A speed and an ETA come together, or not at all.
+        [id, snapshot({ rate: 1024 })], [id, snapshot({ eta: '14:32' })], [id, snapshot({ rate: 1.5, eta: '14:32' })], [id, snapshot({ rate: -1, eta: '14:32' })],
+        [id, snapshot({ rate: null, eta: null })], [id, snapshot({ rate: 1024, eta: 42 })], [id, snapshot({ rate: 1024, eta: 'x'.repeat(33) })],
     ], /Expected a snapshot of an upload running\./);
 
     await refusesAll(setup, ENGINE.PAUSE_ENDING, page, [[randomUUID(), Date.now()]], /Expected a deadline of an upload running\./);
