@@ -183,6 +183,8 @@ function writeOtherThings(server) {
 }
 
 const exists = (server, name) => fs.existsSync(path.join(server.uploadsDir, name));
+/** Waits for the first run's startup log. The server answers before it's here, and read late it would count as the next run's. */
+const firstStartupLogged = (server) => waitFor(() => server.output.stdout.includes('is running'), { what: 'the first startup log' });
 const ownLines = (output) => (output.stdout + output.stderr).split(/\r?\n/).filter((l) => /^\[[^\]]+\] \[(ERROR|WARN|INFO|DEBUG)\]/.test(l));
 
 test("a persistent server deletes exactly Dropgate 3's layout as it starts, logging one line with the count and no ID or name", async (t) => {
@@ -192,6 +194,7 @@ test("a persistent server deletes exactly Dropgate 3's layout as it starts, logg
     const { ids, names } = writeV3Layout(server);
     const others = writeOtherThings(server);
 
+    await firstStartupLogged(server);
     const mark = server.mark();
     await server.restart();
     await waitFor(() => server.since(mark).stdout.includes('is running'), { what: 'the startup log' });
@@ -227,8 +230,7 @@ test('the next start finds nothing left and logs nothing about it; at NONE, the 
     t.after(server.stop);
     writeV3Layout(server);
 
-    // It answers before its own startup log is here, which would count as the next run's.
-    await waitFor(() => server.output.stdout.includes('is running'), { what: 'the first startup log' });
+    await firstStartupLogged(server);
     const quiet = server.mark();
     await server.restart({ env: { LOG_LEVEL: 'NONE' } });
     // The run before, stopped by the restart, can still be writing its own last line.
@@ -249,6 +251,7 @@ test('one upload is "1 upload"; databases alone are deleted too, as "0 uploads"'
     const { ids } = writeV3Layout(server);
     for (const id of ids.slice(1)) fs.rmSync(path.join(server.uploadsDir, id));
 
+    await firstStartupLogged(server);
     let mark = server.mark();
     await server.restart();
     await waitFor(() => server.since(mark).stdout.includes('is running'), { what: 'the startup log' });
@@ -269,6 +272,7 @@ test('in default mode, the start clears uploads/ whole, Dropgate 3\'s layout wit
     const { ids } = writeV3Layout(server);
     writeOtherThings(server);
 
+    await firstStartupLogged(server);
     const mark = server.mark();
     await server.restart({ env: { UPLOAD_PRESERVE_UPLOADS: 'false' } });
     await waitFor(() => server.since(mark).stdout.includes('is running'), { what: 'the startup log' });
