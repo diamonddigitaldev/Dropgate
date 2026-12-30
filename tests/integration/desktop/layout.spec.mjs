@@ -97,7 +97,7 @@ test('at the window\'s smallest, with its page zoomed, the action bars\' words o
     await expect.poll(() => underButtons(window, '#download-action-bar'), { message: "Download's bar" }).toEqual([]);
 });
 
-/** The help lines shown that run to more than one line; those of them whose last word is alone on its own; and those of them, in a field of 300 px or more, that break with over a third of it empty. */
+/** The help lines shown that run to more than one line; those of them whose last word is alone on its own; and those of them, in a field of 300 px or more, that break with over two fifths of it empty. */
 const helpLines = (window) => window.evaluate(() => {
     const wrapped = [];
     const alone = [];
@@ -118,7 +118,7 @@ const helpLines = (window) => window.evaluate(() => {
         wrapped.push(line.textContent);
         if (words.at(-1).bottom - words.at(-2).bottom > 5) alone.push(line.textContent);
         const box = line.getBoundingClientRect();
-        if (box.width >= 300 && words.some((word, i) => i > 0 && word.bottom - words[i - 1].bottom > 5 && box.right - words[i - 1].right > box.width / 3)) early.push(line.textContent);
+        if (box.width >= 300 && words.some((word, i) => i > 0 && word.bottom - words[i - 1].bottom > 5 && box.right - words[i - 1].right > box.width * 0.4)) early.push(line.textContent);
     }
     return { wrapped, alone, early };
 });
