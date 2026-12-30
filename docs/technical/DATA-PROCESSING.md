@@ -391,7 +391,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 | `NONE` | -1 | Nothing at all: the server writes nothing to stdout or stderr (test: [nothing reaches stdout or stderr outside LOG_LEVEL](../../server/test/privacy-logs.test.mjs)). |
 | `ERROR` | 0 | Startup and configuration errors, file I/O failures, and unexpected errors, by their kind only (see [§8.3](#83-what-does-not-appear-in-logs); test: [an error while answering gives 500 SERVER_ERROR…](../../server/test/api.test.mjs)). |
 | `WARN` | 1 | Configuration warnings (such as the HTTPS requirement or an unlimited limit) and rate limit triggers. With accounts on, more than 50 failed sign-ins or invites in 15 minutes, naming nobody (test: [more than 50 across every address log one warning…](../../server/test/accounts-api.test.mjs)). |
-| `INFO` | 2 | Startup configuration and storage capacity at startup, and how many uploads a Dropgate 3 server left, when a start deletes them. With accounts on, an invite for the first admin, until there is one ([§2.7](#27-accounts)). Nothing per upload or download (test: [the default log level writes nothing per transfer](../../server/test/privacy-logs.test.mjs)). **Default.** |
+| `INFO` | 2 | Startup configuration and storage capacity at startup, and how many uploads a Dropgate 3 server left, when a start deletes them. With accounts on, an invite for the first admin, until there is one ([§2.7](#27-accounts)). Nothing per upload or download, unless one can't be counted or removed (test: [the default log level writes nothing per transfer](../../server/test/privacy-logs.test.mjs)). **Default.** |
 | `DEBUG` | 3 | Per-transfer events: an upload's start, each chunk, pause, resume, finish, cancel and deadline, downloads, deletion, expiry and rejections; a direct transfer's room opening and closing, and a receiver joining it. With accounts on, that someone signed in or out, or an account or invite was made or changed, never whose (test: [no line holds an account number, a token, an invite, a name…](../../server/test/privacy-logs.test.mjs)). |
 
 ### 8.2 What Appears in Logs
@@ -402,7 +402,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 - Storage capacity at startup.
 - How many uploads a persistent Dropgate 3 server left, when this start deleted them (§2.2): the count, never an ID or name.
 - Rate limit triggers (a `WARN` line, with no client details).
-- "Couldn't remove expired uploads", "Couldn't count a download, or remove an upload at its download limit" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when either fails. The server tries again.
+- "Couldn't remove expired uploads", "Couldn't count a download, or remove an upload at its download limit" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when one of them fails. The server tries again.
 - With accounts on, their settings, and "No admin yet." with an invite for the first admin, once per start until there is one. Treat the log as private until then.
 - "More than 50 sign-ins or invites failed in the last 15 minutes." (a `WARN` line), at most once in that time.
 
