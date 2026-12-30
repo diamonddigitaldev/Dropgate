@@ -15,29 +15,9 @@ textarea,
     user-select: text;
 }
 
-/* A help line fills its width, but its last word isn't left alone on a line. */
-.form-text {
-    text-wrap: pretty;
-}
-
 /* An icon beside a small button's label (Add Files), at the label's size: the page's CSP allows no inline style. */
 .button-icon {
     font-size: 16px;
-}
-
-/* Text beside an icon: a line's capitals sit in its middle, where the icon's
-   middle is, in any font. The line is as tall as it was. The kit's own text
-   that has an icon beside it is here too. */
-.button-icon + span,
-.options-for-name,
-.server-name,
-.account-name,
-.kit-dialog-title > span:not(.material-icons-round),
-.kit-card-name,
-.kit-status-text,
-.toast-body {
-    text-box: trim-both cap alphabetic;
-    padding-block: calc((1lh - 1cap) / 2);
 }
 
 /* ── Upload ──────────────────────────────────────────────────────────────── */
@@ -401,43 +381,13 @@ textarea,
 
 /* ── Settings > Servers ──────────────────────────────────────────────────── */
 
-/* A row per saved server: its name and Default, its address under it, its
-   status line (the kit's, as a card's), its limits once checked, its settings
-   for new uploads (shown or hidden), then its buttons. */
+/* A row per saved server, each the kit's settings card: its address, its
+   status line and its limits once checked, then its settings for new uploads,
+   shown or hidden, then its buttons. */
 .server-list {
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
-}
-
-.server-row {
-    border: 1px solid var(--bs-border-color);
-    border-radius: var(--radius-card);
-    padding: 0.65rem 0.8rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-}
-
-.server-head {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-width: 0;
-}
-
-.server-head .kind-icon {
-    font-size: 18px;
-    color: var(--bs-secondary-color);
-}
-
-.server-name {
-    font-weight: 500;
-    font-size: 0.9rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
 }
 
 /* A server's address is never recased, and can be copied. */
@@ -468,16 +418,7 @@ textarea,
     color: var(--bs-secondary-color);
 }
 
-.server-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    margin-bottom: 0.5rem;
-    padding-top: 0.2rem;
-    border-top: 1px solid var(--bs-border-color);
-}
-
-.server-body .row {
+.server-list .row {
     --bs-gutter-x: 0.75rem;
 }
 
@@ -535,11 +476,6 @@ textarea,
 /* As tall as the box and the buttons beside it. */
 .input-group > .number-box + .icon-btn {
     width: calc(1.15rem * 1.5 + 0.75rem + 2px);
-}
-
-.server-actions .icon-btn {
-    width: calc(0.75rem * 1.5 + 0.24rem + 2px);
-    height: calc(0.75rem * 1.5 + 0.24rem + 2px);
 }
 
 .icon-btn .material-icons-round {
@@ -703,6 +639,8 @@ textarea,
     flex-shrink: 0;
     border-radius: 2px;
     box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+    /* It's in text that can be copied, and no icon can be. */
+    user-select: none;
 }
 
 /* A country flag-icons has no flag for: its code, in the flag's place. */

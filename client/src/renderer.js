@@ -1310,25 +1310,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         }
 
-        /** A saved server's row, built once: paint() draws it as the server, its place and its check are now. */
+        /** A saved server's row, the kit's settings card, built once: paint() draws it as the server, its place and its check are now. */
         function serverRow(id) {
-            const row = element('div', 'server-row');
-            row.setAttribute('role', 'group');
-            const icon = glyph('dns', 'kind-icon');
-            const name = element('span', 'server-name');
-            const pill = element('span', 'pill-default', 'Default');
-            // Plain, in the secondary text's colour: it opens the row, and goes nowhere, so it doesn't look like a link.
-            const toggle = element('button', 'btn btn-sm border-0 ms-auto p-0 icon-btn text-body-secondary');
-            toggle.type = 'button';
-            const toggleIcon = glyph('expand_more');
-            toggle.append(toggleIcon);
-            toggle.addEventListener('click', () => {
-                if (openRows.has(id)) openRows.delete(id);
-                else openRows.add(id);
-                renderServers();
-            });
-            const head = element('div', 'server-head');
-            head.append(icon, name, pill, toggle);
             const address = element('div', 'server-address selectable');
             const status = kit.ui.statusLine({ text: 'Not Checked', tone: 'muted' });
             const limitsLine = element('div', 'server-limits');
@@ -1375,8 +1358,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             const account = accountBox(id);
 
-            const body = element('div', 'server-body');
-            body.append(element('div', 'small fw-semibold mt-1', 'New uploads to this server'), fields, fallback.element, account.element);
+            const heading = element('div', 'small fw-semibold', 'New uploads to this server');
 
             const test = rowButton('Test', 'btn-outline-secondary', () => testServer(id));
             const makeDefault = rowButton('Set as Default', 'btn-outline-secondary', async () => {
@@ -1408,9 +1390,18 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (String(error?.message).includes('An upload uses this server.')) kit.ui.toast(refusal, { type: 'warning' });
                 }
             });
-            const actions = element('div', 'server-actions');
-            actions.append(test, makeDefault, up, down, remove);
-            row.append(head, address, status.element, limitsLine, body, actions);
+            for (const button of [up, down]) button.classList.replace('icon-btn', 'kit-icon-button');
+            const card = kit.ui.settingsCard({
+                icon: 'dns',
+                title: titleOf(savedById(id)),
+                summary: [address, status.element, limitsLine],
+                body: [heading, fields, fallback.element, account.element],
+                footer: [test, makeDefault, up, down, remove],
+                onToggle: (open) => {
+                    if (open) openRows.add(id);
+                    else openRows.delete(id);
+                },
+            });
 
             /** Test's busy state, while the server is checked from anywhere: as the window opens, before an upload, or Test itself. */
             let restoreTest = null;
@@ -1513,11 +1504,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const check = saved.checks[server.id] ?? null;
                 const busy = checking.has(server.id);
                 const isDefault = server.id === defaultSaved()?.id;
-                row.setAttribute('aria-label', server.name);
-                icon.textContent = plainHttpOf(server.url) ? 'lan' : 'dns';
-                name.textContent = server.name;
-                name.title = server.name;
-                pill.hidden = !isDefault;
+                card.set({ icon: plainHttpOf(server.url) ? 'lan' : 'dns', title: titleOf(server), badge: isDefault ? 'Default' : '' });
                 address.textContent = server.url;
                 address.title = server.url;
                 const state = busy ? { items: ['Checking…'], tone: 'running' } : serverState(server, check);
@@ -1526,11 +1513,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 limitsLine.hidden = !upload || busy;
                 limitsLine.textContent = upload ? limitsTitle(upload) : '';
                 const open = openRows.has(server.id);
-                body.hidden = !open;
-                toggle.setAttribute('aria-expanded', String(open));
-                toggle.setAttribute('aria-label', open ? 'Hide Settings' : 'Show Settings');
-                toggle.title = open ? 'Hide Settings' : 'Show Settings';
-                toggleIcon.textContent = open ? 'expand_less' : 'expand_more';
+                if (open !== card.opened) (open ? card.open : card.close)();
                 paintFields(server, upload);
                 if (fallback.input.checked !== (server.allowFallback === true)) fallback.set(server.allowFallback === true);
                 account.paint(check);
@@ -1544,7 +1527,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
 
-            return { element: row, paint };
+            return { element: card.element, paint };
         }
 
         // --- Accounts ---
@@ -1648,39 +1631,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 letGo();
                 shown();
             }, 500), { once: true });
-        }
-
-        /**
-         * Show the toasts over a dialog while it's open. A modal dialog is over
-         * everything outside it, which can't be pressed or read aloud meanwhile,
-         * so their host goes in the dialog. It moves only while the dialog is
-         * still, as one that moves would take the toasts with it: in once it has
-         * opened, and out as it starts to close, before it leaves the page.
-         */
-        function toastsOver({ element: over }) {
-            const host = document.getElementById('toast-host');
-            // moveBefore() keeps a toast already showing as it is. It has been read aloud, so moving it doesn't have it read again.
-            const move = (parent, read) => {
-                for (const note of read) {
-                    note.removeAttribute('role');
-                    note.setAttribute('aria-live', 'off');
-                }
-                parent.moveBefore(host, null);
-            };
-            const closing = () => !over.open || over.classList.contains('leaving');
-            over.addEventListener('toggle', async () => {
-                // One that comes as the dialog opens can't have been read yet: moving it in reads it.
-                const read = [...host.children];
-                await Promise.allSettled(over.getAnimations().map(({ finished }) => finished));
-                if (closing()) return;
-                move(over, read);
-                const watch = new MutationObserver(() => {
-                    if (!closing()) return;
-                    watch.disconnect();
-                    move(document.body, host.children);
-                });
-                watch.observe(over, { attributeFilter: ['class', 'open'] });
-            }, { once: true });
         }
 
         /** A box with something to copy, shown this once, and its Copy, which ticks once `copyIt` says it's copied. */
@@ -1974,7 +1924,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
             // Until then, main keeps the window open for it.
             holdAtFirst(dialog, true, () => api.numberShown().catch(() => {}));
-            toastsOver(dialog);
             await dialog.closed;
             input.value = '';
         }
@@ -1983,8 +1932,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         // nobody has used, as the web UI's Accounts view has them. The kit shows
         // one dialog at a time, so New Invite, Rename and Remove close the list,
         // and it opens again after; what they ask of the server is asked from the
-        // list, one request at a time, and what went wrong is said there too, as
-        // toasts are behind a dialog.
+        // list, one request at a time, and what went wrong is said there too, where
+        // it stays until the next.
 
         /** Whether an admin is signed in to a saved server, as far as main knows. */
         const isAdmin = (id) => saved.signIns[id]?.role === 'admin';
@@ -2080,7 +2029,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             /** A row: who it's for, then its buttons, each described by the name so they can be told apart. */
             const rowOf = (item, icon, details, buttons) => {
                 const row = element('li', 'account-row');
-                const name = element('span', `account-name${item.name ? '' : ' none'}`, item.name || 'No name');
+                const name = element('span', `account-name kit-beside-icon${item.name ? '' : ' none'}`, item.name || 'No name');
                 name.id = `account-name-${item.id}`;
                 const kind = glyph(icon);
                 kind.classList.add('kind-icon');
@@ -2334,7 +2283,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 actions: [{ label: 'Done', value: true, variant: 'primary' }],
             });
             holdAtFirst(dialog, true);
-            toastsOver(dialog);
             await dialog.closed;
             input.value = '';
         }
@@ -2479,6 +2427,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 dialog.close(answer.server.id);
                 if (before.has(answer.server.id)) kit.ui.toast(`${answer.server.name} is saved already.`, { type: 'info' });
             });
+        }
+
+        /** A server's name on its card, which must have one: its host, if its saved name is blank or gone. */
+        function titleOf(server) {
+            return String(server.name || hostName(server.url));
         }
 
         /** An address's host, as the client reads it (one with no scheme is HTTPS): a server's name until it gives its own. */
@@ -3458,7 +3411,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Advanced Options' first line: what it's for, after its kind's glyph. A file's name is never recased. */
         function optionsFor(icon, text) {
             const line = element('p', 'options-for');
-            line.append(glyph(icon), element('span', 'options-for-name', text));
+            line.append(glyph(icon), element('span', 'options-for-name kit-beside-icon', text));
             return line;
         }
 

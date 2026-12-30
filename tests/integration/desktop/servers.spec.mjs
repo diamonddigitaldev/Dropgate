@@ -22,7 +22,7 @@ import { copySlips } from '../../../client/test/helpers/copy.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import {
-    ENCRYPTED, PLAIN_HTTP, addServerDialog, defaultServerRow, expect, holdChunks, openServers, securityWarning, serverRow, serverRows, serverStatus, setServerOptions, test,
+    ENCRYPTED, PLAIN_HTTP, addServerDialog, defaultServerRow, expect, holdChunks, openServers, securityWarning, serverRow, serverRows, serverStatus, serverToggle, setServerOptions, test,
     uploadCards, uploadsStarted,
 } from '../helpers/desktop.mjs';
 
@@ -135,8 +135,8 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     const plain = serverRow(window, server.baseUrl);
     expect(await shownOrder(window), 'in the order added').toEqual([desktop.serverUrl, server.baseUrl]);
     expect(storedList(desktop)).toEqual({ urls: [desktop.serverUrl, server.baseUrl], default: desktop.serverUrl });
-    await expect(secure.locator('.pill-default'), 'the first added is the default').toBeVisible();
-    await expect(plain.locator('.pill-default')).toBeHidden();
+    await expect(secure.locator('.kit-settings-card-badge'), 'the first added is the default').toBeVisible();
+    await expect(plain.locator('.kit-settings-card-badge')).toBeHidden();
     await expect(secure.getByRole('button', { name: 'Set as Default' }), 'the default has no Set as Default').toHaveCount(0);
 
     // Move Up and Move Down: the ends don't move.
@@ -177,8 +177,8 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
 
     // Set as Default: a new upload starts there, with its settings.
     await plain.getByRole('button', { name: 'Set as Default' }).click();
-    await expect(plain.locator('.pill-default')).toBeVisible();
-    await expect(secure.locator('.pill-default')).toBeHidden();
+    await expect(plain.locator('.kit-settings-card-badge')).toBeVisible();
+    await expect(secure.locator('.kit-settings-card-badge')).toBeHidden();
     expect(storedList(desktop).default).toBe(server.baseUrl);
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
     // At loopback: end-to-end encrypted, as over HTTPS.
@@ -196,7 +196,7 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await plain.getByRole('button', { name: 'Remove' }).click();
     await asks.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(serverRows(window)).toHaveCount(1);
-    await expect(secure.locator('.pill-default')).toBeVisible();
+    await expect(secure.locator('.kit-settings-card-badge')).toBeVisible();
     expect(storedList(desktop)).toEqual({ urls: [desktop.serverUrl], default: desktop.serverUrl });
 
     // The new default's settings, end-to-end encrypted.
@@ -263,13 +263,13 @@ test('a row looks as the mockup: its name with its address under it, its status 
     let secure = serverRow(window, desktop.serverUrl);
     let plain = serverRow(window, lanUrl);
 
-    await expect(secure.locator('.server-name')).toHaveText('Share Space');
+    await expect(secure.locator('.kit-settings-card-title')).toHaveText('Share Space');
     await expect(secure.locator('.server-address')).toHaveText(desktop.serverUrl);
     await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
     await expect(serverStatus(secure)).toHaveClass(/\bkit-tone-success\b/);
     await expect(serverStatus(plain)).toHaveText(/^Online · Dropgate \S+ · Plain HTTP$/);
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-warning\b/);
-    await expect(secure.locator('.pill-default')).toHaveText('Default');
+    await expect(secure.locator('.kit-settings-card-badge')).toHaveText('Default');
     const limits = await limitsShown(window);
     await expect(secure.locator('.server-limits')).toHaveText(limits);
     expect(copySlips(limits), 'the limits, against the copy rules').toEqual([]);
@@ -279,12 +279,32 @@ test('a row looks as the mockup: its name with its address under it, its status 
     for (const name of ['Sign In', 'Sign Out', 'Rotate Account Number']) {
         await expect(window.getByRole('tabpanel').getByRole('button', { name }), name).toHaveCount(0);
     }
-    // Its settings for new uploads show and hide.
+    // Its settings for new uploads show and hide, by a click on its header bar, away from the chevron, and by keyboard.
+    const bar = secure.locator('.kit-settings-card-head');
     await expect(secure.getByLabel('Max downloads')).toBeVisible();
-    await secure.getByRole('button', { name: 'Hide Settings' }).click();
+    await expect(serverToggle(secure)).toHaveAccessibleName('Share Space');
+    await bar.click({ position: { x: 300, y: 10 } });
     await expect(secure.getByLabel('Max downloads')).toBeHidden();
-    await secure.getByRole('button', { name: 'Show Settings' }).click();
+    await expect(serverToggle(secure)).toHaveAttribute('aria-expanded', 'false');
+    await bar.click({ position: { x: 300, y: 10 } });
     await expect(secure.getByLabel('Max downloads')).toBeVisible();
+    await expect(serverToggle(secure)).toHaveAttribute('aria-expanded', 'true');
+    await serverToggle(secure).focus();
+    for (const [key, open] of [['Enter', false], ['Space', true]]) {
+        await window.keyboard.press(key);
+        await expect(serverToggle(secure), key).toHaveAttribute('aria-expanded', String(open));
+        await expect(secure.getByLabel('Max downloads'), key).toBeVisible({ visible: open });
+    }
+    // Its own buttons don't, and it stays as it was while the list is drawn again.
+    await serverToggle(secure).click();
+    await secure.getByRole('button', { name: 'Test', exact: true }).click();
+    await expect(serverStatus(secure)).toHaveText(ENCRYPTED);
+    await secure.getByRole('button', { name: 'Move Down' }).click();
+    await expect.poll(() => shownOrder(window)).toEqual([lanUrl, desktop.serverUrl]);
+    await expect(secure.getByLabel('Max downloads')).toBeHidden();
+    await expect(secure.getByRole('button', { name: 'Remove', exact: true }), 'its buttons still show').toBeVisible();
+    await secure.getByRole('button', { name: 'Move Up' }).click();
+    await expect.poll(() => shownOrder(window)).toEqual([desktop.serverUrl, lanUrl]);
 
     // After a restart only the default was checked, as the window opened: the other says so, with no limits, and its fields wait for a Test.
     await app.quit();
@@ -297,7 +317,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(serverStatus(plain)).toHaveText('Not Checked');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-muted\b/);
     await expect(plain.locator('.server-limits')).toBeHidden();
-    await plain.getByRole('button', { name: 'Show Settings' }).click();
+    await serverToggle(plain).click();
     await expect(plain.getByLabel('Max downloads')).toBeDisabled();
     await expect(plain.locator('[id$="-lifetime-help"]')).toHaveText('Test the server to see its limits.');
 
@@ -311,7 +331,7 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect.poll(() => held !== null, { message: 'the check, held' }).toBe(true);
     await expect(serverStatus(plain)).toHaveText('Checking…');
     await expect(serverStatus(plain)).toHaveClass(/\bkit-tone-running\b/);
-    const busy = plain.locator('.server-actions').last().locator('button').first();
+    const busy = plain.locator('.kit-settings-card-footer button').first();
     await expect(busy).toHaveText('Testing…');
     await expect(busy).toBeDisabled();
     await expect(busy.locator('.spinner-border[aria-hidden="true"]')).toHaveCount(1);
@@ -330,6 +350,27 @@ test('a row looks as the mockup: its name with its address under it, its status 
     await expect(serverStatus(plain).locator('.kit-status-text')).toHaveAttribute('title', /^Couldn't connect to the server\. Check the address, and that it's running\./);
     await expect(plain.locator('.server-limits')).toBeHidden();
     await expect(plain.getByLabel('Max downloads')).toBeDisabled();
+});
+
+test('a saved server whose name is blank or gone is shown by its host, and the window still loads', async ({ desktop, lanUrl }) => {
+    let app = await desktop.launch();
+    let window = await app.window();
+    await desktop.setUp(window);
+    await desktop.setUp(window, { url: lanUrl });
+    await expect.poll(() => storedList(desktop).urls.length).toBe(2);
+    await app.quit();
+
+    const file = path.join(desktop.profile, 'config.json');
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    config.settings.servers[0].name = '';
+    delete config.settings.servers[1].name;
+    fs.writeFileSync(file, JSON.stringify(config));
+
+    app = await desktop.launch();
+    window = await app.window();
+    await openServers(window);
+    await expect(serverRows(window).locator('.kit-settings-card-title')).toHaveText([new URL(desktop.serverUrl).host, new URL(lanUrl).host]);
+    await expect(serverStatus(serverRow(window, desktop.serverUrl)), 'its check, made as the window opened').toHaveText(ENCRYPTED);
 });
 
 test('the profile names a saved server in config.json alone, and one only checked, or used and removed, nowhere: the app\'s own browser files hold no server\'s address', async ({ desktop, lanUrl }) => {

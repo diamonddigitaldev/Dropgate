@@ -5,8 +5,9 @@
 // bars' words never run under their buttons, however narrow the page. And the
 // Servers tab names Share with Dropgate only on Windows, which has it. No help
 // line in Settings leaves its last word alone on a line, or much of its width empty.
+// And no scrollbar crowds what it scrolls.
 import { madeUpFile } from '../helpers/files.mjs';
-import { addLink, expect, openServers, test, uploadLink } from '../helpers/desktop.mjs';
+import { addLink, expect, openServers, test, uploadCard, uploadLink } from '../helpers/desktop.mjs';
 
 /** How far an element's content reaches sideways past it, and the height of its horizontal scrollbar. */
 const sideways = (window, selector) => window.evaluate((sel) => {
@@ -30,7 +31,7 @@ test('at the window\'s smallest, with a link shown, nothing on Upload scrolls si
     await desktop.setUp(window);
     // The Servers tab, with the server's settings for new uploads shown.
     await openServers(window);
-    await expect(window.locator('#server-list .server-body').first()).toBeVisible();
+    await expect(window.locator('#server-list .kit-settings-card-body').first()).toBeVisible();
     expect(await window.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'how far Settings > Servers scrolls sideways').toBeLessThanOrEqual(0);
     await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
 
@@ -147,6 +148,49 @@ test('no help line in Settings leaves its last word alone on a line, or much of 
         }
     }
     expect([...wrapped].some((line) => line.startsWith('Saves a log')), "Privacy's help line, on more than one line at some width").toBe(true);
+});
+
+/** What scrolls now, by its id or class: how wide the space its scrollbar has is, and how close its content comes to the thumb, at the scrollbar's far side. */
+const scrollers = (window) => window.evaluate(() => {
+    const THUMB = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--scrollbar-width'));
+    return [...document.querySelectorAll('*')].filter((element) => ['auto', 'scroll'].includes(getComputedStyle(element).overflowY)
+        && element.scrollHeight > element.clientHeight && element.checkVisibility({ visibilityProperty: true }) && !element.matches('textarea')).map((element) => {
+        const cs = getComputedStyle(element);
+        const right = element.getBoundingClientRect().right - parseFloat(cs.borderRightWidth);
+        const content = Math.max(...[...element.querySelectorAll('*')].filter((inner) => inner.checkVisibility()).map((inner) => inner.getBoundingClientRect().right));
+        return { name: element.id || element.className, gap: Math.round(right - THUMB - content) };
+    });
+});
+
+test('no scrollbar crowds what it scrolls: the uploads, Settings and an upload\'s files', async ({ desktop }) => {
+    const app = await desktop.launch();
+    const window = await app.window();
+    await desktop.setUp(window);
+    await app.app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((one) => one.isVisible());
+        win.setSize(...win.getMinimumSize());
+    });
+    const seen = [];
+    const look = async (where) => {
+        await expect.poll(async () => (await scrollers(window)).length, { message: `what scrolls in ${where}` }).toBeGreaterThan(0);
+        const found = await scrollers(window);
+        expect(found.filter(({ gap }) => gap < 8), `scrollbars less than 8 px from what they scroll, in ${where}`).toEqual([]);
+        seen.push(...found.map(({ name }) => name));
+    };
+    for (const tab of ['Servers', 'Network']) {
+        await openServers(window);
+        await window.getByRole('tab', { name: tab }).click();
+        await look(tab);
+    }
+    await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
+    const files = Array.from({ length: 12 }, (_, i) => desktop.addFile(madeUpFile(`Scrolled ${i}.bin`, 1_000, 300 + i)));
+    for (let i = 0; i < 4; i++) await window.locator('#file-input').setInputFiles(files);
+    await expect(window.locator('#upload-grid .kit-card')).toHaveCount(4);
+    await look('Upload');
+    await uploadCard(window).getByRole('button', { name: 'Advanced Options' }).click();
+    await expect(window.locator('.options-files')).toBeVisible();
+    await look('Advanced Options');
+    expect(seen).toEqual(expect.arrayContaining(['upload-area', 'options-files']));
 });
 
 test('the Servers tab mentions Share with Dropgate only on Windows', async ({ desktop }) => {

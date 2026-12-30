@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { madeUpFile } from '../helpers/files.mjs';
 import {
-    ENCRYPTED, cardButton, expect, openServers, saved, securityWarning, serverRow, serverStatus, test, transfersIn, uploadCards,
+    ENCRYPTED, cardButton, expect, openServers, saved, securityWarning, serverRow, serverStatus, serverToggle, test, transfersIn, uploadCards,
 } from '../helpers/desktop.mjs';
 
 test.use({
@@ -75,7 +75,7 @@ function savedIds(desktop) {
 async function allowFallback(window, url, on) {
     await openServers(window);
     const row = serverRow(window, url);
-    if (await row.getByRole('button', { name: 'Show Settings' }).isVisible()) await row.getByRole('button', { name: 'Show Settings' }).click();
+    if (await serverToggle(row).getAttribute('aria-expanded') === 'false') await serverToggle(row).click();
     const toggle = row.getByRole('switch', { name: 'Allow Fallback' });
     await toggle.setChecked(on);
     await expect(row.locator('.kit-switch-field .form-text')).toHaveText(on ? SERVER_HELP.on : SERVER_HELP.off);

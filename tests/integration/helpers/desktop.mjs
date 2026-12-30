@@ -678,13 +678,16 @@ export async function openServers(window) {
 }
 
 /** Settings > Servers' rows, one for each saved server, in its order. */
-export const serverRows = (window) => window.locator('#server-list .server-row');
+export const serverRows = (window) => window.locator('#server-list .kit-settings-card');
 
 /** A saved server's row, by its address as the app saved it (its tooltip is the whole address). */
 export const serverRow = (window, url) => serverRows(window).filter({ has: window.locator(`.server-address[title="${url}"]`) });
 
 /** The default server's row: the one marked Default. */
-export const defaultServerRow = (window) => serverRows(window).filter({ has: window.locator('.pill-default:not([hidden])') });
+export const defaultServerRow = (window) => serverRows(window).filter({ has: window.locator('.kit-settings-card-badge:not([hidden])') });
+
+/** What shows and hides a server's settings: its row's chevron. A click on the header bar it's in does the same. */
+export const serverToggle = (row) => row.locator('.kit-settings-card-toggle');
 
 /** A server row's status line: what its last check found ("Online · Dropgate 4.0.0 · End-to-End Encrypted"), or "Not Checked". */
 export const serverStatus = (row) => row.locator('.kit-card-status');

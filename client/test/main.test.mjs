@@ -255,7 +255,7 @@ test('the main window\'s page has a CSP: its own scripts, styles, fonts and imag
 
 test('the shell and the shared parts are the kit\'s: no modal, drop zone, progress bar or theme script of the client\'s own', () => {
     for (const call of ['kit.ui.mountShell(', 'kit.ui.dropZone(', 'kit.ui.actionBar(', 'kit.ui.card(', 'kit.ui.cardGrid(', 'kit.ui.bulkBar(', 'kit.ui.busy(',
-        'kit.ui.confirm(', 'kit.ui.dialog(', 'kit.ui.statusLine(', 'kit.ui.toast(', 'kit.ui.switchField(', 'kit.format']) {
+        'kit.ui.confirm(', 'kit.ui.dialog(', 'kit.ui.statusLine(', 'kit.ui.toast(', 'kit.ui.switchField(', 'kit.ui.settingsCard(', 'kit.format']) {
         assert.ok(renderer.includes(call), `renderer.js uses ${call}`);
     }
     assert.match(renderer, /busy: async \(\) =>/, 'Restart Now asks first while an upload runs');
@@ -273,11 +273,8 @@ test('the shell and the shared parts are the kit\'s: no modal, drop zone, progre
     for (const markup of ['insecure-upload-modal', 'progress-bar', 'drop-zone', 'prefers-color-scheme', 'data-bs-theme']) {
         assert.ok(!html.includes(markup), `index.html has ${markup}`);
     }
-    // But for the one rule that makes text level with the icon beside it, which changes no height.
-    const [level] = css.match(/[^{}]*\.kit-dialog-title > span:not\(\.material-icons-round\),[^{}]*\{[^}]*\}/) ?? [];
-    assert.deepEqual([...level.matchAll(/^\s+([a-z-]+):/gm)].map(([, property]) => property), ['text-box', 'padding-block']);
     for (const selector of ['.nav-rail', '.nav-item', '.app-frame', '.app-header', '.kit-', '.toast', '.modal', '.progress']) {
-        assert.ok(!css.replace(level, '').includes(selector), `styles.css must not restyle ${selector}`);
+        assert.ok(!css.includes(selector), `styles.css must not restyle ${selector}`);
     }
     // Every scroller's bar is the kit's thin one, which Chromium drops wherever scrollbar-width or -color is set; and
     // a Settings tab's cards fill the pane, as the kit's own tabs do.
