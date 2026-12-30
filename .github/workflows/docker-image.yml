@@ -160,7 +160,7 @@ jobs:
         env:
           VERSION: ${{ steps.tags.outputs.version }}
         run: |
-          for tag in 2 2.2 "${VERSION%%.*}" "${VERSION%.*}" latest beta alpha next; do
+          for tag in 2 2.2 3.0 "${VERSION%%.*}" "${VERSION%.*}" latest beta alpha next; do
             docker buildx imagetools create -t "$IMAGE:$tag" willtda/dropgate-server:3.0.13
           done
           echo "there=no" >> "$GITHUB_OUTPUT"
@@ -220,14 +220,15 @@ jobs:
           done
 
       # Worked out from the releases without the script, so a mistake in it shows.
-      # A ~ sorts a pre-release before its stable version.
+      # A ~ sorts a pre-release before its stable version. A release added to the
+      # script's NO_IMAGE must be left out here too, even when it's $VERSION.
       - name: Check which tags moved
         env:
           DIGEST: ${{ steps.pushed.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tags.outputs.version }}
         run: |
-          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          released=$(gh api --paginate repos/diamonddigitaldev/Dropgate/releases --jq '.[] | select(.draft | not) | .tag_name')
           newest() { printf '%s\n' "$released" "$VERSION" | tr - '~' | grep -E "^$1$" | sort -V | tail -n 1; }
           stable='[0-9]+\.[0-9]+\.[0-9]+'
           wrong=0
@@ -241,6 +242,7 @@ jobs:
           major=${VERSION%%.*} minor=${VERSION%.*}
           expect 2 "$(newest '2\.[0-9]+\.[0-9]+')"
           expect 2.2 "$(newest '2\.2\.[0-9]+')"
+          expect 3.0 "$(newest '3\.0\.[0-9]+')"
           expect "$major" "$(newest "$major\.[0-9]+\.[0-9]+")"
           expect "$minor" "$(newest "${minor/./\\.}\.[0-9]+")"
           expect latest "$(newest "$stable")"
@@ -279,7 +281,8 @@ jobs:
           password: ${{ secrets.DOCKER_TOKEN }}
 
       # A release that's run again goes on with the image it pushed, whose label
-      # names this commit. One withdrawn during the build stops here.
+      # names this commit. One withdrawn during the build, or whose tag has moved
+      # to another commit, stops here.
       - name: Look for the image on Docker Hub
         id: hub
         env:
@@ -287,6 +290,8 @@ jobs:
           VERSION: ${{ steps.tags.outputs.version }}
         run: |
           node .github/scripts/release-tags.mjs image-tags "$VERSION" --published > /dev/null
+          now=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$VERSION" --jq .sha)
+          if [ "$now" != "$GITHUB_SHA" ]; then echo "The tag $VERSION now names $now, not $GITHUB_SHA, so nothing was pushed."; exit 1; fi
           there=$(node .github/scripts/release-tags.mjs on-docker-hub "$VERSION")
           echo "there=$there" >> "$GITHUB_OUTPUT"
           if [ "$there" = no ]; then
