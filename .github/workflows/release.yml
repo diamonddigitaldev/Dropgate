@@ -12,6 +12,10 @@ name: Release
 # all, and is only staged: nothing is on npm until it's approved there, with
 # two-factor authentication. Nothing is uploaded as a workflow artifact.
 #
+# release-tags.mjs works out every tag of the image and of core's npm package.
+# Once the image is up, the same script checks where all of the image's tags
+# point.
+#
 # Its dry run does all of that but attach, push and publish: it lists every
 # file the release would attach, and runs npm's dry run of core's package. It
 # runs by hand (gh workflow run release.yml --ref 4.0.0), optionally pretending
@@ -150,6 +154,35 @@ jobs:
               ;;
           esac
 
+      # An exact version's image is pushed once. A release stops here if its own
+      # is already there, unless it's being run again after pushing it.
+      - name: Look the version up on Docker Hub
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          there=$(node .github/scripts/release-tags.mjs on-docker-hub "$TAG")
+          if [ "$there" = no ]; then
+            echo "The image for $TAG isn't on Docker Hub yet."
+          elif [ "$GITHUB_EVENT_NAME" != release ]; then
+            echo "::warning title=Already on Docker Hub::The image for $TAG is already on Docker Hub, so a real release of it would stop here. The dry run goes on."
+          elif [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            echo "::error title=Already on Docker Hub::The image for $TAG is already on Docker Hub, and an exact version never moves. Nothing was attached, pushed or published."
+            exit 1
+          else
+            echo "The image for $TAG was pushed by an earlier run of this release, so it's kept."
+          fi
+
+      # A version that would move its npm tag back is refused here too.
+      - name: Work out the tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          image=$(node .github/scripts/release-tags.mjs image-tags "$TAG")
+          npm=$(node .github/scripts/release-tags.mjs npm-tag "$TAG")
+          echo "The image's tags:" $image
+          echo "Core is staged on npm as: $npm"
+
   # Every test, and the desktop builds, exactly as CI runs them.
   tests:
     name: Tests and builds
@@ -260,8 +293,8 @@ jobs:
           npm run build
           npx vitest run --reporter=verbose
 
-  # The server's image, built for each platform the release publishes, with the
-  # tags it would push. Nothing is pushed, and nothing is uploaded.
+  # The server's image, built for each platform the release publishes, and the
+  # tags it would get. Nothing is pushed, and nothing is uploaded.
   server-image:
     name: Server image (not pushed)
     if: github.event_name != 'release'
@@ -275,49 +308,43 @@ jobs:
         with:
           persist-credentials: false
 
-      # Stable releases get their version, its major and minor, its major, and
-      # latest. Pre-releases get only their version and next, never latest. The
-      # license label is the Dockerfile's: without it here, the action would put
-      # GitHub's reading of the repository's license, AGPL-3.0, over it.
+      - &image-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
       - &image-tags
         name: Work out the tags
+        id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versions.outputs.tag }}
+        run: |
+          tags=$(node .github/scripts/release-tags.mjs image-tags "$TAG")
+          echo "The release would push $IMAGE:$TAG, then point these at it:"
+          others=$(tail -n +2 <<< "$tags" | tr '\n' ' ')
+          echo "  ${others:-none}"
+          echo "others=$others" >> "$GITHUB_OUTPUT"
+
+      # The license label is the Dockerfile's: without it here, the action would
+      # put GitHub's reading of the repository's license, AGPL-3.0, over it.
+      - &image-labels
+        name: Work out the labels
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
-          tags: |
-            type=semver,pattern={{version}},value=${{ needs.versions.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.versions.outputs.tag }},enable=${{ needs.versions.outputs.prerelease == 'false' }}
-            type=semver,pattern={{major}},value=${{ needs.versions.outputs.tag }},enable=${{ needs.versions.outputs.prerelease == 'false' }}
-            type=raw,value=latest,enable=${{ needs.versions.outputs.prerelease == 'false' }}
-            type=raw,value=next,enable=${{ needs.versions.outputs.prerelease == 'true' }}
+          tags: type=raw,value=${{ needs.versions.outputs.tag }}
           labels: |
             org.opencontainers.image.licenses=AGPL-3.0-only
 
-      # The same tags, worked out another way, so a mistake in either shows, and
-      # the license label, which must be the license server/package.json gives.
-      - &image-check-tags
-        name: Check the tags and the license label
+      # The label must be the license server/package.json gives.
+      - &image-check-license
+        name: Check the license label
         env:
-          TAG: ${{ needs.versions.outputs.tag }}
-          PRERELEASE: ${{ needs.versions.outputs.prerelease }}
-          TAGS: ${{ steps.meta.outputs.tags }}
           LABELS: ${{ steps.meta.outputs.labels }}
         run: |
-          if [ "$PRERELEASE" = true ]; then
-            expected="$IMAGE:$TAG $IMAGE:next"
-          else
-            IFS=. read -r major minor _ <<< "$TAG"
-            expected="$IMAGE:$TAG $IMAGE:$major.$minor $IMAGE:$major $IMAGE:latest"
-          fi
-          echo "The release would push these tags:"
-          printf '  %s\n' $TAGS
-          if [ "$(printf '%s\n' $TAGS | sort)" != "$(printf '%s\n' $expected | sort)" ]; then
-            echo "They should be:"
-            printf '  %s\n' $expected
-            exit 1
-          fi
           license=$(node -p "require('./server/package.json').license")
           if ! printf '%s\n' "$LABELS" | grep -qxF "org.opencontainers.image.licenses=$license"; then
             echo "The image's labels don't give the license server/package.json gives, $license:"
@@ -332,7 +359,7 @@ jobs:
       - &image-buildx
         uses: docker/setup-buildx-action@v4
 
-      # Both platforms, with the release's tags and labels, kept in the build
+      # Both platforms, with the release's version and labels, kept in the build
       # cache only.
       - &image-build
         name: Build for linux/amd64 and linux/arm64
@@ -395,9 +422,9 @@ jobs:
           echo "Nothing was attached or uploaded."
 
   # Core's npm package, last of all, since npm never takes a version twice.
-  # A stable release is tagged latest, and a pre-release next. npm's dry run
-  # lists what it would publish, and publishes nothing. The job asks for no ID
-  # token: given one, npm swaps it for a publish token, even in a dry run.
+  # npm's dry run lists what it would publish, and publishes nothing. The job
+  # asks for no ID token: given one, npm swaps it for a publish token, even in a
+  # dry run.
   npm:
     name: npm package (not published)
     if: github.event_name != 'release'
@@ -441,11 +468,13 @@ jobs:
       # checks against the registry, so the package is still listed.
       - name: Publish, as a dry run
         env:
-          PRERELEASE: ${{ needs.versions.outputs.prerelease }}
+          TAG: ${{ needs.versions.outputs.tag }}
           ON_NPM: ${{ needs.versions.outputs.on-npm }}
         run: |
-          tag=latest
-          if [ "$PRERELEASE" = true ]; then tag=next; fi
+          tag=$(node ../../.github/scripts/release-tags.mjs npm-tag "$TAG")
+          commands=$(node ../../.github/scripts/release-tags.mjs npm-after "$TAG")
+          echo "Once it's published as $tag, these would move the other tags:"
+          echo "${commands:-none}"
           force=()
           if [ "$ON_NPM" = true ]; then force=(--force); fi
           npm publish --dry-run --provenance --access public --tag "$tag" "${force[@]}"
@@ -518,8 +547,9 @@ jobs:
           bash .github/scripts/attach-release-files.sh "$TAG" \
             "$RUNNER_TEMP/archives/dropgate-server-$TAG.tar.gz" "$RUNNER_TEMP/archives/dropgate-core-$TAG.tar.gz"
 
-  # The image, built and checked as in the dry run, then pushed with the
-  # release's tags. Only this job, in the release environment, has the Docker
+  # The image, built and checked as in the dry run, then pushed as its exact
+  # version. Its other tags are pointed at it once what was pushed has been
+  # checked. Only this job, in the release environment, has the Docker
   # Hub secrets.
   release-server-image:
     name: Server image
@@ -531,8 +561,10 @@ jobs:
     env: *image-env
     steps:
       - *checkout
+      - *image-node
       - *image-tags
-      - *image-check-tags
+      - *image-labels
+      - *image-check-license
       - *image-qemu
       - *image-buildx
       - *image-build
@@ -544,9 +576,20 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN }}
 
-      # The images just checked, from the build cache, pushed with every tag.
+      # An exact version's image is pushed once. If an earlier run of this release
+      # pushed it, this one goes on with that image.
+      - name: Look for the image on Docker Hub
+        id: hub
+        env:
+          TAG: ${{ needs.versions.outputs.tag }}
+        run: |
+          there=$(node .github/scripts/release-tags.mjs on-docker-hub "$TAG")
+          echo "$IMAGE:$TAG is on Docker Hub: $there"
+          echo "there=$there" >> "$GITHUB_OUTPUT"
+
+      # The images just checked, from the build cache.
       - name: Push the image
-        id: push
+        if: steps.hub.outputs.there == 'no'
         uses: docker/build-push-action@v7
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -557,28 +600,56 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           push: true
 
-      # Every tag must now name what was just pushed, with both platforms. Each
-      # platform's image, pulled back from Docker Hub, gets the checks again.
+      # It must have both platforms, and each platform's image, pulled back from
+      # Docker Hub, gets the checks again.
       - name: Check what was pushed
+        id: pushed
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          TAG: ${{ needs.versions.outputs.tag }}
         run: |
-          echo "Pushed $IMAGE@$DIGEST as:"
-          for tag in $TAGS; do
-            index=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}')
-            digest=$(jq -r .digest <<< "$index")
-            platforms=$(jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' <<< "$index" | sort | tr '\n' ' ')
-            echo "  $tag  $digest  $platforms"
-            if [ "$digest" != "$DIGEST" ]; then echo "$tag doesn't name the image just pushed."; exit 1; fi
-            for platform in linux/amd64 linux/arm64; do
-              case " $platforms" in *" $platform "*) ;; *) echo "$tag has no $platform image."; exit 1 ;; esac
-            done
-          done
+          index=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}')
+          digest=$(jq -r .digest <<< "$index")
+          platforms=$(jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' <<< "$index" | sort | tr '\n' ' ')
+          echo "$IMAGE:$TAG  $digest  $platforms"
           for platform in linux/amd64 linux/arm64; do
-            docker pull -q --platform "$platform" "$IMAGE@$DIGEST"
-            bash .github/scripts/check-server-image.sh "$IMAGE@$DIGEST" "$platform"
+            case " $platforms" in *" $platform "*) ;; *) echo "It has no $platform image."; exit 1 ;; esac
+            docker pull -q --platform "$platform" "$IMAGE@$digest"
+            bash .github/scripts/check-server-image.sh "$IMAGE@$digest" "$platform"
           done
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # Each of the release's other tags is pointed at that image as it is, so
+      # every one of them must then have its digest.
+      - name: Move the other tags
+        env:
+          DIGEST: ${{ steps.pushed.outputs.digest }}
+          OTHERS: ${{ steps.tags.outputs.others }}
+        run: |
+          for tag in $OTHERS; do
+            docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
+            digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r .digest)
+            echo "$IMAGE:$tag  $digest"
+            if [ "$digest" != "$DIGEST" ]; then echo "$tag doesn't name the image just pushed."; exit 1; fi
+          done
+
+  # Every tag of the image, this release's or not, must point where it should.
+  # Nothing waits for this: the release's own tags are checked above. Core's npm
+  # tags can't be checked until it's approved on npm.
+  release-image-tags:
+    name: Check every image tag
+    if: github.event_name == 'release'
+    needs: [versions, release-server-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *image-node
+
+      - name: Check the tags on Docker Hub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versions.outputs.tag }}
+        run: node .github/scripts/release-tags.mjs check image --released "$TAG"
 
   # The update files, attached after every other file and the image, on every
   # release, pre-releases too.
@@ -633,14 +704,23 @@ jobs:
       - name: Stage the package
         env:
           TAG: ${{ needs.versions.outputs.tag }}
-          PRERELEASE: ${{ needs.versions.outputs.prerelease }}
         run: |
-          dist_tag=latest
-          if [ "$PRERELEASE" = true ]; then dist_tag=next; fi
+          dist_tag=$(node ../../.github/scripts/release-tags.mjs npm-tag "$TAG")
+          commands=$(node ../../.github/scripts/release-tags.mjs npm-after "$TAG")
           npm stage publish --provenance --access public --tag "$dist_tag"
           {
             echo "@dropgate/core $TAG is staged on npm, to be tagged $dist_tag, and isn't published yet."
             echo "Approve it with two-factor authentication on npmjs.com (the package's Staged Packages tab), or with npm stage approve."
+            echo
+            if [ -n "$commands" ]; then
+              echo "Then move its other tags:"
+              echo
+              echo '```'
+              echo "$commands"
+              echo '```'
+              echo
+            fi
+            echo "Then check them all: node .github/scripts/release-tags.mjs check npm"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - *npm-copies

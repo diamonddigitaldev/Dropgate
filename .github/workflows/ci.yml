@@ -31,6 +31,11 @@ jobs:
       - name: Check the versions match
         run: node .github/scripts/check-versions.mjs
 
+      # Where each Docker and npm tag should point, which the release workflow
+      # publishes by. Nothing here reads the real tags.
+      - name: Test the tags a release gets
+        run: node --test --test-reporter=spec ".github/scripts/*.test.mjs"
+
   server:
     name: Server tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
