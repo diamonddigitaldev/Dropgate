@@ -755,6 +755,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * @param {HTMLSelectElement} select
          * @param {() => any[]} views - The downloads it's for.
          * @param {string} was - What the select said before.
+         * @returns {Promise<string>} What it says now.
          */
         async function changeSaveTo(select, views, was) {
             let folder = select.value;
@@ -762,14 +763,23 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const picked = await api.chooseFolder().catch(() => null);
                 if (!picked) {
                     select.value = was;
-                    return;
+                    return was;
                 }
                 chosenFolders.push(picked);
                 folder = picked.folder;
                 refreshFolders();
+                // The select has the focus, so a redraw won't bring it up to date.
+                select.value = folder;
             }
             const ids = views().filter(saveable).map((view) => view.id);
-            if (ids.length > 0) await api.saveDownloadsTo(ids, folder).catch(() => kit.ui.toast('Those downloads have started, so where they are saved stays as it was.', { type: 'warning' }));
+            try {
+                if (ids.length > 0) await api.saveDownloadsTo(ids, folder);
+            } catch {
+                kit.ui.toast('Those downloads have started, so where they are saved stays as it was.', { type: 'warning' });
+                folder = was;
+                select.value = was;
+            }
+            return folder;
         }
 
         /** Every Save to select, and the bulk bar's, with the folders as they are now. */
@@ -788,7 +798,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const saveAllTo = element('select', 'form-select form-select-sm');
         let saveAllWas = 'default';
         saveAllTo.addEventListener('focus', () => { saveAllWas = saveAllTo.value; });
-        saveAllTo.addEventListener('change', () => changeSaveTo(saveAllTo, () => downloadScope().map(({ view }) => view), saveAllWas));
+        saveAllTo.addEventListener('change', async () => {
+            saveAllWas = await changeSaveTo(saveAllTo, () => downloadScope().map(({ view }) => view), saveAllWas);
+        });
         fillFolders(saveAllTo);
         const downloadBulk = kit.ui.bulkBar(downloadGrid, {
             noun: 'download',
@@ -973,7 +985,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 select.setAttribute('aria-label', 'Save to');
                 let was = 'default';
                 select.addEventListener('focus', () => { was = select.value; });
-                select.addEventListener('change', () => changeSaveTo(select, () => [downloadsShown.get(view.id)?.view], was));
+                select.addEventListener('change', async () => {
+                    was = await changeSaveTo(select, () => [downloadsShown.get(view.id)?.view], was);
+                });
                 const card = kit.ui.card({
                     icon: 'download',
                     name: downloadName(view),

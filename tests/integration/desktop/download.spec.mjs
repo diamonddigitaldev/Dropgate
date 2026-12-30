@@ -173,6 +173,41 @@ test('a download\'s own folder: Choose Folder… with the system\'s picker; a na
     await expect(secondSaveTo).toHaveValue('default');
 });
 
+test('Save to shows the folder just chosen while it still has the focus, on a download and in Save all to', async ({ desktop, server }) => {
+    const folders = ['First Folder', 'Second Folder'].map((name) => path.join(desktop.root, name));
+    for (const folder of folders) fs.mkdirSync(folder);
+    const app = await desktop.launch();
+    const window = await app.window();
+    for (const [name, seed] of [['one.bin', 65], ['two.bin', 66]]) {
+        const { link } = await uploaded(desktop, server, name, 1_000, seed);
+        await addLink(window, link);
+        await expect(downloadStatus(window)).toHaveText('Ready');
+    }
+    const cardSaveTo = downloadCard(window).getByRole('combobox', { name: 'Save to' });
+    const saveAllTo = window.locator('#download-bulk select');
+    /** From the keyboard, as a person does, so the select has the focus: its last choice is Choose Folder…. */
+    const choose = async (select, folder) => {
+        const asked = app.eventsOf('folder-picker').length;
+        await pickFolder(app, folder);
+        await select.focus();
+        await window.keyboard.press('End');
+        await expect.poll(() => app.eventsOf('folder-picker').length).toBe(asked + 1);
+    };
+
+    await choose(cardSaveTo, folders[0]);
+    await expect(cardSaveTo.locator('option:checked')).toHaveText('First Folder');
+    await expect(cardSaveTo).toBeFocused();
+    // Picking none, without leaving the select, goes back to the folder it has now.
+    await choose(cardSaveTo, null);
+    await expect(cardSaveTo.locator('option:checked')).toHaveText('First Folder');
+
+    await choose(saveAllTo, folders[1]);
+    await expect(saveAllTo.locator('option:checked')).toHaveText('Second Folder');
+    for (const card of await downloadCards(window).all()) {
+        await expect(card.getByRole('combobox', { name: 'Save to' }).locator('option:checked')).toHaveText('Second Folder');
+    }
+});
+
 test('after a download and a restart, nothing in the profile holds the link, its key, the upload\'s ID, the file\'s name, its bytes or its folder', async ({ desktop, server }) => {
     const { file, link, id } = await uploaded(desktop, server, 'Tax return, final é.pdf', 120_000, 64);
     const folder = path.join(desktop.root, 'Private Papers Folder');
