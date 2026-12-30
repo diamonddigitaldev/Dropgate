@@ -591,9 +591,9 @@ function createTransferHost({
             const waited = new Promise((resolve) => {
                 timer = setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS);
             });
-            await Promise.race([call(ENGINE.QUIT, {}).catch(() => {}), waited]);
+            // Only its answer says every server has been told: unanswered in time, it's asked again if the app is opened and quit again.
+            await Promise.race([call(ENGINE.QUIT, {}).then(() => { telling = false; }, () => {}), waited]);
             clearTimeout(timer);
-            telling = false;
         },
 
         /** Stop the transfer window and the file service, as the app quits: whatever runs there ends with them. */
