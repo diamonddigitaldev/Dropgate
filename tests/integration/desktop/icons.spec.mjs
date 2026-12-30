@@ -1,6 +1,7 @@
 // The desktop app's icons, as drawn: each beside a line of text has its middle
 // where the text's capitals have theirs, in the font this system gives the app,
 // and each button that's an icon alone is square, with the icon in its middle.
+// None can be selected.
 import { ACCOUNTS_ON, newAccount } from '../helpers/accounts.mjs';
 import { accountBox, NO_KEYRING, signIn } from '../helpers/desktop-accounts.mjs';
 import { addServer, cardButton, expect, openServers, test, uploadCard, uploadLink } from '../helpers/desktop.mjs';
@@ -64,10 +65,12 @@ const iconsIn = (window) => window.evaluate(() => {
             down: (inner.top + inner.bottom - outer.top - outer.bottom) / 2,
         };
     });
-    return { beside, alone, astray };
+    // None can be picked out with text round it, and copied as its name.
+    const selectable = [...root.querySelectorAll('.material-icons-round')].filter((icon) => shown(icon) && getComputedStyle(icon).userSelect !== 'none').map((icon) => icon.textContent.trim());
+    return { beside, alone, astray, selectable };
 });
 
-test('every icon is level with the text beside it, and every button that\'s an icon alone is square', async ({ desktop, server, secrets }) => {
+test('every icon is level with the text beside it and can\'t be selected, and every button that\'s an icon alone is square', async ({ desktop, server, secrets }) => {
     const { number } = await newAccount(server, secrets, { name: 'Will', role: 'admin' });
     const app = await desktop.launch(...NO_KEYRING);
     const window = await app.window();
@@ -77,7 +80,8 @@ test('every icon is level with the text beside it, and every button that\'s an i
         await window.evaluate(() => document.fonts.ready);
         // Past what each view does as it opens.
         await window.waitForTimeout(350);
-        const { beside, alone, astray } = await iconsIn(window);
+        const { beside, alone, astray, selectable } = await iconsIn(window);
+        expect(selectable, `${where}: icons that can be selected`).toEqual([]);
         expect(astray.filter(({ below }) => Math.abs(below) > DRAWN_OFF), `${where}: icons drawn above (-) or below their own box, in px`).toEqual([]);
         expect(beside.filter(({ below }) => Math.abs(below) > OFF), `${where}: icons above (-) or below their text, in px`).toEqual([]);
         expect(alone.filter((button) => [button.square, button.across, button.down].some((off) => Math.abs(off) > OFF)), `${where}: buttons that aren't square, or whose icon isn't in the middle`).toEqual([]);
