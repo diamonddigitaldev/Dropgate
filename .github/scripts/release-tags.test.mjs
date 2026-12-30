@@ -167,7 +167,7 @@ test('a release under a day old may still be on its way, and holds up only its o
     const all = ['4.0.0-alpha.5 is released, but has no image.', 'alpha points to 4.0.0-alpha.4, and should point to 4.0.0-alpha.5.', 'next points to 4.0.0-alpha.4, and should point to 4.0.0-alpha.5.'];
     const finishing = checkImage(new5, hub(RELEASED), { now: NOW, justReleased: '4.0.0-alpha.5' });
     assert.deepEqual(problems(finishing), all);
-    assert.deepEqual(fixes(finishing), ['Re-run its release, or add it to ABANDONED in release-tags.mjs.', undefined, undefined]);
+    assert.deepEqual(fixes(finishing), ['Re-run its release, or add it to NO_IMAGE in release-tags.mjs.', undefined, undefined]);
     assert.deepEqual(problems(checkImage(releases(versions, { '4.0.0-alpha.5': 1.1 }), hub(RELEASED), { now: NOW })), all);
 });
 
@@ -214,6 +214,15 @@ test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn
     const late = releases([...RELEASED, '4.0.0-alpha.5']);
     assert.deepEqual(problems(onNpm(right, RELEASED, late)), ['4.0.0-alpha.5 is released, but isn\'t on npm.']);
     assert.deepEqual(onNpm(right, RELEASED.filter((v) => v !== '3.0.12')), { problems: [], waiting: [], replaced: ['3.0.12'] });
+    // Unless it's the one that has to be there.
+    const named = checkNpm(releases(RELEASED), { versions: RELEASED.filter((v) => v !== '3.0.12'), tags: right }, { now: NOW, justReleased: '3.0.12' });
+    assert.deepEqual(problems(named), ['3.0.12 is released, but isn\'t on npm.']);
+    assert.match(fixes(named)[0], /reject it/);
+    // Two staged, and neither approved: only the newer one should be.
+    const both = onNpm(right, RELEASED, releases([...RELEASED, '4.0.0-alpha.5', '4.0.0-alpha.6']));
+    assert.deepEqual(problems(both), ['4.0.0-alpha.6 is released, but isn\'t on npm.']);
+    assert.match(fixes(both)[0], /approve it/);
+    assert.deepEqual(both.replaced, ['4.0.0-alpha.5']);
     // 2.0.0 was released before core went on npm.
     assert.deepEqual(problems(onNpm(right, RELEASED, releases(['2.0.0', ...RELEASED]))), []);
 

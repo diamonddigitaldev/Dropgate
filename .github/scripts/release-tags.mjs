@@ -13,7 +13,7 @@
 //
 // The image's tags go by the published releases, whether or not each has its
 // image. If a newer release's image failed, re-run that release, or if it's been
-// given up on, add it to ABANDONED below.
+// given up on, add it to NO_IMAGE below.
 //
 // Publishing to npm sets one tag, and staging can't change another. A version is
 // staged with the one npm-tag gives, and the rest are moved by hand once it's
@@ -50,9 +50,10 @@ const FIRST_PACKAGE = '2.1.0';
 // The stable release that ends next.
 const NEXT_ENDS = '4.0.0';
 
-// Releases that failed and were given up on, so they have no image and aren't on
-// npm. They count for nothing.
-const ABANDONED = new Set([]);
+// Releases whose image, or whose core on npm, failed and was given up on. They
+// count for nothing there.
+const NO_IMAGE = new Set([]);
+const NOT_ON_NPM = new Set([]);
 
 // Releases whose image was first pushed over a week late, so it wasn't moved.
 const PUSHED_LATE = new Set([]);
@@ -98,7 +99,7 @@ const newest = (versions) => versions.reduce((best, v) => (best === null || comp
  * @returns {Record<string, string | null>}
  */
 export function channelTags(versions) {
-    const all = versions.filter((v) => parse(v) && !ABANDONED.has(v));
+    const all = versions.filter(parse);
     const stable = newest(all.filter(isStable));
     const alpha = newest(all);
     return {
@@ -111,13 +112,13 @@ export function channelTags(versions) {
 
 /** The same for the image, which also has a tag for each major and minor. */
 export function imageTags(versions) {
-    const stable = versions.filter((v) => parse(v) && isStable(v) && !ABANDONED.has(v));
+    const all = versions.filter((v) => parse(v) && !NO_IMAGE.has(v));
     const lines = {};
-    for (const version of stable) {
+    for (const version of all.filter(isStable)) {
         const [major, minor] = parse(version).numbers;
         for (const line of [`${major}.${minor}`, `${major}`]) lines[line] = newest([version, lines[line] ?? version]);
     }
-    return { ...lines, ...channelTags(versions) };
+    return { ...lines, ...channelTags(all) };
 }
 
 /**
@@ -175,7 +176,7 @@ function wrongNpmTags(tags, versions) {
  * way, and those that are missing.
  */
 function findMissing(releases, isThere, { now, justReleased }) {
-    const missing = releases.filter(({ version }) => !isThere(version) && !ABANDONED.has(version));
+    const missing = releases.filter(({ version }) => !isThere(version));
     const waiting = missing.filter(({ version, at }) => version !== justReleased && now - at < DAY);
     return { waiting: waiting.map((r) => r.version), missing: missing.filter((r) => !waiting.includes(r)).map((r) => r.version) };
 }
@@ -189,18 +190,27 @@ const onlyReleased = (versions, releases) => versions.filter((v) => releases.som
  * @param {{ versions: string[], tags: Record<string, string> }} npm
  * @param {{ now: number, justReleased?: string }} options
  * @returns {{ problems: { problem: string, fix?: string }[], waiting: string[], replaced: string[] }}
- *   replaced: releases that never reached npm, and that a newer version has replaced. One can't be staged
- *   again, and approving it would move its tag back.
+ *   replaced: releases that aren't on npm, and that a newer release has replaced, even if that isn't on npm yet
+ *   either. Approving both could move the tag back.
  */
 export function checkNpm(releases, { versions, tags }, options) {
     const released = onlyReleased(versions, releases);
-    const { waiting, missing } = findMissing(releases.filter((r) => compare(r.version, FIRST_PACKAGE) >= 0), (v) => versions.includes(v), options);
-    const isReplaced = (v) => channelTags([...released, v])[kindOf(v)] !== v;
+    const ours = releases.filter((r) => compare(r.version, FIRST_PACKAGE) >= 0 && !NOT_ON_NPM.has(r.version));
+    const { waiting, missing } = findMissing(ours, (v) => versions.includes(v), options);
+    const newestOnes = channelTags([...released, ...ours.map((r) => r.version)]);
+    const isReplaced = (v) => newestOnes[kindOf(v)] !== v;
+    // The version that has to be there is a problem even so.
+    const isExcused = (v) => isReplaced(v) && v !== options.justReleased;
     return {
         waiting: waiting.filter((v) => !isReplaced(v)),
-        replaced: [...waiting, ...missing].filter(isReplaced),
+        replaced: [...waiting, ...missing].filter(isExcused),
         problems: [
-            ...missing.filter((v) => !isReplaced(v)).map((v) => ({ problem: `${v} is released, but isn't on npm.`, fix: 'If it\'s staged, approve it on npmjs.com. If it was given up on, add it to ABANDONED in release-tags.mjs.' })),
+            ...missing.filter((v) => !isExcused(v)).map((v) => ({
+                problem: `${v} is released, but isn't on npm.`,
+                fix: isReplaced(v)
+                    ? 'A newer release has replaced it. If it\'s staged, reject it.'
+                    : 'If it\'s staged, approve it on npmjs.com. If it was given up on, add it to NOT_ON_NPM in release-tags.mjs.',
+            })),
             ...wrongNpmTags(tags, released),
         ],
     };
@@ -214,9 +224,9 @@ export function checkNpm(releases, { versions, tags }, options) {
  * @returns {{ problems: { problem: string, fix?: string }[], waiting: string[] }}
  */
 export function checkImage(releases, tags, options) {
-    const ours = releases.filter((r) => compare(r.version, FIRST_IMAGE) >= 0);
+    const ours = releases.filter((r) => compare(r.version, FIRST_IMAGE) >= 0 && !NO_IMAGE.has(r.version));
     const { waiting, missing } = findMissing(ours, (v) => tags.has(v), options);
-    const problems = missing.map((v) => ({ problem: `${v} is released, but has no image.`, fix: 'Re-run its release, or add it to ABANDONED in release-tags.mjs.' }));
+    const problems = missing.map((v) => ({ problem: `${v} is released, but has no image.`, fix: 'Re-run its release, or add it to NO_IMAGE in release-tags.mjs.' }));
 
     // An exact tag that moved was pushed again long after its release, or now
     // names another version's image.
@@ -336,7 +346,7 @@ export async function check(which, { justReleased, wait = 0 } = {}) {
         console.log(`${registry.name}:${problems.length || waiting.length ? '' : ' every tag is right.'}`);
         for (const { problem, fix } of problems) console.log(`  ${problem}${fix ? `\n      ${fix}` : ''}`);
         for (const version of waiting) console.log(`  ${version} was released under a day ago and isn't there yet, so its tags weren't checked.`);
-        for (const version of replaced) console.log(`  ${version} never got there, and a newer version has. If it's still staged, reject it.`);
+        for (const version of replaced) console.log(`  ${version} isn't there, and a newer release has replaced it. If it's still staged, reject it.`);
         if (problems.length) right = false;
     }
     return right;
