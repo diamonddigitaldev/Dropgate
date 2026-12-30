@@ -156,15 +156,15 @@ test('the window\'s bridge takes a path on files:add only: on every other channe
         return answered;
     }, filePath);
     expect(Object.keys(answers), 'the bridge\'s methods tried').toEqual(expect.arrayContaining(['addFiles', 'addUpload', 'checkServer', 'copyLink', 'revokeFileAccess']));
-    // The seven that take nothing (test/preload.test.mjs), and files:add given its list.
+    // The eight that take nothing (test/preload.test.mjs), and files:add given its list.
     expect(Object.entries(answers).filter(([, answer]) => answer === 'answered').map(([name]) => name).sort(), 'what the bridge answered, handed a path')
-        .toEqual(['addFiles, as a list', 'checkExternalIp', 'chooseFolder', 'getDownloadFolder', 'isBusy', 'listTransfers', 'numberShown', 'rendererReady']);
+        .toEqual(['addFiles, as a list', 'cancelCode', 'checkExternalIp', 'chooseFolder', 'getDownloadFolder', 'isBusy', 'listTransfers', 'numberShown', 'rendererReady']);
 
     expect(server.requests().slice(before), 'requests to the server after').toEqual([]);
     expect(app.eventsOf('clipboard'), 'what the app copied').toEqual([]);
     await app.quit();
     const [{ sizes }] = app.eventsOf('ipc-sizes');
-    expect(Object.keys(sizes).filter((channel) => /grant-read|engine:upload/.test(channel)), 'files granted, or uploads sent to the transfer window').toEqual([]);
+    expect(Object.keys(sizes).filter((channel) => /grant-read|engine:(upload|direct)/.test(channel)), 'files granted, or uploads or direct transfers sent to the transfer window').toEqual([]);
 });
 
 test('main never carries a file\'s bytes: through an upload of 12 MB, no message to or from it is bigger than a snapshot', async ({ desktop }) => {
