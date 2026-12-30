@@ -58,6 +58,8 @@ async function copyIn(window, dialog, copy, said, type = 'success') {
 
 /** Close a dialog that has the toasts: they go back to the page, one showing still there, once, and not read aloud again. */
 async function closeWithToast(window, dialog, said) {
+    // The kit gives a toast 200 ms to be read out: one the dialog closes on sooner waits, and is read once it has closed.
+    await window.waitForTimeout(300);
     await press(dialog, 'Done');
     await expect(dialog).toBeHidden();
     const toast = window.locator(`body > #toast-host ${NEW_TOAST}`);
@@ -299,11 +301,12 @@ test("a new number, or an invite's link, that can't be copied is said not to be,
     desktop.copyDelayMs = 'never';
     const invite = await newInvite(server, secrets, { name: 'Ada', role: 'admin' });
     const { window, box } = await launchWith(desktop);
+    // A toast already read out stays the one it was, over each dialog that opens.
+    await window.evaluate(() => { window.before = window.kit.ui.toast('Before it.', { type: 'danger', timeout: 0 }).element; });
+    await window.waitForTimeout(300);
     await press(box, 'Redeem Invite');
     await redeem(window, `${desktop.serverUrl}/invite#${invite}`);
     const numberShown = window.getByRole('dialog', { name: 'Your Account Number' });
-    // A toast that comes before the dialog has the toasts stays the one it was, over the dialog.
-    await window.evaluate(() => { window.before = window.kit.ui.toast('Before it.', { type: 'danger', timeout: 0 }).element; });
     const before = numberShown.locator('.toast-note');
     await expect(before).toHaveCount(1);
     await expect(before).toHaveAttribute('aria-live', 'off');
