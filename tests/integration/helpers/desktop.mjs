@@ -113,6 +113,21 @@ async function exitOf(child, timeout, what) {
 /** Whether a request is to a server, rather than for one of the app's own files. */
 const toServer = (url) => /^(https?|wss?):$/.test(new URL(url).protocol);
 
+/**
+ * The events in a run's file, one a line, in order. The app can still be
+ * writing its last one (on Linux a read can get a write's first part, up to a
+ * 4,096-byte page of the file), so anything after the last newline is left out:
+ * the next read has it whole. Any other line that doesn't parse throws.
+ * @param {string} file
+ * @returns {{ at: number, event: string, [key: string]: any }[]}
+ */
+export function readEvents(file) {
+    if (!fs.existsSync(file)) return [];
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.pop();
+    return lines.map((line) => JSON.parse(line));
+}
+
 /** One run of the app. */
 export class DesktopApp {
     /**
@@ -197,8 +212,7 @@ export class DesktopApp {
      * @returns {{ at: number, event: string, [key: string]: any }[]}
      */
     events() {
-        if (!fs.existsSync(this.eventsFile)) return [];
-        return fs.readFileSync(this.eventsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+        return readEvents(this.eventsFile);
     }
 
     /** Only the events of one kind. */
