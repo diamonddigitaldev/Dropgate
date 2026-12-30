@@ -945,9 +945,10 @@ test('the transfer window\'s channels take its own page only, an upload running 
     await main.invoke(ENGINE.ANSWER, page, call, { ok: false, code: null, message: 'Unreachable.' });
     assert.deepEqual(await checking, { ok: false, code: null, message: 'Unreachable.' });
     await main.invoke(ENGINE.UPDATE, page, id, SNAPSHOT);
+    await main.invoke(ENGINE.UPDATE, page, id, snapshot({ rate: 1024, eta: '14:32' }));
     await main.invoke(ENGINE.PAUSE_ENDING, page, id, 1_800_000_000_000);
     await main.invoke(ENGINE.FINISHED, page, id, { status: 'cancelled' });
-    assert.deepEqual(work, [['onUpdate', id, SNAPSHOT], ['onPauseEnding', id, 1_800_000_000_000], ['onFinished', id, { status: 'cancelled' }]]);
+    assert.deepEqual(work, [['onUpdate', id, SNAPSHOT], ['onUpdate', id, snapshot({ rate: 1024, eta: '14:32' })], ['onPauseEnding', id, 1_800_000_000_000], ['onFinished', id, { status: 'cancelled' }]]);
     assert.deepEqual(main.processes[0].messages.at(-1).type, 'revoke');
 
     // An upload that has ended is unknown from then on.
