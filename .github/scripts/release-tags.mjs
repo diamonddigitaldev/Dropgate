@@ -171,12 +171,20 @@ export async function npmTagToStage(version) {
     return npmTag(version, (await readNpm()).versions);
 }
 
-/** The commands that are left once core has been staged, approved and published with its own tag. */
+/**
+ * The commands that are left once core has been staged, approved and published
+ * with its own tag. They only point tags at this version, or end next: check
+ * names any other that's wrong.
+ * @param {string} version
+ * @param {Record<string, string>} tags
+ * @param {string[]} onNpm Every version on npm
+ */
 export function commandsAfter(version, tags, onNpm) {
     const versions = [...new Set([...onNpm, version])];
-    // Only the tags above: check names any other, and a release never removes one.
-    const own = Object.fromEntries(Object.entries(tags).filter(([tag]) => tag in channelTags([])));
-    return wrongNpmTags({ ...own, [npmTag(version, onNpm)]: version }, versions).map(({ fix }) => fix);
+    const now = { ...tags, [npmTag(version, onNpm)]: version };
+    // A tag that belongs to another version is taken as right.
+    const own = Object.entries(channelTags(versions)).map(([tag, want]) => [tag, want === version || want === null ? now[tag] : want]);
+    return wrongNpmTags(Object.fromEntries(own), versions).map(({ fix }) => fix);
 }
 
 function wrongNpmTags(tags, versions) {
@@ -389,8 +397,8 @@ if (import.meta.main) {
     } else if (command === 'npm-tag') {
         console.log(await npmTagToStage(argument));
     } else if (command === 'npm-after') {
-        const [{ versions, tags }, releases] = await Promise.all([readNpm(), readReleases()]);
-        console.log(commandsAfter(argument, tags, onlyReleased(versions, releases)).join('\n'));
+        const { versions, tags } = await readNpm();
+        console.log(commandsAfter(argument, tags, versions).join('\n'));
     } else if (command === 'check' && (argument === undefined || Object.hasOwn(REGISTRIES, argument))) {
         const right = await check(argument ? [argument] : Object.keys(REGISTRIES), { justReleased: values.released, wait: values.released ? 5 * 60_000 : 0 });
         process.exitCode = right ? 0 : 1;

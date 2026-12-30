@@ -183,12 +183,16 @@ test('core is staged with its own kind\'s tag, and refused when that belongs to 
     assert.throws(() => npmTag('4.0.0-alpha.5', [...RELEASED, '4.0.0-beta.1']), /alpha belongs to 4\.0\.0-beta\.1/);
 });
 
-test('once core is approved, the commands move every other tag that\'s behind, and only those', () => {
+test('once core is approved, the commands move the other tags that are now its own, and no others', () => {
+    // beta isn't there, and isn't this version's: check names it.
     const today = { latest: '3.0.14', next: '4.0.0-alpha.4' };
-    assert.deepEqual(commandsAfter('4.0.0-alpha.5', today, RELEASED), [
-        'npm dist-tag add @dropgate/core@3.0.14 beta',
-        'npm dist-tag add @dropgate/core@4.0.0-alpha.5 next',
-    ]);
+    assert.deepEqual(commandsAfter('4.0.0-alpha.5', today, RELEASED), ['npm dist-tag add @dropgate/core@4.0.0-alpha.5 next']);
+    // 3.0.15 is on npm, with its tags, before its release is published.
+    const early = { latest: '3.0.15', beta: '3.0.15', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
+    assert.deepEqual(commandsAfter('4.0.0-alpha.5', early, [...RELEASED, '3.0.15']), ['npm dist-tag add @dropgate/core@4.0.0-alpha.5 next']);
+    // 4.0.0-alpha.5 is on npm, and its release was withdrawn.
+    const withdrawn = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.5', next: '4.0.0-alpha.5' };
+    assert.deepEqual(commandsAfter('3.0.15', withdrawn, [...RELEASED, '4.0.0-alpha.5']), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
     const right = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
     assert.deepEqual(commandsAfter('3.0.15', { ...right, v2: '2.2.1' }, RELEASED), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
     assert.deepEqual(commandsAfter('4.0.0', right, RELEASED), [
