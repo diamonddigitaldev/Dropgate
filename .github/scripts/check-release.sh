@@ -23,7 +23,8 @@ ask() {
 }
 
 # The release that started this run. One deleted and made again has another ID.
-id=$(node -p 'require(process.env.GITHUB_EVENT_PATH).release.id')
+# It's made a string, as Node can print a number with colour codes.
+id=$(node -p 'String(require(process.env.GITHUB_EVENT_PATH).release.id)')
 
 # GitHub gives a draft no answer here.
 if ! now=$(ask "releases/tags/$tag" .id); then

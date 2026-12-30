@@ -40,7 +40,7 @@ function run(t, script, { failures = 0, id = 7, commit = 'aaa' } = {}) {
     const { status, stdout } = spawnSync('bash', [path.join(HERE, script), '4.0.0', ...(script.startsWith('attach') ? [file] : [])], {
         encoding: 'utf8',
         env: {
-            ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: 'aaa',
+            ...process.env, FORCE_COLOR: '1', PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: 'aaa',
             GITHUB_EVENT_PATH: event, ASKED: path.join(dir, 'asked'), FAILURES: failures, ID: id, COMMIT: commit, UPLOADS: uploads,
             ASSETS: `app.exe 6 sha256:${createHash('sha256').update('an app').digest('hex')} uploaded`,
         },
