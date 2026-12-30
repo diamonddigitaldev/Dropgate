@@ -227,6 +227,8 @@ test('the next start finds nothing left and logs nothing about it; at NONE, the 
     t.after(server.stop);
     writeV3Layout(server);
 
+    // It answers before its own startup log is here, which would count as the next run's.
+    await waitFor(() => server.output.stdout.includes('is running'), { what: 'the first startup log' });
     const quiet = server.mark();
     await server.restart({ env: { LOG_LEVEL: 'NONE' } });
     // The run before, stopped by the restart, can still be writing its own last line.
