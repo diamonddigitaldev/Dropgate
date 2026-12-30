@@ -21,7 +21,7 @@ import { NUMBER, accountsOn, signInOf } from './helpers/accounts.mjs';
 import { fakeMain } from './helpers/main-process.mjs';
 
 const require = createRequire(import.meta.url);
-const { ENGINE, ENGINE_PUSHES, IPC, PUSHES } = require('../src/constants.js');
+const { ENGINE, ENGINE_PUSHES, IPC, PUSHES, TRANSFERS } = require('../src/constants.js');
 const { Handles } = require('../src/core/handles.js');
 const { ServerChecks, Servers } = require('../src/core/servers.js');
 const { Transfers, view } = require('../src/core/transfers.js');
@@ -1436,6 +1436,35 @@ test('quitting straight after a hosted transfer is cancelled still asks the tran
     await main.invoke(ENGINE.ANSWER, { ...page, sender: webContents }, asked[1].call, {});
     await quit;
     assert.equal(host.busy, false);
+    await host.close();
+});
+
+test('a quit the transfer window has not answered in time leaves it to be asked again; answered, it is not', async (t) => {
+    const { main, host } = setUp();
+    const page = main.transferPage(null);
+    const id = randomUUID();
+    host.upload(id, SERVER, OPTIONS, [{ path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 }]);
+    const { webContents } = main.windows[0];
+    const from = { ...page, sender: webContents };
+    await main.invoke(ENGINE.READY, from);
+    await main.invoke(ENGINE.FINISHED, from, id, { status: 'cancelled' });
+    const asked = () => webContents.sent.filter(([channel]) => channel === ENGINE.QUIT);
+
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const late = host.quit();
+    t.mock.timers.tick(TRANSFERS.QUIT_WAIT_MS);
+    await late;
+    assert.equal(asked().length, 1);
+    assert.equal(host.busy, true, 'its server may still be untold');
+
+    const again = host.quit();
+    assert.equal(asked().length, 2, 'the next quit asks again');
+    await main.invoke(ENGINE.ANSWER, from, asked()[1][1].call, {});
+    await again;
+    assert.equal(host.busy, false);
+    await host.quit();
+    assert.equal(asked().length, 2, 'every server told, nothing more is asked');
+    t.mock.timers.reset();
     await host.close();
 });
 
