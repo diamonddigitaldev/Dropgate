@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DropgateClient, DropgateError, INSECURE_RECEIVE_LIMIT, sources } from '../src/index.js';
 import type { DownloadOutcome, DownloadSink, DownloadSnapshot, FileSource, Outcome, UploadHandle, UploadSnapshot } from '../src/index.js';
 import { newOperationId } from '../src/operation.js';
+import { hearOut } from '../src/utils/network.js';
 import { cryptoProvider } from '../src/crypto/index.js';
 import { createObject, ObjectLayout } from '../src/object/index.js';
 import { CHUNK_SIZE, MANAGE_TOKEN, MANAGE_TOKEN_HASH, fakeV4 } from './helpers/fake-v4.js';
@@ -529,6 +530,38 @@ describe('Outcomes', () => {
     await expect.poll(() => server.paths()).toContain(CONTENT);
     controller.abort();
     expect(await download).toEqual({ status: 'cancelled', cancellation: { by: 'signal', source: 'hosted.download' }, transport });
+  });
+
+  it('a download cancelled before the server has answered it ends at once, and releases the lease the answer names', async () => {
+    const server = fakeServer();
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.answer(CONTENT, async (init) => {
+      await held;
+      return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+    });
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink() });
+    await expect.poll(() => server.paths()).toContain(CONTENT);
+    download.cancel();
+    expect((await download.result).status).toBe('cancelled');
+    expect(server.paths()).not.toContain(RELEASE);
+    answer();
+    await expect.poll(() => server.paths().filter((path) => path === RELEASE).length).toBe(1);
+  });
+
+  it('a request heard out is stopped 15 seconds after its operation, answered or not', async () => {
+    vi.useFakeTimers();
+    try {
+      const operation = new AbortController();
+      const heard = hearOut(operation.signal);
+      operation.abort();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(heard.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(heard.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a failure ends as failed, with the code for what went wrong', async () => {

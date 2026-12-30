@@ -467,6 +467,24 @@ function makeWaitSignal(parentSignal, timeoutMs) {
     }
   };
 }
+var HEAR_OUT_MS = 15e3;
+function hearOut(signal) {
+  const controller = new AbortController();
+  let timer;
+  const stop = (reason) => controller.abort(reason);
+  const onAbort = () => {
+    timer = setTimeout(() => stop(signal.reason), HEAR_OUT_MS);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    stop,
+    done: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
+  };
+}
 async function fetchJson(fetchFn, url, opts = {}) {
   const { timeoutMs, signal, ...rest } = opts;
   const { signal: s, cleanup } = makeAbortSignal(signal, timeoutMs);
@@ -16269,9 +16287,11 @@ var DropgateClient = class {
     }
     progress({ phase: "init", text: "Reserving server storage\u2026" });
     signal.throwIfAborted();
+    const heard = hearOut(signal);
     const starting = send(`${baseUrl}/api/v4/uploads`, {
       method: "POST",
       timeoutMs: timeouts.initMs ?? 15e3,
+      signal: heard.signal,
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         encrypted,
@@ -16285,6 +16305,8 @@ var DropgateClient = class {
       const id2 = answer.json?.uploadId;
       if (answer.res.ok && typeof id2 === "string" && id2) p.started(id2);
       return answer;
+    }).finally(() => heard.done());
+    starting.catch(() => {
     });
     const start = await untilAborted2(starting, signal);
     if (!start.res.ok) throw errorFromStatus(start.res.status, start.json, "The server refused to start the upload.");
@@ -16874,17 +16896,29 @@ var DropgateClient = class {
           const ask = async (from, to) => {
             const ranged = from > 0 || to < size - 1;
             let res;
+            const heard = taken ? null : hearOut(pausing.signal);
+            let asking;
             try {
-              res = await waiting(() => this.fetchFn(`${baseUrl}/api/v4/objects/${id}/content`, {
+              waitSignal.throwIfAborted();
+              res = await waiting(() => untilAborted2(asking = this.fetchFn(`${baseUrl}/api/v4/objects/${id}/content`, {
                 method: "GET",
                 // Only these bytes, and once there's a lease, only if it's still the same upload: anything else is sent whole, and refused.
                 headers: {
                   ...taken ? { "Dropgate-Lease": taken.lease } : {},
                   ...ranged ? { Range: to === size - 1 ? `bytes=${from}-` : `bytes=${from}-${to}`, ...taken ? { "If-Range": taken.etag } : {} } : {}
                 },
-                signal: waitSignal
-              }));
+                signal: heard?.signal ?? waitSignal
+              }), waitSignal));
+              if (heard) waitSignal.addEventListener("abort", () => heard.stop(waitSignal.reason), { once: true });
+              heard?.done();
             } catch (err) {
+              if (heard && asking && pausing.signal.aborted) void this._releaseUnheard(baseUrl, asking, heard);
+              else {
+                heard?.done();
+                heard?.stop(err);
+                asking?.catch(() => {
+                });
+              }
               throw failed(err, "SERVER_UNREACHABLE");
             }
             if (!taken && res.status === 423) {
@@ -17067,6 +17101,17 @@ var DropgateClient = class {
       });
     } catch {
     }
+  }
+  /** Releases the lease of a download stopped before the answer that names it, once that comes. None of its bytes are read. */
+  async _releaseUnheard(baseUrl, asking, heard) {
+    try {
+      const res = await asking;
+      const lease = res.ok ? res.headers.get("Dropgate-Lease") : null;
+      if (lease) await this._releaseLease(baseUrl, lease);
+    } catch {
+    }
+    heard.done();
+    heard.stop();
   }
   /**
    * Asks the server to hold a paused download's lease for its pause length,

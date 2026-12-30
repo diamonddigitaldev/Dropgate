@@ -432,7 +432,7 @@ The lease is 32 random bytes, base64url with no padding (43 characters). The las
 - **A lease ends 5 minutes after its last request,** unless it's paused: any request under it renews it, and while its bytes are being sent it isn't quiet. **Paused, it ends when the pause runs out.** A request for its bytes, or a renew, ends a pause.
 - **Leases are in the server's memory only:** each holds the upload's ID, its own, whether it has sent any bytes, whether it's paused, and its deadline. Nothing about who took it. **None survives a restart.**
 - **The core library's pause** (`pause()` on a download's handle, [Core API](../core/api-reference.md#pausing)) closes the request for the bytes and holds what it has written, then pauses the lease; its `resume()` renews the lease, which ends the pause, and asks for the rest under it from the next whole chunk ([§8.4](#84-reconnecting-downloads)), so it's still one download. A lease the server no longer has, or one still paused at its deadline, fails the download: "The server dropped this paused download." A page's one lease ([§9.2](#92-the-download-page)) is paused only once none of its downloads runs, and isn't renewed meanwhile, since a renew ends a pause.
-- **The core library releases a download's lease once its sink has closed,** and the download completes without waiting for the answer. The request is kept alive, so it's sent even as a page closes.
+- **The core library releases a download's lease once its sink has closed,** and the download completes without waiting for the answer. The request is kept alive, so it's sent even as a page closes. A download cancelled or paused before its first answer waits for that answer, which names the lease, then releases it.
 
 ### 6.3 Leases and Counting
 
