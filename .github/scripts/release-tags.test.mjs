@@ -4,7 +4,7 @@
 //   node --test ".github/scripts/*.test.mjs"
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, tagsForImage, tagsToPublish } from './release-tags.mjs';
+import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, npmTagToStage, tagsForImage, tagsToPublish } from './release-tags.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-29T12:00:00Z');
@@ -250,7 +250,7 @@ async function runCheck(t, answers, which = ['image', 'npm'], options) {
     return { right: await check(which, options), lines };
 }
 
-function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), drafts = [] } = {}) {
+function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), npmVersions = RELEASED, drafts = [] } = {}) {
     const github = [
         ...RELEASED.map((v) => ({ tag_name: v, draft: false, published_at: new Date(NOW - 30 * DAY).toISOString() })),
         ...drafts.map((v) => ({ tag_name: v, draft: true, published_at: null })),
@@ -259,7 +259,7 @@ function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), dra
     const results = [...hubTags].map(([name, { digest, pushed }]) => ({ name, digest, tag_last_pushed: new Date(pushed).toISOString() }));
     return (url) => {
         if (url.host === 'api.github.com') return { body: github };
-        if (url.host === 'registry.npmjs.org') return { body: { versions: Object.fromEntries(RELEASED.map((v) => [v, {}])), 'dist-tags': npmTags } };
+        if (url.host === 'registry.npmjs.org') return { body: { versions: Object.fromEntries(npmVersions.map((v) => [v, {}])), 'dist-tags': npmTags } };
         // Two pages, so the check has to follow the first to the second.
         if (url.searchParams.get('page') === '2') return { body: { next: null, results: results.slice(5) } };
         return { body: { next: `${url}&page=2`, results: results.slice(0, 5) } };
@@ -306,4 +306,17 @@ test('running an old release again moves no tag back, even when a newer one was 
     // 3.0.15 was withdrawn, and its image is still there.
     mockFetch(t, answers({ hubTags: hub([...RELEASED, '3.0.15']) }));
     assert.deepEqual(await tagsToPublish('3.0.14'), ['3.0.14']);
+});
+
+test('core is staged by every version on npm, even one whose release was withdrawn', async (t) => {
+    // The 4.0.0 alphas are on npm, and neither line's next release is.
+    mockFetch(t, answers());
+    assert.equal(await npmTagToStage('3.0.15'), 'latest');
+    assert.equal(await npmTagToStage('4.0.0-alpha.5'), 'alpha');
+    t.mock.restoreAll();
+    // 4.0.0-alpha.6 is on npm, and isn't a published release any more.
+    mockFetch(t, answers({ npmVersions: [...RELEASED, '4.0.0-alpha.6'] }));
+    await assert.rejects(npmTagToStage('4.0.0-alpha.5'), /alpha belongs to 4\.0\.0-alpha\.6/);
+    assert.equal(await npmTagToStage('4.0.0-alpha.7'), 'alpha');
+    assert.equal(await npmTagToStage('3.0.15'), 'latest');
 });
