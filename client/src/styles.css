@@ -144,7 +144,7 @@ textarea,
     font-variant-numeric: tabular-nums;
 }
 
-/* A finished upload's link, on its card: selectable, in the mono face. */
+/* A finished upload's link or a direct send's, on its card: selectable, in the mono face. */
 .input-group-sm > .card-link {
     font-size: 0.75rem;
     padding: 0.15rem 0.45rem;
@@ -498,6 +498,10 @@ textarea,
 /* As tall as the box and the buttons beside it. */
 .input-group > .number-box + .icon-btn {
     width: calc(1.15rem * 1.5 + 0.75rem + 2px);
+}
+
+.share-code > .icon-btn {
+    width: calc(1.1rem * 1.5 + 0.6rem + 2px);
 }
 
 .icon-btn .material-icons-round {

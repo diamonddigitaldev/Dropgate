@@ -772,7 +772,7 @@ export const uploadCards = (window) => window.locator('#upload-grid .kit-card');
 /** The newest upload's card: the one a test's files made last. */
 export const uploadCard = (window) => uploadCards(window).last();
 
-/** An upload card's button, by its label ("Upload", "Pause", "Resume", "Cancel", "Copy Link", "Retry"). */
+/** An upload card's button, by its label ("Upload", "Pause", "Resume", "Cancel", "Delete", "Retry"). */
 export const cardButton = (card, name) => card.locator('.kit-card-actions').getByRole('button', { name, exact: true });
 
 /** The newest upload's status line, as its card says it. */

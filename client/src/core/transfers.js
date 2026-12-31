@@ -429,9 +429,8 @@ class Transfers {
             card.files = files.map((index) => card.files[index]);
         }
         if (mode) {
-            // Standard by hand, once switched for being over the limit, stays, with these files on this server: its Allow Fallback can then be turned on.
-            if (mode === 'standard' && card.switched === 'over-limit') card.putBack = true;
-            Object.assign(card, { mode, switched: null });
+            // Standard by hand stays, over the limit too, with these files on this server: its Allow Fallback can then be turned on.
+            Object.assign(card, { mode, switched: null, putBack: mode === 'standard' });
         }
         this.changed(card);
         return card;
@@ -700,6 +699,8 @@ function view(card) {
             mode: card.mode,
             // Why it was switched to that mode by itself, or null when it wasn't.
             switched: card.switched,
+            // Whether it's Standard by hand, which being over the upload limit doesn't switch.
+            putBack: card.putBack,
             share: card.gives ? { link: card.gives.link, code: card.gives.code, codeState: card.gives.codeState, lastTry: card.gives.lastTry } : null,
             signingIn: card.signingIn === true,
         } : {}),

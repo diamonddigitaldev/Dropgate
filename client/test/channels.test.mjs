@@ -887,7 +887,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
         step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
-        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', switched: null, share: null, signingIn: false,
+        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, share: null, signingIn: false,
     }]);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(path.basename(folder)), 'no folder in what the window gets');
 });
@@ -957,10 +957,16 @@ test('an upload takes the other mode as it\'s added, given files, moved or given
     const { files: [more] } = await setup.main.invoke(IPC.FILES_ADD, page, [another]);
     await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [more.handle] });
     assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Direct by hand, one press puts it back too, and a new check leaves it.
+    await set({ mode: 'direct' });
+    assert.deepEqual(now(), ['direct', null]);
+    await set({ mode: 'standard' });
+    await set({ maxDownloads: 1 });
+    assert.deepEqual(now(), ['standard', null], 'chosen direct, then standard once');
     // Moved, it's as new too; but never switched with an adapter chosen, which no direct one can use, until there's none.
     setup.networkHost.chosen = true;
+    await set({ server: hostedOnly.id });
     await set({ server: both.id });
-    await set({ mode: 'standard' });
     assert.deepEqual(now(), ['standard', null]);
     setup.networkHost.chosen = false;
     await setup.main.invoke(IPC.NETWORK_SET_INTERFACE, page, { name: null });

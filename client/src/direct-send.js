@@ -10,6 +10,9 @@ export const UPLOAD_MODES = [
 /** Why a choice can't be made on this server. */
 export const NOT_SUPPORTED = 'Not Supported';
 
+/** What a card put back to Standard by hand says while it's over its server's upload limit. */
+export const OVER_LIMIT = 'Over the upload limit.';
+
 /** What a card waiting says when its mode was switched by itself, by main's reason (servers.js' modeInstead()). */
 export const SWITCHED = {
     'over-limit': 'Over the upload limit. Switched to direct transfer.',

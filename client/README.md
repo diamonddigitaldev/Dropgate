@@ -253,7 +253,7 @@ On a server with **Direct Transfer (P2P)** enabled, the desktop app can send fil
 3. **Share the code or the link.** Each has a **Copy** button, and the link has a QR code. The recipient types the code on the server's home page, or opens the link. A code works once: if someone gets it wrong, a new one takes its place. Both go from the window once someone connects.
 4. **Keep the app open** until it says the recipient has the files. Closing the window leaves it going in the tray. Either device can pause.
 
-* **The mode can switch by itself.** Files over the server's upload limit switch to Direct Transfer, and an upload moved to a server without direct transfers goes back to Standard. The upload says so, and nothing is sent until you start it. With **Allow Fallback** on, an upload stays on Standard, as the next server may take it.
+* **The mode can switch by itself.** Files over the server's upload limit switch to Direct Transfer, and an upload moved to a server without direct transfers goes back to Standard. The upload says so, and nothing is sent until you start it. Choose **Standard** again and it stays there until its files or server change. With **Allow Fallback** on, an upload stays on Standard, as the next server may take it.
 * **A direct transfer has no time limit, download limit or fallback,** so its **Advanced Options** has only its files.
 * **Retry** gives a new code and a new link.
 * **It can't be held to a chosen network adapter:** with one chosen under **Settings**, in **Network**, a direct transfer won't start.

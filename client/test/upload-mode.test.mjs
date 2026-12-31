@@ -70,6 +70,11 @@ test('only a window\'s upload that\'s waiting is switched, and says why until it
 
     transfers.setOptions(waiting.id, { mode: 'direct' });
     assert.equal(view(waiting).switched, null, 'chosen');
+    transfers.setOptions(waiting.id, { mode: 'standard' });
+    transfers.switchModes((card) => modeInstead(card, found()));
+    assert.deepEqual([view(waiting).mode, view(waiting).switched, view(waiting).putBack], ['standard', null, true], 'chosen direct, then standard once');
+    transfers.setOptions(waiting.id, { mode: 'direct' });
+    assert.equal(view(waiting).putBack, false);
     transfers.setServer(waiting.id, { id: 'x', name: 'X', host: 'x.test' }, options());
     transfers.switchModes((card) => modeInstead(card, found({ p2p: { enabled: false } })));
     assert.deepEqual([view(waiting).mode, view(waiting).switched], ['standard', 'no-direct']);

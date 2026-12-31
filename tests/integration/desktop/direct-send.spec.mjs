@@ -181,10 +181,11 @@ test('Advanced Options shows only what fits the mode, and Bulk Edit sets it for 
     const mode = dialog.getByLabel('Upload Mode');
     const modes = async () => (await transfersIn(window)).map((card) => card.mode);
     await bulk();
-    await expect(mode, 'empty, as theirs differ').toHaveValue('');
+    await expect(mode, 'as theirs differ').toHaveValue('');
+    await expect(mode.locator('option:checked')).toHaveText('(Mixed)');
     await expect(lifetime).toBeHidden();
     await close('Apply');
-    expect(await modes(), 'left empty, each keeps its own').toEqual(['direct', 'standard']);
+    expect(await modes(), 'left as it is, each keeps its own').toEqual(['direct', 'standard']);
 
     await bulk();
     await mode.selectOption('standard');
@@ -293,6 +294,16 @@ test.describe('over the upload limit', () => {
         await expect(settingsLine(over)).toHaveText(OVER_LIMIT);
         await choose(over, 'Standard');
         await expect(settingsLine(over), 'put back by hand').toBeHidden();
+        await expect(note(over)).toHaveText('Over the upload limit.');
+        // Direct by hand, one press on Standard is enough too.
+        await choose(over, 'Direct Transfer');
+        await expect(note(over)).toHaveCount(0);
+        await choose(over, 'Standard');
+        await expect(note(over)).toHaveText('Over the upload limit.');
+        expect((await transfersIn(window))[1]).toMatchObject({ mode: 'standard', switched: null });
+        await choose(card, 'Direct Transfer');
+        await choose(card, 'Standard');
+        await expect(note(card), 'one that fits').toHaveCount(0);
         await over.getByRole('button', { name: 'Advanced Options' }).click();
         await expect(advancedOptions(window).getByRole('switch', { name: 'Allow Fallback' })).toBeVisible();
         // Made direct while that's open, as a check can: Apply leaves its mode as it is.

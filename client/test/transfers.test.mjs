@@ -196,7 +196,7 @@ test('the window is sent a transfer\'s names and sizes and how it\'s going, neve
         id, kind: 'upload', state: 'running', files: [{ name: 'plans.bin', size: 1 }], status: 'uploading',
         step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false, server: null,
-        movedFrom: null, asking: false, mode: 'standard', switched: null, share: null, signingIn: false,
+        movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, share: null, signingIn: false,
     });
     assert.doesNotMatch(JSON.stringify(drawn), /secret/);
 });

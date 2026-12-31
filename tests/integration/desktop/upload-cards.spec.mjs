@@ -116,8 +116,17 @@ test('a finished upload\'s link is copied as it finishes and shown; Copy Link co
     desktop.secrets.addLink(link);
     await expect.poll(() => app.eventsOf('clipboard').map(({ text }) => text), { message: 'what was copied' }).toEqual([link]);
     await expect(window.getByText('Link to Copied as it finished.bin copied.')).toBeVisible();
-    await cardButton(uploadCard(window), 'Copy Link').click();
+    // Its link's box has Copy, then its QR code; Delete is the card's only other button.
+    const linkButtons = uploadCard(window).locator('.input-group').getByRole('button');
+    expect(await linkButtons.evaluateAll((all) => all.map((el) => el.getAttribute('aria-label')))).toEqual(['Copy Link', 'Show QR Code']);
+    await expect(uploadCard(window).locator('.kit-card-actions button')).toHaveText(['Delete']);
+    const copy = uploadCard(window).getByRole('button', { name: 'Copy Link' });
+    await expect(copy).toHaveText('content_copy');
+    await copy.click();
     await expect.poll(() => app.eventsOf('clipboard').map(({ text }) => text), { message: 'what was copied, again' }).toEqual([link, link]);
+    await expect(copy, 'ticked').toHaveText('check');
+    await expect(window.getByText('Link copied.', { exact: true })).toBeVisible();
+    await expect(copy).toHaveText('content_copy');
 
     // One cancelled while it runs: it stays, Cancelled, with Retry, which makes it wait again, and it uploads.
     const chunks = await holdChunks(await app.transferWindow());
@@ -146,6 +155,25 @@ test('a finished upload\'s link is copied as it finishes and shown; Copy Link co
     await expect(names(window)).toHaveCount(0);
     await expect(window.locator('#empty-state'), 'the drop zone, with nothing left').toBeVisible();
     expect(await transfersIn(window), "main's registry, emptied").toEqual([]);
+});
+
+test("a finished upload's link that can't be copied says so, with no tick", async ({ desktop }) => {
+    desktop.copyDelayMs = 'never';
+    const app = await desktop.launch();
+    const window = await app.window();
+    await desktop.setUp(window);
+    const [file] = filesFor(desktop, ['Not copied é.bin'], 30_000, 150);
+    await window.locator('#file-input').setInputFiles([file.path]);
+    await cardButton(uploadCard(window), 'Upload').click();
+    await expect(uploadCard(window).locator('.kit-card-status')).toHaveText('Uploaded · End-to-End Encrypted', { timeout: 30_000 });
+    desktop.secrets.addLink(await uploadCard(window).getByRole('textbox', { name: 'Link' }).inputValue());
+    // Those shown as it finished go first.
+    const toasts = window.locator('#toast-host .toast-note');
+    await expect(toasts).toHaveCount(0, { timeout: 30_000 });
+    const copy = uploadCard(window).getByRole('button', { name: 'Copy Link' });
+    await copy.click();
+    await expect(toasts).toContainText("Couldn't copy the link.", { timeout: 10_000 });
+    await expect(copy).toHaveText('content_copy');
 });
 
 /**

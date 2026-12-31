@@ -68,7 +68,7 @@
 // Mode says: a direct one shows its code and its link while it waits for
 // someone to connect (direct-send.js).
 
-import { NOT_SUPPORTED, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
+import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
 import { showQrCode, startInView } from './links.js';
 
 const api = window.electronAPI;
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * Each upload drawn, by the ID main made: what main last said of it
          * (view), its card, its "To" select, and its link's row once it has one.
          * Its Upload Mode is a menu beside "To", and a direct one's code and link are rows of their own while it waits.
-         * @type {Map<string, { view: any, card: any, select: HTMLSelectElement, mode: any, shareRows: ((view: any) => HTMLElement[]) | null, linkRow: HTMLInputElement | null }>}
+         * @type {Map<string, { view: any, card: any, select: HTMLSelectElement, mode: any, shareRows: ((view: any) => HTMLElement[]) | null, link: { group: HTMLElement, input: HTMLInputElement } | null }>}
          */
         const shown = new Map();
         /** The kit's cards back to their uploads' IDs, for the grid's selection. */
@@ -439,11 +439,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             return view.state === 'waiting' && view.switched ? { text: SWITCHED[view.switched], tone: 'warning' } : undefined;
         }
 
-        /** One waiting that was turned back to Standard says why in a row of its own: its settings line has its encryption to say. */
-        function switchedRows(view) {
-            if (view.state !== 'waiting' || view.mode === 'direct' || !view.switched) return [];
-            return [element('div', 'share-note text-warning-emphasis', SWITCHED[view.switched])];
+        /** One waiting that was turned back to Standard says why in a row of its own, as does one put back by hand over the upload limit: its settings line has its encryption to say. */
+        function standardRows(view) {
+            if (view.state !== 'waiting' || view.mode === 'direct') return [];
+            const says = view.switched ? SWITCHED[view.switched] : view.putBack && tooBig(view, uploadsOf(checkOf(view.server?.id))) ? OVER_LIMIT : null;
+            return says ? [element('div', 'share-note text-warning-emphasis', says)] : [];
         }
+
+        /** Whether an upload's files are more than its server takes in one (its check's upload part; 0 for no limit). */
+        const tooBig = (view, upload) => upload?.maxSizeMB > 0 && view.files.reduce((sum, file) => sum + file.size, 0) > upload.maxSizeMB * 1024 * 1024;
 
         function hostedSettingsOf(view) {
             const server = savedById(view.server?.id);
@@ -517,11 +521,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'queued':
                     return [{ label: 'Cancel', variant: 'outline-danger', onClick: () => api.cancelTransfer(id).catch(() => {}) }];
                 case 'done':
-                    return [
-                        { label: 'Copy Link', onClick: () => copyLink(view.link) },
-                        // While the transfer window holds its manage token: from its end until it's removed.
-                        ...(view.canDelete ? [{ label: 'Delete', variant: 'outline-danger', onClick: (button) => deleteUpload(button, view) }] : []),
-                    ];
+                    // While the transfer window holds its manage token: from its end until it's removed. Its link has its own buttons.
+                    return view.canDelete ? [{ label: 'Delete', variant: 'outline-danger', onClick: (button) => deleteUpload(button, view) }] : [];
                 case 'failed':
                 case 'cancelled':
                     return [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }];
@@ -671,22 +672,29 @@ document.addEventListener('DOMContentLoaded', async () => {
             entry.card.element.focus({ preventScroll: true });
         }
 
+        /** A card's link, a finished upload's or a direct send's, with its Copy and its QR code. */
+        function linkBox(qr) {
+            const link = copyBox('', 'Link', 'Copy Link', () => copyLink(link.input.value));
+            link.input.classList.add('form-control-sm', 'card-link');
+            link.group.classList.add('input-group-sm');
+            link.group.append(qrButton(() => link.input.value, qr));
+            return link;
+        }
+
         /** What a direct send gives out while it waits: its code and its link, each with its Copy, and the link's QR code. */
         function shareOf(id) {
             const code = copyBox('', 'Sharing code', 'Copy Code', () => copyCode(code.input.value));
-            const link = copyBox('', 'Link', 'Copy Link', () => copyLink(link.input.value));
-            link.input.classList.add('card-link');
+            code.group.classList.add('input-group-sm');
             let closeQr = () => {};
-            link.group.append(qrButton(() => link.input.value, {
+            const link = linkBox({
                 onShown: (close) => { closeQr = close; },
                 onClosed: () => {
                     closeQr = () => {};
                     // Closed as someone connected, it has no button to give the focus back to.
                     if (document.activeElement === document.body) focusCard(shown.get(id));
                 },
-            }));
+            });
             link.closeQr = () => closeQr();
-            for (const { group } of [code, link]) group.classList.add('input-group-sm');
             // One region for every card: emptied only of this one's line.
             const say = (text, before) => {
                 // A new piece of text each time, so another card's same line is read out too.
@@ -716,7 +724,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
                 // The app's own class, for lighting a waiting one as files are dragged over it.
                 card.element.classList.add('upload-card');
-                entry = { view, card, select, mode, shareRows: null, link: null, linkRow: null };
+                entry = { view, card, select, mode, shareRows: null, link: null };
                 shown.set(view.id, entry);
                 idOf.set(card, view.id);
                 grid.add(card);
@@ -728,15 +736,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             entry.mode.set({ value: view.mode, choices: modeChoices(view) });
             if (view.share) entry.shareRows ??= shareOf(view.id);
             const sharing = entry.shareRows?.(view) ?? [];
-            if (view.link && !entry.linkRow) {
-                entry.link = element('input', 'form-control form-control-sm selectable card-link');
-                entry.link.readOnly = true;
-                entry.link.setAttribute('aria-label', 'Link');
-                startInView(entry.link);
-                entry.linkRow = element('div', 'input-group input-group-sm');
-                entry.linkRow.append(entry.link, qrButton(() => entry.link.value));
-            }
-            if (entry.link) entry.link.value = view.link ?? '';
+            if (view.link) entry.link ??= linkBox();
+            if (entry.link) entry.link.input.value = view.link ?? '';
             const bar = ['running', 'paused'].includes(view.state);
             const focused = document.activeElement;
             const onShare = focused.closest('.kit-card-rows') !== null && entry.card.element.contains(focused);
@@ -747,7 +748,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 status: statusOf(view),
                 ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
-                rows: view.state === 'done' && view.link && entry.linkRow ? [entry.linkRow] : [sharing, switchedRows(view), speedRows(entry)].find((rows) => rows.length > 0) ?? [],
+                rows: view.state === 'done' && view.link ? [entry.link.group] : [sharing, standardRows(view), speedRows(entry)].find((rows) => rows.length > 0) ?? [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
                 locked: !editable(view),
                 canRemove: removable(view),
@@ -3234,8 +3235,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const handed = new Set();
             // Still waiting, on this server: one picked another meanwhile goes with that one's.
             const current = () => ids.map((id) => shown.get(id)?.view).filter((view) => view && startable(view) && view.server?.id === server?.id && view.mode === 'standard' && !handed.has(view.id));
-            const tooBig = (view) => upload?.maxSizeMB > 0 && view.files.reduce((sum, file) => sum + file.size, 0) > upload.maxSizeMB * 1024 * 1024;
-            const falling = server ? current().filter((view) => view.options?.allowFallback && (!compatible.compatible || tooBig(view) || outsideLimits(view.options, upload))) : [];
+            const falling = server ? current().filter((view) => view.options?.allowFallback && (!compatible.compatible || tooBig(view, upload) || outsideLimits(view.options, upload))) : [];
             for (const view of falling) handed.add(view.id);
             if (falling.length > 0) {
                 // The word main holds this server to: they don't go there, whatever it is.
@@ -3367,7 +3367,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * held to the tightest of their limits, each help line naming the
          * server that sets it. Each server is checked first unless this run
          * found it already. Its Allow Fallback, from its server's. A direct
-         * one has only its files. Several have Upload Mode first, empty where
+         * one has only its files. Several have Upload Mode first, "(Mixed)" where
          * theirs differ, and what fits the mode chosen under it. Apply sets
          * them on main's upload; Cancel leaves it as it was.
          * @param {any[]} entries
@@ -3394,7 +3394,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const many = views.length > 1;
             const body = [optionsFor(many || first.files.length > 1 ? 'file_copy' : 'upload_file', many ? `For the ${countOf(views.length, 'upload')} selected.` : nameOf(first))];
 
-            // Several: how they go, empty where they differ. One has it on its card.
+            // Several: how they go, "(Mixed)" where they differ. One has it on its card.
             const mode = many ? modeField(views, servers) : null;
             if (mode) body.push(mode.wrap);
             const modeNow = () => (mode ? mode.select.value : first.mode);
@@ -3467,7 +3467,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
         }
 
-        /** Bulk Edit's Upload Mode: the one these uploads have, or empty where they differ. One that a server of theirs doesn't take, by its last check, can't be chosen. */
+        /** Bulk Edit's Upload Mode: the one these uploads have, or "(Mixed)" where they differ, which leaves each its own. One that a server of theirs doesn't take, by its last check, can't be chosen. */
         function modeField(views, servers) {
             const select = element('select', 'form-select form-select-sm');
             select.id = 'options-mode';
@@ -3476,7 +3476,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 standard: servers.every((server) => !checkOf(server?.id)?.ok || compatibilityOf(server, checkOf(server.id)).compatible),
                 direct: servers.every((server) => !checkOf(server?.id)?.ok || takesDirect(checkOf(server.id))),
             };
-            for (const { value, name } of [...(same ? [] : [{ value: '', name: '' }]), ...UPLOAD_MODES]) {
+            for (const { value, name } of [...(same ? [] : [{ value: '', name: '(Mixed)' }]), ...UPLOAD_MODES]) {
                 const option = element('option', '', able[value] === false ? `${name} (${NOT_SUPPORTED})` : name);
                 option.value = value;
                 option.disabled = able[value] === false;
