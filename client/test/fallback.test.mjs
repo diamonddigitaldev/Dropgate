@@ -332,7 +332,8 @@ test('a share the window was asked about goes as it was asked, but encrypted if 
     const { main, page, transfers, checks, started } = channels({ servers: [one] });
     const share = () => {
         const card = transfers.add({
-            owner: null, share: {}, files: [{ path: FILE, name: 'Shared.bin', size: 1000 }], savedServer: { id: one.id, name: 'One', host: 'one.test' },
+            owner: null, share: {}, files: [{ path: FILE, name: 'Shared.bin', size: 1000 }],
+            savedServer: { id: one.id, name: 'One', host: 'one.test' }, server: { url: 'https://one.test', allowInsecure: false },
             options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, allowFallback: false, encrypt: false },
         });
         card.ask = { owner: page.sender.id, sent: true };
