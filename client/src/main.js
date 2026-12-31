@@ -14,7 +14,7 @@ const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
 const { endNotice, countsLine } = require('./core/notices');
 const {
-    ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
+    ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, modeInstead, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
 } = require('./core/servers');
 const { shareUpload } = require('./core/share');
 const { LinkCopies, isPlainKey } = require('./core/link-copies');
@@ -211,6 +211,8 @@ kit.settings.onChange((changes) => {
 // the External IP is asked, and the launch's check may be waiting for it.
 const servers = new Servers(kit.settings);
 const checks = new ServerChecks((id) => {
+    // Its uploads waiting that it can't take in their mode take the other.
+    transfers.switchModes((card) => (card.savedServer?.id === id ? modeInstead(card, checks.get(id)) : null));
     if (id === servers.default()?.id) network?.serverChecked();
     // Whoever is signed in there is read again: their name may have changed, or the sign-in ended.
     accounts.checked(id, checks.get(id)).catch(() => {});
@@ -617,6 +619,10 @@ answerWindowChannels({
     copyLink: (link) => {
         linkCopies.replaced();
         return copyPrivately(link);
+    },
+    copyCode: (code) => {
+        linkCopies.replaced();
+        return copyPrivately(code);
     },
     numberShown,
     // In its groups of four, as the page shows it.

@@ -325,6 +325,12 @@ function linkOf(link) {
     return link;
 }
 
+/** code:copy: a direct transfer's code, as its card shows it. */
+function shownCodeOf(code) {
+    if (typeof code !== 'string' || !CODE.test(code)) throw new Error('Expected a code.');
+    return code;
+}
+
 /**
  * transfer:add-download: a link to a hosted upload, as Dropgate makes it
  * (HOSTED_PATH, SECRET), from a page that holds it until it's sent. Main
@@ -706,7 +712,7 @@ function answerOf(kind, value) {
     }
     const reason = isRecord(value, ['message'], []) && (value.message === undefined || isText(value.message, MAX_TEXT));
     let ok;
-    if (kind === 'check') ok = isRecord(value, ['ok', 'baseUrl', 'serverVersion', 'serverInfo', 'dgup', 'code', 'message'], ['ok']) && typeof value.ok === 'boolean';
+    if (kind === 'check') ok = isRecord(value, ['ok', 'baseUrl', 'serverVersion', 'serverInfo', 'dgup', 'dgdtp', 'code', 'message'], ['ok']) && typeof value.ok === 'boolean';
     else if (kind === 'metadata') ok = isFileList(value) || (reason && typeof value.message === 'string');
     else ok = reason;
     if (!ok) throw new Error('Expected the answer to a call.');
@@ -768,6 +774,7 @@ module.exports = {
     serverMoveOf,
     serverOptionsOf,
     linkOf,
+    shownCodeOf,
     downloadLink,
     codeToConnect,
     nothingWith,

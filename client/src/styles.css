@@ -151,6 +151,22 @@ textarea,
     font-family: var(--bs-font-monospace);
 }
 
+/* What a direct send gives out while it waits: its code, large in thin
+   letters as on the web pages, and a line about it. */
+.share-code > .form-control {
+    padding-block: 0.3rem;
+    font-family: var(--bs-font-monospace);
+    font-size: 1.1rem;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-align: center;
+}
+
+.share-note {
+    font-size: 0.78rem;
+    color: var(--bs-secondary-color);
+}
+
 /* ── The QR code popup ───────────────────────────────────────────────────── */
 
 /* The web pages' popup, which Bootstrap draws and moves there: the shade
@@ -322,6 +338,11 @@ textarea,
    them, and a label sits close to its control. */
 .options-field > .form-label {
     margin-bottom: 0.3rem;
+}
+
+/* What only an upload to a server has, laid out as if each part were the dialog's own. */
+.options-hosted:not([hidden]) {
+    display: contents;
 }
 
 /* What it's for: the kind's glyph, then the name, cut off with an ellipsis. */

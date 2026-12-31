@@ -4,9 +4,9 @@ const fs = require('fs');
 const { IPC } = require('./constants');
 const {
     accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
-    nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
+    nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, shownCodeOf, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
-const { NEW_SERVER, canTake, encryptsBy, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
+const { NEW_SERVER, canTake, encryptsBy, modeInstead, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
@@ -42,6 +42,7 @@ const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
  * @param {() => boolean} main.busy - Whether any transfer runs, is paused or is queued (or a share is under way).
  * @param {(result: { status: 'error', error: string }) => void} main.failed - An upload the page made never started.
  * @param {(link: string) => Promise<void>} main.copyLink - Copy a link, kept out of the clipboard's history.
+ * @param {(code: string) => Promise<void>} main.copyCode - Copy a direct transfer's code, the same way.
  * @param {(contents: Electron.WebContents) => void} main.numberShown - A window's page shows an account's new number.
  * @param {(number: string) => Promise<void>} main.copyNumber - Copy an account number, the same way.
  * @param {(owner: number, download: { link: string, server: object, host: string }) => { id: string }} main.addDownload - A download of a link: its list of files read in the transfer window.
@@ -58,6 +59,8 @@ const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 function answerWindowChannels(main) {
     const { kit, handles, transfers, servers, checks, accounts } = main;
     const has = (id) => transfers.has(id);
+    /** An upload's files, server or options have changed: one its server can't take in its mode now takes the other. A check does the same as it's kept (main.js). */
+    const switchModes = () => transfers.switchModes((card) => modeInstead(card, checks.get(card.savedServer?.id)));
 
     // A window's page has set itself up: a share's question waiting for it is sent now.
     kit.ipc.handle(IPC.WINDOW_READY, (event) => main.windowReady(event.sender));
@@ -122,6 +125,7 @@ function answerWindowChannels(main) {
             if (card.kind !== 'upload' || card.state !== 'waiting' || card.owner === null || card.ask || saved(card.savedServer?.id)) continue;
             transfers.setServer(card.id, uploadServerOf(fallback), settingsFor(fallback));
         }
+        switchModes();
     };
     // One on plain HTTP is saved only once the person said to (Save Anyway), and kept as so.
     // With an invite, only once that's been redeemed there: one that's refused saves nothing.
@@ -259,6 +263,7 @@ function answerWindowChannels(main) {
             savedServer: target ? uploadServerOf(target) : null,
             options: settingsFor(target ?? NEW_SERVER),
         });
+        switchModes();
         return { id };
     });
 
@@ -267,7 +272,9 @@ function answerWindowChannels(main) {
     // sealed): the answer says so, and the window makes a new upload of them.
     kit.ipc.handle(IPC.TRANSFER_ADD_FILES, (event, request) => {
         const { id, files } = filesToAdd(request, (upload) => transfers.get(upload)?.owner === event.sender.id);
-        return transfers.addFiles(id, heldFiles(event.sender.id, files)) ?? { started: true };
+        const added = transfers.addFiles(id, heldFiles(event.sender.id, files));
+        switchModes();
+        return added ?? { started: true };
     });
 
     // Start uploads waiting: this window's own, each to its own saved server
@@ -297,6 +304,8 @@ function answerWindowChannels(main) {
         const own = ids.filter((id) => transfers.get(id).owner === sender && transfers.get(id).kind === 'upload');
         const direct = (id) => isDirect(transfers.get(id));
         if (own.some((id) => !direct(id)) && encrypt === undefined) throw new Error('Expected whether to encrypt.');
+        // One given with that word was a hosted upload as the window last saw it: switched since, it waits for another Start.
+        if (own.some(direct) && encrypt !== undefined) throw new Error('Expected no word on encryption for a direct transfer.');
         // One the window was asked about as it fell back goes to the server it was asked about, or nowhere.
         const targetOf = (upload) => servers.get(upload.savedServer?.id) ?? (upload.ask ? null : servers.default());
         const targets = new Map(own.map((id) => [id, targetOf(transfers.get(id))]));
@@ -409,6 +418,7 @@ function answerWindowChannels(main) {
         const target = options.server ? servers.get(options.server) : null;
         const done = target ? transfers.setServer(id, uploadServerOf(target), settingsFor(target)) : transfers.setOptions(id, options);
         if (!done) throw new Error('Expected an upload of this window\'s waiting to start.');
+        switchModes();
     });
 
     // Remove uploads waiting or ended (Remove, Clear Finished): one going is cancelled first.
@@ -450,6 +460,7 @@ function answerWindowChannels(main) {
 
     // The page's Copy button: the same copy as an upload's.
     kit.ipc.handle(IPC.LINK_COPY, (_event, link) => main.copyLink(linkOf(link)));
+    kit.ipc.handle(IPC.CODE_COPY, (_event, code) => main.copyCode(shownCodeOf(code)));
 
     // Settings > Network, shown or not: while it is, the network service runs,
     // and its adapters reach the page.

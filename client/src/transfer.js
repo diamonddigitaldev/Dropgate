@@ -263,6 +263,7 @@ engine.onCheck(async ({ call, server }) => {
             serverVersion: compat.serverVersion,
             serverInfo: compat.serverInfo ? JSON.parse(JSON.stringify(compat.serverInfo)) : null,
             dgup: { compatible: compat.dgup.compatible, message: compat.dgup.message },
+            dgdtp: { compatible: compat.dgdtp.compatible, message: compat.dgdtp.message },
         };
     } catch (error) {
         value = { ok: false, code: error?.code ?? null, message: error?.message || String(error) };

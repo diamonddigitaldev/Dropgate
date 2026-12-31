@@ -84,7 +84,7 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
         constructor(options) {
             this.options = options;
             clients.push(this);
-            this.server = { baseUrl: options.server, connect: async () => ({ serverVersion: '4.0.0', serverInfo: null, dgup: { compatible: true, message: '' } }) };
+            this.server = { baseUrl: options.server, connect: async () => ({ serverVersion: '4.0.0', serverInfo: null, dgup: { compatible: true, message: '' }, dgdtp: { compatible: true, message: '' } }) };
             this.hosted = {
                 upload: (opts) => started('upload', opts, { status: 'initializing', deadline: null }),
                 download: (opts) => started('download', opts, { status: 'initializing' }),

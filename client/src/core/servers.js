@@ -316,6 +316,9 @@ const downloadsOutside = (n, limits) => limits.downloads > 0 && (n === 0 || n > 
  */
 const movesOn = (upload, outcome) => upload?.options?.allowFallback === true && outcome.status === 'error' && outcome.begun === false && FALLBACK_CODES.includes(outcome.code);
 
+/** Whether an upload's files are more than a server takes in one (its capabilities' upload part; 0 for no limit). */
+const overLimit = ({ maxSizeMB }, { files }) => Number(maxSizeMB) > 0 && files.reduce((sum, file) => sum + file.size, 0) > Number(maxSizeMB) * 1024 * 1024;
+
 /**
  * Whether a server can take an upload, as its check found it, or why not:
  * reached, a Dropgate server this version works with, taking uploads, and big
@@ -336,9 +339,7 @@ function canTake(check, upload, { limits = false } = {}) {
     if (!check.dgup?.compatible) return no(check.dgup?.message || "This version of Dropgate can't work with the server.");
     const allows = info.capabilities.upload;
     if (!allows || allows.enabled === false) return no('File uploads are disabled on this server.');
-    const size = upload.files.reduce((sum, file) => sum + file.size, 0);
-    const maxMB = Number(allows.maxSizeMB);
-    if (maxMB > 0 && size > maxMB * 1024 * 1024) return no(`This upload is over the server's limit of ${maxMB} MB.`);
+    if (overLimit(allows, upload)) return no(`This upload is over the server's limit of ${Number(allows.maxSizeMB)} MB.`);
     if (limits) {
         const bounds = limitsBy(allows);
         const hours = Number.isInteger(bounds.hours) ? countOf(bounds.hours, 'hour') : `${bounds.hours} hours`;
@@ -346,6 +347,30 @@ function canTake(check, upload, { limits = false } = {}) {
         if (downloadsOutside(upload.options.maxDownloads, bounds)) return no(`The server allows up to ${countOf(bounds.downloads, 'download')}.`);
     }
     return { ok: true };
+}
+
+/** Whether a server takes direct transfers this version can make, as its check found it: false too for one not checked, or not reached. */
+const takesDirect = (check) => Boolean(check?.ok && check.serverInfo?.version && check.dgdtp?.compatible) && check.serverInfo.capabilities?.p2p?.enabled === true;
+
+/**
+ * The mode an upload waiting should have instead of its own, as its server's
+ * check found it, and why; or null to leave it as it is. A direct one goes back
+ * to standard on a server that doesn't take direct transfers ('no-direct').
+ * A standard one becomes direct where its server takes only those, or it's
+ * over the upload limit ('over-limit'); but never with Allow Fallback on, as
+ * the next server may take it. With no check that reached a Dropgate server,
+ * it isn't known.
+ * @param {{ mode: 'standard' | 'direct', files: { size: number }[], options: { allowFallback?: boolean } }} upload
+ * @param {object | null} check
+ * @returns {{ mode: 'standard' | 'direct', why: 'no-direct' | 'over-limit' | null } | null}
+ */
+function modeInstead(upload, check) {
+    const allows = check?.ok && check.serverInfo?.version ? check.serverInfo.capabilities : null;
+    if (!allows) return null;
+    if (upload.mode === 'direct') return takesDirect(check) ? null : { mode: 'standard', why: 'no-direct' };
+    if (upload.options.allowFallback === true || !takesDirect(check)) return null;
+    if (!allows.upload || allows.upload.enabled === false) return { mode: 'direct', why: null };
+    return overLimit(allows.upload, upload) ? { mode: 'direct', why: 'over-limit' } : null;
 }
 
 /**
@@ -401,6 +426,6 @@ function serversBelow(servers, from) {
 }
 
 module.exports = {
-    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, movesOn, newServer, plainHttpOf, serverOf, serversBelow,
+    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, modeInstead, movesOn, newServer, plainHttpOf, serverOf, serversBelow,
     serversFrom, stepDowns, uploadServerOf,
 };

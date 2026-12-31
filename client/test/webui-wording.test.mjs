@@ -127,6 +127,10 @@ const PAIRS = [
     { what: 'an upload done, not encrypted', text: 'Uploaded · Not Encrypted', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'an upload failed', text: `Upload failed: ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'an upload that stopped with no reason', text: 'The upload stopped.', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    // A direct send's code: what its new one says of the last, and none free.
+    { what: 'a wrong code spent the last one', text: "Someone entered the wrong code. Here's a new one.", desktop: 'direct-send.js', web: 'public/js/webui-main.js' },
+    { what: 'a connection that failed spent the last one', text: "The connection failed. Here's a new code.", desktop: 'direct-send.js', web: 'public/js/webui-main.js' },
+    { what: 'no code free', text: 'No code is free yet. Share the link, or wait for a code.', desktop: 'direct-send.js', web: 'public/js/webui-main.js' },
     // Its link, and Delete.
     { what: 'Copy Link', text: 'Copy Link', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     // The result screen's Copy, and a direct transfer's.
