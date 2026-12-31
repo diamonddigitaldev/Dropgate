@@ -3455,8 +3455,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (!many && kept.length !== first.files.length) options.files = kept.map((file) => file.index);
                 const refused = [];
                 for (const view of views) {
-                    // The mode, only once picked here, and where a card's is another: one switched, before or meanwhile, stays so and goes on saying why.
-                    const own = { ...(chosen !== modeAtOpen && chosen !== (shown.get(view.id)?.view.mode ?? view.mode) ? { mode: chosen } : {}), ...options };
+                    // The mode, only once picked here. Standard goes to every one, so those that had it stay there too; Direct only where a card's is another, so one switched goes on saying why.
+                    const picked = chosen !== modeAtOpen && (chosen === 'standard' || chosen !== (shown.get(view.id)?.view.mode ?? view.mode));
+                    const own = { ...(picked ? { mode: chosen } : {}), ...options };
                     if (Object.keys(own).length === 0) continue;
                     await api.setTransferOptions(view.id, own).catch(() => refused.push(view));
                 }
