@@ -109,7 +109,8 @@ test('an expired upload that can\'t be removed is logged and tried again, and th
     await uploadObject(server, object, { lifetimeMs: LIFETIME_MS });
     // A folder where its file was: a delete of the file fails.
     const stored = path.join(server.uploadsDir, 'objects', stuck.id);
-    fs.rmSync(stored);
+    // Moved, not deleted: Windows frees the name at once, even while the file is open.
+    fs.renameSync(stored, path.join(server.uploadsDir, 'aside'));
     fs.mkdirSync(stored);
 
     await server.advanceClock(SWEEP_MS);

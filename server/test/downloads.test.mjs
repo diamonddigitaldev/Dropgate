@@ -720,6 +720,11 @@ describe('a download that ends while the disk or the database gives an error', (
         assert.deepEqual(await fetchAll(server, id, lease), object.bytes);
         return { id, lease };
     };
+    /** A folder where its file was, so a delete of the file fails. Moved, not deleted: Windows frees the name at once, even while the file is open. */
+    const blockDelete = (id) => {
+        fs.renameSync(objectFile(server, id), path.join(server.uploadsDir, `aside-${id}`));
+        fs.mkdirSync(objectFile(server, id));
+    };
     const FAILED = /Couldn't count a download, or remove an upload at its download limit \([^)]+\)\. Trying again in a minute\./;
     /** Ends the lease, and waits for the line that says it failed. */
     const endAndFail = async (lease) => {
@@ -730,9 +735,7 @@ describe('a download that ends while the disk or the database gives an error', (
 
     test('at its limit, an upload that can\'t be removed is gone all the same, and a later sweep removes it', async () => {
         const { id, lease } = await downloaded(1);
-        // A folder where its file was: a delete of the file fails.
-        fs.rmSync(objectFile(server, id));
-        fs.mkdirSync(objectFile(server, id));
+        blockDelete(id);
         await endAndFail(lease);
         assert.equal(recordOf(server, id).downloadCount, 1);
         assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
@@ -774,11 +777,11 @@ describe('a download that ends while the disk or the database gives an error', (
     test('nothing can be saved or removed: the upload\'s place stays held, and a later sweep removes it', async () => {
         const { id, lease } = await downloaded(1);
         refuse('update');
-        refuse('delete');
+        blockDelete(id);
         await endAndFail(lease);
         assert.equal((await downloads.take(server, id)).status, 423);
         allow('update');
-        allow('delete');
+        fs.rmdirSync(objectFile(server, id));
         await server.advanceClock(MINUTE_MS);
         assert.equal(recordOf(server, id), undefined);
         assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
