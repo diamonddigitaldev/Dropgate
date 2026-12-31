@@ -21,7 +21,7 @@
 ## Overview
 
 **Dropgate Client** is the desktop app for uploading files to a Dropgate Server and downloading them again.
-Drop your files, hit **Upload** and share the link. To download, paste a link, hit **Download** and the files land in your folder.
+Drop your files, hit **Upload** and share the link, or send them straight to the other device. To download, paste a link, hit **Download** and the files land in your folder.
 
 
 ## Features
@@ -41,6 +41,8 @@ Drop your files, hit **Upload** and share the link. To download, paste a link, h
 * **Multi-File Uploads** - Select or drag and drop several files at once. They go up together with one link.
 
 * **Several at Once** - Up to 3 uploads and downloads run at once (up to 6, if you choose) and the rest wait their turn. They keep going in the tray when you close the window.
+
+* **Direct Transfer** - Send files straight to the other device with a code or a link. They aren't stored on the server.
 
 * **Pause and Resume** - Pause an upload or a download and pick it up where it stopped, for as long as the server keeps it.
 
@@ -244,7 +246,19 @@ Nothing of what a check finds (an External IP, its country, its ISP) is written 
 
 ## Direct Transfer (P2P)
 
-The desktop app doesn't do direct transfers yet: **Download** takes links to uploads, and says so when it's given a direct transfer's code or link. If your server has **Direct Transfer (P2P)** enabled, you can use it from the server’s **Web UI** in your browser.
+On a server with **Direct Transfer (P2P)** enabled, the desktop app can send files straight to the other device. The server only helps the two find each other ([PRIVACY](../docs/PRIVACY.md#-direct-transfers)).
+
+1. **Choose Direct Transfer** from the **Upload Mode** menu beside an upload's **To**, or in **Bulk Edit** for several. **Standard** uploads to the server, as before.
+2. **Hit Start Transfer**, or **Upload All**, which starts each upload in its own mode. A server with accounts asks you to sign in, as for an upload.
+3. **Share the code or the link.** Each has a **Copy** button, and the link has a QR code. The recipient types the code on the server's home page, or opens the link. A code works once: if someone gets it wrong, a new one takes its place. Both go from the window once someone connects.
+4. **Keep the app open** until it says the recipient has the files. Closing the window leaves it going in the tray. Either device can pause.
+
+* **The mode can switch by itself.** Files over the server's upload limit switch to Direct Transfer, and an upload moved to a server without direct transfers goes back to Standard. The upload says so, and nothing is sent until you start it. With **Allow Fallback** on, an upload stays on Standard, as the next server may take it.
+* **A direct transfer has no time limit, download limit or fallback,** so its **Advanced Options** has only its files.
+* **Retry** gives a new code and a new link.
+* **It can't be held to a chosen network adapter:** with one chosen under **Settings**, in **Network**, a direct transfer won't start.
+
+The app can't receive a direct transfer yet: **Download** takes links to uploads, and says so when it's given a direct transfer's code or link. Open those in your browser.
 
 
 ## Development
@@ -303,7 +317,8 @@ These tests read the app's source rather than launching it, so they don't need a
 * **Signing in** ([`test/accounts.test.mjs`](test/accounts.test.mjs), [`test/sign-ins.test.mjs`](test/sign-ins.test.mjs)). The sign-ins' file is encrypted whole, holds only each one's server, token, expiry, role and name, goes with the last of them, and is never written without a keyring. A number goes to the transfer window and is kept nowhere, and the page is never given a token. Every upload waiting on a server shares one question, and an answer that comes after a sign-out, or after the server is removed, signs nobody in. An invite saves its server only once it's redeemed, its number is given to the page once, and nothing an admin's calls give is kept.
 * **Window security.** Every window the app makes itself, the transfer window, keeps `contextIsolation` on, `nodeIntegration` off and the sandbox on, as the main window (electron-kit's) does; Share with Dropgate makes none. The main window's page has a CSP too: only its own scripts, styles, fonts and images, and no request at all; nothing in it is inline.
 * **Several at once.** The main process's registry runs 3 transfers at once (or as many as **Transfers at once** says), uploads and downloads together, queues the rest in the order added and starts them as places free, gives a paused one no place (resumed with none free, it waits as queued; while its resume is asked of the server, it keeps its place), answers Restart Now's question while any runs, is paused or is queued, and starts nothing once the app is quitting. One that has ended keeps its link or its reason until it's removed, and takes no place. The window gets each transfer's names and sizes, never a path: a change of state at once, and progress at most 4 times a second.
-* **Direct transfers, under the window** (nothing on screen starts one yet). A direct transfer is in no place while it waits for the other device, and isn't queued; accepted, it runs even with every place taken, and counts in them; paused, it gives its place up; resumed on either device, it runs at once ([`test/transfers.test.mjs`](test/transfers.test.mjs)). Its link and code come from the transfer window in a message of their own, never with its progress, and are gone the moment a recipient is accepted; every message of one is checked both ways, and a direct one's is refused for a transfer through a server, and the reverse ([`test/channels.test.mjs`](test/channels.test.mjs)).
+* **Upload Mode, and a direct send's card** ([`test/upload-mode.test.mjs`](test/upload-mode.test.mjs)). When a server's check switches an upload's mode, and when it doesn't; the words for each step of a direct send; and its code and link, gone from the page once someone connects.
+* **Direct transfers, under the window.** A direct transfer is in no place while it waits for the other device, and isn't queued; accepted, it runs even with every place taken, and counts in them; paused, it gives its place up; resumed on either device, it runs at once ([`test/transfers.test.mjs`](test/transfers.test.mjs)). Its link and code come from the transfer window in a message of their own, never with its progress, and are gone the moment a recipient is accepted; every message of one is checked both ways, and a direct one's is refused for a transfer through a server, and the reverse ([`test/channels.test.mjs`](test/channels.test.mjs)).
 * **The transfer window's page** ([`test/transfer-page.test.mjs`](test/transfer-page.test.mjs)). The page's own script, on a stand-in for core: a transfer of any kind cancelled at any step from the moment the page hears of it ends cancelled, once, with nothing left going in core; and quitting tells a direct transfer's other device that the app closed, whatever its step.
 * **When the transfer window and the file service run.** On a stand-in Electron with its clock mocked: the transfer window closes 30 seconds after its last work ends, and not while any runs or it holds a finished upload's manage token (which it forgets as its upload is removed or deleted, or the app quits), and the file service with it; the transfer window gets its port to the file service once its page is ready, before any upload's work, and each upload's grants are revoked as it ends; quitting asks the transfer window to cancel everything, and waits 5 seconds for it at most.
 * **A finished upload's link** ([`test/link-copies.test.mjs`](test/link-copies.test.mjs)). It's said to be copied only if it was. One that couldn't be is copied as the window is next opened, or on Wayland at the first press in it that isn't a shortcut or a right-click; only the latest waits, and not once something else is copied.
