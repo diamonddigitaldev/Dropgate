@@ -135,7 +135,22 @@ test('every icon is level with the text beside it and can\'t be selected, and ev
     await look('Delete This Upload?');
     await window.keyboard.press('Escape');
 
+    // A direct send's card, with its code and its link.
+    const direct = madeUpFile('Straight across.zip', 20_000, 223);
+    desktop.secrets.addFiles([direct]);
+    await window.locator('#file-input').setInputFiles([desktop.addFile(direct)]);
+    const sending = uploadCard(window);
+    await expect(sending).toContainText('Straight across.zip');
+    await sending.getByRole('button', { name: /^Upload Mode: / }).click();
+    await sending.getByRole('menuitemradio', { name: 'Direct Transfer' }).click();
+    await cardButton(sending, 'Start Transfer').click();
+    const code = sending.getByRole('textbox', { name: 'Sharing code' });
+    await expect(code).toHaveValue(/./, { timeout: 15_000 });
+    desktop.secrets.addCode(await code.inputValue());
+    desktop.secrets.addLink(await uploadLink(window).inputValue());
+    await look('A direct send, waiting');
+
     // What was looked at, so that nothing above looked at nothing.
     expect([...seen]).toEqual(expect.arrayContaining(['settings', 'add', 'dns', 'group', 'person_add', 'link', 'admin_panel_settings', 'upload_file', 'tune', 'delete', 'check_circle', 'status dot',
-        'Move Up', 'Move Down', 'Copy Link', 'Show QR Code']));
+        'Move Up', 'Move Down', 'Copy Link', 'Show QR Code', 'Copy Code']));
 });

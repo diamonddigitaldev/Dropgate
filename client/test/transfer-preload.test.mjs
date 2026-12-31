@@ -140,10 +140,11 @@ test('the window runs no core and makes no request: core, and every server check
     const renderer = readSource('renderer.js');
     const index = readSource('index.html');
     const links = readSource('links.js');
-    assert.deepEqual(renderer.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]), ['./links.js'], 'renderer.js imports only the link boxes');
-    assert.doesNotMatch(renderer + links, /\bimport\(/);
-    assert.doesNotMatch(links, /^\s*import\b/m, 'links.js imports nothing');
-    assert.doesNotMatch(renderer + links + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+    const direct = readSource('direct-send.js');
+    assert.deepEqual(renderer.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]), ['./direct-send.js', './links.js'], 'renderer.js imports only a direct send\'s card and the link boxes');
+    assert.doesNotMatch(renderer + direct + links, /\bimport\(/);
+    for (const [name, source] of Object.entries({ 'links.js': links, 'direct-send.js': direct })) assert.doesNotMatch(source, /^\s*import\b/m, `${name} imports nothing`);
+    assert.doesNotMatch(renderer + direct + links + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     assert.doesNotMatch(main, /\bnet\.(?:request|fetch)\(|require\('(?:node:)?https?'\)/, 'main asks no server anything (the kit\'s updater is the kit\'s)');
 });
 

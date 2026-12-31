@@ -26,7 +26,7 @@ const IPC = Object.freeze({
     WINDOW_READY: 'window:ready',               // () the page has set itself up; main sends it a question waiting for it then (transfer:ask-insecure)
     FILES_ADD: 'files:add',                     // (paths) dropped, picked or opened files' paths -> { files: [{ handle, name, size }], folders }
     FILE_REVOKE: 'file:revoke',                 // (handle) the page is done with it
-    SERVER_CHECK: 'server:check',               // (url) -> { ok: true, baseUrl, serverVersion, serverInfo, dgup } | { ok: false, code, message }, an address not saved (Add Server's Check), asked of the server by the transfer window; kept nowhere
+    SERVER_CHECK: 'server:check',               // (url) -> { ok: true, baseUrl, serverVersion, serverInfo, dgup, dgdtp } | { ok: false, code, message }, an address not saved (Add Server's Check), asked of the server by the transfer window; kept nowhere
     // The saved servers: each answers the list as it is now, { servers, defaultServer, checks }, checks being what each one's
     // last check this run found, by its ID (main's memory only), and who is signed in to each (below).
     SERVER_ADD: 'server:add',                   // ({ url, plainHttpAccepted?, invite? }) -> { check, server?, number?, refused?, ...list }: the server checked (by the transfer window), and saved once it answers as a Dropgate server (one saved already is given back); one on plain HTTP only with plainHttpAccepted: true; with an invite's secret, only once that's redeemed: number is the new account's, to show once, or refused ({ message, code, retryAfterMs? }) why not
@@ -58,6 +58,7 @@ const IPC = Object.freeze({
     TRANSFERS_LIST: 'transfers:list',           // () -> every transfer in main's registry, as transfer:changed draws it, as the page sets itself up
     UPLOAD_FINISHED: 'upload:finished',         // ({ status: 'error', error }) an upload the page stopped before it started (no server, the warning declined)
     LINK_COPY: 'link:copy',                     // (link) copy it, kept out of the clipboard's history and sync
+    CODE_COPY: 'code:copy',                     // (code) a direct transfer's, copied the same way
     NETWORK_WATCH: 'network:watch',             // ({ on }) -> the network's state: Settings > Network is shown or not; while it is, the network service runs, and the adapters it lists reach the page
     NETWORK_SET_INTERFACE: 'network:set-interface', // ({ name }) -> the network's state: the adapter to hold every connection to, a name the network service lists now, or null for any; anything else is refused
     NETWORK_CHECK_IP: 'network:check-ip',       // () -> the network's state: Check Again, the External IP asked for now, its answer pushed

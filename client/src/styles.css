@@ -144,11 +144,28 @@ textarea,
     font-variant-numeric: tabular-nums;
 }
 
-/* A finished upload's link, on its card: selectable, in the mono face. */
+/* A finished upload's link or a direct send's, on its card: selectable, in the mono face. */
 .input-group-sm > .card-link {
     font-size: 0.75rem;
     padding: 0.15rem 0.45rem;
     font-family: var(--bs-font-monospace);
+}
+
+/* What a direct send gives out while it waits: its code, large in thin
+   letters as on the web pages, and a line about it. The line is also why an
+   upload was turned back to Standard. */
+.share-code > .form-control {
+    padding-block: 0.3rem;
+    font-family: var(--bs-font-monospace);
+    font-size: 1.1rem;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    text-align: center;
+}
+
+.share-note {
+    font-size: 0.78rem;
+    color: var(--bs-secondary-color);
 }
 
 /* ── The QR code popup ───────────────────────────────────────────────────── */
@@ -324,6 +341,11 @@ textarea,
     margin-bottom: 0.3rem;
 }
 
+/* What only an upload to a server has, laid out as if each part were the dialog's own. */
+.options-hosted:not([hidden]) {
+    display: contents;
+}
+
 /* What it's for: the kind's glyph, then the name, cut off with an ellipsis. */
 .options-for {
     display: flex;
@@ -476,6 +498,10 @@ textarea,
 /* As tall as the box and the buttons beside it. */
 .input-group > .number-box + .icon-btn {
     width: calc(1.15rem * 1.5 + 0.75rem + 2px);
+}
+
+.share-code > .icon-btn {
+    width: calc(1.1rem * 1.5 + 0.6rem + 2px);
 }
 
 .icon-btn .material-icons-round {

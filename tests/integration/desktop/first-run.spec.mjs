@@ -85,14 +85,15 @@ test('with no server, Upload says to add one; an upload waits with no To, says N
     await expect(window.locator('#action-bar .kit-action-summary')).toHaveText('2 Uploads');
 });
 
-test('on a server whose check says it takes no uploads, Upload and Upload All are greyed out and its status says why; one allowing fallback can still go', async ({ desktop }) => {
+test('on a server whose check says it takes no uploads, direct ones neither, Upload and Upload All are greyed out and its status says why; one allowing fallback can still go', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    // The server says uploads are off, to every window of this run.
+    // The server says uploads and direct transfers are off, to every window of this run: with direct ones on, an upload would become one.
     await app.app.context().route(`${desktop.serverUrl}/api/info`, async (route) => {
         const response = await route.fetch();
         const info = await response.json();
         info.capabilities.upload.enabled = false;
+        info.capabilities.p2p = { enabled: false };
         await route.fulfill({ response, json: info });
     });
     await desktop.setUp(window);

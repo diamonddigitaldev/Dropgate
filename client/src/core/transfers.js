@@ -112,7 +112,7 @@ class Transfers {
         const offered = fields.offered === true;
         const card = {
             id: randomUUID(), ...DIRECT_FRESH, ...fields, kind, state: offered ? 'sharing' : kind === 'download' && !fields.direct ? 'reading' : 'waiting', started: offered, snapshot: null,
-            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard' }),
+            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard', switched: null, putBack: false }),
         };
         this.#cards.set(card.id, card);
         this.changed(card);
@@ -402,7 +402,10 @@ class Transfers {
             return true;
         });
         card.files.push(...fresh);
-        if (fresh.length > 0) this.changed(card);
+        if (fresh.length > 0) {
+            card.putBack = false;
+            this.changed(card);
+        }
         return { added: fresh.length, skipped: files.length - fresh.length };
     }
 
@@ -421,8 +424,14 @@ class Transfers {
         if (lifetime) card.options.lifetime = { value: lifetime.value, unit: lifetime.unit };
         if (maxDownloads !== undefined) card.options.maxDownloads = maxDownloads;
         if (allowFallback !== undefined) card.options.allowFallback = allowFallback;
-        if (mode) card.mode = mode;
-        if (files) card.files = files.map((index) => card.files[index]);
+        if (files) {
+            if (files.length !== card.files.length) card.putBack = false;
+            card.files = files.map((index) => card.files[index]);
+        }
+        if (mode) {
+            // Standard by hand stays, over the limit too, with these files on this server: its Allow Fallback can then be turned on.
+            Object.assign(card, { mode, switched: null, putBack: mode === 'standard' });
+        }
         this.changed(card);
         return card;
     }
@@ -442,8 +451,26 @@ class Transfers {
         card.savedServer = { ...savedServer };
         card.server = null;
         card.options = { ...card.options, lifetime: { value: lifetime.value, unit: lifetime.unit }, maxDownloads, allowFallback };
+        card.switched = null;
+        card.putBack = false;
         this.changed(card);
         return card;
+    }
+
+    /**
+     * Each window's upload waiting whose server can't take it in its mode, as
+     * its last check found it, takes the other, and keeps why. A share, or one
+     * the window is being asked about, keeps its own.
+     * @param {(card: any) => { mode: 'standard' | 'direct', why: 'no-direct' | 'over-limit' | null } | null} insteadOf - servers.js' modeInstead(), by each one's server's check.
+     */
+    switchModes(insteadOf) {
+        for (const card of this.#cards.values()) {
+            if (card.kind !== 'upload' || card.state !== 'waiting' || card.owner === null || card.ask) continue;
+            const instead = insteadOf(card);
+            if (!instead) continue;
+            Object.assign(card, { mode: instead.mode, switched: instead.why });
+            this.changed(card);
+        }
     }
 
     /**
@@ -474,7 +501,7 @@ class Transfers {
     moveTo(id, { savedServer, server, options, from }) {
         const card = this.#cards.get(id);
         if (!card || card.kind !== 'upload' || card.state !== 'running') return null;
-        Object.assign(card, { savedServer: { ...savedServer }, server: { ...server }, options: { ...card.options, ...options }, snapshot: null });
+        Object.assign(card, { savedServer: { ...savedServer }, server: { ...server }, options: { ...card.options, ...options }, snapshot: null, putBack: false });
         card.movedFrom ??= { ...from };
         this.changed(card);
         this.startOne(card);
@@ -670,6 +697,10 @@ function view(card) {
             asking: Boolean(card.ask),
             // How it goes, and while a direct one waits for its recipient, what to give them.
             mode: card.mode,
+            // Why it was switched to that mode by itself, or null when it wasn't.
+            switched: card.switched,
+            // Whether it's Standard by hand, which being over the upload limit doesn't switch.
+            putBack: card.putBack,
             share: card.gives ? { link: card.gives.link, code: card.gives.code, codeState: card.gives.codeState, lastTry: card.gives.lastTry } : null,
             signingIn: card.signingIn === true,
         } : {}),

@@ -296,7 +296,7 @@ test('every icon is hidden from screen readers, and every icon-only button has a
     }
     // The cards' Remove and Advanced Options are the kit's, named by it; the page's own controls on a card are named here.
     assert.match(renderer, /select\.setAttribute\('aria-label', 'Upload to'\)/);
-    assert.match(renderer, /link\.setAttribute\('aria-label', 'Link'\)/);
+    assert.match(renderer, /copyBox\('', 'Link', 'Copy Link'/);
 });
 
 test('the copy is the house\'s: Title Case buttons and titles, sentence case labels and status, one-character ellipses', () => {

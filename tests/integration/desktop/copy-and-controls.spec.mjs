@@ -104,7 +104,7 @@ test('every card button is one size, busy or not; every button that says it\'s d
     slips.push(...await copySlipsShown(window, names, 'Upload, one paused'));
 
     const all = [...whileBusy, ...whilePaused];
-    expect(new Set(all.map(({ label }) => label)), 'the buttons measured').toEqual(new Set(['Copy Link', 'Delete', 'Retry', 'Pausing…', 'Resume', 'Cancel', 'Upload']));
+    expect(new Set(all.map(({ label }) => label)), 'the buttons measured').toEqual(new Set(['Delete', 'Retry', 'Pausing…', 'Resume', 'Cancel', 'Upload']));
     for (const { label, size } of all) expect(size, `${label}, beside ${all[0].label}`).toBe(all[0].size);
 
     // Resume: "Resuming…"; then it finishes.

@@ -129,6 +129,7 @@ describe("Dropgate 3's PeerJS signalling, gone", () => {
 
             test("PeerJS's script is gone, and nothing at startup names PeerJS", async () => {
                 assert.equal((await fetch(`${server.baseUrl}/vendor/peerjs/peerjs.min.js`)).status, 404);
+                await firstStartupLogged(server);
                 assert.deepEqual(ownLines(server.output).filter((line) => /peer(js|server)/i.test(line)), []);
             });
         });
@@ -233,6 +234,8 @@ test('the next start finds nothing left and logs nothing about it; at NONE, the 
     await firstStartupLogged(server);
     const quiet = server.mark();
     await server.restart({ env: { LOG_LEVEL: 'NONE' } });
+    // At NONE there's no line to wait for, so the run is stopped, and all it wrote read.
+    await server.quit();
     // The run before, stopped by the restart, can still be writing its own last line.
     const { stdout, stderr } = server.since(quiet);
     const written = (stdout + stderr).split(/\r?\n/).filter((l) => l && !/\[INFO\] Dropgate Server is shutting down\.\.\.$/.test(l));

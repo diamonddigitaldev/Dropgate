@@ -44,6 +44,7 @@ const FOUND = {
     ok: true, baseUrl: 'https://dropgate.test', serverVersion: '4.0.0',
     serverInfo: { name: 'Example Drop', version: '4.0.0', capabilities: { upload: { enabled: true, e2ee: true, maxLifetimeHours: 6, maxFileDownloads: 5 } } },
     dgup: { compatible: true, message: 'Compatible.' },
+    dgdtp: { compatible: true, message: 'Compatible.' },
 };
 /** A folder the window chose with the system's picker, by the ID main made for it. */
 const CHOSEN = randomUUID();
@@ -86,6 +87,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         state: () => ({ connection: { on: networkHost.on } }),
         refusal: () => networkHost.refused,
         checkAgain: record('network.checkAgain', { answered: true }),
+        setInterface: async () => networkHost.state(),
     });
 
     const { answerWindowChannels } = main.load('../src/window-channels.js');
@@ -98,6 +100,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         accounts,
         host: () => transferHost,
         network: () => networkHost,
+        adapterChosen: () => networkHost.chosen === true,
         windowReady: record('windowReady'),
         start: record('start'),
         pause: record('pause', Promise.resolve({})),
@@ -107,6 +110,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         busy: record('busy', false),
         failed: record('failed'),
         copyLink: record('copyLink', Promise.resolve()),
+        copyCode: record('copyCode', Promise.resolve()),
         numberShown: () => accounts.numberShown(),
         copyNumber: record('copyNumber', Promise.resolve()),
         addDownload: record('addDownload', { id: randomUUID() }),
@@ -287,6 +291,8 @@ test('transfer:add-upload takes handles this window holds, and nothing else: its
         deletable: false,
         // A direct one's, unused here.
         mode: 'standard',
+        switched: null,
+        putBack: false,
         offered: false,
         accepted: false,
         gives: null,
@@ -881,7 +887,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
         step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
-        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', share: null, signingIn: false,
+        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, share: null, signingIn: false,
     }]);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(path.basename(folder)), 'no folder in what the window gets');
 });
@@ -901,6 +907,83 @@ test('link:copy takes a link to the web, and upload:finished why an upload never
     await setup.main.invoke(IPC.LINK_COPY, page, 'https://dropgate.test/abc#key');
     await setup.main.invoke(IPC.UPLOAD_FINISHED, page, { status: 'error', error: 'No files selected.' });
     assert.deepEqual(setup.work.slice(-2), [['copyLink', 'https://dropgate.test/abc#key'], ['failed', { status: 'error', error: 'No files selected.' }]]);
+});
+
+test('code:copy takes a code as its card shows it, and nothing else', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.CODE_COPY, page, [[], [42], ['ABCD1234'], ['abcd-1234'], ['ABCI-1234'], ['ABCD-12345'], [' ABCD-1234'], [{ code: 'ABCD-1234' }]], /Expected a code\./);
+    await setup.main.invoke(IPC.CODE_COPY, page, 'ABCD-1234');
+    assert.deepEqual(setup.work.at(-1), ['copyCode', 'ABCD-1234']);
+});
+
+test('an upload takes the other mode as it\'s added, given files, moved or given options its server can\'t take, and one switched since its Upload was pressed isn\'t started', async () => {
+    const [both, hostedOnly, directOnly] = ['https://both.test', 'https://hosted.test', 'https://direct.test'].map((url) => saved({ url }));
+    const setup = setUp({ settings: { servers: [both, hostedOnly, directOnly], defaultServer: directOnly.id } });
+    const found = (upload, p2p) => ({ ...FOUND, serverInfo: { ...FOUND.serverInfo, capabilities: { upload: { ...FOUND.serverInfo.capabilities.upload, maxSizeMB: 1, ...upload }, p2p: { enabled: true, ...p2p } } } });
+    setup.checks.set(both.id, found({}, {}));
+    setup.checks.set(hostedOnly.id, found({}, { enabled: false }));
+    setup.checks.set(directOnly.id, found({ enabled: false }, {}));
+    const page = setup.main.windowPage();
+    const { files: [small] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
+    const big = path.join(folder, 'Big é.bin');
+    fs.writeFileSync(big, Buffer.alloc(1024 * 1024 + 1));
+    const { files: [large] } = await setup.main.invoke(IPC.FILES_ADD, page, [big]);
+    const { id } = await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [small.handle] });
+    const now = () => [setup.transfers.get(id).mode, setup.transfers.get(id).switched];
+    const set = (options) => setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id, options });
+    assert.deepEqual(now(), ['direct', null], 'its server takes only direct ones');
+    await set({ server: hostedOnly.id });
+    assert.deepEqual(now(), ['standard', 'no-direct']);
+    await set({ mode: 'direct' });
+    assert.deepEqual(now(), ['standard', 'no-direct'], 'chosen where it can\'t be');
+    await set({ server: both.id });
+    assert.deepEqual(now(), ['standard', null]);
+    await set({ allowFallback: true });
+    await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
+    assert.deepEqual(now(), ['standard', null], 'over the limit, with Allow Fallback on');
+    await set({ allowFallback: false });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Put back by hand, it stays, so its own Allow Fallback can be turned on.
+    await set({ mode: 'standard' });
+    assert.deepEqual(now(), ['standard', null]);
+    await set({ maxDownloads: 1 });
+    assert.deepEqual(now(), ['standard', null]);
+    // With other files it's as new.
+    await set({ files: [0, 1] });
+    assert.deepEqual(now(), ['standard', null], 'the same files');
+    const another = path.join(folder, 'Another é.bin');
+    fs.writeFileSync(another, 'More');
+    const { files: [more] } = await setup.main.invoke(IPC.FILES_ADD, page, [another]);
+    await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [more.handle] });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Direct by hand, one press puts it back too, and a new check leaves it.
+    await set({ mode: 'direct' });
+    assert.deepEqual(now(), ['direct', null]);
+    await set({ mode: 'standard' });
+    await set({ maxDownloads: 1 });
+    assert.deepEqual(now(), ['standard', null], 'chosen direct, then standard once');
+    // Moved, it's as new too; but never switched with an adapter chosen, which no direct one can use, until there's none.
+    setup.networkHost.chosen = true;
+    await set({ server: hostedOnly.id });
+    await set({ server: both.id });
+    assert.deepEqual(now(), ['standard', null]);
+    setup.networkHost.chosen = false;
+    await setup.main.invoke(IPC.NETWORK_SET_INTERFACE, page, { name: null });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Small ones, chosen direct and then standard by hand, are still switched once they're over it.
+    await set({ files: [0] });
+    await set({ mode: 'standard' });
+    assert.deepEqual(now(), ['standard', null]);
+    await set({ mode: 'direct' });
+    await set({ mode: 'standard' });
+    await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // The page pressed Upload on a standard one, giving its word on encryption.
+    await assert.rejects(setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true }), /Expected no word on encryption for a direct transfer\./);
+    assert.equal(setup.transfers.get(id).state, 'waiting');
+    await set({ files: [0] });
+    assert.deepEqual(now(), ['direct', 'over-limit'], 'fitting again doesn\'t switch it back');
 });
 
 test('the transfer window\'s channels take its own page only, an upload running there, and core\'s shapes, with safe numbers', async () => {

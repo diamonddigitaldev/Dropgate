@@ -123,10 +123,9 @@ export async function startServer({ env = {}, clock = false, requests = false, r
         return answered;
     };
     const kill = async () => {
-        if (!run.exited) {
-            run.child.kill();
-            await once(run.child, 'exit');
-        }
+        if (!run.exited) run.child.kill();
+        // Closed, not only exited: by then everything it wrote is in the output.
+        await run.closed;
     };
     const stop = async () => {
         await kill();
@@ -290,6 +289,8 @@ export async function startServer({ env = {}, clock = false, requests = false, r
             await start();
             server.baseUrl = `http://127.0.0.1:${run.port}`;
         },
+        /** Stops the server and keeps its folder, for restart(). Everything it wrote is in the output by then. */
+        quit: kill,
         /**
          * Runs `node server.js <args>` beside the running server, with its settings, as `docker exec` would.
          * @param {string[]} args

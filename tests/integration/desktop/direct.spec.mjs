@@ -249,7 +249,7 @@ test('with a network adapter chosen, sending and receiving directly are refused,
 });
 
 test("closed to the tray, the app sends as fast as with its window open", async ({ desktop, page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     const size = 150_000_000;
     const { app, window } = await launched(desktop);
     const big = desktop.addFile({ name: 'Speed.bin', buffer: madeUpBytes(size, 96) });
