@@ -358,6 +358,12 @@ function answerWindowChannels(main) {
                 upload.fallFrom = can.reason;
             }
         }
+        // A share the window was asked about goes as the share decided, but encrypted if its server was found to encrypt since.
+        for (const id of ids) {
+            const upload = transfers.get(id);
+            const server = upload.ask && !targets.has(id) ? servers.get(upload.savedServer?.id) : null;
+            if (server && encryptsBy(checks.get(server.id), server)) upload.options = { ...upload.options, encrypt: true };
+        }
         for (const id of ids) main.start(id, transfers.get(id).server);
         const unsaid = encrypt !== undefined && asked.some((id) => turned(id) && !transfers.get(id).switched && uploadsOff(checks.get(transfers.get(id).savedServer?.id)));
         return unsaid ? { message: 'File uploads are disabled on this server.' } : null;

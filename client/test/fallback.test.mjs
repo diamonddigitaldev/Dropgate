@@ -327,6 +327,25 @@ test('Upload takes "not encrypted" only for a server found to take uploads and h
     assert.deepEqual([started.at(-1)[0], transfers.get(better).options.encrypt], [better, true]);
 });
 
+test('a share the window was asked about goes as it was asked, but encrypted if its server was found to encrypt since', async () => {
+    const one = saved({ url: 'https://one.test' });
+    const { main, page, transfers, checks, started } = channels({ servers: [one] });
+    const share = () => {
+        const card = transfers.add({
+            owner: null, share: {}, files: [{ path: FILE, name: 'Shared.bin', size: 1000 }], savedServer: { id: one.id, name: 'One', host: 'one.test' },
+            options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, allowFallback: false, encrypt: false },
+        });
+        card.ask = { owner: page.sender.id, sent: true };
+        return card.id;
+    };
+    for (const [check, encrypt] of [[found('https://one.test', { e2ee: false }), false], [{ ok: false, message: "The server couldn't be reached." }, false], [found('https://one.test'), true]]) {
+        checks.set(one.id, check);
+        const id = share();
+        await main.invoke(IPC.TRANSFER_START, page, { ids: [id] });
+        assert.deepEqual([started.at(-1)[0], transfers.get(id).options.encrypt], [id, encrypt]);
+    }
+});
+
 test('Upload, on a server whose limits an upload is outside: one that allows fallback moves on; within them, it starts there', async () => {
     const one = saved({ lifetime: { value: 3, unit: 'days' } });
     const setup = channels({ servers: [one, saved({ url: 'https://two.test' })], checks: { [one.id]: found('https://one.test') } });
