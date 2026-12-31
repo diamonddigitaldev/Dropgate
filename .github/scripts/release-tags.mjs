@@ -22,7 +22,8 @@
 // that release's check fails until it's gone, and can then be re-run.
 //
 //   node .github/scripts/release-tags.mjs image-tags <version>     the image's tags, its version first (with
-//                                                                  --published, only if it's a published release)
+//                                                                  --published, only if it's a published release,
+//                                                                  and none that a newer image on Docker Hub has)
 //   node .github/scripts/release-tags.mjs on-docker-hub <version>  whether its image is there: yes or no
 //   node .github/scripts/release-tags.mjs npm-tag <version>        the tag to stage core with
 //   node .github/scripts/release-tags.mjs npm-after <version>      the commands to run once it's approved
@@ -133,13 +134,25 @@ export function tagsForImage(version, released) {
     return [version, ...Object.keys(targets).filter((tag) => targets[tag] === version)];
 }
 
+/**
+ * The same for a published release, going by Docker Hub's images too. So running
+ * an old release again can't move a tag back when a newer one was withdrawn.
+ * check then says where each tag should point, and that's done by hand.
+ * @param {string} version
+ */
+export async function tagsToPublish(version) {
+    const released = (await readReleases()).map((r) => r.version);
+    if (!released.includes(version)) throw new Error(`${version} isn't a published release.`);
+    return tagsForImage(version, [...released, ...(await readDockerHub()).keys()]);
+}
+
 /** The tag for a version's own kind. */
 const kindOf = (version) => (isStable(version) ? 'latest' : isForBeta(version) ? 'beta' : 'alpha');
 
 /**
  * The one tag to stage a version of core with: its own kind's.
  * @param {string} version
- * @param {string[]} onNpm Every published release that's on npm
+ * @param {string[]} onNpm The versions on npm to go by
  */
 export function npmTag(version, onNpm) {
     if (!parse(version)) throw new Error(`"${version}" isn't a version.`);
@@ -149,12 +162,29 @@ export function npmTag(version, onNpm) {
     return tag;
 }
 
-/** The commands that are left once core has been staged, approved and published with its own tag. */
+/**
+ * The same, going by every version on npm. So running an old release again can't
+ * stage it with a tag that a newer one has, even when that one was withdrawn.
+ * @param {string} version
+ */
+export async function npmTagToStage(version) {
+    return npmTag(version, (await readNpm()).versions);
+}
+
+/**
+ * The commands that are left once core has been staged, approved and published
+ * with its own tag. They only point tags at this version, or end next: check
+ * names any other that's wrong.
+ * @param {string} version
+ * @param {Record<string, string>} tags
+ * @param {string[]} onNpm Every version on npm
+ */
 export function commandsAfter(version, tags, onNpm) {
     const versions = [...new Set([...onNpm, version])];
-    // Only the tags above: check names any other, and a release never removes one.
-    const own = Object.fromEntries(Object.entries(tags).filter(([tag]) => tag in channelTags([])));
-    return wrongNpmTags({ ...own, [npmTag(version, onNpm)]: version }, versions).map(({ fix }) => fix);
+    const now = { ...tags, [npmTag(version, onNpm)]: version };
+    // A tag that belongs to another version is taken as right.
+    const own = Object.entries(channelTags(versions)).map(([tag, want]) => [tag, want === version || want === null ? now[tag] : want]);
+    return wrongNpmTags(Object.fromEntries(own), versions).map(({ fix }) => fix);
 }
 
 function wrongNpmTags(tags, versions) {
@@ -359,18 +389,16 @@ if (import.meta.main) {
     const { positionals, values } = parseArgs({ allowPositionals: true, options: { released: { type: 'string' }, published: { type: 'boolean' } } });
     const [command, argument] = positionals;
     if (command === 'image-tags') {
-        const released = (await readReleases()).map((r) => r.version);
-        if (values.published && !released.includes(argument)) throw new Error(`${argument} isn't a published release.`);
-        console.log(tagsForImage(argument, released).join('\n'));
+        const tags = values.published ? await tagsToPublish(argument) : tagsForImage(argument, (await readReleases()).map((r) => r.version));
+        console.log(tags.join('\n'));
     } else if (command === 'on-docker-hub') {
         if (!parse(argument)) throw new Error(`"${argument}" isn't a version.`);
         console.log(await read(`https://hub.docker.com/v2/repositories/${IMAGE}/tags/${argument}`) ? 'yes' : 'no');
     } else if (command === 'npm-tag') {
-        const [{ versions }, releases] = await Promise.all([readNpm(), readReleases()]);
-        console.log(npmTag(argument, onlyReleased(versions, releases)));
+        console.log(await npmTagToStage(argument));
     } else if (command === 'npm-after') {
-        const [{ versions, tags }, releases] = await Promise.all([readNpm(), readReleases()]);
-        console.log(commandsAfter(argument, tags, onlyReleased(versions, releases)).join('\n'));
+        const { versions, tags } = await readNpm();
+        console.log(commandsAfter(argument, tags, versions).join('\n'));
     } else if (command === 'check' && (argument === undefined || Object.hasOwn(REGISTRIES, argument))) {
         const right = await check(argument ? [argument] : Object.keys(REGISTRIES), { justReleased: values.released, wait: values.released ? 5 * 60_000 : 0 });
         process.exitCode = right ? 0 : 1;

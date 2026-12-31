@@ -4,7 +4,7 @@
 //   node --test ".github/scripts/*.test.mjs"
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, tagsForImage } from './release-tags.mjs';
+import { channelTags, check, checkImage, checkNpm, commandsAfter, imageTags, npmTag, npmTagToStage, tagsForImage, tagsToPublish } from './release-tags.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-29T12:00:00Z');
@@ -183,12 +183,16 @@ test('core is staged with its own kind\'s tag, and refused when that belongs to 
     assert.throws(() => npmTag('4.0.0-alpha.5', [...RELEASED, '4.0.0-beta.1']), /alpha belongs to 4\.0\.0-beta\.1/);
 });
 
-test('once core is approved, the commands move every other tag that\'s behind, and only those', () => {
+test('once core is approved, the commands move the other tags that are now its own, and no others', () => {
+    // beta isn't there, and isn't this version's: check names it.
     const today = { latest: '3.0.14', next: '4.0.0-alpha.4' };
-    assert.deepEqual(commandsAfter('4.0.0-alpha.5', today, RELEASED), [
-        'npm dist-tag add @dropgate/core@3.0.14 beta',
-        'npm dist-tag add @dropgate/core@4.0.0-alpha.5 next',
-    ]);
+    assert.deepEqual(commandsAfter('4.0.0-alpha.5', today, RELEASED), ['npm dist-tag add @dropgate/core@4.0.0-alpha.5 next']);
+    // 3.0.15 is on npm, with its tags, before its release is published.
+    const early = { latest: '3.0.15', beta: '3.0.15', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
+    assert.deepEqual(commandsAfter('4.0.0-alpha.5', early, [...RELEASED, '3.0.15']), ['npm dist-tag add @dropgate/core@4.0.0-alpha.5 next']);
+    // 4.0.0-alpha.5 is on npm, and its release was withdrawn.
+    const withdrawn = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.5', next: '4.0.0-alpha.5' };
+    assert.deepEqual(commandsAfter('3.0.15', withdrawn, [...RELEASED, '4.0.0-alpha.5']), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
     const right = { latest: '3.0.14', beta: '3.0.14', alpha: '4.0.0-alpha.4', next: '4.0.0-alpha.4' };
     assert.deepEqual(commandsAfter('3.0.15', { ...right, v2: '2.2.1' }, RELEASED), ['npm dist-tag add @dropgate/core@3.0.15 beta']);
     assert.deepEqual(commandsAfter('4.0.0', right, RELEASED), [
@@ -234,18 +238,23 @@ test('the check finds each of npm\'s tags that\'s wrong, and a release npm doesn
     assert.deepEqual(onNpm(right, RELEASED, staged), { problems: [], waiting: ['4.0.0-alpha.5'], replaced: [] });
 });
 
-/** Runs check() against made-up answers from GitHub, Docker Hub and npm. */
-async function runCheck(t, answers, which = ['image', 'npm'], options) {
-    const lines = [];
-    t.mock.method(console, 'log', (line) => lines.push(line));
+/** Has GitHub, Docker Hub and npm give made-up answers. */
+function mockFetch(t, answers) {
     t.mock.method(globalThis, 'fetch', async (url) => {
         const { status = 200, body } = answers(new URL(url));
         return new Response(JSON.stringify(body), { status });
     });
+}
+
+/** Runs check() against made-up answers. */
+async function runCheck(t, answers, which = ['image', 'npm'], options) {
+    const lines = [];
+    t.mock.method(console, 'log', (line) => lines.push(line));
+    mockFetch(t, answers);
     return { right: await check(which, options), lines };
 }
 
-function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), drafts = [] } = {}) {
+function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), npmVersions = RELEASED, drafts = [] } = {}) {
     const github = [
         ...RELEASED.map((v) => ({ tag_name: v, draft: false, published_at: new Date(NOW - 30 * DAY).toISOString() })),
         ...drafts.map((v) => ({ tag_name: v, draft: true, published_at: null })),
@@ -254,7 +263,7 @@ function answers({ hubTags = hub(RELEASED), npmTags = channelTags(RELEASED), dra
     const results = [...hubTags].map(([name, { digest, pushed }]) => ({ name, digest, tag_last_pushed: new Date(pushed).toISOString() }));
     return (url) => {
         if (url.host === 'api.github.com') return { body: github };
-        if (url.host === 'registry.npmjs.org') return { body: { versions: Object.fromEntries(RELEASED.map((v) => [v, {}])), 'dist-tags': npmTags } };
+        if (url.host === 'registry.npmjs.org') return { body: { versions: Object.fromEntries(npmVersions.map((v) => [v, {}])), 'dist-tags': npmTags } };
         // Two pages, so the check has to follow the first to the second.
         if (url.searchParams.get('page') === '2') return { body: { next: null, results: results.slice(5) } };
         return { body: { next: `${url}&page=2`, results: results.slice(0, 5) } };
@@ -289,4 +298,29 @@ test('the whole check stops when it can\'t read something, rather than pass', as
         t.mock.restoreAll();
     }
     await assert.rejects(runCheck(t, good, ['image'], { justReleased: '9.9.9' }), /9\.9\.9 isn't a published release/);
+});
+
+test('running an old release again moves no tag back, even when a newer one was withdrawn', async (t) => {
+    // 3.0.14 is the newest release, with its tags.
+    mockFetch(t, answers());
+    assert.deepEqual((await tagsToPublish('3.0.14')).sort(), ['3', '3.0', '3.0.14', 'beta', 'latest']);
+    assert.deepEqual(await tagsToPublish('3.0.13'), ['3.0.13']);
+    await assert.rejects(tagsToPublish('3.0.15'), /3\.0\.15 isn't a published release/);
+    t.mock.restoreAll();
+    // 3.0.15 was withdrawn, and its image is still there.
+    mockFetch(t, answers({ hubTags: hub([...RELEASED, '3.0.15']) }));
+    assert.deepEqual(await tagsToPublish('3.0.14'), ['3.0.14']);
+});
+
+test('core is staged by every version on npm, even one whose release was withdrawn', async (t) => {
+    // The 4.0.0 alphas are on npm, and neither line's next release is.
+    mockFetch(t, answers());
+    assert.equal(await npmTagToStage('3.0.15'), 'latest');
+    assert.equal(await npmTagToStage('4.0.0-alpha.5'), 'alpha');
+    t.mock.restoreAll();
+    // 4.0.0-alpha.6 is on npm, and isn't a published release any more.
+    mockFetch(t, answers({ npmVersions: [...RELEASED, '4.0.0-alpha.6'] }));
+    await assert.rejects(npmTagToStage('4.0.0-alpha.5'), /alpha belongs to 4\.0\.0-alpha\.6/);
+    assert.equal(await npmTagToStage('4.0.0-alpha.7'), 'alpha');
+    assert.equal(await npmTagToStage('3.0.15'), 'latest');
 });
