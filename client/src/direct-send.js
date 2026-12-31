@@ -72,7 +72,7 @@ export function directStatus(view, { timeLeft, timeAt }) {
  * @param {object} parts - The page's own, each with its value to set (input).
  * @param {{ group: HTMLElement, input: HTMLInputElement }} parts.code
  * @param {{ group: HTMLElement, input: HTMLInputElement, closeQr: () => void }} parts.link
- * @param {(text: string) => void} parts.say - Have a screen reader say the line about the code.
+ * @param {(text: string, before: string) => void} parts.say - Have a screen reader say the line about the code, in place of the one before.
  * @param {() => void} again - Draw the card again: the line about the code has something new to say.
  * @returns {(view: any) => HTMLElement[]} The rows to show under a card's status, for the upload as it is now.
  */
@@ -89,6 +89,14 @@ export function shareRows({ code: codeBox, link: linkBox, say }, again) {
         last.noCode = false;
     };
 
+    /** The line about the code, set only as it changes, so it's read out once. */
+    const tell = (says) => {
+        const before = note.textContent;
+        if (says === before) return;
+        note.textContent = says;
+        say(says, before);
+    };
+
     return (view) => {
         const { share, status } = view;
         if (view.state !== 'sharing' || !share || !['waiting', 'connecting'].includes(status)) {
@@ -98,6 +106,7 @@ export function shareRows({ code: codeBox, link: linkBox, say }, again) {
             codeBox.input.value = '';
             linkBox.input.value = '';
             linkBox.closeQr();
+            tell('');
             return [];
         }
         const { code, codeState, lastTry } = share;
@@ -113,12 +122,8 @@ export function shareRows({ code: codeBox, link: linkBox, say }, again) {
             again();
         }, NO_CODE_AFTER_MS);
 
-        // Its line, only as it changes, so it's read out once.
         const says = !waiting ? '' : code ? last.note : last.noCode ? NO_CODE : '';
-        if (note.textContent !== says) {
-            note.textContent = says;
-            say(says);
-        }
+        tell(says);
         if (codeBox.input.value !== (code ?? '')) codeBox.input.value = code ?? '';
         if (linkBox.input.value !== share.link) linkBox.input.value = share.link;
         return [...(code ? [codeBox.group] : []), ...(says ? [note] : []), linkBox.group];

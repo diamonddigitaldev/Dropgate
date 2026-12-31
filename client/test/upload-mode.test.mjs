@@ -158,6 +158,7 @@ test('a code used up says how its try ended beside the new one, and not when som
         assert.deepEqual(said, note ? [note] : [], 'read out once');
         // Tried again as a new transfer: nothing of the last one's.
         draw(null, { state: 'waiting', status: null });
+        assert.equal(said.at(-1) ?? '', '', 'nor left for a screen reader');
         assert.deepEqual(draw({ code: 'JKLM-9012', lastTry: null }), ['JKLM-9012', 'link']);
     }
 });

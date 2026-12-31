@@ -87,6 +87,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         state: () => ({ connection: { on: networkHost.on } }),
         refusal: () => networkHost.refused,
         checkAgain: record('network.checkAgain', { answered: true }),
+        setInterface: async () => networkHost.state(),
     });
 
     const { answerWindowChannels } = main.load('../src/window-channels.js');
@@ -948,12 +949,29 @@ test('an upload takes the other mode as it\'s added, given files, moved or given
     assert.deepEqual(now(), ['standard', null]);
     await set({ maxDownloads: 1 });
     assert.deepEqual(now(), ['standard', null]);
-    // Moved, it's as new; but never switched with an adapter chosen, which no direct one can use.
+    // With other files it's as new.
+    await set({ files: [0, 1] });
+    assert.deepEqual(now(), ['standard', null], 'the same files');
+    const another = path.join(folder, 'Another é.bin');
+    fs.writeFileSync(another, 'More');
+    const { files: [more] } = await setup.main.invoke(IPC.FILES_ADD, page, [another]);
+    await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [more.handle] });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Moved, it's as new too; but never switched with an adapter chosen, which no direct one can use, until there's none.
     setup.networkHost.chosen = true;
     await set({ server: both.id });
+    await set({ mode: 'standard' });
     assert.deepEqual(now(), ['standard', null]);
     setup.networkHost.chosen = false;
-    await set({ server: both.id });
+    await setup.main.invoke(IPC.NETWORK_SET_INTERFACE, page, { name: null });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Small ones, chosen direct and then standard by hand, are still switched once they're over it.
+    await set({ files: [0] });
+    await set({ mode: 'standard' });
+    assert.deepEqual(now(), ['standard', null]);
+    await set({ mode: 'direct' });
+    await set({ mode: 'standard' });
+    await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
     assert.deepEqual(now(), ['direct', 'over-limit']);
     // The page pressed Upload on a standard one, giving its word on encryption.
     await assert.rejects(setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true }), /Expected no word on encryption for a direct transfer\./);

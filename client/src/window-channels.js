@@ -469,7 +469,12 @@ function answerWindowChannels(main) {
 
     // The adapter every connection is held to: main's alone, a name the network
     // service lists now, or none. A page can't choose one that isn't there.
-    kit.ipc.handle(IPC.NETWORK_SET_INTERFACE, (_event, request) => main.network().setInterface(interfaceOf(request)));
+    kit.ipc.handle(IPC.NETWORK_SET_INTERFACE, async (_event, request) => {
+        const state = await main.network().setInterface(interfaceOf(request));
+        // With none, direct ones can go again.
+        switchModes();
+        return state;
+    });
 
     // Check Again: the External IP, asked now. A default server whose last check
     // failed, or that has none yet, is checked first, as the person pressing it

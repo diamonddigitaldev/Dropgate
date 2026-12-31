@@ -38,9 +38,10 @@ function part(tag, className, text) {
  * The link can hold a file's key: the code is drawn here, by qr-code-styling,
  * which the page loads, and leaves the page with the popup.
  * @param {string} link
+ * @param {() => void} [onClosed] - Called once it has closed, however it did.
  * @returns {(() => void) | null} What closes it, for a link that stops working while it's shown; null when it couldn't be drawn.
  */
-export function showQrCode(link) {
+export function showQrCode(link, onClosed = () => {}) {
     const code = part('div', 'qr-code');
     try {
         new globalThis.QRCodeStyling({
@@ -63,11 +64,14 @@ export function showQrCode(link) {
     header.append(title, close);
     const body = part('div', 'qr-body');
     body.append(code, part('p', 'small text-body-secondary', 'Scan to open the link.'));
+    // The page's own is out of reach while this is open: the line about a direct send's code is read out here.
+    const said = part('div', 'share-said visually-hidden');
+    said.setAttribute('role', 'status');
 
     const dialog = part('dialog', 'qr-dialog');
     dialog.setAttribute('aria-labelledby', title.id);
     dialog.tabIndex = -1;
-    dialog.append(header, body);
+    dialog.append(header, body, said);
 
     const leave = () => {
         if (dialog.classList.contains('leaving')) return;
@@ -85,7 +89,10 @@ export function showQrCode(link) {
         leave();
     });
     // However it closed: Chromium closes it itself at a second Escape.
-    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('close', () => {
+        dialog.remove();
+        onClosed();
+    });
     document.body.append(dialog);
     dialog.showModal();
     // On the popup itself, as on the web pages, not its close button.

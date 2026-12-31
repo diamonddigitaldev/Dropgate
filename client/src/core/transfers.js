@@ -402,7 +402,10 @@ class Transfers {
             return true;
         });
         card.files.push(...fresh);
-        if (fresh.length > 0) this.changed(card);
+        if (fresh.length > 0) {
+            card.putBack = false;
+            this.changed(card);
+        }
         return { added: fresh.length, skipped: files.length - fresh.length };
     }
 
@@ -421,9 +424,15 @@ class Transfers {
         if (lifetime) card.options.lifetime = { value: lifetime.value, unit: lifetime.unit };
         if (maxDownloads !== undefined) card.options.maxDownloads = maxDownloads;
         if (allowFallback !== undefined) card.options.allowFallback = allowFallback;
-        // Standard by hand, after it was switched for being over the limit, stays: its Allow Fallback can then be turned on.
-        if (mode) Object.assign(card, { mode, switched: null, putBack: mode === 'standard' });
-        if (files) card.files = files.map((index) => card.files[index]);
+        if (files) {
+            if (files.length !== card.files.length) card.putBack = false;
+            card.files = files.map((index) => card.files[index]);
+        }
+        if (mode) {
+            // Standard by hand, once switched for being over the limit, stays, with these files on this server: its Allow Fallback can then be turned on.
+            if (mode === 'standard' && card.switched === 'over-limit') card.putBack = true;
+            Object.assign(card, { mode, switched: null });
+        }
         this.changed(card);
         return card;
     }
@@ -493,7 +502,7 @@ class Transfers {
     moveTo(id, { savedServer, server, options, from }) {
         const card = this.#cards.get(id);
         if (!card || card.kind !== 'upload' || card.state !== 'running') return null;
-        Object.assign(card, { savedServer: { ...savedServer }, server: { ...server }, options: { ...card.options, ...options }, snapshot: null });
+        Object.assign(card, { savedServer: { ...savedServer }, server: { ...server }, options: { ...card.options, ...options }, snapshot: null, putBack: false });
         card.movedFrom ??= { ...from };
         this.changed(card);
         this.startOne(card);

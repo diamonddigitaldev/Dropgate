@@ -664,16 +664,33 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
+        /** The focus on a card itself, where what had it has gone from the card: Tab goes on from there. */
+        function focusCard(entry) {
+            if (!entry?.card.element.isConnected) return;
+            entry.card.element.tabIndex = -1;
+            entry.card.element.focus({ preventScroll: true });
+        }
+
         /** What a direct send gives out while it waits: its code and its link, each with its Copy, and the link's QR code. */
         function shareOf(id) {
             const code = copyBox('', 'Sharing code', 'Copy Code', () => copyCode(code.input.value));
             const link = copyBox('', 'Link', 'Copy Link', () => copyLink(link.input.value));
             link.input.classList.add('card-link');
             let closeQr = () => {};
-            link.group.append(qrButton(() => link.input.value, (close) => { closeQr = close; }));
+            link.group.append(qrButton(() => link.input.value, {
+                onShown: (close) => { closeQr = close; },
+                onClosed: () => {
+                    closeQr = () => {};
+                    // Closed as someone connected, it has no button to give the focus back to.
+                    if (document.activeElement === document.body) focusCard(shown.get(id));
+                },
+            }));
             link.closeQr = () => closeQr();
             for (const { group } of [code, link]) group.classList.add('input-group-sm');
-            const say = (text) => { document.getElementById('share-said').textContent = text; };
+            // One region for every card: emptied only of this one's line.
+            const say = (text, before) => {
+                for (const region of document.querySelectorAll('.share-said')) if (text || region.textContent === before) region.textContent = text;
+            };
             return shareRows({ code, link, say }, () => {
                 const entry = shown.get(id);
                 if (entry) draw(entry.view);
@@ -721,6 +738,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (entry.link) entry.link.value = view.link ?? '';
             const bar = ['running', 'paused'].includes(view.state);
             const focused = document.activeElement;
+            const onShare = focused.closest('.kit-card-rows') !== null && entry.card.element.contains(focused);
             entry.card.update({
                 name: nameOf(view),
                 meta: metaOf(view),
@@ -735,8 +753,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // No "To" until there's a server to send it to.
                 route: entry.select.options.length > 0,
             });
-            // A row kept as those beside it come and go keeps the focus: the link's buttons, as its code is replaced.
-            if (focused !== document.activeElement && sharing.some((row) => row.contains(focused))) focused.focus({ preventScroll: true });
+            // A row kept as those beside it come and go keeps the focus (the link's buttons, as its code is replaced); one that goes, as a code's does, leaves it to the card.
+            if (onShare && focused !== document.activeElement) {
+                if (entry.card.element.contains(focused)) focused.focus({ preventScroll: true });
+                else focusCard(entry);
+            }
             drawBars();
         }
 
@@ -1419,10 +1440,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             return button;
         }
 
-        /** A link box's QR code button, on its end. onShown is given what closes the popup. */
-        function qrButton(linkOf, onShown = () => {}) {
+        /** A link box's QR code button, on its end. onShown is given what closes the popup, and onClosed called once it has. */
+        function qrButton(linkOf, { onShown = () => {}, onClosed } = {}) {
             return iconButton('qr_code_2', 'Show QR Code', () => {
-                const close = showQrCode(linkOf());
+                const close = showQrCode(linkOf(), onClosed);
                 if (close) onShown(close);
                 else kit.ui.toast("The QR code couldn't be shown.", { type: 'warning' });
             });
@@ -3223,8 +3244,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const why = compatible.message || "This version of Dropgate can't work with the server.";
                 // Still standard, its card says why. One the check has just turned direct has nothing on it to say so.
                 const turned = ids.some((id) => shown.get(id)?.view.mode === 'direct');
-                if (current().length > 0) api.uploadFinished({ status: 'error', error: why });
-                if (direct || turned) kit.ui.toast(direct ?? why, { type: 'warning' });
+                const said = current().length > 0;
+                if (said) api.uploadFinished({ status: 'error', error: why });
+                const other = direct ?? (turned ? why : null);
+                if (other && !(said && other === why)) kit.ui.toast(other, { type: 'warning' });
                 return;
             }
             const outside = current().filter((view) => outsideLimits(view.options, upload));
@@ -3431,7 +3454,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const refused = [];
                 for (const view of views) {
                     // Its mode, only where that's another: one switched goes on saying why.
-                    const own = { ...(chosen && chosen !== view.mode ? { mode: chosen } : {}), ...options };
+                    const own = { ...(chosen && chosen !== (shown.get(view.id)?.view.mode ?? view.mode) ? { mode: chosen } : {}), ...options };
                     if (Object.keys(own).length === 0) continue;
                     await api.setTransferOptions(view.id, own).catch(() => refused.push(view));
                 }

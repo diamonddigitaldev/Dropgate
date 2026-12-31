@@ -244,6 +244,13 @@ test("a start that can't go always says why: uploads turned off since, and a ser
     await advancedOptions(window).getByLabel('Upload Mode').selectOption('standard');
     await advancedOptions(window).getByRole('button', { name: 'Apply', exact: true }).click();
     await expect.poll(async () => (await transfersIn(window)).map(({ mode }) => mode)).toEqual(['standard', 'standard']);
+    // One of each, for one reason: it's said once.
+    await choose(card, 'Direct Transfer');
+    while (await toast.count() > 0) await toast.first().getByRole('button', { name: /Dismiss|Close/ }).click();
+    await window.locator('#action-bar').getByRole('button', { name: /^Upload/ }).click();
+    await expect(toast).toHaveText(/Upload failed: Couldn't connect to the server\./);
+    await window.waitForTimeout(500);
+    await expect(toast).toHaveCount(1);
     expect([rendezvous(server), uploadsStarted(server).length], 'nothing sent').toEqual([0, 0]);
 });
 
@@ -328,19 +335,30 @@ test('the code and link are shown and copied, and the link as a QR code; a wrong
     await expect(popup).toHaveCount(0);
 
     const guesser = await otherContext.newPage();
+    const WRONG = "Someone entered the wrong code. Here's a new one.";
+    await card.getByRole('button', { name: 'Copy Code' }).focus();
     await tryWrongCode(desktop, server, guesser, code);
     await expect(codeBox(card)).not.toHaveValue(code, { timeout: 15_000 });
-    const next = await shared(desktop, card);
-    await expect(note(card)).toHaveText("Someone entered the wrong code. Here's a new one.");
-    expect(next.link, 'its link is the same').toBe(link);
+    const second = await shared(desktop, card);
+    await expect(note(card)).toHaveText(WRONG);
+    await expect(window.locator('body > .share-said'), 'read out').toHaveText(WRONG);
+    await expect(card, 'the focus stays with the card, not its new code').toBeFocused();
+    expect(second.link, 'its link is the same').toBe(link);
 
     // Left open, as it is while the other device scans it.
     await card.getByRole('button', { name: 'Show QR Code' }).click();
+    await expect(popup).toBeVisible();
+    await tryWrongCode(desktop, server, guesser, second.code);
+    await expect(codeBox(card)).not.toHaveValue(second.code, { timeout: 15_000 });
+    const next = await shared(desktop, card);
+    await expect(popup.locator('.share-said'), 'read out over the page').toHaveText(WRONG);
     await expect(popup).toBeVisible();
     await typeTheCode(page, server.baseUrl, next.code);
     await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
     await expect(status(card)).toHaveText('Waiting for them to accept…');
     for (const gone of [popup, codeBox(card), linkBox(card), note(card)]) await expect(gone).toHaveCount(0);
+    await expect(card, 'its button for the popup has gone').toBeFocused();
+    await expect(window.locator('.share-said')).toHaveText('');
     const kept = await window.evaluate(() => JSON.stringify([...document.querySelectorAll('input')].map(({ value }) => value)) + document.documentElement.outerHTML);
     for (const secret of [next.code, link]) expect(kept.includes(secret), 'still in the page').toBe(false);
 
