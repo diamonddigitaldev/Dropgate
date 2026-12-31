@@ -124,11 +124,13 @@ export async function retrying<T>(run: (attempt: number) => Promise<T>, o: Retry
 
       // The last wait ends as the server stops waiting, for one try more.
       let remaining = Math.min(retryAfter.get(err) ?? backoffMs(o.policy, attempt, o.random), left);
+      const until = Date.now() + remaining;
       while (remaining > 0) {
         o.waiting?.({ attempt, remainingMs: remaining });
         const tick = Math.min(100, remaining);
         await sleep(tick, o.signal);
-        remaining -= tick;
+        // By the clock: a browser holds a hidden tab's timers back, to one a minute at worst.
+        remaining = Math.min(remaining - tick, until - Date.now());
       }
       o.retrying?.(attempt);
     }

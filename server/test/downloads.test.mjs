@@ -4,9 +4,10 @@
 // uploader's delete. Every error is JSON with a code.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
-import { startServer } from './helpers/harness.mjs';
+import { after, afterEach, before, describe, test } from 'node:test';
+import { startServer, waitFor } from './helpers/harness.mjs';
 import {
     HOUR_MS, MINUTE_MS, QUIET_MS, SMALL_CHUNKS, answer, bytesOf, downloads, encryptedObject, fileBytes, manageToken,
     openChunk, plainObject, startBody, takeLease, uploadObject, uploads,
@@ -646,6 +647,205 @@ describe('the bytes', () => {
         assert.equal(res.headers.get('content-length'), String(object.size));
         await downloads.release(server, lease);
         assert.equal(recordOf(server, id).downloadCount, 0);
+    });
+
+    test('HEAD with no lease gives the same headers and takes no lease', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object, { maxDownloads: 1 });
+        const head = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD' });
+        assert.equal(head.status, 200);
+        assert.equal(head.headers.get('dropgate-lease'), null);
+        // The upload's one download is still free, and has the same headers.
+        const got = await downloads.content(server, id);
+        assert.equal(got.status, 200);
+        for (const name of ['content-type', 'content-length', 'accept-ranges', 'etag', 'cache-control', 'content-disposition']) {
+            assert.equal(head.headers.get(name), got.headers.get(name), name);
+        }
+        assert.deepEqual(Buffer.from(await got.arrayBuffer()), object.bytes);
+        assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${crypto.randomUUID()}/content`, { method: 'HEAD' })).status, 404);
+    });
+
+    test('HEAD is about the whole upload, whatever Range it has', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object);
+        const lease = await takeLease(server, id);
+        for (const headers of [{}, { 'Dropgate-Lease': lease }]) {
+            for (const Range of ['bytes=0-9', `bytes=${object.size}-`]) {
+                const res = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD', headers: { ...headers, Range } });
+                assert.equal(res.status, 200, Range);
+                assert.equal(res.headers.get('content-length'), String(object.size));
+                assert.equal(res.headers.get('content-range'), null);
+            }
+        }
+    });
+
+    test('HEAD on an upload whose file has gone from disk is 404, as a GET is', async () => {
+        const { id } = await uploadObject(server, oneFile());
+        const lease = await takeLease(server, id);
+        fs.rmSync(objectFile(server, id));
+        for (const headers of [{}, { 'Dropgate-Lease': lease }]) {
+            const head = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD', headers });
+            assert.equal(head.status, 404);
+            for (const name of ['accept-ranges', 'content-disposition']) assert.equal(head.headers.get(name), null, name);
+            assert.notEqual(head.headers.get('etag'), `"${id}"`);
+        }
+        assert.equal((await downloads.content(server, id, lease)).status, 404);
+    });
+});
+
+describe('a download that ends while the disk or the database gives an error', () => {
+    let server;
+    before(async () => { server = await startServer({ env: BASE, clock: true }); });
+    after(() => server?.stop());
+
+    /** Run `sql` on the server's own database, from another connection. */
+    const inDatabase = (sql) => {
+        const Database = createRequire(path.join(server.uploadsDir, '..', '..', 'server.js'))('better-sqlite3');
+        const db = new Database(path.join(server.uploadsDir, 'db', 'objects.sqlite'));
+        try {
+            db.exec(sql);
+        } finally {
+            db.close();
+        }
+    };
+    const refuse = (what) => inDatabase(`CREATE TRIGGER no_${what} BEFORE ${what} ON json BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+    const allow = (what) => inDatabase(`DROP TRIGGER IF EXISTS no_${what}`);
+    afterEach(() => ['update', 'delete'].forEach(allow));
+
+    /** An upload of one file, downloaded whole once, its lease not yet ended. */
+    const downloaded = async (maxDownloads) => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object, { maxDownloads });
+        const lease = await takeLease(server, id);
+        assert.deepEqual(await fetchAll(server, id, lease), object.bytes);
+        return { id, lease };
+    };
+    /** A folder where its file was, so a delete of the file fails. Moved, not deleted: Windows frees the name at once, even while the file is open. */
+    const blockDelete = (id) => {
+        fs.renameSync(objectFile(server, id), path.join(server.uploadsDir, `aside-${id}`));
+        fs.mkdirSync(objectFile(server, id));
+    };
+    const FAILED = /Couldn't count a download, or remove an upload at its download limit \([^)]+\)\. Trying again in a minute\./;
+    /** Ends the lease, and waits for the line that says it failed. */
+    const endAndFail = async (lease) => {
+        const mark = server.mark();
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        await waitFor(() => FAILED.test(server.since(mark).stdout + server.since(mark).stderr), { what: 'the log line' });
+    };
+
+    test('at its limit, an upload that can\'t be removed is gone all the same, and a later sweep removes it', async () => {
+        const { id, lease } = await downloaded(1);
+        blockDelete(id);
+        await endAndFail(lease);
+        assert.equal(recordOf(server, id).downloadCount, 1);
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+        assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
+
+        fs.rmdirSync(objectFile(server, id));
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+    });
+
+    test('a count that can\'t be saved keeps its place until a later sweep saves it', async () => {
+        const { id, lease } = await downloaded(2);
+        refuse('update');
+        await endAndFail(lease);
+        assert.equal(recordOf(server, id).downloadCount, 0);
+        const second = await takeLease(server, id);
+        assert.equal((await downloads.take(server, id)).status, 423, 'one place is held, and one taken');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal((await downloads.take(server, id)).status, 423, 'still, after a sweep that fails too');
+
+        allow('update');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id).downloadCount, 1);
+        await downloads.release(server, second);
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id).downloadCount, 1, 'counted once');
+        assert.equal((await downloads.take(server, id)).status, 201, 'its other download is free');
+    });
+
+    test('the last download\'s count can\'t be saved: the upload still goes', async () => {
+        const { id, lease } = await downloaded(1);
+        refuse('update');
+        assert.equal((await downloads.release(server, lease)).status, 204);
+        allow('update');
+        assert.equal(recordOf(server, id), undefined);
+        assert.equal(fs.existsSync(objectFile(server, id)), false);
+    });
+
+    test('nothing can be saved or removed: the upload\'s place stays held, and a later sweep removes it', async () => {
+        const { id, lease } = await downloaded(1);
+        refuse('update');
+        blockDelete(id);
+        await endAndFail(lease);
+        assert.equal((await downloads.take(server, id)).status, 423);
+        allow('update');
+        fs.rmdirSync(objectFile(server, id));
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+        assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
+    });
+
+    test('an upload whose file went but whose record couldn\'t be deleted is gone, after a restart too, and a later sweep deletes the record', async () => {
+        const { id, lease } = await downloaded(1);
+        refuse('update');
+        refuse('delete');
+        await endAndFail(lease);
+        assert.equal(fs.existsSync(objectFile(server, id)), false);
+        assert.equal(recordOf(server, id).downloadCount, 0, 'nothing in its record says it has gone');
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+
+        // Not the server's own, so left alone.
+        const other = path.join(server.uploadsDir, 'objects', 'notes');
+        for (const file of [other, `${other}.removed`]) fs.writeFileSync(file, '');
+        await server.restart();
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+        assert.deepEqual(await answer(await downloads.take(server, id)), NOT_FOUND);
+        await server.advanceClock(MINUTE_MS);
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND, 'still, after a sweep that fails too');
+
+        allow('delete');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+        assert.deepEqual(fs.readdirSync(path.dirname(objectFile(server, id))).filter((name) => name.startsWith(id)), [], 'nothing on disk names it');
+        assert.ok(fs.existsSync(other));
+    });
+
+    test('an uploader\'s delete that couldn\'t delete the record is finished by a later sweep', async () => {
+        const { id, manageToken: token } = await uploadObject(server, oneFile());
+        refuse('delete');
+        assert.equal((await downloads.delete(server, id, token)).status, 500);
+        assert.deepEqual(await answer(await downloads.metadata(server, id)), NOT_FOUND);
+        allow('delete');
+        await server.advanceClock(MINUTE_MS);
+        assert.equal(recordOf(server, id), undefined);
+    });
+
+    test('an upload removed in two tries is taken off the storage used once', async (t) => {
+        const shared = server;
+        server = await startServer({ env: { ...BASE, UPLOAD_MAX_STORAGE_GB: '1' }, clock: true });
+        t.after(async () => {
+            await server.stop();
+            server = shared;
+        });
+        const { size } = oneFile();
+        // With one upload stored, there's no room for another.
+        const full = path.join(server.uploadsDir, 'objects', 'full');
+        fs.writeFileSync(full, '');
+        fs.truncateSync(full, 1024 ** 3 - size - 1000);
+        await server.advanceClock(5 * MINUTE_MS);
+        const { lease } = await downloaded(1);
+        assert.equal(await hasRoomFor(server, oneFile()), false);
+
+        refuse('delete');
+        await endAndFail(lease);
+        // The storage used is checked against the disk before the record can go.
+        await server.advanceClock(5 * MINUTE_MS);
+        allow('delete');
+        await server.advanceClock(MINUTE_MS);
+        await uploadObject(server, oneFile());
+        assert.equal(await hasRoomFor(server, oneFile()), false, 'only its own room was freed');
     });
 });
 

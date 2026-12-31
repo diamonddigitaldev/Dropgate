@@ -41,8 +41,9 @@ The following tables enumerate every category of data processed by Dropgate, gro
 | **File list** (`files`, unencrypted) | Yes | Database | An unencrypted upload's file names and sizes, for its download pages and the name a browser saves a single file under, as Dropgate 3 kept an unencrypted file's name. | On starting (in memory); on finishing (record). | When the record is deleted. |
 | **Manage-token hash** | Yes | Database | The SHA-256 of a random token only the uploader's page or app holds, so the uploader can delete their own upload. The token itself is sent only with the delete (`DELETE /api/v4/objects/{id}`), compared with the hash, and never stored or logged (tests: [no stored byte holds a lease, a manage token, an ID, a name or an address](../../server/test/privacy-data.test.mjs); [Dropgate's own log lines never contain an ID, a name, a key…](../../server/test/privacy-logs.test.mjs)). | On starting (in memory); on finishing (record). | When the record is deleted. |
 | **Download count** (`downloadCount`) | Yes | Database | Enforces the upload's download limit. Only stored when it has one. One download is one lease that sent any bytes, counted when the lease ends. | On finishing, at 0. | When the record is deleted. |
-| **Download lease** | Temporarily | In memory: a random lease ID, the upload's ID, whether it has sent any bytes, paused or not, its deadline, and the answers sending its bytes now | So a download's retries, ranges and files count once, and two downloads can't both take a limit's last place. No IP address, account or time it was taken (test: [a lease holds only its upload's ID, its own, how far it has got and its deadline: nothing from the request](../../server/test/privacy-data.test.mjs)). | On a download's first request for the bytes (`GET /api/v4/objects/{id}/content` with no lease), or `POST /api/v4/objects/{id}/leases`. | When it's released, at its deadline (5 minutes after its last request, or, paused, when the pause runs out), when its upload is removed, or server restart. |
+| **Download lease** | Temporarily | In memory: a random lease ID, the upload's ID, whether it has sent any bytes, paused or not, its deadline, and the answers sending its bytes now | So a download's retries, ranges and files count once, and two downloads can't both take a limit's last place. No IP address, account or time it was taken (test: [a lease holds only its upload's ID, its own, how far it has got and its deadline: nothing from the request](../../server/test/privacy-data.test.mjs)). | On a download's first request for the bytes (`GET /api/v4/objects/{id}/content` with no lease), or `POST /api/v4/objects/{id}/leases`. | When it's released, at its deadline (5 minutes after its last request, or, paused, when the pause runs out), when its upload is removed, or server restart. One whose download couldn't be counted stays, no longer usable, until it's counted. |
 | **A finished upload's answer** | Temporarily | In memory: upload ID → the object's ID | So that finishing again gets the same answer. | On finishing. | 5 minutes later, or server restart. |
+| **Removed upload's marker** | Rarely | Filesystem: `data/uploads/objects/<id>.removed`, empty | Says an upload's file has gone when its record couldn't be deleted, so a restart still answers it as gone. | When deleting the record fails. | When the record is deleted, which is tried again every minute. |
 | **Storage format marker** | Yes | Filesystem: `data/uploads/dropgate-storage.json` | Says which version's layout the uploads folder holds (`{"format": 4}`), so a later version can tell. It holds nothing about any upload (test: [everything the server keeps is in data/…](../../server/test/startup.test.mjs)). | At every start with uploads on. | With the rest of the uploads folder: at shutdown and the next start in the default mode. |
 
 ### 2.2 Dropgate Server · What a Dropgate 3 Server Left
@@ -232,7 +233,8 @@ data/
   └── uploads/                 Main upload directory
       ├── dropgate-storage.json  {"format": 4}: which version's layout this is
       ├── objects/
-      │   └── <id>             Stored uploads, a file or several each
+      │   ├── <id>             Stored uploads, a file or several each
+      │   └── <id>.removed     Empty: this upload's file has gone, and its record couldn't be deleted yet
       ├── tmp/
       │   └── <uploadId>       Uploads in progress
       └── db/                  Only if UPLOAD_PRESERVE_UPLOADS=true
@@ -391,7 +393,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 | `NONE` | -1 | Nothing at all: the server writes nothing to stdout or stderr (test: [nothing reaches stdout or stderr outside LOG_LEVEL](../../server/test/privacy-logs.test.mjs)). |
 | `ERROR` | 0 | Startup and configuration errors, file I/O failures, and unexpected errors, by their kind only (see [§8.3](#83-what-does-not-appear-in-logs); test: [an error while answering gives 500 SERVER_ERROR…](../../server/test/api.test.mjs)). |
 | `WARN` | 1 | Configuration warnings (such as the HTTPS requirement or an unlimited limit) and rate limit triggers. With accounts on, more than 50 failed sign-ins or invites in 15 minutes, naming nobody (test: [more than 50 across every address log one warning…](../../server/test/accounts-api.test.mjs)). |
-| `INFO` | 2 | Startup configuration and storage capacity at startup, and how many uploads a Dropgate 3 server left, when a start deletes them. With accounts on, an invite for the first admin, until there is one ([§2.7](#27-accounts)). Nothing per upload or download (test: [the default log level writes nothing per transfer](../../server/test/privacy-logs.test.mjs)). **Default.** |
+| `INFO` | 2 | Startup configuration and storage capacity at startup, and how many uploads a Dropgate 3 server left, when a start deletes them. With accounts on, an invite for the first admin, until there is one ([§2.7](#27-accounts)). Nothing per upload or download, unless one can't be counted or removed (test: [the default log level writes nothing per transfer](../../server/test/privacy-logs.test.mjs)). **Default.** |
 | `DEBUG` | 3 | Per-transfer events: an upload's start, each chunk, pause, resume, finish, cancel and deadline, downloads, deletion, expiry and rejections; a direct transfer's room opening and closing, and a receiver joining it. With accounts on, that someone signed in or out, or an account or invite was made or changed, never whose (test: [no line holds an account number, a token, an invite, a name…](../../server/test/privacy-logs.test.mjs)). |
 
 ### 8.2 What Appears in Logs
@@ -402,6 +404,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 - Storage capacity at startup.
 - How many uploads a persistent Dropgate 3 server left, when this start deleted them (§2.2): the count, never an ID or name.
 - Rate limit triggers (a `WARN` line, with no client details).
+- "Couldn't remove some uploads", "Couldn't count a download, or remove an upload at its download limit" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when one of them fails. The server tries again.
 - With accounts on, their settings, and "No admin yet." with an invite for the first admin, once per start until there is one. Treat the log as private until then.
 - "More than 50 sign-ins or invites failed in the last 15 minutes." (a `WARN` line), at most once in that time.
 
