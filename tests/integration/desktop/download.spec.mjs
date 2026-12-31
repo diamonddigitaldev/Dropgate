@@ -210,6 +210,31 @@ test('Save to shows the folder just chosen while it still has the focus, on a do
     }
 });
 
+test('a download that starts while its folder is being chosen keeps the one it had, and says so', async ({ desktop, server }) => {
+    const folder = path.join(desktop.root, 'Too Late');
+    fs.mkdirSync(folder);
+    const { file, link } = await uploaded(desktop, server, 'one.bin', 1_000, 67);
+    const app = await desktop.launch();
+    const window = await app.window();
+    await addLink(window, link);
+    await expect(downloadStatus(window)).toHaveText('Ready');
+    await pickFolder(app, folder);
+    await app.app.evaluate(() => {
+        globalThis.__dropgateFolderHold = new Promise((resolve) => { globalThis.__dropgateFolderRelease = resolve; });
+    });
+    const saveTo = downloadCard(window).getByRole('combobox', { name: 'Save to' });
+    await saveTo.selectOption({ label: 'Choose Folder…' });
+    await expect.poll(() => app.eventsOf('folder-picker').length).toBe(1);
+    await cardButton(downloadCard(window), 'Download').click();
+    await expect(downloadStatus(window)).toHaveText('Saved to Downloads', { timeout: 30_000 });
+
+    await app.app.evaluate(() => globalThis.__dropgateFolderRelease());
+    await expect(window.locator('#toast-host')).toContainText('Those downloads have started, so where they are saved stays as it was.');
+    await expect(saveTo).toHaveValue('default');
+    expect(fs.readdirSync(desktop.downloads)).toEqual([file.name]);
+    expect(fs.readdirSync(folder)).toEqual([]);
+});
+
 test('after a download and a restart, nothing in the profile holds the link, its key, the upload\'s ID, the file\'s name, its bytes or its folder', async ({ desktop, server }) => {
     const { file, link, id } = await uploaded(desktop, server, 'Tax return, final é.pdf', 120_000, 64);
     const folder = path.join(desktop.root, 'Private Papers Folder');

@@ -774,19 +774,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             const ids = views().filter(saveable).map((view) => view.id);
             // A download that started or ended while its folder was being chosen keeps the one it had.
             if (ids.length === 0 && select !== saveAllTo) {
-                folder = views()[0]?.saveTo?.folder ?? 'default';
+                const [view] = views();
+                folder = view?.saveTo?.folder ?? 'default';
                 select.value = folder;
+                // With no list of files it never started, and one removed has no card.
+                if (view?.files.length > 0) saveToKept();
                 return folder;
             }
             try {
                 if (ids.length > 0) await api.saveDownloadsTo(ids, folder);
             } catch {
-                kit.ui.toast('Those downloads have started, so where they are saved stays as it was.', { type: 'warning' });
+                saveToKept();
                 folder = was;
                 select.value = was;
             }
             return folder;
         }
+
+        const saveToKept = () => kit.ui.toast('Those downloads have started, so where they are saved stays as it was.', { type: 'warning' });
 
         /** Every Save to select, and the bulk bar's, with the folders as they are now. */
         function refreshFolders() {

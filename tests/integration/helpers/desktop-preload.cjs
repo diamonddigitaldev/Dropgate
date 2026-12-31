@@ -116,7 +116,8 @@ fs.promises.open = function (file, ...rest) {
 
 // The system's folder picker is answered by the test: the folder it sets in
 // globalThis.__dropgateFolderPick (app.evaluate()), or none (cancelled), so a
-// test never waits on a dialog. Every one asked is written down.
+// test never waits on a dialog. Every one asked is written down. One stays open
+// while the promise in globalThis.__dropgateFolderHold, if any, is pending.
 const { dialog, shell } = electron;
 const showOpenDialog = dialog.showOpenDialog.bind(dialog);
 dialog.showOpenDialog = async (...args) => {
@@ -124,6 +125,7 @@ dialog.showOpenDialog = async (...args) => {
     if (!options?.properties.includes('openDirectory')) return showOpenDialog(...args);
     const pick = globalThis.__dropgateFolderPick;
     record({ event: 'folder-picker', title: options.title ?? null, picked: pick ?? null });
+    await globalThis.__dropgateFolderHold;
     return pick ? { canceled: false, filePaths: [pick] } : { canceled: true, filePaths: [] };
 };
 
