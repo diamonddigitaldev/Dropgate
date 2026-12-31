@@ -664,6 +664,33 @@ describe('the bytes', () => {
         assert.deepEqual(Buffer.from(await got.arrayBuffer()), object.bytes);
         assert.equal((await fetch(`${server.baseUrl}/api/v4/objects/${crypto.randomUUID()}/content`, { method: 'HEAD' })).status, 404);
     });
+
+    test('HEAD is about the whole upload, whatever Range it has', async () => {
+        const object = oneFile();
+        const { id } = await uploadObject(server, object);
+        const lease = await takeLease(server, id);
+        for (const headers of [{}, { 'Dropgate-Lease': lease }]) {
+            for (const Range of ['bytes=0-9', `bytes=${object.size}-`]) {
+                const res = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD', headers: { ...headers, Range } });
+                assert.equal(res.status, 200, Range);
+                assert.equal(res.headers.get('content-length'), String(object.size));
+                assert.equal(res.headers.get('content-range'), null);
+            }
+        }
+    });
+
+    test('HEAD on an upload whose file has gone from disk is 404, as a GET is', async () => {
+        const { id } = await uploadObject(server, oneFile());
+        const lease = await takeLease(server, id);
+        fs.rmSync(objectFile(server, id));
+        for (const headers of [{}, { 'Dropgate-Lease': lease }]) {
+            const head = await fetch(`${server.baseUrl}/api/v4/objects/${id}/content`, { method: 'HEAD', headers });
+            assert.equal(head.status, 404);
+            for (const name of ['accept-ranges', 'content-disposition']) assert.equal(head.headers.get(name), null, name);
+            assert.notEqual(head.headers.get('etag'), `"${id}"`);
+        }
+        assert.equal((await downloads.content(server, id, lease)).status, 404);
+    });
 });
 
 describe('a download that ends while the disk or the database gives an error', () => {

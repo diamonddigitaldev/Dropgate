@@ -1812,16 +1812,17 @@ const BYTES_HEADERS = ['Accept-Ranges', 'ETag', 'Content-Type', 'Content-Length'
  * file of a bundle), whole or the one range the request asks for. An If-Range
  * that isn't the upload's ETag gets the whole of them. `name`, when given, is
  * the name the browser saves it under. A HEAD with no lease has none (null),
- * and names the upload in `objectId`.
+ * and names the upload in `objectId`. A HEAD is always about the whole of them:
+ * only a GET has ranges.
  */
-const sendObjectBytes = (req, res, lease, { offset, length, name, objectId = lease.objectId }) => {
+const sendObjectBytes = async (req, res, lease, { offset, length, name, objectId = lease.objectId }) => {
     // An object never changes and its ID is never reused, so the ID is its ETag.
     const etag = `"${objectId}"`;
     let first = 0;
     let last = length - 1;
     const range = req.get('Range');
     const ifRange = req.get('If-Range');
-    if (range !== undefined && (ifRange === undefined || ifRange === etag)) {
+    if (req.method !== 'HEAD' && range !== undefined && (ifRange === undefined || ifRange === etag)) {
         const asked = byteRange(range, length);
         if (!asked) {
             res.set('Content-Range', `bytes */${length}`);
@@ -1838,8 +1839,16 @@ const sendObjectBytes = (req, res, lease, { offset, length, name, objectId = lea
         'Content-Length': String(last - first + 1),
         'Content-Disposition': name ? contentDisposition(name) : 'attachment',
     });
+    // Gone from disk since it was found.
+    const gone = () => {
+        for (const header of BYTES_HEADERS) res.removeHeader(header);
+        return uploadNotFound(res);
+    };
     if (lease) renewLease(lease);
-    if (req.method === 'HEAD') return res.end();
+    if (req.method === 'HEAD') {
+        const stored = await fs.promises.stat(path.join(objectsDir, objectId)).catch(() => null);
+        return stored?.isFile() ? res.end() : gone();
+    }
     // The client left while its upload was looked up, and nothing would say so again.
     if (req.socket.destroyed) return undefined;
 
@@ -1849,9 +1858,7 @@ const sendObjectBytes = (req, res, lease, { offset, length, name, objectId = lea
     stream.once('data', () => { lease.served = true; });
     stream.on('error', () => {
         if (res.headersSent) return res.destroy();
-        // Gone from disk since it was found.
-        for (const header of BYTES_HEADERS) res.removeHeader(header);
-        return uploadNotFound(res);
+        return gone();
     });
     res.on('close', () => {
         stream.destroy();
