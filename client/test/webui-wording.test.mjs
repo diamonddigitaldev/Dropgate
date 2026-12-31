@@ -112,7 +112,8 @@ const PAIRS = [
     { what: 'plain HTTP, before a transfer', text: 'Connection Not Secure', desktop: 'renderer.js', web: 'views/partials/plain-http-warning.ejs' },
     { what: "plain HTTP's warning, as the banner says it", text: "This server isn't using HTTPS. Use it only on a network you trust.", desktop: 'renderer.js', web: 'views/partials/insecure-banner.ejs' },
     { what: "the Upload Security Warning's title", text: 'Upload Security Warning', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: 'the Upload Security Warning', text: "This server doesn't support end-to-end encryption.", desktop: 'renderer.js', web: 'views/pages/index.ejs' },
+    // The app has several servers, so it names the one it means.
+    { what: 'the Upload Security Warning', text: `${X} doesn't support end-to-end encryption.`, webText: "This server doesn't support end-to-end encryption.", desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "the Upload Security Warning's detail", text: 'Its administrator could read your files.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "the Upload Security Warning's yes", text: 'Upload Anyway', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "a prompt's no", text: 'Cancel', desktop: 'kit', web: 'views/pages/index.ejs' },

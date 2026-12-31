@@ -37,7 +37,7 @@ const IPC = Object.freeze({
     SERVER_SET_OPTIONS: 'server:set-options',   // ({ id, options }) -> list: its settings for new uploads, { lifetime?, maxDownloads?, allowFallback? }
     TRANSFER_ADD_UPLOAD: 'transfer:add-upload', // ({ files: [handle] }) -> { id }, an upload waiting to start, with the server's settings for new uploads
     TRANSFER_ADD_FILES: 'transfer:add-files',   // ({ id, files: [handle] }) -> { added, skipped } onto the page's own upload waiting, or { started: true } once it has started
-    TRANSFER_START: 'transfer:start',           // ({ ids, encrypt? }) start them, in the transfer window: the page's own uploads (encrypt: false only once agreed to; a direct one needs none) and downloads (a direct one's link: connect; its offer: accept it), or a share's it was asked about (Upload Anyway)
+    TRANSFER_START: 'transfer:start',           // ({ ids, encrypt?, server? }) start them, in the transfer window: the page's own uploads (encrypt: false only once agreed to, and server: the saved server that was said of; a direct one needs neither) and downloads (a direct one's link: connect; its offer: accept it), or a share's it was asked about (Upload Anyway)
     TRANSFER_REMOVE: 'transfer:remove',         // ({ ids }) remove uploads waiting or ended: Remove, Clear Finished
     TRANSFER_RETRY: 'transfer:retry',           // ({ id }) a failed or cancelled upload waits for the page's Upload once more
     TRANSFER_SET_OPTIONS: 'transfer:set-options', // ({ id, options }) Advanced Options on the page's own transfer waiting: an upload's { lifetime?, maxDownloads?, allowFallback?, files? } (the indexes it keeps) or { server } (a saved server's ID), a download's { files?, asZip? } (the indexes it saves, and whether as one ZIP); an upload's { mode } too: 'standard' (through the server) or 'direct' (device to device)
@@ -81,8 +81,8 @@ const IPC = Object.freeze({
     // Main to page.
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
-    TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel
-    TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given) or transfer:cancel (it stops)
+    TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id, host }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel
+    TRANSFER_ASK_FALLBACK: 'transfer:ask-fallback', // push: { id, from, to, reason, encrypt, plain, unencrypted, lifetime, downloads, asked }, an upload falling back to a server that would be a step down: answered with transfer:start (encrypt, as given, and to's id) or transfer:cancel (it stops)
     TRANSFER_CHANGED: 'transfer:changed',       // push: a transfer as it is now, for drawing (core/transfers.js' view()): a change of state at once, progress at most TRANSFERS.UPDATES_PER_SECOND times a second each
     TRANSFER_REMOVED: 'transfer:removed',       // push: [id], transfers gone from main's registry
     UPLOAD_STATUS: 'upload:status',             // push: { type: 'success' | 'cancelled' | 'error', data: { id?, copied? | error? } }, an upload's outcome, a finished one's once its link was copied (or couldn't be), to the main window

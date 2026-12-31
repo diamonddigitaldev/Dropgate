@@ -411,12 +411,12 @@ test('transfer:start holds the page\'s word on encryption to the server\'s: a pl
     const ids = [await add(accepted.id), await add(unflagged.id), await add(local.id)];
     for (const server of [accepted, unflagged, local]) setup.checks.set(server.id, { ...FOUND, baseUrl: server.url });
 
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[0]], encrypt: false }]], /Accepted was checked again since: Try again\./);
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[1]], encrypt: true }]], /Unflagged was checked again since: Try again\./);
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[2]], encrypt: false }]], /Local was checked again since: Try again\./);
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[0]], encrypt: true });
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[1]], encrypt: false });
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[2]], encrypt: true });
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[0]], encrypt: false, server: accepted.id }]], /Accepted was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[1]], encrypt: true, server: unflagged.id }]], /Unflagged was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[2]], encrypt: false, server: local.id }]], /Local was checked again since: Try again\./);
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[0]], encrypt: true, server: accepted.id });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[1]], encrypt: false, server: unflagged.id });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[2]], encrypt: true, server: local.id });
     assert.deepEqual(ids.map((id) => setup.transfers.get(id).options.encrypt), [true, false, true]);
 });
 
@@ -742,8 +742,8 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
 
     // Each starts on its own server, read from the saved list.
     setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test', serverInfo: { ...FOUND.serverInfo, capabilities: { upload: { ...FOUND.serverInfo.capabilities.upload, e2ee: false } } } });
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [first], encrypt: false });
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [second], encrypt: true });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [first], encrypt: false, server: two.id });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [second], encrypt: true, server: one.id });
     assert.deepEqual(setup.work.filter(([name]) => name === 'start'), [
         ['start', first, { url: 'http://two.test', allowInsecure: true }],
         ['start', second, { url: 'https://one.test', allowInsecure: false }],
@@ -758,11 +758,11 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: plain, options: { server: two.id } });
     setup.checks.set(one.id, FOUND);
     setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test' });
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [secure], encrypt: false }]], /One was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [secure], encrypt: false, server: one.id }]], /One was checked again since: Try again\./);
     // Plain HTTP, accepted: encrypted too.
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: false }], [{ ids: [plain, secure], encrypt: false }]], /Two was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: false, server: two.id }], [{ ids: [plain, secure], encrypt: false, server: two.id }]], /Two was checked again since: Try again\./);
     assert.equal(setup.transfers.get(secure).state, 'waiting');
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [secure], encrypt: true });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [secure], encrypt: true, server: one.id });
     assert.equal(setup.transfers.get(secure).options.encrypt, true);
 });
 
@@ -831,17 +831,20 @@ test('transfer:start takes uploads waiting that this window made, or a share it 
     };
     const asked = share(page.sender.id);
     const askedOfOther = share(other.sender.id);
+    const { id: server } = setup.transfers.get(mine).savedServer;
     setup.work.length = 0;
 
     await refusesAll(setup, IPC.TRANSFER_START, page, [
         [], [[mine]], [{ ids: mine }], [{ ids: [] }], [{ ids: [mine, mine] }], [{ ids: [FILE] }], [{ ids: [randomUUID()] }],
         [{ ids: [mine, theirs] }], [{ ids: [started] }], [{ ids: [askedOfOther] }], [{ ids: [mine], server: 'https://elsewhere.test' }],
-        [{ ids: [mine], encrypt: 'yes' }], [{ ids: [mine], encrypt: null }],
+        [{ ids: [mine], encrypt: 'yes', server }], [{ ids: [mine], encrypt: null, server }],
+        // Its word on encryption, and the saved server it's of, by its ID: both, or neither.
+        [{ ids: [mine], encrypt: true }], [{ ids: [mine], server }], [{ ids: [mine], encrypt: true, server: 'https://elsewhere.test' }],
     ], /Expected uploads waiting to start\./);
     // The window's own: it says whether they're end-to-end encrypted, as it found the server.
     await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [mine] }], [{ ids: [mine, asked] }]], /Expected whether to encrypt\./);
 
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [mine, asked], encrypt: true });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [mine, asked], encrypt: true, server });
     assert.deepEqual(setup.work.slice(-2), [['start', mine, SERVER], ['start', asked, SERVER]]);
     assert.equal(setup.transfers.get(mine).options.encrypt, true);
     assert.equal(setup.transfers.get(asked).options.encrypt, OPTIONS.encrypt, "a share's is the share's");
@@ -857,7 +860,7 @@ test('transfer:start takes uploads waiting that this window made, or a share it 
     const unsetPage = unset.main.windowPage();
     const { files: [file] } = await unset.main.invoke(IPC.FILES_ADD, unsetPage, [FILE]);
     const { id } = await unset.main.invoke(IPC.TRANSFER_ADD_UPLOAD, unsetPage, { files: [file.handle] });
-    await refusesAll(unset, IPC.TRANSFER_START, unsetPage, [[{ ids: [id], encrypt: false }]], /No server\. Add one in Settings › Servers\./);
+    await refusesAll(unset, IPC.TRANSFER_START, unsetPage, [[{ ids: [id], encrypt: false, server: randomUUID() }]], /No server\. Add one in Settings › Servers\./);
 });
 
 test('transfer:pause, transfer:resume and transfer:cancel take one upload main made, by its ID', async () => {
@@ -880,7 +883,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
     const page = setup.main.windowPage();
     const { files: [file] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
     const { id } = await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [file.handle] });
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true, server: setup.transfers.get(id).savedServer.id });
     setup.transfers.start(id, SERVER);
     setup.transfers.updated(id, SNAPSHOT);
     const list = await setup.main.invoke(IPC.TRANSFERS_LIST, page);
@@ -981,7 +984,7 @@ test('an upload takes the other mode as it\'s added, given files, moved or given
     await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
     assert.deepEqual(now(), ['direct', 'over-limit']);
     // The page pressed Upload on a standard one, giving its word on encryption.
-    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true, server: setup.transfers.get(id).savedServer.id });
     assert.equal(setup.transfers.get(id).state, 'waiting');
     assert.deepEqual(now(), ['direct', 'over-limit'], 'it waits, and still says why');
     await set({ files: [0] });
@@ -1003,7 +1006,7 @@ test('transfer:start starts the uploads still in the mode the page saw them in, 
         setup.checks.set(one.id, { ...FOUND, serverInfo: { ...FOUND.serverInfo, capabilities: { upload, p2p: { enabled: p2p } } } });
         await setup.main.invoke(IPC.NETWORK_SET_INTERFACE, page, { name: null });
     };
-    const start = (ids, encrypt) => setup.main.invoke(IPC.TRANSFER_START, page, { ids, ...(encrypt === undefined ? {} : { encrypt }) });
+    const start = (ids, encrypt) => setup.main.invoke(IPC.TRANSFER_START, page, { ids, ...(encrypt === undefined ? {} : { encrypt, server: one.id }) });
     const uploads = (maxSizeMB) => ({ ...FOUND.serverInfo.capabilities.upload, maxSizeMB });
     const started = () => setup.work.filter(([name]) => name === 'start').map(([, id]) => id);
     const card = (id) => { const { state, mode, switched } = setup.transfers.get(id); return [state, mode, switched]; };

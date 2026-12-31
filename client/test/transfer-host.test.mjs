@@ -89,6 +89,18 @@ test('the transfer window closes 30 seconds after the last of its work ends, and
     assert.deepEqual([win.destroyed, main.processes[0].killed], [true, true]);
 });
 
+test('an upload is sent unencrypted only on a plain "not": with no word on it, it\'s encrypted', async () => {
+    const { main, host, ready } = setUp();
+    const { encrypt, ...unsaid } = OPTIONS;
+    for (const options of [OPTIONS, unsaid, { ...unsaid, encrypt: undefined }, { ...unsaid, encrypt: null }, { ...unsaid, encrypt: false }]) host.upload(randomUUID(), SERVER, options, FILES);
+    const [win] = main.windows;
+    await ready(win);
+    const sent = win.webContents.sent.filter(([channel]) => channel === ENGINE.UPLOAD).map(([, { options }]) => options);
+    assert.deepEqual(sent, [true, true, true, true, false].map((word) => ({ ...unsaid, encrypt: word })));
+    assert.equal(encrypt, true);
+    host.close();
+});
+
 test('the file service lives with the transfer window, holding a grant only while its upload runs, and the window gets its port once ready', async (t) => {
     t.after(() => mock.timers.reset());
     mock.timers.enable({ apis: ['setTimeout'] });

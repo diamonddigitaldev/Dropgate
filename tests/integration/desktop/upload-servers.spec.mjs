@@ -136,6 +136,7 @@ test('a new upload starts on the default with its settings; its "To" lists every
 
     // Upload: the Upload Security Warning first, then it goes to the plain address, with its settings.
     await cardButton(card, 'Upload').click();
+    await expect(securityWarning(window).locator('#kit-dialog-body')).toHaveText(`${plainHost} doesn't support end-to-end encryption.`);
     await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
     await expect(card.locator('.kit-card-status')).toHaveText('Uploaded · Not Encrypted', { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());

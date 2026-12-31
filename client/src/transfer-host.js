@@ -419,6 +419,8 @@ function createTransferHost({
         /**
          * Start an upload. Each file is granted to the file service, and the
          * transfer window gets its grant, name and size, never its path.
+         * It's sent unencrypted only on a plain "not": with no word, it's
+         * encrypted, or core refuses it on a server that can't.
          * @param {string} id - The upload's ID, which main made.
          * @param {{ url: string, allowInsecure: boolean }} server
          * @param {object} options - Its lifetime, download limit and whether it's encrypted.
@@ -426,7 +428,7 @@ function createTransferHost({
          */
         upload(id, server, options, files) {
             const granted = grantFiles(id, files, false);
-            send(ENGINE.UPLOAD, { id, server, options, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
+            send(ENGINE.UPLOAD, { id, server, options: { ...options, encrypt: options.encrypt !== false }, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
         },
 
         /**

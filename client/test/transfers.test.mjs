@@ -159,8 +159,10 @@ test('an ended one stays, with its link or its reason, until it\'s removed; a fa
 
     // Tried again, it waits for the window that asked, as it was, with no link or reason left.
     assert.equal(transfers.retry(ids[2], 7), null, 'one running isn\'t tried again');
+    transfers.get(ids[1]).options = { ...OPTIONS, encrypt: false };
     const again = transfers.retry(ids[1], 7);
     assert.equal(again.state, 'waiting');
+    assert.equal(view(again).options.encrypt, null, 'whether it is encrypted is said again as it starts');
     again.options = { ...again.options, encrypt: false };
     const moved = transfers.setServer(again.id, { id: 'b', name: 'Two', host: 'two.test' }, { lifetime: { value: 1, unit: 'hours' }, maxDownloads: 1, allowFallback: false });
     assert.equal(view(moved).options.encrypt, null, 'whether it is encrypted is said again for each server');

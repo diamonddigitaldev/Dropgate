@@ -131,16 +131,6 @@ function isLifetime(lifetime) {
         && (unitMs === 0 ? value === 0 : value > 0 && value * unitMs <= Number.MAX_SAFE_INTEGER);
 }
 
-/** An upload's options: its lifetime, download limit and whether it's encrypted. */
-function uploadOptions(options) {
-    if (!isRecord(options, ['lifetime', 'maxDownloads', 'encrypt'])) throw new Error('Expected an upload\'s options.');
-    const { lifetime, maxDownloads, encrypt } = options;
-    if (!isLifetime(lifetime)) throw new Error('Expected a file lifetime.');
-    if (!isCount(maxDownloads)) throw new Error('Expected a download limit.');
-    if (typeof encrypt !== 'boolean') throw new Error('Expected whether to encrypt.');
-    return { lifetime: { value: lifetime.value, unit: lifetime.unit }, maxDownloads, encrypt };
-}
-
 /**
  * transfer:set-options: Advanced Options on one of this window's uploads
  * waiting: its lifetime, its download limit, its Allow Fallback, its mode
@@ -216,17 +206,18 @@ function uploadOf(request, known) {
 
 /**
  * transfer:start: uploads main made, each one this window may start, and for
- * the window's own, whether they're end-to-end encrypted.
+ * the window's own, whether they're end-to-end encrypted, and the saved server
+ * (its ID) that was said of: both, or neither.
  * @param {(id: string) => boolean} startable
- * @returns {{ ids: string[], encrypt?: boolean }}
+ * @returns {{ ids: string[], encrypt?: boolean, server?: string }}
  */
 function uploadsToStart(request, startable) {
-    const ids = isRecord(request, ['ids', 'encrypt'], ['ids']) ? request.ids : null;
+    const ids = isRecord(request, ['ids', 'encrypt', 'server'], ['ids']) ? request.ids : null;
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FILES || !ids.every((id) => isId(id) && startable(id))
-        || new Set(ids).size !== ids.length || !(request.encrypt === undefined || typeof request.encrypt === 'boolean')) {
+        || new Set(ids).size !== ids.length || !(request.encrypt === undefined ? request.server === undefined : typeof request.encrypt === 'boolean' && isId(request.server))) {
         throw new Error('Expected uploads waiting to start.');
     }
-    return { ids: [...ids], ...(request.encrypt === undefined ? {} : { encrypt: request.encrypt }) };
+    return { ids: [...ids], ...(request.encrypt === undefined ? {} : { encrypt: request.encrypt, server: request.server }) };
 }
 
 /**
@@ -763,7 +754,6 @@ module.exports = {
     newUpload,
     filesToAdd,
     transfersOf,
-    uploadOptions,
     optionsOf,
     downloadOptionsOf,
     uploadOf,

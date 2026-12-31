@@ -280,20 +280,20 @@ function answerWindowChannels(main) {
 
     // Start uploads waiting: this window's own, each to its own saved server
     // (the default, for one made with none saved), end-to-end encrypted or
-    // not as the window says (encrypt), or a share it was asked about (Upload
-    // Anyway), to the share's server, as the share decided.
-    // The window's word on encryption is held to main's last check of each
-    // server. "Not encrypted" is what the person said of that server, so it's
-    // taken only for one found to take uploads and never encrypt them;
-    // "encrypted" is refused there, and goes nowhere plain. One the fallback
-    // asked about, whose server can't take it by the time of the answer, moves
-    // on whatever was said, and asks again. Each is queued, and runs as soon
-    // as it has a place. One that allows fallback, and that its server can't
-    // take by main's last check of
-    // it (not reached, uploads off, too small, or outside its limits), moves
-    // down the saved order instead as it gets its place (main.fallBack()),
-    // with no word on encryption of the window's: none was asked for it, so
-    // it goes encrypted, or the window is asked first.
+    // not as the window says of one server (encrypt, server), or a share it was
+    // asked about (Upload Anyway), to the share's server, as the share decided.
+    // The window's word on encryption is taken only for an upload going to the
+    // server it names, and held to main's last check of it. "Not encrypted" is
+    // what the person said of that server, so it's taken only for one found to
+    // take uploads and never encrypt them; "encrypted" is refused there, and
+    // goes nowhere plain. Each is queued, and runs as soon as it has a place.
+    // One that allows fallback, and that its server can't take by main's last
+    // check of it (not reached, uploads off, too small, or outside its limits),
+    // moves down the saved order instead as it gets its place
+    // (main.fallBack()), with no word on encryption of the window's: none was
+    // asked for it, so it goes encrypted, or the window is asked first. One the
+    // fallback asked about does too, whatever was said, and goes encrypted if
+    // its server was found to encrypt since.
     //
     // A direct one needs no word on encryption, as every one is encrypted, and
     // never moves to another server. A direct download's link connects now, and
@@ -308,7 +308,7 @@ function answerWindowChannels(main) {
             const upload = transfers.get(id);
             return Boolean(upload) && (upload.state === 'waiting' || transfers.canAccept(id)) && (upload.owner === sender || upload.ask?.owner === sender);
         };
-        const { ids: asked, encrypt } = uploadsToStart(request, startable);
+        const { ids: asked, encrypt, server: saidOf } = uploadsToStart(request, startable);
         // A download needs no word on encryption: its upload decided that.
         const isOwn = (id) => transfers.get(id).owner === sender && transfers.get(id).kind === 'upload';
         const direct = (id) => isDirect(transfers.get(id));
@@ -329,13 +329,16 @@ function answerWindowChannels(main) {
             const upload = transfers.get(id);
             return upload.options.allowFallback ? canTake(checks.get(targets.get(id).id), upload, { limits: true }) : { ok: true };
         };
+        /** Whether one goes encrypted: as the window said, or, one the fallback asked about, because its server was found to encrypt since. */
+        const encryptedTo = (id, target) => encrypt || (Boolean(transfers.get(id).ask) && encryptsBy(checks.get(target.id), target));
         for (const [id, target] of targets) {
             if (direct(id)) continue;
             const check = checks.get(target.id);
-            // One that moves on isn't sent there: encrypted, it needs nothing of that server.
+            // One that moves on isn't sent there, so it needs nothing of that server: one to go encrypted, or one the fallback asked about.
             const movesOn = (encrypt || transfers.get(id).ask) && !canGo(id).ok;
-            const agrees = movesOn || (encrypt ? !check?.ok || encryptsBy(check, target) : neverEncrypts(check, target));
-            if (!agrees) throw new Error(`${target.name} was checked again since: Try again.`);
+            const agrees = movesOn || (encryptedTo(id, target) ? !check?.ok || encryptsBy(check, target) : neverEncrypts(check, target));
+            // Nor is the word on one server ever taken for another.
+            if (target.id !== saidOf || !agrees) throw new Error(`${target.name} was checked again since: Try again.`);
         }
         for (const [id, target] of targets) {
             const upload = transfers.get(id);
@@ -348,7 +351,7 @@ function answerWindowChannels(main) {
             }
             const can = canGo(id);
             if (can.ok) {
-                upload.options.encrypt = encrypt;
+                upload.options.encrypt = encryptedTo(id, target);
                 delete upload.fallFrom;
             } else {
                 delete upload.options.encrypt;

@@ -55,9 +55,9 @@ function requestsAt(server, since = 0) {
 const startsAt = (server) => server.requests().filter(({ method, url }) => method === 'POST' && /^\/api\/v4\/uploads$/.test(url))
     .map((request) => ({ at: viaProxy(request) ? 'secure' : 'plain', ...JSON.parse(request.body.toString('utf8')) }));
 
-/** The plain address's /api/info, answered in the app with tighter limits: 6 hours, 2 downloads. */
-async function tightenPlain(app, plainUrl) {
-    await app.app.context().route(`${plainUrl}/api/info`, async (route) => {
+/** An address's /api/info, answered in the app with tighter limits: 6 hours, 2 downloads. */
+async function tighten(app, url) {
+    await app.app.context().route(`${url}/api/info`, async (route) => {
         const response = await route.fetch();
         const info = await response.json();
         Object.assign(info.capabilities.upload, { maxLifetimeHours: 6, maxFileDownloads: 2 });
@@ -143,7 +143,7 @@ test('an upload its server refuses before any byte is sent moves to the next ser
 test('a step down is never used without asking: plain HTTP after HTTPS, with a shorter lifetime, is asked first; Upload There sends it with that server\'s limits, and Cancel stops it on its own server, with its reason', async ({ desktop, server, lanUrl }) => {
     const app = await desktop.launch();
     const window = await app.window();
-    await tightenPlain(app, lanUrl);
+    await tighten(app, lanUrl);
     // The https:// address first, the default, with Allow Fallback on; the plain one below it, tighter.
     await desktop.setUp(window);
     await desktop.setUp(window, { url: lanUrl });
@@ -326,5 +326,41 @@ test.describe('on servers without end-to-end encryption', () => {
         await expect(securityWarning(window)).toBeVisible();
         await securityWarning(window).getByRole('button', { name: 'Cancel' }).click();
         expect(startsAt(server)).toEqual([]);
+    });
+
+    test('Upload There, on a server that has gone since: the next one is asked about too, saying which one couldn\'t take it, and what was first asked for is kept', async ({ desktop, server, lanUrl }) => {
+        const app = await desktop.launch();
+        const window = await app.window();
+        // Three: the first full, the second with shorter limits, the third as the first.
+        await desktop.setUp(window, { url: lanUrl });
+        await desktop.setUp(window);
+        await desktop.setUp(window, { url: server.baseUrl });
+        await allowFallback(window, lanUrl, true);
+        await app.app.context().route(`${lanUrl}/api/v4/uploads`, (route) => route.fulfill(FULL));
+        await tighten(app, desktop.serverUrl);
+        const [firstHost, secondHost, thirdHost] = [lanUrl, desktop.serverUrl, server.baseUrl].map((url) => new URL(url).host);
+        const second = savedIds(desktop)[desktop.serverUrl];
+
+        const card = await newUpload(desktop, window, 'Gone since é.bin', 770, { storedByServer: true });
+        await cardButton(card, 'Upload').click();
+        await expect(securityWarning(window).locator('#kit-dialog-body')).toHaveText(`${firstHost} doesn't support end-to-end encryption.`);
+        await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
+        const question = fallbackQuestion(window);
+        await expect(question).toHaveAccessibleName(`Upload to ${secondHost} Instead?`);
+        await expect(question.locator('#kit-dialog-body')).toContainText(`${firstHost} couldn't take`);
+
+        // It goes while the question is open, and main's check finds so.
+        await app.app.context().route(`${desktop.serverUrl}/**`, (route) => route.abort('connectionrefused'));
+        expect((await window.evaluate((one) => window.electronAPI.testServer(one), second)).check?.ok).toBe(false);
+        await question.getByRole('button', { name: 'Upload There' }).click();
+        await expect(question).toHaveAccessibleName(`Upload to ${thirdHost} Instead?`);
+        await expect(question.locator('#kit-dialog-body')).toContainText(`${secondHost} couldn't take`);
+        await expect(question.locator('#kit-dialog-detail')).toHaveText(`${thirdHost} doesn't support end-to-end encryption, so the server can read your files.`);
+        expect(startsAt(server), 'nothing sent while it asks').toEqual([]);
+
+        await question.getByRole('button', { name: 'Upload There' }).click();
+        await expect(card.locator('.kit-card-status')).toHaveText(/^Uploaded .*Not Encrypted$/, { timeout: 30_000 });
+        desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
+        expect(startsAt(server).map(({ at, encrypted, lifetimeMs }) => ({ at, encrypted, lifetimeMs }))).toEqual([{ at: 'plain', encrypted: false, lifetimeMs: 24 * HOUR }]);
     });
 });

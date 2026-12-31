@@ -288,7 +288,7 @@ test.describe('on a server without end-to-end encryption', () => {
         const shared = desktop.addFile(file);
         const app = await desktop.share(shared);
         const window = await app.window();
-        await expect(securityWarning(window)).toBeVisible();
+        await expect(securityWarning(window).locator('#kit-dialog-body')).toHaveText(`${new URL(desktop.serverUrl).host} doesn't support end-to-end encryption.`);
         await expect.poll(() => app.eventsOf('window-shown').length, { message: 'windows shown for the warning' }).toBe(1);
         expect(app.eventsOf('window').filter((w) => w.session === 'ui'), 'windows the app opened, beside its transfer window: the main one, to ask').toHaveLength(1);
         await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();

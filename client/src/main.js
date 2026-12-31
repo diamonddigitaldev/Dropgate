@@ -994,7 +994,7 @@ function sendQuestion(id) {
     if (!upload?.ask || upload.ask.sent || main?.webContents.id !== upload.ask.owner) return;
     upload.ask.sent = true;
     if (upload.ask.fallback) sendTo(main, IPC.TRANSFER_ASK_FALLBACK, { id, ...upload.ask.fallback });
-    else sendTo(main, IPC.TRANSFER_ASK_INSECURE, { id });
+    else sendTo(main, IPC.TRANSFER_ASK_INSECURE, { id, host: upload.savedServer.host });
 }
 
 /** The saved servers, the default and each one's last check, as the window's server channels answer them. */
@@ -1017,8 +1017,17 @@ const listedServers = () => {
  */
 async function fallBack(card, reason, code) {
     const { id } = card;
-    // The server it was going to first, and what it was refused for: kept however often it moves.
-    card.fellFrom ??= { server: card.server, reason, ...namedCode(code) };
+    // The server it was going to first, what it asked for there, and which server
+    // couldn't take it, and why: kept however often it moves. One the person
+    // chose since (Upload There) is the one that couldn't.
+    if (card.fellFrom?.chosen) {
+        const { server, wanted } = card.fellFrom;
+        card.fellFrom = { server, wanted, by: card.savedServer, reason, ...namedCode(code) };
+    }
+    card.fellFrom ??= {
+        server: card.server, wanted: { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads }, by: card.savedServer, reason, ...namedCode(code),
+    };
+    const { wanted, by } = card.fellFrom;
     // This fallback, until it ends: cancelled meanwhile, the upload drops it (and may be tried again since).
     const run = card.fellFrom;
     const from = card.movedFrom ?? card.savedServer;
@@ -1042,10 +1051,10 @@ async function fallBack(card, reason, code) {
         const to = {
             savedServer: uploadServerOf(next),
             server: serverOf(next.url),
-            options: { ...heldTo(card.options, check), encrypt: encryptsBy(check, next) },
+            options: { ...heldTo(wanted, check), encrypt: encryptsBy(check, next) },
             from,
         };
-        const steps = stepDowns(card.fellFrom.server, next, check, card);
+        const steps = stepDowns(card.fellFrom.server, next, check, { options: wanted });
         if (!anyStepDown(steps)) {
             kit.log.info('An upload moved to the next saved server.');
             transfers.moveTo(id, to);
@@ -1055,7 +1064,7 @@ async function fallBack(card, reason, code) {
         return;
     }
     const said = /[.!?]$/.test(card.fellFrom.reason) ? card.fellFrom.reason : `${card.fellFrom.reason}.`;
-    const result = { status: 'error', error: `${said} ${below.length > 0 ? 'No server below it in Settings › Servers could take it.' : 'No server is saved below it to try.'}`, ...namedCode(card.fellFrom.code) };
+    const result = { status: 'error', error: `${said} ${below.length > 0 || by.id !== card.savedServer.id ? 'No server below it in Settings › Servers could take it.' : 'No server is saved below it to try.'}`, ...namedCode(card.fellFrom.code) };
     delete card.fellFrom;
     finishUpload(result, transfers.ended(id, result));
 }
@@ -1076,28 +1085,28 @@ function fallBackOrFail(card, reason, code) {
 
 /**
  * The fallback's next server would be a step down: the upload waits there,
- * its place given up, and the main window asks whether it goes (what the
- * server it was going to said, and each step down). transfer:start sends it,
+ * its place given up, and the main window asks whether it goes (which server
+ * couldn't take it, and why, and each step down). transfer:start sends it,
  * with the encryption main found; transfer:cancel, or the window closing,
  * stops it (declineFallback()).
  */
 function askFallback(card, to, steps) {
     const win = windowToAsk();
     const { fellFrom } = card;
-    const named = (savedServer) => ({ name: savedServer.name, host: savedServer.host });
+    const named = (savedServer) => ({ id: savedServer.id, name: savedServer.name, host: savedServer.host });
     transfers.hold(card.id, {
         ...to,
         ask: {
             owner: win.webContents.id,
             sent: false,
             fallback: {
-                from: named(to.from),
+                from: named(fellFrom.by),
                 to: named(to.savedServer),
                 reason: fellFrom.reason,
                 ...namedCode(fellFrom.code),
                 encrypt: to.options.encrypt,
                 ...steps,
-                asked: { lifetime: { ...card.options.lifetime }, maxDownloads: card.options.maxDownloads },
+                asked: { lifetime: { ...fellFrom.wanted.lifetime }, maxDownloads: fellFrom.wanted.maxDownloads },
             },
         },
     });
@@ -1154,8 +1163,11 @@ function windowReady(contents) {
 /** Start an upload waiting, a window's own or a share: it's queued, and runs in the transfer window once it has a place. */
 function startUpload(id, server) {
     const upload = transfers.get(id);
-    // Going on to the next server: what was put back was for the one before.
-    if (upload.ask?.fallback) upload.putBack = false;
+    // Going on to the next server: what was put back was for the one before, and it's the person's choice now.
+    if (upload.ask?.fallback) {
+        upload.putBack = false;
+        if (upload.fellFrom) upload.fellFrom.chosen = true;
+    }
     delete upload.ask;
     if (transfers.canAccept(id)) acceptOffer(upload);
     else transfers.start(id, server);
