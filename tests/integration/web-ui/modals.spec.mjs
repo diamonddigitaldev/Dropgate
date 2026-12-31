@@ -70,8 +70,17 @@ test.describe('the Upload Security Warning', () => {
             });
         }
 
-        // Asked again, Upload Anyway still goes ahead.
+        // Asked again, it names this server, and a long address wraps on a phone.
+        await page.setViewportSize({ width: 320, height: 720 });
         await page.locator('#startBtn').click();
+        await expect(page.locator('#insecureUploadText')).toHaveText(`${new URL(page.url()).host} doesn't support end-to-end encryption.`);
+        const [text, width] = await page.locator('#insecureUploadText').evaluate((el) => {
+            el.textContent = `${'a-long-name-'.repeat(5)}.${'files'.repeat(12)}.example.com:52443 doesn't support end-to-end encryption.`;
+            return [el.scrollWidth, el.clientWidth];
+        });
+        expect(text, 'the long address, inside the modal').toBeLessThanOrEqual(width);
+
+        // Upload Anyway still goes ahead.
         await page.locator('#confirmInsecureUpload').click();
         await expect(page.locator('#shareCard')).toBeVisible({ timeout: 30_000 });
         await expect(page.locator('#shareLink')).toHaveValue(/^http/);

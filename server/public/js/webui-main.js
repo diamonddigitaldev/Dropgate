@@ -42,6 +42,7 @@ const els = {
   securityText: $('securityText'),
   insecureUploadModal: $('insecureUploadModal'),
   insecureModalBody: $('insecureModalBody'),
+  insecureUploadText: $('insecureUploadText'),
   confirmInsecureUpload: $('confirmInsecureUpload'),
 
   p2pInfo: $('p2pInfo'),
@@ -440,6 +441,7 @@ function updateSecurityStatus() {
  * @returns {Promise<boolean>} True if user confirms, false if cancelled.
  */
 function showInsecureUploadModal() {
+  if (els.insecureUploadText) els.insecureUploadText.textContent = `${location.host} doesn't support end-to-end encryption.`;
   // If the modal doesn't exist, proceed anyway.
   return confirmWithModal(els.insecureUploadModal, els.confirmInsecureUpload, true, els.startBtn);
 }
