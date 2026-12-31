@@ -341,6 +341,11 @@ textarea,
     margin-bottom: 0.3rem;
 }
 
+/* A switch whose uploads differ is a checkbox until it's pressed: the kit's dash across the middle, and no knob. */
+.form-switch .form-check-input:indeterminate::before {
+    opacity: 0;
+}
+
 /* What only an upload to a server has, laid out as if each part were the dialog's own. */
 .options-hosted:not([hidden]) {
     display: contents;

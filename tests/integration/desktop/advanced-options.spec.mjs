@@ -204,6 +204,95 @@ test.describe('on a server that keeps files up to 24 hours and allows up to 5 do
 test.describe('on a server with no time limit and any number of downloads', () => {
     test.use({ serverEnv: { UPLOAD_MAX_FILE_LIFETIME_HOURS: '0', UPLOAD_MAX_FILE_DOWNLOADS: '0' } });
 
+    test('Bulk Edit shows "(Mixed)", or a dash on Allow Fallback, where those selected differ, and Apply sets only what was changed', async ({ desktop }) => {
+        const app = await desktop.launch();
+        const window = await app.window();
+        await desktop.setUp(window);
+        const files = filesFor(desktop, ['Mixed one.bin', 'Mixed two.bin'], 240);
+        for (const file of files) await dropFiles(window, window.locator('#upload-area'), [file.path]);
+        await expect(uploadCards(window)).toHaveCount(2);
+        const ids = (await transfersIn(window)).map(({ id }) => id);
+        const set = (one, options) => window.evaluate(([id, given]) => window.electronAPI.setTransferOptions(id, given), [ids[one], options]);
+        const HOURS_6 = { value: 6, unit: 'hours' };
+        const DAYS_3 = { value: 3, unit: 'days' };
+        await set(0, { lifetime: HOURS_6, maxDownloads: 2, allowFallback: true });
+        await set(1, { lifetime: DAYS_3, maxDownloads: 7, allowFallback: false });
+        const kept = async () => (await transfersIn(window)).map(({ options }) => [options.lifetime, options.maxDownloads, options.allowFallback]);
+        const before = [[HOURS_6, 2, true], [DAYS_3, 7, false]];
+        await expect.poll(kept).toEqual(before);
+
+        await named(window, 'Mixed one.bin').locator('.kit-card-meta').click();
+        await named(window, 'Mixed two.bin').locator('.kit-card-meta').click({ modifiers: ['Control'] });
+        const dialog = advancedOptions(window);
+        const lifetime = dialog.getByLabel('File lifetime');
+        const unit = dialog.getByRole('combobox', { name: 'Unit' });
+        const downloads = dialog.getByLabel('Max downloads');
+        const fallback = dialog.getByLabel('Allow Fallback');
+        const apply = dialog.getByRole('button', { name: 'Apply', exact: true });
+        const open = async () => {
+            await window.locator('#upload-bulk').getByRole('button', { name: 'Bulk Edit', exact: true }).click();
+            await expect(dialog).toBeVisible();
+        };
+        const applied = async () => {
+            await apply.click();
+            await expect(dialog).toHaveCount(0);
+        };
+
+        await open();
+        for (const field of [lifetime, downloads]) {
+            await expect(field).toHaveValue('');
+            await expect(field).toHaveAttribute('placeholder', '(Mixed)');
+        }
+        await expect(unit.locator('option:checked')).toHaveText('(Mixed)');
+        await expect(dialog, 'mixed to a screen reader too').toMatchAriaSnapshot('- checkbox "Allow Fallback" [checked=mixed]');
+        await expect(dialog.locator('#options-fallback-help')).toHaveText('On for some of these uploads.');
+        await applied();
+        expect(await kept(), 'nothing touched').toEqual(before);
+
+        // Typed and emptied again, it says "(Mixed)" again, and that's what it does. What isn't a number isn't nothing.
+        await open();
+        await downloads.fill('5');
+        await downloads.fill('');
+        await downloads.press('e');
+        await expect(apply).toBeDisabled();
+        await downloads.press('Backspace');
+        await expect(apply).toBeEnabled();
+        await applied();
+        expect(await kept(), 'emptied again').toEqual(before);
+
+        // A value with no unit, or a unit with no value, isn't a lifetime.
+        await open();
+        await lifetime.fill('12');
+        await expect(apply).toBeDisabled();
+        await expect(dialog.locator('#options-lifetime-help')).toHaveText('Choose a unit.');
+        await lifetime.fill('');
+        await expect(apply).toBeEnabled();
+        await unit.selectOption('hours');
+        await expect(lifetime).toHaveAttribute('placeholder', '');
+        await expect(apply).toBeDisabled();
+        await expect(dialog.locator('#options-lifetime-help')).toHaveText('Enter a lifetime of more than 0.');
+        await lifetime.fill('12');
+        await applied();
+        const HOURS_12 = { value: 12, unit: 'hours' };
+        await expect.poll(kept, 'only the lifetime').toEqual([[HOURS_12, 2, true], [HOURS_12, 7, false]]);
+
+        // One press turns it on for both, a second off.
+        await open();
+        await expect(lifetime, 'the same for both now').toHaveValue('12');
+        await fallback.click();
+        await expect(dialog).toMatchAriaSnapshot('- switch "Allow Fallback" [checked]');
+        await expect(dialog.locator('#options-fallback-help')).toContainText("If an upload's server can't take it");
+        await fallback.click();
+        await expect(fallback).not.toBeChecked();
+        await applied();
+        await expect.poll(kept, 'only Allow Fallback').toEqual([[HOURS_12, 2, false], [HOURS_12, 7, false]]);
+
+        await open();
+        await downloads.fill('0');
+        await applied();
+        await expect.poll(kept, 'only the downloads').toEqual([[HOURS_12, 0, false], [HOURS_12, 0, false]]);
+    });
+
     test('Bulk Edit sets the options of those selected, Unlimited allowed where the server has no limit', async ({ desktop, server }) => {
         const app = await desktop.launch();
         const window = await app.window();
