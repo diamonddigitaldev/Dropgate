@@ -330,7 +330,25 @@ test.describe('over the upload limit', () => {
         await expect(modeButton(falls)).toHaveAccessibleName('Upload Mode: Standard');
         expect((await transfersIn(window))[2]).toMatchObject({ mode: 'standard', switched: null, options: { allowFallback: true } });
 
-        // Standard picked in Bulk Edit is for every one, those that had it too, though it turns Allow Fallback off for them.
+        // Applied with nothing touched, or with only another option set, the one that can fall back isn't turned direct:
+        // only its Allow Fallback keeps it standard, as nobody has put it back by hand.
+        await choose(over, 'Standard');
+        await window.keyboard.press('Escape');
+        await over.locator('.kit-card-meta').click();
+        await falls.locator('.kit-card-meta').click({ modifiers: ['Control'] });
+        for (const lifetime of [null, '3']) {
+            await window.locator('#upload-bulk').getByRole('button', { name: 'Bulk Edit', exact: true }).click();
+            await expect(advancedOptions(window).getByLabel('Allow Fallback')).toHaveJSProperty('indeterminate', true);
+            if (lifetime) await advancedOptions(window).getByLabel('File lifetime').fill(lifetime);
+            await advancedOptions(window).getByRole('button', { name: 'Apply', exact: true }).click();
+            await expect(advancedOptions(window)).toHaveCount(0);
+            if (lifetime) await expect.poll(async () => (await transfersIn(window)).slice(1).map(({ options }) => options.lifetime.value)).toEqual([3, 3]);
+            expect((await transfersIn(window)).slice(1).map(({ mode, switched, options }) => [mode, switched, options.allowFallback])).toEqual([['standard', null, false], ['standard', null, true]]);
+        }
+        await window.keyboard.press('Escape');
+        await choose(over, 'Direct Transfer');
+
+        // Standard picked in Bulk Edit is for every one, those that had it too, and changes nothing else of theirs.
         await window.keyboard.press('Escape');
         await over.locator('.kit-card-meta').click();
         await falls.locator('.kit-card-meta').click({ modifiers: ['Control'] });
@@ -340,11 +358,12 @@ test.describe('over the upload limit', () => {
         await mode.selectOption('standard');
         await advancedOptions(window).getByRole('button', { name: 'Apply', exact: true }).click();
         await expect(advancedOptions(window)).toHaveCount(0);
-        await expect.poll(async () => (await transfersIn(window))[2].options.allowFallback).toBe(false);
+        await expect.poll(async () => (await transfersIn(window))[1].mode).toBe('standard');
         for (const one of [over, falls]) {
             await expect(modeButton(one)).toHaveAccessibleName('Upload Mode: Standard');
             await expect(note(one)).toHaveText('Over the upload limit.');
         }
+        expect((await transfersIn(window)).slice(1).map(({ options }) => options.allowFallback)).toEqual([false, true]);
 
         expect([rendezvous(server), uploadsStarted(server).length], 'nothing sent').toEqual([0, 0]);
         await window.keyboard.press('Escape');

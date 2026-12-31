@@ -451,6 +451,8 @@ class Transfers {
         card.savedServer = { ...savedServer };
         card.server = null;
         card.options = { ...card.options, lifetime: { value: lifetime.value, unit: lifetime.unit }, maxDownloads, allowFallback };
+        // The word on encryption was for the server before.
+        delete card.options.encrypt;
         card.switched = null;
         card.putBack = false;
         this.changed(card);

@@ -82,6 +82,9 @@ const BUSY_REASON = 'An upload is in progress.';
 const LIFETIME_UNIT_MS = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
 const lifetimeToMs = (value, unit) => (Number.isFinite(value) && value > 0 && LIFETIME_UNIT_MS[unit] ? Math.round(value * LIFETIME_UNIT_MS[unit]) : 0);
 
+/** What Bulk Edit shows for an option its uploads differ on. */
+const MIXED = '(Mixed)';
+
 /** The states a transfer has once it has ended, and those going. */
 const ENDED = ['done', 'failed', 'cancelled', 'deleted'];
 const GOING = ['queued', 'running', 'paused'];
@@ -3238,8 +3241,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const falling = server ? current().filter((view) => view.options?.allowFallback && (!compatible.compatible || tooBig(view, upload) || outsideLimits(view.options, upload))) : [];
             for (const view of falling) handed.add(view.id);
             if (falling.length > 0) {
-                // The word main holds this server to: they don't go there, whatever it is.
-                await api.startTransfers(falling.map((view) => view.id), encryptsBy(check, server)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
+                // Nobody was asked about encryption here, so never without it.
+                await api.startTransfers(falling.map((view) => view.id), true).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
                 const why = compatible.message || "This version of Dropgate can't work with the server.";
@@ -3269,7 +3272,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const waiting = current().map((view) => view.id);
             if (waiting.length === 0) return;
             try {
-                await api.startTransfers(waiting, encrypt);
+                const left = await api.startTransfers(waiting, encrypt);
+                if (left?.message) api.uploadFinished({ status: 'error', error: left.message });
             } catch (error) {
                 api.uploadFinished({ status: 'error', error: error?.message || String(error) });
             }
@@ -3369,7 +3373,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * found it already. Its Allow Fallback, from its server's. A direct
          * one has only its files. Several have Upload Mode first, "(Mixed)" where
          * theirs differ, and what fits the mode chosen under it. Apply sets
-         * them on main's upload; Cancel leaves it as it was.
+         * what was changed on main's upload; Cancel leaves it as it was.
          * @param {any[]} entries
          */
         async function openAdvanced(entries) {
@@ -3477,7 +3481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 standard: servers.every((server) => !checkOf(server?.id)?.ok || compatibilityOf(server, checkOf(server.id)).compatible),
                 direct: servers.every((server) => !checkOf(server?.id)?.ok || takesDirect(checkOf(server.id))),
             };
-            for (const { value, name } of [...(same ? [] : [{ value: '', name: '(Mixed)' }]), ...UPLOAD_MODES]) {
+            for (const { value, name } of [...(same ? [] : [{ value: '', name: MIXED }]), ...UPLOAD_MODES]) {
                 const option = element('option', '', able[value] === false ? `${name} (${NOT_SUPPORTED})` : name);
                 option.value = value;
                 option.disabled = able[value] === false;
@@ -3493,9 +3497,35 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         /**
+         * Show one of the kit's switches (switchField()) as mixed until it's
+         * first pressed, which turns it on: a dash for its knob (styles.css),
+         * with a help line of its own. A switch is only ever on or off to a
+         * screen reader, so until then it's a checkbox, which can be mixed.
+         * @param {{ element: HTMLElement, input: HTMLInputElement }} field - Made with `checked` false.
+         * @param {string} help
+         */
+        function showMixed({ element: field, input }, help) {
+            input.indeterminate = true;
+            input.removeAttribute('role');
+            field.querySelector('.form-text').textContent = help;
+            // Its knob comes from the dash, this once.
+            const settled = () => input.classList.remove('from-mixed');
+            input.addEventListener('change', () => {
+                input.setAttribute('role', 'switch');
+                input.classList.add('from-mixed');
+                input.addEventListener('change', settled, { once: true });
+            }, { once: true });
+            input.addEventListener('transitionend', ({ propertyName, pseudoElement }) => {
+                if (pseudoElement === '::before' && propertyName === 'transform') settled();
+            });
+        }
+
+        /**
          * Advanced Options for uploads that go to a server: their fields, what
          * those say, whether each is one their servers allow (its help line says
-         * why not), and what to call as they change.
+         * why not), and what to call as they change. Where several differ, a
+         * field says "(Mixed)" and Allow Fallback shows a dash: left so, each
+         * keeps its own. read() gives only what was changed.
          * @param {any[]} views
          * @param {any[]} servers - The saved servers they go to, each one's last check having found it takes uploads.
          * @returns {{ body: HTMLElement[], read: () => object, fits: () => boolean, onChange: (listener: () => void) => void }}
@@ -3517,10 +3547,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             lifetimeValue.id = 'options-lifetime';
             lifetimeValue.min = '0';
             lifetimeValue.step = 'any';
-            lifetimeValue.value = lifetime.unit === 'unlimited' ? '' : String(lifetime.value);
+            const valueOf = ({ options }) => (options.lifetime.unit === 'unlimited' ? '' : String(options.lifetime.value));
+            const mixedValue = views.some((view) => valueOf(view) !== valueOf(first));
+            const mixedUnit = views.some((view) => view.options.lifetime.unit !== lifetime.unit);
+            lifetimeValue.value = mixedValue ? '' : valueOf(first);
             const lifetimeUnit = element('select', 'form-select');
             lifetimeUnit.id = 'options-lifetime-unit';
             lifetimeUnit.setAttribute('aria-label', 'Unit');
+            if (mixedUnit) {
+                const option = element('option', '', MIXED);
+                option.value = '';
+                option.hidden = true;
+                lifetimeUnit.append(option);
+            }
             for (const [value, label, most] of [['minutes', 'Minutes', limits.hours * 60], ['hours', 'Hours', limits.hours], ['days', 'Days', limits.hours / 24],
                 ['unlimited', limits.hours === 0 ? 'Unlimited' : 'Unlimited (Not allowed by the server)', 0]]) {
                 const option = element('option', '', label);
@@ -3529,7 +3568,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 option.disabled = (value === 'unlimited' && limits.hours !== 0) || (value === 'days' && limits.hours !== 0 && limits.hours < 24);
                 lifetimeUnit.append(option);
             }
-            lifetimeUnit.value = lifetime.unit;
+            lifetimeUnit.value = mixedUnit ? '' : lifetime.unit;
+            const atFirst = { value: lifetimeValue.value, unit: lifetimeUnit.value };
             const lifetimeGroup = element('div', 'input-group input-group-sm');
             lifetimeGroup.append(lifetimeValue, lifetimeUnit);
             const lifetimeField = formField('File lifetime', lifetimeGroup, 'options-lifetime');
@@ -3541,9 +3581,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             downloads.min = limits.downloads === 0 ? '0' : '1';
             if (limits.downloads > 0) downloads.max = String(limits.downloads);
             downloads.step = '1';
-            // Where the server allows 1, it's the only value there is, whatever the upload had.
-            downloads.value = String(limits.downloads === 1 ? 1 : first.options.maxDownloads);
-            downloads.disabled = limits.downloads === 1;
+            // Where the server allows 1, it's the only value there is, whatever the upload had. Several that differ keep their own unless it's changed here.
+            const mixedDownloads = views.some((view) => view.options.maxDownloads !== first.options.maxDownloads);
+            downloads.disabled = limits.downloads === 1 && (!many || (!mixedDownloads && first.options.maxDownloads === 1));
+            downloads.value = mixedDownloads ? '' : String(downloads.disabled ? 1 : first.options.maxDownloads);
+            if (mixedDownloads) downloads.placeholder = MIXED;
             const downloadsField = formField('Max downloads', downloads, 'options-downloads');
 
             // How it will be sent: shown, and never switched off here, in the web UI's security card. Going to several servers, the first that won't encrypt is named.
@@ -3558,11 +3600,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                         : ['yellow', 'warning', 'text-warning', `Not encrypted: ${plainOn.host} doesn't support end-to-end encryption, so the server can read your files.`];
             const encryption = element('div', `options-encryption security-${kind}`);
             encryption.append(glyph(icon, tone), element('span', '', says));
-            // Allow Fallback, for these: its server's to start with. Several start on if every one has it.
+            // Allow Fallback, for these: its server's to start with. Several that differ show a dash until it's pressed.
+            const falls = views.map((view) => view.options.allowFallback === true);
+            const mixedFallback = falls.includes(true) && falls.includes(false);
             const fallback = kit.ui.switchField({
                 id: 'options-fallback',
                 label: 'Allow Fallback',
-                checked: views.every((view) => view.options.allowFallback === true),
+                checked: falls.every(Boolean),
                 help: servers.length > 1 || many ? {
                     on: "If an upload's server can't take it before it starts, the next one in Settings › Servers is tried. You're asked first if it's less private or has smaller limits.",
                     off: 'Each upload goes to its own server only.',
@@ -3571,7 +3615,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                     off: `This upload goes to ${allowing[0].host} only.`,
                 },
             });
+            if (mixedFallback) showMixed(fallback, 'On for some of these uploads.');
             for (const field of [lifetimeField, downloadsField]) field.wrap.classList.add('options-field');
+
+            /** Whether these uploads differ here and still will: nothing was typed or picked. Text that isn't a number has no value either, but isn't nothing. */
+            const lifetimeLeft = () => (mixedValue || mixedUnit) && lifetimeValue.value === atFirst.value && lifetimeUnit.value === atFirst.unit && !lifetimeValue.validity.badInput;
+            const downloadsLeft = () => mixedDownloads && downloads.value === '' && !downloads.validity.badInput;
 
             /** The lifetime as the fields say it, or null when it isn't one. */
             const readLifetime = () => {
@@ -3591,7 +3640,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const most = Number(lifetimeUnit.selectedOptions[0]?.dataset.most ?? 0);
                 lifetimeValue.disabled = unit === 'unlimited';
                 if (unit === 'unlimited') lifetimeValue.value = '';
-                if (limits.hours !== 0) lifetimeValue.max = String(most);
+                lifetimeValue.placeholder = mixedValue && unit === atFirst.unit ? MIXED : '';
+                if (limits.hours !== 0 && unit !== '') lifetimeValue.max = String(most);
                 else lifetimeValue.removeAttribute('max');
 
                 const host = lifetimeBy.host;
@@ -3604,6 +3654,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                         ? `${host} doesn't allow unlimited. It keeps files up to ${hours(limits.hours)}.`
                         : `Too long for ${host}, which keeps files up to ${hours(limits.hours)}.`;
                 }
+                if (lifetimeLeft()) lifeWhy = null;
+                else if (life?.unit === '') lifeWhy = 'Choose a unit.';
                 setHelp(lifetimeField.help, lifeWhy ?? allows, Boolean(lifeWhy));
 
                 const n = readDownloads();
@@ -3617,12 +3669,23 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 const downloadsAllow = limits.downloads === 0 ? '0 means unlimited downloads.'
                     : limits.downloads === 1 ? `${by} allows 1\u00a0download.` : `${by} allows up to ${countOf(limits.downloads, 'download')}.`;
+                if (downloadsLeft()) downloadsWhy = null;
                 setHelp(downloadsField.help, downloadsWhy ?? downloadsAllow, Boolean(downloadsWhy));
                 return !lifeWhy && !downloadsWhy;
             };
             return {
                 body: [lifetimeField.wrap, downloadsField.wrap, encryption, fallback.element],
-                read: () => ({ lifetime: readLifetime(), maxDownloads: readDownloads(), allowFallback: fallback.input.checked }),
+                read: () => {
+                    const life = readLifetime();
+                    const n = readDownloads();
+                    const on = fallback.input.checked;
+                    const lifeChanged = !lifetimeLeft() && views.some(({ options }) => options.lifetime.unit !== life.unit || (life.unit !== 'unlimited' && options.lifetime.value !== life.value));
+                    return {
+                        ...(lifeChanged ? { lifetime: life } : {}),
+                        ...(!downloadsLeft() && views.some(({ options }) => options.maxDownloads !== n) ? { maxDownloads: n } : {}),
+                        ...(!fallback.input.indeterminate && falls.some((was) => was !== on) ? { allowFallback: on } : {}),
+                    };
+                },
                 fits,
                 onChange: (listener) => {
                     for (const control of [lifetimeValue, downloads]) control.addEventListener('input', listener);

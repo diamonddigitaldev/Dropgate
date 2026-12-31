@@ -741,6 +741,7 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     assert.deepEqual(setup.work.filter(([name]) => name === 'host.check'), [], 'picking it asks no server anything: the page asks for its check');
 
     // Each starts on its own server, read from the saved list.
+    setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test', serverInfo: { ...FOUND.serverInfo, capabilities: { upload: { ...FOUND.serverInfo.capabilities.upload, e2ee: false } } } });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [first], encrypt: false });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [second], encrypt: true });
     assert.deepEqual(setup.work.filter(([name]) => name === 'start'), [
@@ -980,10 +981,58 @@ test('an upload takes the other mode as it\'s added, given files, moved or given
     await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
     assert.deepEqual(now(), ['direct', 'over-limit']);
     // The page pressed Upload on a standard one, giving its word on encryption.
-    await assert.rejects(setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true }), /Expected no word on encryption for a direct transfer\./);
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true });
     assert.equal(setup.transfers.get(id).state, 'waiting');
+    assert.deepEqual(now(), ['direct', 'over-limit'], 'it waits, and still says why');
     await set({ files: [0] });
     assert.deepEqual(now(), ['direct', 'over-limit'], 'fitting again doesn\'t switch it back');
+});
+
+test('transfer:start starts the uploads still in the mode the page saw them in, and leaves one a check has just switched waiting, saying why', async () => {
+    const one = saved({ url: 'https://one.test' });
+    const setup = setUp({ settings: { servers: [one], defaultServer: one.id } });
+    const page = setup.main.windowPage();
+    const big = path.join(folder, 'Big enough é.bin');
+    fs.writeFileSync(big, Buffer.alloc(1024 * 1024 + 1));
+    const add = async (file) => {
+        const { files: [added] } = await setup.main.invoke(IPC.FILES_ADD, page, [file]);
+        return (await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [added.handle] })).id;
+    };
+    /** Another check of the server ends, as main keeps it: those it can't take in their mode are switched. */
+    const checked = async (upload, p2p) => {
+        setup.checks.set(one.id, { ...FOUND, serverInfo: { ...FOUND.serverInfo, capabilities: { upload, p2p: { enabled: p2p } } } });
+        await setup.main.invoke(IPC.NETWORK_SET_INTERFACE, page, { name: null });
+    };
+    const start = (ids, encrypt) => setup.main.invoke(IPC.TRANSFER_START, page, { ids, ...(encrypt === undefined ? {} : { encrypt }) });
+    const uploads = (maxSizeMB) => ({ ...FOUND.serverInfo.capabilities.upload, maxSizeMB });
+    const started = () => setup.work.filter(([name]) => name === 'start').map(([, id]) => id);
+    const card = (id) => { const { state, mode, switched } = setup.transfers.get(id); return [state, mode, switched]; };
+
+    // Upload All read three as standard, and one is over the limit by the check that ended since.
+    await checked(uploads(0), true);
+    const [first, over, last] = [await add(FILE), await add(big), await add(FILE)];
+    assert.deepEqual([first, over, last].map((id) => card(id)[1]), ['standard', 'standard', 'standard']);
+    await checked(uploads(1), true);
+    assert.equal(await start([first, over, last], true), null, 'its card says why');
+    assert.deepEqual(started(), [first, last]);
+    assert.deepEqual(card(over), ['waiting', 'direct', 'over-limit']);
+
+    // The other way: two read as direct, and the server takes none now.
+    const small = await add(FILE);
+    await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: small, options: { mode: 'direct' } });
+    await checked(uploads(1), false);
+    await start([over, small]);
+    assert.deepEqual(started(), [first, last]);
+    for (const id of [over, small]) assert.deepEqual(card(id), ['waiting', 'standard', 'no-direct']);
+
+    // Uploads turned off, which is all such a server says of them: its card has no reason of its own, so the answer says it.
+    await checked(uploads(0), true);
+    const [plain, falls] = [await add(FILE), await add(FILE)];
+    await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
+    await checked({ enabled: false }, true);
+    assert.deepEqual(await start([plain, falls], true), { message: 'File uploads are disabled on this server.' });
+    assert.deepEqual(started(), [first, last, falls], 'one that can fall back still goes');
+    assert.deepEqual(card(plain), ['waiting', 'direct', null]);
 });
 
 test('the transfer window\'s channels take its own page only, an upload running there, and core\'s shapes, with safe numbers', async () => {

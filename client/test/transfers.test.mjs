@@ -161,6 +161,9 @@ test('an ended one stays, with its link or its reason, until it\'s removed; a fa
     assert.equal(transfers.retry(ids[2], 7), null, 'one running isn\'t tried again');
     const again = transfers.retry(ids[1], 7);
     assert.equal(again.state, 'waiting');
+    again.options = { ...again.options, encrypt: false };
+    const moved = transfers.setServer(again.id, { id: 'b', name: 'Two', host: 'two.test' }, { lifetime: { value: 1, unit: 'hours' }, maxDownloads: 1, allowFallback: false });
+    assert.equal(view(moved).options.encrypt, null, 'whether it is encrypted is said again for each server');
     assert.equal(again.owner, 7);
     assert.equal(again.started, false);
     assert.equal(again.message, null);

@@ -112,8 +112,8 @@ const { answerWindowChannels } = require('./window-channels');
 //   needing an update), moves to the next saved server below it, each checked
 //   only then, by main, from its own memory of each check: never an address
 //   or a word from the page. A server that would be a step down (plain HTTP
-//   after HTTPS, not encrypted where it would have been, a shorter lifetime
-//   or fewer downloads) is never used without the window asking; answered
+//   after HTTPS, not end-to-end encrypted, a shorter lifetime or fewer
+//   downloads) is never used without the window asking; answered
 //   with anything but yes, the upload stops. Once its server has taken its
 //   start, a failure fails it, with Retry. It carries nothing from one server
 //   to the next but its files and options.

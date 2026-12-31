@@ -735,6 +735,56 @@ describe('the accounts file', () => {
         assert.deepEqual(await closed, [0, null]);
     });
 
+    /** Another process that has the file again and again, for `held` ms, then leaves it free for `free` ms. Has it once this answers. */
+    const holdFile = async (t, file, held, free) => {
+        const child = spawn(process.execPath, ['-e', `
+            const db = new (require('better-sqlite3'))(process.argv[1]);
+            const [held, free] = process.argv.slice(2).map(Number);
+            for (let first = true; ; first = false) {
+                db.exec('BEGIN IMMEDIATE');
+                if (first) require('node:fs').writeSync(1, 'held');
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, held);
+                db.exec('COMMIT');
+                // Counted, not slept, as a sleep can take far longer than it's asked to.
+                for (const from = performance.now(); performance.now() - from < free;);
+            }
+        `, file, String(held), String(free)], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: ['ignore', 'pipe', 'inherit'] });
+        const closed = once(child, 'close');
+        t.after(async () => {
+            child.kill();
+            await closed;
+        });
+        await once(child.stdout, 'data');
+    };
+
+    test('a file that\'s free for only a moment at a time is still opened, and an invite made in it', async (t) => {
+        const { file, dataDir, close } = open(t);
+        close();
+        // Longer than the 15 ms or so between tries on Windows, and too short for tries 100 ms apart.
+        await holdFile(t, file, 975, 25);
+        for (let i = 0; i < 3; i++) {
+            const accounts = createAccounts({ dataDir });
+            try {
+                assert.ok(accounts.makeInvite({ role: 'admin' }).secret);
+            } finally {
+                accounts.close();
+            }
+        }
+        assert.equal(rows(file, 'invites').length, 3);
+    });
+
+    test('a file that\'s never free is given up on after 5 seconds, with nothing changed', async (t) => {
+        const { file, dataDir, close } = open(t);
+        close();
+        const before = fs.readFileSync(file);
+        await holdFile(t, file, 60_000, 0);
+        const started = performance.now();
+        assert.throws(() => createAccounts({ dataDir }), { code: 'SQLITE_BUSY' });
+        const took = performance.now() - started;
+        assert.ok(took > 4900 && took < 10_000, `${took} ms`);
+        assert.ok(fs.readFileSync(file).equals(before));
+    });
+
     test('a file it can\'t read is refused by name, and left as it was', () => {
         const otherFormat = (file) => {
             createAccounts({ dataDir: path.dirname(file) }).close();

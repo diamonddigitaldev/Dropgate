@@ -189,7 +189,7 @@ If clients see “Too many requests”:
 - An upload moved to another server takes that server's settings for new uploads, as a new upload there would. Set its own again in its **Advanced Options**, within what that server allows.
 
 **"Upload failed: … was checked again since: Try again."**
-- The server was checked again (by **Test**, say) between the app deciding whether the upload would be end-to-end encrypted and starting it, and the check found otherwise. Choose **Upload** again: the app never sends an upload unencrypted to a server whose last check says it encrypts.
+- The server was checked again (by **Test**, say) between the app deciding whether the upload would be end-to-end encrypted and starting it, and the check found otherwise. Choose **Upload** again: the app only sends an upload unencrypted to a server whose last check says it can't encrypt, once you've agreed.
 
 **A server's row says "Not Checked"**
 - As the app starts it checks only the default server, so the others aren't asked anything until they're used: an upload moved to one, starting on it, or falling back to it, checks it ([at launch only the default server is asked anything…](../tests/integration/desktop/upload-servers.spec.mjs), [an upload its server refuses before any byte is sent moves to the next server below, checked only then…](../tests/integration/desktop/fallback.spec.mjs)). Choose **Test** to check one: its limits then show, and its settings for new uploads can be changed ([a row looks as the mockup…](../tests/integration/desktop/servers.spec.mjs)).

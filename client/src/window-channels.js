@@ -6,7 +6,7 @@ const {
     accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
     nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, shownCodeOf, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
-const { NEW_SERVER, canTake, encryptsBy, modeInstead, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
+const { NEW_SERVER, canTake, encryptsBy, modeInstead, neverEncrypts, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
@@ -280,12 +280,16 @@ function answerWindowChannels(main) {
 
     // Start uploads waiting: this window's own, each to its own saved server
     // (the default, for one made with none saved), end-to-end encrypted or
-    // not as the window found those servers (encrypt), or a share it was asked
-    // about (Upload Anyway), to the share's server, as the share decided.
-    // Where the window's word on encryption differs from what main holds of a
-    // server's last check, it's refused: never sent plain to a server that
-    // encrypts. Each is queued, and runs as soon as it has a place. One that
-    // allows fallback, and that its server can't take by main's last check of
+    // not as the window says (encrypt), or a share it was asked about (Upload
+    // Anyway), to the share's server, as the share decided.
+    // The window's word on encryption is held to main's last check of each
+    // server. "Not encrypted" is what the person said of that server, so it's
+    // taken only for one found to take uploads and never encrypt them;
+    // "encrypted" is refused there, and goes nowhere plain. One the fallback
+    // asked about, whose server can't take it by the time of the answer, moves
+    // on whatever was said, and asks again. Each is queued, and runs as soon
+    // as it has a place. One that allows fallback, and that its server can't
+    // take by main's last check of
     // it (not reached, uploads off, too small, or outside its limits), moves
     // down the saved order instead as it gets its place (main.fallBack()),
     // with no word on encryption of the window's: none was asked for it, so
@@ -294,29 +298,44 @@ function answerWindowChannels(main) {
     // A direct one needs no word on encryption, as every one is encrypted, and
     // never moves to another server. A direct download's link connects now, and
     // one whose files are offered is accepted.
+    //
+    // One whose mode a check has switched since the window last saw it is left
+    // waiting, and the rest start. Its card says why, but for uploads turned
+    // off on its server, which the answer says ({ message }, or null).
     kit.ipc.handle(IPC.TRANSFER_START, (event, request) => {
         const sender = event.sender.id;
         const startable = (id) => {
             const upload = transfers.get(id);
             return Boolean(upload) && (upload.state === 'waiting' || transfers.canAccept(id)) && (upload.owner === sender || upload.ask?.owner === sender);
         };
-        const { ids, encrypt } = uploadsToStart(request, startable);
+        const { ids: asked, encrypt } = uploadsToStart(request, startable);
         // A download needs no word on encryption: its upload decided that.
-        const own = ids.filter((id) => transfers.get(id).owner === sender && transfers.get(id).kind === 'upload');
+        const isOwn = (id) => transfers.get(id).owner === sender && transfers.get(id).kind === 'upload';
         const direct = (id) => isDirect(transfers.get(id));
+        // The word on encryption is for those the window saw as standard, and none is for those it saw as direct.
+        const turned = (id) => isOwn(id) && (encrypt === undefined ? !direct(id) && transfers.get(id).switched : direct(id));
+        const ids = asked.filter((id) => !turned(id));
+        const own = ids.filter(isOwn);
         if (own.some((id) => !direct(id)) && encrypt === undefined) throw new Error('Expected whether to encrypt.');
-        // One given with that word was a hosted upload as the window last saw it: switched since, it waits for another Start.
-        if (own.some(direct) && encrypt !== undefined) throw new Error('Expected no word on encryption for a direct transfer.');
         // One the window was asked about as it fell back goes to the server it was asked about, or nowhere.
         const targetOf = (upload) => servers.get(upload.savedServer?.id) ?? (upload.ask ? null : servers.default());
         const targets = new Map(own.map((id) => [id, targetOf(transfers.get(id))]));
         if ([...targets.values()].some((target) => !target) || ids.some((id) => !targets.has(id) && !transfers.get(id).server)) {
             throw new Error('No server. Add one in Settings › Servers.');
         }
+        const uploadsOff = (check) => check?.serverInfo?.capabilities?.upload?.enabled === false;
+        /** Whether its server can take it, by main's last check: one that can't, and allows fallback, moves on. */
+        const canGo = (id) => {
+            const upload = transfers.get(id);
+            return upload.options.allowFallback ? canTake(checks.get(targets.get(id).id), upload, { limits: true }) : { ok: true };
+        };
         for (const [id, target] of targets) {
             if (direct(id)) continue;
             const check = checks.get(target.id);
-            if (check && encryptsBy(check, target) !== encrypt) throw new Error(`${target.name} was checked again since: Try again.`);
+            // One that moves on isn't sent there: encrypted, it needs nothing of that server.
+            const movesOn = (encrypt || transfers.get(id).ask) && !canGo(id).ok;
+            const agrees = movesOn || (encrypt ? !check?.ok || encryptsBy(check, target) : neverEncrypts(check, target));
+            if (!agrees) throw new Error(`${target.name} was checked again since: Try again.`);
         }
         for (const [id, target] of targets) {
             const upload = transfers.get(id);
@@ -327,7 +346,7 @@ function answerWindowChannels(main) {
                 delete upload.fallFrom;
                 continue;
             }
-            const can = upload.options.allowFallback ? canTake(checks.get(target.id), upload, { limits: true }) : { ok: true };
+            const can = canGo(id);
             if (can.ok) {
                 upload.options.encrypt = encrypt;
                 delete upload.fallFrom;
@@ -337,6 +356,8 @@ function answerWindowChannels(main) {
             }
         }
         for (const id of ids) main.start(id, transfers.get(id).server);
+        const unsaid = encrypt !== undefined && asked.some((id) => turned(id) && !transfers.get(id).switched && uploadsOff(checks.get(transfers.get(id).savedServer?.id)));
+        return unsaid ? { message: 'File uploads are disabled on this server.' } : null;
     });
 
     // A link pasted into Download, as the page holds it until now: main checks
