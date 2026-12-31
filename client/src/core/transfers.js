@@ -29,19 +29,53 @@ const { randomUUID } = require('crypto');
 // holds its manage token (deletable): from its end until its card is removed,
 // unless the transfer window stopped first. Main never holds the token.
 //
+// A direct transfer goes straight to the other device: an upload in direct
+// mode, or a direct download, made from a link or a code. It isn't queued.
+// Started, it's sharing (waiting for the other device, connecting, or its
+// files offered), which takes no place and doesn't keep the computer awake. Once accepted it's
+// running, even with every place taken: it counts in them from then, so the
+// queued wait for it. Paused, it gives its place up, and resumed by either
+// device it runs at once, as the other one won't wait for a place here. Its
+// link and code, on the side that sends, are here (gives) only until a
+// recipient is accepted; a download's link never is.
+//
 // It runs nothing itself: `start` and `resume` hand a transfer to the
 // transfer window, and `changed` hears each change, for the window, the tray,
 // the taskbar and the power-save blocker. Kept apart from Electron, so the
 // client's tests can drive it.
 
 /** The states a transfer is going in: these keep the app running, and Restart Now asks. */
-const GOING = Object.freeze(['queued', 'running', 'paused']);
+const GOING = Object.freeze(['queued', 'sharing', 'running', 'paused']);
 
 /** The states a transfer has once it has ended: it stays until it's removed. */
 const ENDED = Object.freeze(['done', 'failed', 'cancelled', 'deleted']);
 
 /** The state an outcome ends a transfer in. */
 const ENDED_AS = Object.freeze({ success: 'done', error: 'failed', cancelled: 'cancelled' });
+
+/** Whether a transfer goes straight to or from the other device, rather than through the server. */
+const isDirect = (card) => card.mode === 'direct' || card.direct === true;
+
+/** What a direct transfer has of its own that a new try starts without. */
+const DIRECT_FRESH = Object.freeze({ offered: false, accepted: false, gives: null, assurance: null, endedBy: null, declined: false });
+
+/**
+ * The state a direct transfer's snapshot puts it in: sharing until it's
+ * accepted. Held while it reconnects, it's paused still: nothing moves once
+ * it's back. Its last snapshot leaves it as it is, for its outcome to end.
+ */
+function directState(card, { status, pausedBy }) {
+    switch (status) {
+        case 'waiting':
+        case 'connecting':
+        case 'offered': return card.accepted ? 'running' : 'sharing';
+        case 'transferring':
+        case 'finalising': return 'running';
+        case 'paused': return 'paused';
+        case 'reconnecting': return pausedBy ? 'paused' : 'running';
+        default: return card.state;
+    }
+}
 
 class Transfers {
     /** @type {Map<string, any>} */
@@ -51,7 +85,7 @@ class Transfers {
     /**
      * @param {object} options
      * @param {number} options.atOnce - How many run at once.
-     * @param {(card: any) => void} options.start - Start one in the transfer window.
+     * @param {(card: any) => void} options.start - Start one in the transfer window. A direct download's: connect to its sender.
      * @param {(card: any) => void} options.resume - Resume a paused one there, now that it has a place.
      * @param {(card: any, progress: boolean) => void} [options.changed] - One changed. `progress` when it's only how far it has got: anything else, the window is told at once.
      * @param {(card: any) => void} [options.removed] - One left: removed, or taken back.
@@ -68,14 +102,17 @@ class Transfers {
      * A transfer, waiting to start: an upload, or a download reading its list of files.
      * An upload names the saved server it goes to (savedServer); where it goes
      * (server) is read from that as it starts, or a share's is given now.
-     * @param {{ kind?: 'upload' | 'download', owner: number | null, share?: boolean, server?: object, savedServer?: object | null, files: object[], options: object | null, host?: string, saveTo?: object }} fields
+     * A direct download made from a link waits to connect; one made by a code
+     * is made once its files are offered (offered), with the ID it connected by.
+     * @param {{ id?: string, direct?: boolean, offered?: boolean, kind?: 'upload' | 'download', owner: number | null, share?: boolean, server?: object, savedServer?: object | null, files: object[], options: object | null, host?: string, saveTo?: object }} fields
      * @returns {any} the transfer, with its new ID
      */
     add(fields) {
         const kind = fields.kind ?? 'upload';
+        const offered = fields.offered === true;
         const card = {
-            id: randomUUID(), ...fields, kind, state: kind === 'download' ? 'reading' : 'waiting', started: false, snapshot: null,
-            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false } : {}),
+            id: randomUUID(), ...DIRECT_FRESH, ...fields, kind, state: offered ? 'sharing' : kind === 'download' && !fields.direct ? 'reading' : 'waiting', started: offered, snapshot: null,
+            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard' }),
         };
         this.#cards.set(card.id, card);
         this.changed(card);
@@ -105,7 +142,7 @@ class Transfers {
     saveTo(ids, saveTo) {
         for (const id of ids) {
             const card = this.#cards.get(id);
-            if (card?.kind !== 'download' || !['reading', 'waiting'].includes(card.state)) continue;
+            if (card?.kind !== 'download' || !canSaveTo(card)) continue;
             card.saveTo = { ...saveTo };
             this.changed(card);
         }
@@ -114,13 +151,15 @@ class Transfers {
     /**
      * Advanced Options on a download waiting: which of its files it saves (by
      * their indexes, in order; all of them is null), and whether as one ZIP.
-     * Returns it, or null when it isn't waiting any more (it has started).
+     * Returns it, or null when it isn't waiting any more (it has started). A
+     * direct one takes all its sender's files or none, and its choice until
+     * they're accepted.
      * @param {string} id
      * @param {{ files?: number[], asZip?: boolean }} choice
      */
     choose(id, { files, asZip }) {
         const card = this.#cards.get(id);
-        if (!card || card.kind !== 'download' || card.state !== 'waiting') return null;
+        if (!card || card.kind !== 'download' || card.state === 'reading' || !canSaveTo(card) || (files && card.direct)) return null;
         if (files && files.some((index) => index >= card.files.length)) return null;
         if (files) card.chosen = files.length === card.files.length ? null : [...files];
         if (asZip !== undefined) card.asZip = asZip;
@@ -161,9 +200,9 @@ class Transfers {
         return [...this.#cards.values()];
     }
 
-    /** How many run (and of them, how many are downloads), are paused, and are queued. */
+    /** How many run (and of them, how many are downloads), are paused, are queued, and share (direct ones not accepted yet). */
     counts() {
-        const counts = { running: 0, paused: 0, queued: 0, downloading: 0 };
+        const counts = { running: 0, paused: 0, queued: 0, sharing: 0, downloading: 0 };
         for (const { state, kind } of this.#cards.values()) {
             if (Object.hasOwn(counts, state)) counts[state]++;
             if (state === 'running' && kind === 'download') counts.downloading++;
@@ -171,13 +210,14 @@ class Transfers {
         return counts;
     }
 
-    /** Whether any transfer runs, is paused or is queued. */
+    /** Whether any transfer runs, is paused, is queued or shares. */
     busy() {
         return this.list().some((card) => GOING.includes(card.state));
     }
 
     /**
-     * Start a waiting transfer: it's queued, and runs as soon as it has a place.
+     * Start a waiting transfer: it's queued, and runs as soon as it has a
+     * place. A direct one starts at once, sharing: it takes no place yet.
      * @param {string} id
      * @param {object} server - Where it goes, if it has no server of its own yet.
      */
@@ -185,8 +225,47 @@ class Transfers {
         const card = this.#cards.get(id);
         if (!card || card.state !== 'waiting') return;
         card.server ??= server;
+        if (isDirect(card)) {
+            if (this.#closed) return;
+            card.started = true;
+            this.#set(card, 'sharing');
+            this.startOne(card);
+            return;
+        }
         this.#set(card, 'queued');
         this.#pump();
+    }
+
+    /** What a direct send's sender gives out now, its link and code: null once a recipient is accepted. */
+    shared(id, share) {
+        const card = this.#cards.get(id);
+        if (!card || card.kind !== 'upload' || card.state !== 'sharing') return;
+        card.gives = share && { ...share };
+        this.changed(card);
+    }
+
+    /** A direct download made from a link has connected, and its sender's files are offered: they can be accepted or declined. */
+    offered(id, files) {
+        const card = this.#cards.get(id);
+        if (!card?.direct || card.state !== 'sharing' || card.offered) return;
+        card.files = files.map(({ name, size }) => ({ name, size }));
+        card.offered = true;
+        this.changed(card);
+    }
+
+    /** Whether a direct download's files are offered, and not accepted yet. */
+    canAccept(id) {
+        const card = this.#cards.get(id);
+        return card?.direct === true && card.state === 'sharing' && card.offered;
+    }
+
+    /** The offer is accepted: it runs from now, whatever places are taken. Returns it, or null when there's none to accept. */
+    accept(id) {
+        if (!this.canAccept(id)) return null;
+        const card = this.#cards.get(id);
+        card.accepted = true;
+        this.#set(card, 'running');
+        return card;
     }
 
     /**
@@ -199,6 +278,14 @@ class Transfers {
         const before = card.snapshot;
         card.snapshot = snapshot;
         const progress = sameStep(before, snapshot);
+        if (isDirect(card)) {
+            const state = directState(card, snapshot);
+            // A recipient accepted: the link and code are nobody else's to use.
+            if (state !== 'sharing') card.gives = null;
+            this.#set(card, state, { always: true, progress });
+            if (state === 'paused') this.#pump();
+            return;
+        }
         if (card.state === 'queued') {
             this.changed(card, progress);
             return;
@@ -222,12 +309,14 @@ class Transfers {
     /**
      * Resume a paused transfer: true when it has a place and the transfer
      * window should be asked now; false when it waits as queued for one (or
-     * isn't paused here).
+     * isn't paused here). A direct one never waits, and says itself when it runs
+     * again: the other device may still hold it.
      */
     resume(id) {
         const card = this.#cards.get(id);
         if (!card) return false;
         if (card.state !== 'paused') return card.state === 'running';
+        if (isDirect(card)) return true;
         if (this.counts().running >= this.atOnce) {
             card.resumeWhenFree = true;
             this.#set(card, 'queued');
@@ -241,7 +330,8 @@ class Transfers {
 
     /**
      * Pause a transfer: true when it's in the transfer window and should be
-     * asked there; a paused one queued to resume just stays paused.
+     * asked there; a paused one queued to resume just stays paused. A direct
+     * one the other device paused can be paused here too.
      */
     pause(id) {
         const card = this.#cards.get(id);
@@ -251,7 +341,7 @@ class Transfers {
             this.#set(card, 'paused');
             return false;
         }
-        return card.state === 'running';
+        return card.state === 'running' || (card.state === 'paused' && isDirect(card));
     }
 
     /**
@@ -273,7 +363,7 @@ class Transfers {
      * It stays, done (with its link), failed (with its reason) or cancelled,
      * and its place goes to the next queued.
      * @param {string} id
-     * @param {{ status: 'success', link: string } | { status: 'cancelled' } | { status: 'error', error: string, code?: string }} outcome
+     * @param {{ status: 'success', link?: string, assurance?: string } | { status: 'cancelled', by?: 'peer', declined?: boolean } | { status: 'error', error: string, code?: string }} outcome
      */
     ended(id, outcome) {
         const card = this.#cards.get(id);
@@ -282,7 +372,12 @@ class Transfers {
         card.message = outcome.status === 'error' ? outcome.error : null;
         card.code = outcome.status === 'error' ? outcome.code ?? null : null;
         // A finished upload's manage token stays in the transfer window, for its Delete.
-        card.deletable = outcome.status === 'success' && card.kind === 'upload';
+        card.deletable = outcome.status === 'success' && card.kind === 'upload' && !isDirect(card);
+        // A direct one's: nothing left to give out, how sure it is of the files, and whether the other device ended it.
+        card.gives = null;
+        card.assurance = outcome.assurance ?? null;
+        card.endedBy = outcome.by ?? null;
+        card.declined = outcome.declined === true;
         card.resumeWhenFree = false;
         card.resuming = false;
         this.#set(card, ENDED_AS[outcome.status], { always: true });
@@ -313,19 +408,20 @@ class Transfers {
 
     /**
      * Advanced Options on a waiting transfer: its lifetime and download limit,
-     * its Allow Fallback, and the files it keeps (by their indexes, in order).
+     * its Allow Fallback, its mode, and the files it keeps (by their indexes, in order).
      * Returns it, or null when it isn't waiting any more (it has started: its
      * options are sealed).
      * @param {string} id
-     * @param {{ lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, files?: number[] }} options
+     * @param {{ lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', files?: number[] }} options
      */
-    setOptions(id, { lifetime, maxDownloads, allowFallback, files }) {
+    setOptions(id, { lifetime, maxDownloads, allowFallback, mode, files }) {
         const card = this.#cards.get(id);
         if (!card || card.kind !== 'upload' || card.state !== 'waiting') return null;
         if (files && files.some((index) => index >= card.files.length)) return null;
         if (lifetime) card.options.lifetime = { value: lifetime.value, unit: lifetime.unit };
         if (maxDownloads !== undefined) card.options.maxDownloads = maxDownloads;
         if (allowFallback !== undefined) card.options.allowFallback = allowFallback;
+        if (mode) card.mode = mode;
         if (files) card.files = files.map((index) => card.files[index]);
         this.changed(card);
         return card;
@@ -451,15 +547,17 @@ class Transfers {
     /**
      * Try a failed or cancelled transfer again: it waits once more, for the
      * window that asked to start it, with its files, server and options as
-     * they were. Returns it, or null when it can't be.
+     * they were. A direct download can be only when it was made from a link,
+     * and ended before its files were offered: its link works no more after.
+     * Returns it, or null when it can't be.
      * @param {string} id
      * @param {number} owner - The window that asked.
      */
     retry(id, owner) {
         const card = this.#cards.get(id);
-        if (!card || !['failed', 'cancelled'].includes(card.state) || (card.kind === 'download' && card.files.length === 0)) return null;
+        if (!card || !['failed', 'cancelled'].includes(card.state) || (card.direct ? !card.byLink || card.offered : card.kind === 'download' && card.files.length === 0)) return null;
         // An upload that fell back waits on the server it went to, which it now goes to first.
-        Object.assign(card, { owner, started: false, snapshot: null, link: null, message: null, code: null, resumeWhenFree: false, resuming: false, deletable: false, movedFrom: null });
+        Object.assign(card, DIRECT_FRESH, { owner, started: false, snapshot: null, link: null, message: null, code: null, resumeWhenFree: false, resuming: false, deletable: false, movedFrom: null });
         // Nothing of a fallback before carries over: main's note of the server it fell from, or one still to make.
         delete card.ask;
         delete card.fellFrom;
@@ -508,10 +606,14 @@ class Transfers {
  * Whether a snapshot says only how far a transfer has got since the one
  * before: its percentage, its file, its speed and ETA, and core's words and
  * phase for them, which change with every chunk. Its status, whether it can be
- * paused, its deadline and whether it's reconnecting are what a card's buttons
- * and its status line go by.
+ * paused, its deadline, whether it's reconnecting, and a direct one's pause
+ * (whose it is), stall and other device gone, are what a card's buttons and
+ * its status line go by.
  */
-const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline', 'reconnecting'].every((field) => before[field] === after[field]);
+const sameStep = (before, after) => before !== null && ['status', 'canPause', 'deadline', 'reconnecting', 'pausedBy', 'stalled', 'peerAway'].every((field) => before[field] === after[field]);
+
+/** Whether where a download is saved, and how, can still change: until it starts, or a direct one's offer is accepted. */
+const canSaveTo = (card) => ['reading', 'waiting'].includes(card.state) || (card.direct === true && card.state === 'sharing');
 
 /** Whether a download is saved as files in a folder of its own: a bundle's, more than one file, not as a ZIP. */
 const inFolder = (card) => card.kind === 'download' && !card.asZip && (card.chosen?.length ?? card.files.length) > 1;
@@ -546,6 +648,17 @@ function view(card) {
         link: card.link,
         message: card.message,
         code: card.code ?? null,
+        // A direct one's: who holds it while it's paused (self, peer or both), whether its files are stuck, whether the other
+        // device has left while it reconnects, and once it has ended, how sure it is of the files (saved, or handed-off to a
+        // browser), and whether the other device ended it, by declining it or not.
+        ...(isDirect(card) ? {
+            pausedBy: snapshot?.pausedBy ?? null,
+            stalled: snapshot?.stalled === true,
+            peerAway: snapshot?.peerAway === true,
+            assurance: card.assurance,
+            endedBy: card.endedBy,
+            declined: card.declined,
+        } : {}),
         canDelete: card.state === 'done' && card.deletable === true,
         // An upload's: the saved server it goes to (its ID, name and host), or null with none saved when it was made.
         // And, once it has fallen back, the saved server it was going to first (movedFrom); and whether the
@@ -555,6 +668,9 @@ function view(card) {
             server: card.savedServer ? { ...card.savedServer } : null,
             movedFrom: card.movedFrom ? { ...card.movedFrom } : null,
             asking: Boolean(card.ask),
+            // How it goes, and while a direct one waits for its recipient, what to give them.
+            mode: card.mode,
+            share: card.gives ? { link: card.gives.link, code: card.gives.code, codeState: card.gives.codeState, lastTry: card.gives.lastTry } : null,
             signingIn: card.signingIn === true,
         } : {}),
         // A download's: its server's host, whether it's encrypted (once read), where it's saved, the files it
@@ -567,6 +683,9 @@ function view(card) {
             chosen: card.chosen ? [...card.chosen] : null,
             asZip: card.asZip,
             inFolder: inFolder(card),
+            // A direct one's: its files are the sender's, offered to accept or decline.
+            direct: card.direct,
+            offered: card.offered && card.state === 'sharing',
             canShow: card.state === 'done' && typeof card.saved === 'string',
         } : {}),
     };
@@ -635,4 +754,4 @@ class Pacer {
     }
 }
 
-module.exports = { Transfers, Pacer, view, inFolder, GOING, ENDED };
+module.exports = { Transfers, Pacer, view, inFolder, isDirect, canSaveTo, GOING, ENDED };

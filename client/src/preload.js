@@ -33,6 +33,9 @@ const CH = {
     TRANSFER_SET_OPTIONS: 'transfer:set-options',
     TRANSFER_DELETE: 'transfer:delete',
     TRANSFER_ADD_DOWNLOAD: 'transfer:add-download',
+    TRANSFER_CONNECT_CODE: 'transfer:connect-code',
+    TRANSFER_CANCEL_CODE: 'transfer:cancel-code',
+    TRANSFER_DECLINE: 'transfer:decline',
     TRANSFER_SAVE_TO: 'transfer:save-to',
     TRANSFER_SHOW: 'transfer:show',
     FOLDER_CHOOSE: 'folder:choose',
@@ -99,6 +102,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteTransfer: (id) => ipcRenderer.invoke(CH.TRANSFER_DELETE, { id }),
     // A link pasted into Download: main passes it on to be read, and keeps none of it.
     addDownload: (link) => ipcRenderer.invoke(CH.TRANSFER_ADD_DOWNLOAD, { link }),
+    // A direct transfer's code goes to main once, to connect with; a link to one is a download's.
+    connectByCode: (server, code) => ipcRenderer.invoke(CH.TRANSFER_CONNECT_CODE, { server, code }),
+    cancelCode: () => ipcRenderer.invoke(CH.TRANSFER_CANCEL_CODE),
+    declineTransfer: (id) => ipcRenderer.invoke(CH.TRANSFER_DECLINE, { id }),
     saveDownloadsTo: (ids, folder) => ipcRenderer.invoke(CH.TRANSFER_SAVE_TO, { ids, folder }),
     showInFolder: (id) => ipcRenderer.invoke(CH.TRANSFER_SHOW, { id }),
     // A folder is an ID main made and its own name, never its path.

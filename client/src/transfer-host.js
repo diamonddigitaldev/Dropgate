@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const path = require('path');
 const { BrowserWindow, MessageChannelMain, utilityProcess } = require('electron');
 const { ENGINE, FILE_SERVICE, INTERFACE_UNAVAILABLE, TRANSFERS } = require('./constants');
-const { answerOf, credentialRequest, deadlineOf, isId, outcomeOf, savedOf, snapshotOf } = require('./core/payloads');
+const { answerOf, credentialRequest, deadlineOf, isId, outcomeOf, savedOf, shareOf, snapshotOf } = require('./core/payloads');
 
 // The transfer host: the hidden transfer window, which runs core and makes
 // every request Dropgate makes, and the file service, which reads the files
@@ -46,6 +46,11 @@ const { answerOf, credentialRequest, deadlineOf, isId, outcomeOf, savedOf, snaps
 //   an account number or a token for each, and keeps the sign-ins itself. An
 //   upload whose server wants a sign-in asks main for it (engine:credential),
 //   and waits: main says what server that is, never the page.
+// - A direct transfer runs there too: its device-to-device connection is the
+//   transfer window's own. A link to receive one by goes there, to be kept as
+//   a download's is until it has connected; a code is passed on once. What a
+//   direct send gives out, its link and code, comes back in a message of its
+//   own (engine:direct-share), never in a snapshot.
 // - While an adapter is chosen, the transfer session's every request goes
 //   through the network service (network-host.js). A launch's work waits to
 //   hear whether the adapter's there; with it gone, a check, a list of files
@@ -63,12 +68,13 @@ const { answerOf, credentialRequest, deadlineOf, isId, outcomeOf, savedOf, snaps
  * @param {(id: string, result: object) => void} options.onFinished - An upload's or a download's one outcome.
  * @param {(ids: string[]) => void} [options.onTokensLost] - The transfer window stopped holding these finished uploads' manage tokens, or these downloads' links.
  * @param {(id: string, filePath: string) => void} [options.onSaved] - A download's file is in place, here.
+ * @param {(id: string, share: { link: string, code: string | null, codeState: string, lastTry: string | null } | null) => void} [options.onShare] - What a direct send's sender gives out now, or null once a recipient is accepted.
  * @param {(id: string, asked: { reason: 'required' | 'expired', begun: boolean }) => Promise<string | null>} [options.onCredential] - An upload running wants a sign-in for its server: its token, or null for none.
  * @param {string} [options.partials] - The partial folder, where the file service writes a download until it's whole.
  * @param {{ refusal: () => string | null, whenSettled: () => Promise<void> }} [options.network] - The chosen adapter (network-host.js): why nothing can connect now, and when that's known.
  */
 function createTransferHost({
-    kit, appInfo, onUpdate, onPauseEnding, onFinished, onTokensLost = () => {}, onSaved = () => {}, onCredential = () => Promise.resolve(null), partials = '', network = { refusal: () => null, whenSettled: () => Promise.resolve() },
+    kit, appInfo, onUpdate, onPauseEnding, onFinished, onTokensLost = () => {}, onSaved = () => {}, onShare = () => {}, onCredential = () => Promise.resolve(null), partials = '', network = { refusal: () => null, whenSettled: () => Promise.resolve() },
 }) {
     const session = kit.sessions.isolated('transfer');
 
@@ -85,7 +91,7 @@ function createTransferHost({
     let closing = false;
     /** The timer that closes the transfer window once it has had nothing to do for a while. */
     let idleTimer = null;
-    /** The transfers running there: each one's kind, the read grants an upload was given, and a download's output. */
+    /** The transfers running there: each one's kind, whether it's direct, the read grants an upload was given, and a download's output. */
     const running = new Map();
     /** Each download's output, back to the download. */
     const outputs = new Map();
@@ -93,6 +99,8 @@ function createTransferHost({
     const calls = new Map();
     /** How many sign-ins, sign-outs and new numbers servers are being asked for: quitting waits for them. */
     let asking = 0;
+    /** Whether a hosted transfer ended cancelled since the transfer window started: a request telling its server so may still be going there. */
+    let telling = false;
     /** The finished uploads whose manage tokens the transfer window holds, and the downloads whose links it holds, by ID: never the tokens or links. */
     const kept = new Set();
     /** The file service's exit, while it runs. */
@@ -124,7 +132,16 @@ function createTransferHost({
 
     kit.ipc.handle(ENGINE.UPDATE, (event, id, snapshot) => {
         fromTransferWindow(event);
-        onUpdate(runningId(id, 'Expected a snapshot of an upload running.'), snapshotOf(snapshot));
+        const { direct } = running.get(runningId(id, 'Expected a snapshot of an upload running.'));
+        onUpdate(id, snapshotOf(snapshot, { direct }));
+    }, { session });
+
+    kit.ipc.handle(ENGINE.DIRECT_SHARE, (event, id, share) => {
+        fromTransferWindow(event);
+        const refusal = 'Expected what a direct send running gives out.';
+        const { kind, direct } = running.get(runningId(id, refusal));
+        if (kind !== 'upload' || !direct) throw new Error(refusal);
+        onShare(id, shareOf(share));
     }, { session });
 
     kit.ipc.handle(ENGINE.PAUSE_ENDING, (event, id, deadline) => {
@@ -134,13 +151,14 @@ function createTransferHost({
 
     kit.ipc.handle(ENGINE.FINISHED, (event, id, result) => {
         fromTransferWindow(event);
-        const outcome = outcomeOf(result);
-        runningId(id, 'Expected how an upload running finished.');
-        // A completed upload has its link, and a download none: its file is in its folder.
-        const { kind } = running.get(id);
-        if (outcome.status === 'success' && Boolean(outcome.link) !== (kind === 'upload')) throw new Error('Expected how an upload running finished.');
+        const { kind, direct } = running.get(runningId(id, 'Expected how an upload running finished.'));
+        const outcome = outcomeOf(result, { direct });
+        // A completed upload has its link, and a download none: its file is in its folder. A direct transfer leaves nothing on a server.
+        if (outcome.status === 'success' && Boolean(outcome.link) !== (kind === 'upload' && !direct)) throw new Error('Expected how an upload running finished.');
+        // A cancelled one's server may still be told so, or not even have answered yet: quitting waits for that.
+        if (outcome.status === 'cancelled' && !direct) telling = true;
         // A completed upload's manage token stays there, for its Delete (a download's link is there already).
-        if (outcome.status === 'success') kept.add(id);
+        if (outcome.status === 'success' && !direct) kept.add(id);
         end(id);
         onFinished(id, outcome);
     }, { session });
@@ -153,10 +171,12 @@ function createTransferHost({
         try {
             checked = answerOf(answer.kind, value);
         } catch (error) {
-            // A server's own answer can be refused here: what asked would wait for good.
-            if (answer.account) {
+            // A server's own answer can be refused here, or a sender's offer: what asked would wait for good.
+            if (answer.account || answer.kind === 'offer') {
                 calls.delete(call);
                 answer.reject(error);
+                // Main forgets this connecting, so whatever it's at is stopped there.
+                if (answer.kind === 'offer') win.webContents.send(ENGINE.CANCEL, { id: answer.id });
                 idleSoon();
             }
             throw error;
@@ -168,8 +188,9 @@ function createTransferHost({
 
     kit.ipc.handle(ENGINE.CREDENTIAL, async (event, request) => {
         fromTransferWindow(event);
-        const { id, reason, begun } = credentialRequest(request);
-        if (!known(id) || running.get(id).kind !== 'upload') throw new Error('Expected what a sign-in is for.');
+        const { id, operation, reason, begun } = credentialRequest(request);
+        const upload = known(id) && running.get(id).kind === 'upload' ? running.get(id) : null;
+        if (!upload || operation !== (upload.direct ? 'direct.send' : 'hosted.upload')) throw new Error('Expected what a sign-in is for.');
         const token = await onCredential(id, { reason, begun });
         // Ended while it waited: it's given nothing.
         return token && known(id) ? { token } : null;
@@ -289,6 +310,7 @@ function createTransferHost({
         win = null;
         ready = false;
         queued = [];
+        telling = false;
         stopFileService();
         // Its tokens went with it: those uploads can't be deleted from here any more.
         const lost = [...kept];
@@ -311,14 +333,35 @@ function createTransferHost({
         else queued.push([channel, payload]);
     }
 
-    /** Send work that's answered, and wait for its answer: a check's, an account call's (by its action), or a pause's, a resume's, a delete's or a quit's (each { message? }). */
+    /** Send work that's answered, and wait for its answer: a check's, an account call's (by its action), a direct connect's, or a pause's, a resume's, a delete's or a quit's (each { message? }). */
     function call(channel, payload) {
         const id = randomUUID();
-        const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : channel === ENGINE.ACCOUNT ? payload.action : 'pause';
+        const kind = channel === ENGINE.CHECK ? 'check' : channel === ENGINE.METADATA ? 'metadata' : channel === ENGINE.DIRECT_CONNECT ? 'offer' : channel === ENGINE.ACCOUNT ? payload.action : 'pause';
         return new Promise((resolve, reject) => {
-            calls.set(id, { kind, account: channel === ENGINE.ACCOUNT, resolve, reject });
+            calls.set(id, { kind, id: payload.id, account: channel === ENGINE.ACCOUNT, resolve, reject });
             send(channel, { ...payload, call: id });
         });
+    }
+
+    /** Grant an upload's files to the file service, and note it as running: what the transfer window gets of each, never its path. */
+    function grantFiles(id, files, direct) {
+        if (!isId(id) || running.has(id)) throw new Error('Expected a new upload.');
+        start();
+        const granted = files.map((file) => ({ ...file, handle: randomUUID() }));
+        running.set(id, { kind: 'upload', direct, grants: granted.map((file) => file.handle) });
+        for (const { handle, path: filePath, size, mtimeMs } of granted) {
+            fileService.postMessage({ type: FILE_SERVICE.GRANT_READ, handle, path: filePath, size, mtimeMs });
+        }
+        return granted;
+    }
+
+    /** Grant a download's folder to the file service: as one ZIP, a folder of its own for several files, or one file in it. */
+    function grantOutput(id, folder, { asZip, saving }) {
+        const shape = asZip ? 'zip' : saving > 1 ? 'files' : 'file';
+        const output = randomUUID();
+        outputs.set(output, id);
+        fileService.postMessage({ type: FILE_SERVICE.GRANT_OUTPUT, output, folder, shape, ...(shape === 'files' ? { count: saving } : {}) });
+        return output;
     }
 
     /** A transfer has ended: an upload's read grants are revoked, and a download's output. */
@@ -382,13 +425,7 @@ function createTransferHost({
          * @param {{ path: string, name: string, size: number, mtimeMs: number }[]} files
          */
         upload(id, server, options, files) {
-            if (!isId(id) || running.has(id)) throw new Error('Expected a new upload.');
-            start();
-            const granted = files.map((file) => ({ ...file, handle: randomUUID() }));
-            running.set(id, { kind: 'upload', grants: granted.map((file) => file.handle) });
-            for (const { handle, path: filePath, size, mtimeMs } of granted) {
-                fileService.postMessage({ type: FILE_SERVICE.GRANT_READ, handle, path: filePath, size, mtimeMs });
-            }
+            const granted = grantFiles(id, files, false);
             send(ENGINE.UPLOAD, { id, server, options, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
         },
 
@@ -425,14 +462,72 @@ function createTransferHost({
         download(id, folder, { files = null, asZip = false } = {}, count = 1) {
             if (!isId(id) || running.has(id)) throw new Error('Expected a new download.');
             if (!kept.has(id)) throw new Error('Paste the link again.');
-            const saving = files ? files.length : count;
-            const shape = asZip ? 'zip' : saving > 1 ? 'files' : 'file';
             start();
-            const output = randomUUID();
-            running.set(id, { kind: 'download', grants: [], output });
-            outputs.set(output, id);
-            fileService.postMessage({ type: FILE_SERVICE.GRANT_OUTPUT, output, folder, shape, ...(shape === 'files' ? { count: saving } : {}) });
+            const output = grantOutput(id, folder, { asZip, saving: files ? files.length : count });
+            running.set(id, { kind: 'download', direct: false, grants: [], output });
             send(ENGINE.DOWNLOAD, { id, output, ...(files ? { files: [...files] } : {}), asZip });
+        },
+
+        /**
+         * Start a direct send: its files are granted as an upload's are. The
+         * transfer window opens it on the server, and says what to give the
+         * recipient (onShare).
+         * @param {string} id
+         * @param {{ url: string, allowInsecure: boolean }} server
+         * @param {{ pauseLimitMs?: number | null, reconnectWindowMs?: number, stun?: boolean }} direct - Core's settings for it: each left out is core's own.
+         * @param {{ path: string, name: string, size: number, mtimeMs: number }[]} files
+         */
+        directSend(id, server, direct, files) {
+            const granted = grantFiles(id, files, true);
+            send(ENGINE.DIRECT_SEND, { id, server, direct: { ...direct }, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
+        },
+
+        /** Hand over a direct transfer's link, kept in the transfer window to connect by: main keeps none of it, and nothing is asked of its server. */
+        keepLink(id, link) {
+            if (!isId(id) || running.has(id) || kept.has(id)) throw new Error('Expected a new download.');
+            kept.add(id);
+            send(ENGINE.DIRECT_LINK, { id, link });
+        },
+
+        /**
+         * Connect to a direct transfer's sender, by the link kept for it, or by
+         * a code on a server. The answer is the files offered, and then it runs
+         * there until it's accepted, declined or ended (onFinished); or how it
+         * ended without them, which is all that's told of it.
+         * @param {string} id
+         * @param {{ pauseLimitMs?: number | null, reconnectWindowMs?: number, stun?: boolean }} direct - Core's settings for it.
+         * @param {{ server: { url: string, allowInsecure: boolean }, code: string }} [by] - The code, passed on and not kept; the link, left out.
+         * @returns {Promise<{ files: { name: string, size: number }[] } | { status: 'cancelled', by?: 'peer', declined?: boolean } | { status: 'error', message: string, code?: string }>}
+         */
+        async directConnect(id, direct, by) {
+            if (!isId(id) || running.has(id)) throw new Error('Expected a new download.');
+            if (!by && !kept.has(id)) throw new Error('Paste the link again.');
+            running.set(id, { kind: 'download', direct: true, grants: [], output: null });
+            const answer = await call(ENGINE.DIRECT_CONNECT, { id, direct: { ...direct }, ...(by ? { server: by.server, code: by.code } : {}) })
+                .catch((error) => ({ status: 'error', message: error.message }));
+            // Connected, its link is spent, and the transfer window has forgotten it.
+            if (answer.files) kept.delete(id);
+            else end(id);
+            return answer;
+        },
+
+        /**
+         * Accept a direct transfer's files, into this folder, as a download's are saved.
+         * @param {string} id
+         * @param {string} folder
+         * @param {boolean} asZip
+         * @param {number} count - How many files it has.
+         */
+        directAccept(id, folder, asZip, count) {
+            if (!known(id) || !running.get(id).direct || running.get(id).kind !== 'download' || running.get(id).output) throw new Error('Expected files offered.');
+            const output = grantOutput(id, folder, { asZip, saving: count });
+            running.get(id).output = output;
+            send(ENGINE.DIRECT_ACCEPT, { id, output, asZip });
+        },
+
+        /** Turn down a direct transfer's files: its sender is told, and it ends cancelled. */
+        directDecline(id) {
+            if (known(id)) send(ENGINE.DIRECT_DECLINE, { id });
         },
 
         /** Whether the transfer window holds a download's link: from its list being read until it's removed, unless the transfer window stopped. */
@@ -470,9 +565,9 @@ function createTransferHost({
             idleSoon();
         },
 
-        /** Whether an upload is running there, paused or not, or a server is being asked for a sign-in, a sign-out or a new number. */
+        /** Whether an upload is running there, paused or not, or one cancelled may still have its server to tell, or a server is being asked for a sign-in, a sign-out or a new number. */
         get busy() {
-            return running.size > 0 || asking > 0;
+            return running.size > 0 || asking > 0 || telling;
         },
 
         /** Whether the transfer window holds a finished upload's manage token: quitting asks it to forget them. */
@@ -488,7 +583,7 @@ function createTransferHost({
          * opened again meanwhile, so main hears what can't be deleted any more.
          */
         async quit() {
-            if (!win || (running.size === 0 && kept.size === 0 && asking === 0)) return;
+            if (!win || (running.size === 0 && kept.size === 0 && asking === 0 && !telling)) return;
             const lost = [...kept];
             kept.clear();
             if (lost.length > 0) onTokensLost(lost);
@@ -496,7 +591,8 @@ function createTransferHost({
             const waited = new Promise((resolve) => {
                 timer = setTimeout(resolve, TRANSFERS.QUIT_WAIT_MS);
             });
-            await Promise.race([call(ENGINE.QUIT, {}).catch(() => {}), waited]);
+            // Only its answer says every server has been told: unanswered in time, it's asked again if the app is opened and quit again.
+            await Promise.race([call(ENGINE.QUIT, {}).then(() => { telling = false; }, () => {}), waited]);
             clearTimeout(timer);
         },
 

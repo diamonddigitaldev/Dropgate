@@ -6,6 +6,7 @@ import type {
 } from '../src/index.js';
 import { DEFAULT_DIRECT_SETTINGS, directSettings, helloOf } from '../src/client/direct.js';
 import { RENDEZVOUS_TYPE } from '../src/dgdtp/rendezvous.js';
+import { CLOSE_KIND, FRAME_HEADER_BYTES } from '../src/dgdtp/seal.js';
 import { MemorySink, memoryFile, patterned, sameAs, sinksByFile } from './helpers/direct.js';
 import { Loopback, LoopbackPeerConnection, certificates, newCertificate, useLoopback } from './helpers/werift-loopback.js';
 // The server suite's own harness: the real server.js, in a throwaway folder, on a free port.
@@ -57,6 +58,14 @@ function recorded<S>(handle: { snapshot: S; subscribe(listener: (s: S) => void):
 
 /** The statuses in order, each once where it repeats. */
 const statuses = (seen: Array<{ status: string }>) => seen.map((s) => s.status).filter((s, i, all) => i === 0 || all[i - 1] !== s);
+
+/** What a rendezvous message a device sent carries, read from what's in plain: its type, and its sealed frame's kind, attempt and length. */
+function sentFrame(message: Uint8Array, who: 'sender' | 'receiver'): { type: number; kind: number; attemptId: string; bytes: number } {
+  // The sender's SEND is its type and the attempt's tag; the receiver's, its type alone.
+  const frame = message.subarray(who === 'sender' ? 2 : 1);
+  // A frame's header: its kind, its direction, its attempt's ID (16) and its counter.
+  return { type: message[0], kind: frame[0], attemptId: Buffer.from(frame.subarray(2, FRAME_HEADER_BYTES - 4)).toString('hex'), bytes: frame.byteLength };
+}
 
 const said = (o: Outcome<DirectResult>) => (o.status === 'completed'
   ? `completed, ${o.value.assurance}`
@@ -298,11 +307,17 @@ describe('client.direct on handles, through the real server over werift', () => 
       const sends = vi.spyOn(WebSocket.prototype, 'send');
       expect(closing.direct.appClosing()).toBeUndefined();
       // It returns before anything is done; the transfer ends in the microtask straight after the caller's code, and its
-      // sealed CLOSE is on that side's rendezvous socket by then (a frame of 550 bytes, after the sender's 2-byte SEND
-      // header or the receiver's 1-byte one), with no timer or other task in between: a closing page has no more.
+      // sealed CLOSE is on that side's rendezvous socket by then (a frame of 550 bytes), with no timer or other task in
+      // between: a closing page has no more. The receiver, until it hears that the link's room has gone, sends one there
+      // as well as in the transfer room, each for its own attempt. The sender closes the link's room itself as it takes
+      // the receiver's path, so it sends one. No attempt gets two.
       expect(sends).not.toHaveBeenCalled();
       await null;
-      expect(sends.mock.calls.map(([data]) => (data as Uint8Array).byteLength)).toEqual([who === 'sender' ? 552 : 551]);
+      const closes = sends.mock.calls.map(([data]) => sentFrame(data as Uint8Array, who));
+      const close = { type: who === 'sender' ? RENDEZVOUS_TYPE.SEND : RENDEZVOUS_TYPE.RECEIVER_SEND, kind: CLOSE_KIND, bytes: 550 };
+      expect(who === 'sender' ? [1] : [1, 2]).toContain(closes.length);
+      for (const sent of closes) expect(sent).toMatchObject(close);
+      expect(new Set(closes.map((sent) => sent.attemptId)).size, 'an attempt sent more than one close').toBe(closes.length);
       sends.mockRestore();
       const [r, s] = await Promise.all([receive.result, send.result]);
       if (who === 'sender') {
