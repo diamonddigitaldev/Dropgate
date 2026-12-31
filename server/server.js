@@ -499,6 +499,11 @@ let maxUploadsPerAddress = 5;
 let currentDiskUsage = 0;
 // Dropgate 4's stored uploads' records, by ID.
 let objectDatabase = null;
+const OBJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// The stored uploads whose file has gone but whose record couldn't be deleted,
+// by ID. Each has an empty file, named by its ID and this, so a restart knows.
+const REMOVED_SUFFIX = '.removed';
+const partlyRemoved = new Set();
 // Dropgate 4's uploads in progress, by upload ID, in memory only: what each
 // will be, the chunks the server holds with their digests, its deadline, and
 // its address's count key (below). Nothing in one says who sent it.
@@ -647,6 +652,11 @@ if (enableUpload) {
         }
     }
     fs.writeFileSync(storageMarker, `${JSON.stringify({ format: STORAGE_FORMAT })}\n`);
+
+    for (const file of fs.readdirSync(objectsDir)) {
+        const id = file.endsWith(REMOVED_SUFFIX) ? file.slice(0, -REMOVED_SUFFIX.length) : '';
+        if (OBJECT_ID.test(id)) partlyRemoved.add(id);
+    }
 
     currentDiskUsage = getStoredSize();
     // Sync every 5 minutes in case of discrepancies. If it can't be read, the figure stays as it was until the next time.
@@ -1611,7 +1621,6 @@ if (enableUpload) {
 const LEASE_QUIET_MS = 5 * 60 * 1000;
 // How long a download that has to wait for another to end is asked to wait before trying again.
 const DOWNLOADS_BUSY_RETRY_SECONDS = 5;
-const OBJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const capacityNote = () => (maxStorageGB !== 0 ? ` Server capacity: ${(currentDiskUsage / GIB).toFixed(2)} GB / ${maxStorageGB} GB.` : '');
 
@@ -1631,6 +1640,7 @@ const withObjectLock = (fn) => {
 const getLiveObject = async (id, { anyEncryption = false } = {}) => {
     if (typeof id !== 'string' || !OBJECT_ID.test(id)) return null;
     const record = await objectDatabase.get(id);
+    if (partlyRemoved.has(id)) return null;
     if (!isLive(record)) return null;
     return record.encrypted && !uploadEnableE2EE && !anyEncryption ? null : record;
 };
@@ -1692,20 +1702,38 @@ const forgetLease = (lease) => {
 /**
  * Removes a stored upload at once: its bytes, its record, its storage, and
  * every lease on it, uncounted. If it can't, the leases have still stopped, and
- * the sweep counts them.
+ * the sweep counts them. If only its record is left, it's answered as gone, and
+ * the sweep tries again.
  */
-const removeObject = async (id, record) => {
+const removeObject = async (id) => {
     const leases = [...(v4LeasesByObject.get(id) ?? [])];
     for (const lease of leases) stopLease(lease);
-    fs.rmSync(path.join(objectsDir, id), { force: true, maxRetries: 3 });
-    await objectDatabase.delete(id);
-    currentDiskUsage = Math.max(0, currentDiskUsage - record.size);
+    const file = path.join(objectsDir, id);
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    fs.rmSync(file, { force: true, maxRetries: 3 });
+    // With the file, so that trying again can't take it off twice.
+    currentDiskUsage = Math.max(0, currentDiskUsage - size);
+    try {
+        await objectDatabase.delete(id);
+    } catch (err) {
+        partlyRemoved.add(id);
+        try {
+            fs.writeFileSync(file + REMOVED_SUFFIX, '');
+        } catch {
+            // Only a restart needs it, and the sweep tries again before then.
+        }
+        throw err;
+    }
     for (const lease of leases) forgetLease(lease);
+    if (partlyRemoved.has(id)) {
+        fs.rmSync(file + REMOVED_SUFFIX, { force: true, maxRetries: 3 });
+        partlyRemoved.delete(id);
+    }
 };
 
 /** Removes an upload that has had every download it may have. */
 const removeUsedUp = async (id, record) => {
-    await removeObject(id, record);
+    await removeObject(id);
     log('debug', `Upload deleted at its download limit (${record.downloadCount}/${record.maxDownloads} downloads).${capacityNote()}`);
 };
 
@@ -2005,7 +2033,7 @@ if (enableUpload) {
             const given = crypto.createHash('sha256').update(token ?? Buffer.alloc(0)).digest();
             const matches = crypto.timingSafeEqual(given, Buffer.from(record.manageTokenHash, 'base64url'));
             if (!token || !matches) return 'denied';
-            await removeObject(id, record);
+            await removeObject(id);
             return 'deleted';
         });
         if (outcome === 'not found') return uploadNotFound(res);
@@ -2229,6 +2257,7 @@ if (enableUpload) {
     // alike. They're already answered as missing; this removes their bytes and records. Their open
     // leases end with them, uncounted.
     // What failed as a download ended is tried again too: its count, or removing an upload at its limit.
+    // So is deleting the record of an upload whose file has gone.
     // What can't be done is logged and left for the next time, and the rest still goes.
     const sweep = async () => {
         const now = Date.now();
@@ -2238,13 +2267,18 @@ if (enableUpload) {
         for (const lease of [...v4LeasesByObject.values()].flatMap((leases) => [...leases])) {
             if (!v4Leases.has(lease.id)) await countDownload(lease).catch((err) => { uncounted ??= err; });
         }
-        const records = await objectDatabase.all().catch((err) => { unremoved = err; }) ?? [];
+        for (const id of [...partlyRemoved]) {
+            await withObjectLock(() => removeObject(id)).catch((err) => { unremoved ??= err; });
+        }
+        const records = await objectDatabase.all().catch((err) => { unremoved ??= err; }) ?? [];
         // Unless a download or its uploader removed it meanwhile.
         const removeWith = (remove, id) => withObjectLock(async () => {
             const current = await objectDatabase.get(id);
             if (current) await remove(id, current);
         });
         for (const { id, value } of records) {
+            // Tried just now.
+            if (partlyRemoved.has(id)) continue;
             if (value?.expiresAt && value.expiresAt < now) {
                 log('debug', 'Upload expired. Deleting...');
                 await removeWith(removeObject, id).catch((err) => { unremoved ??= err; });
@@ -2253,7 +2287,7 @@ if (enableUpload) {
             }
         }
         if (uncounted) logUncounted(uncounted);
-        if (unremoved) log('error', `Couldn't remove expired uploads${describeError(unremoved)}. Trying again in a minute.`);
+        if (unremoved) log('error', `Couldn't remove some uploads${describeError(unremoved)}. Trying again in a minute.`);
     };
     setInterval(sweep, 60000);
 }

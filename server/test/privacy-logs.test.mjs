@@ -32,7 +32,7 @@ const KNOWN_EVENTS = [
     String.raw`Upload finished\.( ${CAPACITY})?`,
     String.raw`Upload ended at its deadline( while paused)?\. Released \d+\.\d{2} MB\.`,
     String.raw`Upload expired\. Deleting\.\.\.`,
-    String.raw`Couldn't remove expired uploads( \([A-Za-z]+(, [A-Z][A-Z0-9_]+)?\))?\. Trying again in a minute\.`,
+    String.raw`Couldn't remove some uploads( \([A-Za-z]+(, [A-Z][A-Z0-9_]+)?\))?\. Trying again in a minute\.`,
     String.raw`Couldn't count a download, or remove an upload at its download limit( \([A-Za-z]+(, [A-Z][A-Z0-9_]+)?\))?\. Trying again in a minute\.`,
     String.raw`Couldn't check the storage used( \([A-Za-z]+(, [A-Z][A-Z0-9_]+)?\))?\. Trying again in 5 minutes\.`,
     String.raw`Download lease (taken|paused)\.`,

@@ -43,6 +43,7 @@ The following tables enumerate every category of data processed by Dropgate, gro
 | **Download count** (`downloadCount`) | Yes | Database | Enforces the upload's download limit. Only stored when it has one. One download is one lease that sent any bytes, counted when the lease ends. | On finishing, at 0. | When the record is deleted. |
 | **Download lease** | Temporarily | In memory: a random lease ID, the upload's ID, whether it has sent any bytes, paused or not, its deadline, and the answers sending its bytes now | So a download's retries, ranges and files count once, and two downloads can't both take a limit's last place. No IP address, account or time it was taken (test: [a lease holds only its upload's ID, its own, how far it has got and its deadline: nothing from the request](../../server/test/privacy-data.test.mjs)). | On a download's first request for the bytes (`GET /api/v4/objects/{id}/content` with no lease), or `POST /api/v4/objects/{id}/leases`. | When it's released, at its deadline (5 minutes after its last request, or, paused, when the pause runs out), when its upload is removed, or server restart. One whose download couldn't be counted stays, no longer usable, until it's counted. |
 | **A finished upload's answer** | Temporarily | In memory: upload ID → the object's ID | So that finishing again gets the same answer. | On finishing. | 5 minutes later, or server restart. |
+| **Removed upload's marker** | Rarely | Filesystem: `data/uploads/objects/<id>.removed`, empty | Says an upload's file has gone when its record couldn't be deleted, so a restart still answers it as gone. | When deleting the record fails. | When the record is deleted, which is tried again every minute. |
 | **Storage format marker** | Yes | Filesystem: `data/uploads/dropgate-storage.json` | Says which version's layout the uploads folder holds (`{"format": 4}`), so a later version can tell. It holds nothing about any upload (test: [everything the server keeps is in data/…](../../server/test/startup.test.mjs)). | At every start with uploads on. | With the rest of the uploads folder: at shutdown and the next start in the default mode. |
 
 ### 2.2 Dropgate Server · What a Dropgate 3 Server Left
@@ -232,7 +233,8 @@ data/
   └── uploads/                 Main upload directory
       ├── dropgate-storage.json  {"format": 4}: which version's layout this is
       ├── objects/
-      │   └── <id>             Stored uploads, a file or several each
+      │   ├── <id>             Stored uploads, a file or several each
+      │   └── <id>.removed     Empty: this upload's file has gone, and its record couldn't be deleted yet
       ├── tmp/
       │   └── <uploadId>       Uploads in progress
       └── db/                  Only if UPLOAD_PRESERVE_UPLOADS=true
@@ -402,7 +404,7 @@ Device to device: the files, their names and sizes, every message (encrypted)
 - Storage capacity at startup.
 - How many uploads a persistent Dropgate 3 server left, when this start deleted them (§2.2): the count, never an ID or name.
 - Rate limit triggers (a `WARN` line, with no client details).
-- "Couldn't remove expired uploads", "Couldn't count a download, or remove an upload at its download limit" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when one of them fails. The server tries again.
+- "Couldn't remove some uploads", "Couldn't count a download, or remove an upload at its download limit" and "Couldn't check the storage used" (`ERROR` lines), each with the kind of error only, when one of them fails. The server tries again.
 - With accounts on, their settings, and "No admin yet." with an invite for the first admin, once per start until there is one. Treat the log as private until then.
 - "More than 50 sign-ins or invites failed in the last 15 minutes." (a `WARN` line), at most once in that time.
 

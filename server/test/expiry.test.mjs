@@ -115,7 +115,7 @@ test('an expired upload that can\'t be removed is logged and tried again, and th
 
     await server.advanceClock(SWEEP_MS);
     assert.deepEqual(server.records('objects.sqlite').map((r) => r.id), [stuck.id], 'only the one that couldn\'t be removed is left');
-    await logged(server, /Couldn't remove expired uploads \([^)]*EISDIR\)\. Trying again in a minute\./);
+    await logged(server, /Couldn't remove some uploads \([^)]*EISDIR\)\. Trying again in a minute\./);
     assert.equal((await downloads.metadata(server, stuck.id)).status, 404, 'the server still answers');
 
     fs.rmdirSync(stored);
