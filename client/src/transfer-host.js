@@ -423,12 +423,13 @@ function createTransferHost({
          * encrypted, or core refuses it on a server that can't.
          * @param {string} id - The upload's ID, which main made.
          * @param {{ url: string, allowInsecure: boolean }} server
-         * @param {object} options - Its lifetime, download limit and whether it's encrypted.
+         * @param {{ encrypt?: boolean }} options - Its lifetime, download limit and whether it's encrypted.
          * @param {{ path: string, name: string, size: number, mtimeMs: number }[]} files
          */
-        upload(id, server, options, files) {
+        upload(id, server, { encrypt, ...others }, files) {
+            const options = { ...others, encrypt: encrypt !== false };
             const granted = grantFiles(id, files, false);
-            send(ENGINE.UPLOAD, { id, server, options: { ...options, encrypt: options.encrypt !== false }, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
+            send(ENGINE.UPLOAD, { id, server, options, files: granted.map(({ handle, name, size }) => ({ handle, name, size })) });
         },
 
         /**
