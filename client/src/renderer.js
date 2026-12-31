@@ -689,7 +689,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const { group } of [code, link]) group.classList.add('input-group-sm');
             // One region for every card: emptied only of this one's line.
             const say = (text, before) => {
-                for (const region of document.querySelectorAll('.share-said')) if (text || region.textContent === before) region.textContent = text;
+                // A new piece of text each time, so another card's same line is read out too.
+                for (const region of document.querySelectorAll('.share-said')) if (text || region.textContent === before) region.replaceChildren(text);
             };
             return shareRows({ code, link, say }, () => {
                 const entry = shown.get(id);
@@ -3397,6 +3398,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const mode = many ? modeField(views, servers) : null;
             if (mode) body.push(mode.wrap);
             const modeNow = () => (mode ? mode.select.value : first.mode);
+            const modeAtOpen = modeNow();
 
             // The files of one upload of several (a direct one's always, as it has nothing else): each can be taken out, but the last.
             let kept = first.files.map((file, index) => ({ ...file, index }));
@@ -3453,8 +3455,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (!many && kept.length !== first.files.length) options.files = kept.map((file) => file.index);
                 const refused = [];
                 for (const view of views) {
-                    // Its mode, only where that's another: one switched goes on saying why.
-                    const own = { ...(chosen && chosen !== (shown.get(view.id)?.view.mode ?? view.mode) ? { mode: chosen } : {}), ...options };
+                    // The mode, only once picked here, and where a card's is another: one switched, before or meanwhile, stays so and goes on saying why.
+                    const own = { ...(chosen !== modeAtOpen && chosen !== (shown.get(view.id)?.view.mode ?? view.mode) ? { mode: chosen } : {}), ...options };
                     if (Object.keys(own).length === 0) continue;
                     await api.setTransferOptions(view.id, own).catch(() => refused.push(view));
                 }

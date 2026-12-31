@@ -246,7 +246,8 @@ test("a start that can't go always says why: uploads turned off since, and a ser
     await expect.poll(async () => (await transfersIn(window)).map(({ mode }) => mode)).toEqual(['standard', 'standard']);
     // One of each, for one reason: it's said once.
     await choose(card, 'Direct Transfer');
-    while (await toast.count() > 0) await toast.first().getByRole('button', { name: /Dismiss|Close/ }).click();
+    // Those shown so far go by themselves.
+    await expect(toast).toHaveCount(0, { timeout: 20_000 });
     await window.locator('#action-bar').getByRole('button', { name: /^Upload/ }).click();
     await expect(toast).toHaveText(/Upload failed: Couldn't connect to the server\./);
     await window.waitForTimeout(500);
@@ -294,8 +295,13 @@ test.describe('over the upload limit', () => {
         await expect(settingsLine(over), 'put back by hand').toBeHidden();
         await over.getByRole('button', { name: 'Advanced Options' }).click();
         await expect(advancedOptions(window).getByRole('switch', { name: 'Allow Fallback' })).toBeVisible();
-        await advancedOptions(window).getByRole('button', { name: 'Cancel', exact: true }).click();
+        // Made direct while that's open, as a check can: Apply leaves its mode as it is.
+        await window.evaluate(async (id) => { await window.electronAPI.setTransferOptions(id, { mode: 'direct' }); }, (await transfersIn(window))[1].id);
+        await advancedOptions(window).getByRole('spinbutton').first().fill('2');
+        await advancedOptions(window).getByRole('button', { name: 'Apply', exact: true }).click();
         await expect(advancedOptions(window)).toHaveCount(0);
+        await expect.poll(async () => JSON.stringify((await transfersIn(window))[1].options)).toMatch(/:2\b/);
+        expect((await transfersIn(window))[1].mode).toBe('direct');
 
         await openServers(window);
         const row = serverRow(window, desktop.serverUrl);

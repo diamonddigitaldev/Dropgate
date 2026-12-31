@@ -1154,6 +1154,8 @@ function windowReady(contents) {
 /** Start an upload waiting, a window's own or a share: it's queued, and runs in the transfer window once it has a place. */
 function startUpload(id, server) {
     const upload = transfers.get(id);
+    // Going on to the next server: what was put back was for the one before.
+    if (upload.ask?.fallback) upload.putBack = false;
     delete upload.ask;
     if (transfers.canAccept(id)) acceptOffer(upload);
     else transfers.start(id, server);
