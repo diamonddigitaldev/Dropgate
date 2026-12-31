@@ -282,7 +282,7 @@ test.describe('on servers without end-to-end encryption', () => {
         await cardButton(card, 'Upload').click();
         await expect.poll(() => app.app.evaluate(() => globalThis.holding === true)).toBe(true);
         down = false;
-        expect((await window.evaluate((one) => window.electronAPI.testServer(one), id)).check?.ok ?? true).toBe(true);
+        expect((await window.evaluate((one) => window.electronAPI.testServer(one), id)).check?.ok).toBe(true);
         await app.app.evaluate(() => globalThis.letGo());
         await expect.soft(window.getByText('Share Space was checked again since: Try again.').first()).toBeVisible();
         expect(startsAt(server).map(({ encrypted }) => ({ encrypted })), 'nothing sent').toEqual([]);

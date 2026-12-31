@@ -280,13 +280,16 @@ function answerWindowChannels(main) {
 
     // Start uploads waiting: this window's own, each to its own saved server
     // (the default, for one made with none saved), end-to-end encrypted or
-    // not as the window found those servers (encrypt), or a share it was asked
-    // about (Upload Anyway), to the share's server, as the share decided.
+    // not as the window says (encrypt), or a share it was asked about (Upload
+    // Anyway), to the share's server, as the share decided.
     // The window's word on encryption is held to main's last check of each
     // server. "Not encrypted" is what the person said of that server, so it's
     // taken only for one found to take uploads and never encrypt them;
-    // "encrypted" is refused there, and goes nowhere plain. Each is queued, and runs as soon as it has a place. One that
-    // allows fallback, and that its server can't take by main's last check of
+    // "encrypted" is refused there, and goes nowhere plain. One the fallback
+    // asked about, whose server can't take it by the time of the answer, moves
+    // on whatever was said, and asks again. Each is queued, and runs as soon
+    // as it has a place. One that allows fallback, and that its server can't
+    // take by main's last check of
     // it (not reached, uploads off, too small, or outside its limits), moves
     // down the saved order instead as it gets its place (main.fallBack()),
     // with no word on encryption of the window's: none was asked for it, so
@@ -330,7 +333,8 @@ function answerWindowChannels(main) {
             if (direct(id)) continue;
             const check = checks.get(target.id);
             // One that moves on isn't sent there: encrypted, it needs nothing of that server.
-            const agrees = encrypt ? !check?.ok || encryptsBy(check, target) || !canGo(id).ok : neverEncrypts(check, target);
+            const movesOn = (encrypt || transfers.get(id).ask) && !canGo(id).ok;
+            const agrees = movesOn || (encrypt ? !check?.ok || encryptsBy(check, target) : neverEncrypts(check, target));
             if (!agrees) throw new Error(`${target.name} was checked again since: Try again.`);
         }
         for (const [id, target] of targets) {

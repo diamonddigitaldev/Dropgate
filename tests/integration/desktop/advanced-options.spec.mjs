@@ -282,15 +282,24 @@ test.describe('on a server with no time limit and any number of downloads', () =
             const from = knob();
             input.click();
             const moves = input.getAnimations({ subtree: true }).filter(({ effect }) => effect.pseudoElement === '::before');
-            return { from, starts: knob(), moves: moves.map(({ transitionProperty }) => transitionProperty).sort() };
+            return { from, starts: knob(), moves: moves.map(({ transitionProperty }) => transitionProperty).sort(), ms: Math.max(...moves.map(({ effect }) => effect.getComputedTiming().endTime)) };
         });
         for (const reducedMotion of ['no-preference', 'reduce']) {
             await window.emulateMedia({ reducedMotion });
             await open();
-            const { from, starts, moves } = await press();
+            const held = () => fallback.evaluate((input) => { const { transform, width, clipPath } = getComputedStyle(input, '::before'); return [transform, width, clipPath]; });
+            const still = await held();
+            await fallback.hover();
+            await window.mouse.down();
+            await window.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+            expect(await held(), 'still while pressed').toEqual(still);
+            await window.mouse.move(0, 0);
+            await window.mouse.up();
+            const { from, starts, moves, ms } = await press();
             expect(from).toBeGreaterThan(0);
-            if (reducedMotion === 'reduce') await expect.poll(() => fallback.evaluate((input) => input.getAnimations({ subtree: true }).length)).toBe(0);
-            else expect([starts, moves]).toEqual([from, ['clip-path', 'transform']]);
+            if (reducedMotion === 'reduce') expect(ms).toBeLessThan(1);
+            else expect([starts, moves, ms]).toEqual([from, ['clip-path', 'transform'], 320]);
+            await expect(fallback, 'the kit\'s switch from then').not.toHaveClass(/from-mixed/);
             await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
             await expect(dialog).toHaveCount(0);
         }

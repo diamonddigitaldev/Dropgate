@@ -307,6 +307,12 @@ test('Upload takes "not encrypted" only for a server found to take uploads and h
 
     await start(stays, false);
     assert.deepEqual([started.map(([id]) => id), transfers.get(stays).options.encrypt], [[stays], false]);
+
+    // Upload There, once that server can't be reached: it moves on, with no word on encryption for the next.
+    setup.checks.set(one.id, unknown[1]);
+    transfers.get(falls).ask = { owner: transfers.get(falls).owner, sent: true, fallback: {} };
+    await start(falls, false);
+    assert.deepEqual([started.at(-1)[0], transfers.get(falls).fallFrom, transfers.get(falls).options.encrypt], [falls, unknown[1].message, undefined]);
 });
 
 test('Upload, on a server whose limits an upload is outside: one that allows fallback moves on; within them, it starts there', async () => {

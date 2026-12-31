@@ -356,6 +356,14 @@ textarea,
     content: none;
 }
 
+/* High contrast hides a background: the dash is drawn in its text colour. */
+@media (forced-colors: active) {
+    .form-switch .form-check-input:indeterminate::before {
+        forced-color-adjust: none;
+        background-color: CanvasText;
+    }
+}
+
 .form-switch .form-check-input.from-mixed::before {
     clip-path: inset(0 0 round 1em);
     transition: clip-path var(--dur-micro) var(--ease-standard),
