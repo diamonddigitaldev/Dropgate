@@ -3269,7 +3269,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const waiting = current().map((view) => view.id);
             if (waiting.length === 0) return;
             try {
-                await api.startTransfers(waiting, encrypt);
+                const left = await api.startTransfers(waiting, encrypt);
+                if (left?.message) api.uploadFinished({ status: 'error', error: left.message });
             } catch (error) {
                 api.uploadFinished({ status: 'error', error: error?.message || String(error) });
             }
