@@ -431,14 +431,18 @@ document.addEventListener('DOMContentLoaded', async () => {
          * encrypted, or else, once it has fallen back, the server it moved
          * from, then what it has that differs from its server's settings for
          * new uploads ("Moved From Share Space · 3 Days · 10 Downloads · Allow
-         * Fallback"), or nothing. One waiting whose mode was switched says why
-         * first; and a direct one has none of the rest.
+         * Fallback"), or nothing. A direct one has none of that: only, while it
+         * waits, that it was switched for being over the upload limit.
          */
         function settingsOf(view) {
-            const switched = view.state === 'waiting' ? SWITCHED[view.switched] : undefined;
-            const own = view.mode === 'direct' ? undefined : hostedSettingsOf(view);
-            if (!switched) return own;
-            return { text: [switched, own?.text ?? own].filter(Boolean).join(' · '), tone: 'warning' };
+            if (view.mode !== 'direct') return hostedSettingsOf(view);
+            return view.state === 'waiting' && view.switched ? { text: SWITCHED[view.switched], tone: 'warning' } : undefined;
+        }
+
+        /** One waiting that was turned back to Standard says why in a row of its own: its settings line has its encryption to say. */
+        function switchedRows(view) {
+            if (view.state !== 'waiting' || view.mode === 'direct' || !view.switched) return [];
+            return [element('div', 'share-note text-warning-emphasis', SWITCHED[view.switched])];
         }
 
         function hostedSettingsOf(view) {
@@ -720,7 +724,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 status: statusOf(view),
                 ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
-                rows: view.state === 'done' && view.link && entry.linkRow ? [entry.linkRow] : sharing.length > 0 ? sharing : speedRows(entry),
+                rows: view.state === 'done' && view.link && entry.linkRow ? [entry.linkRow] : [sharing, switchedRows(view), speedRows(entry)].find((rows) => rows.length > 0) ?? [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
                 locked: !editable(view),
                 canRemove: removable(view),

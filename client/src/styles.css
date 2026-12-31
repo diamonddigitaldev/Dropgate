@@ -152,7 +152,8 @@ textarea,
 }
 
 /* What a direct send gives out while it waits: its code, large in thin
-   letters as on the web pages, and a line about it. */
+   letters as on the web pages, and a line about it. The line is also why an
+   upload was turned back to Standard. */
 .share-code > .form-control {
     padding-block: 0.3rem;
     font-family: var(--bs-font-monospace);
