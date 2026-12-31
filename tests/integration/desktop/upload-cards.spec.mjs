@@ -173,7 +173,8 @@ test("a finished upload's link that can't be copied says so, with no tick", asyn
     const copy = uploadCard(window).getByRole('button', { name: 'Copy Link' });
     await copy.click();
     await expect(toasts).toContainText("Couldn't copy the link.", { timeout: 10_000 });
-    await expect(copy).toHaveText('content_copy');
+    // Now, not once a tick would have gone.
+    expect(await copy.textContent()).toBe('content_copy');
 });
 
 /**
