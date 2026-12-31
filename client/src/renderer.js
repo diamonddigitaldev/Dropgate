@@ -3241,8 +3241,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             const falling = server ? current().filter((view) => view.options?.allowFallback && (!compatible.compatible || tooBig(view, upload) || outsideLimits(view.options, upload))) : [];
             for (const view of falling) handed.add(view.id);
             if (falling.length > 0) {
-                // The word main holds this server to: they don't go there, whatever it is.
-                await api.startTransfers(falling.map((view) => view.id), encryptsBy(check, server)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
+                // Nobody was asked about encryption here, so never without it.
+                await api.startTransfers(falling.map((view) => view.id), true).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
                 const why = compatible.message || "This version of Dropgate can't work with the server.";

@@ -255,3 +255,76 @@ test('Share with Dropgate takes the default server\'s Allow Fallback: one the de
     expect(startsAt(server).map(({ at, encrypted, lifetimeMs }) => ({ at, encrypted, lifetimeMs })), 'the upload the server was asked to start')
         .toEqual([{ at: 'secure', encrypted: true, lifetimeMs: 72 * HOUR }]);
 });
+
+test.describe('on servers without end-to-end encryption', () => {
+    test.use({ serverEnv: { SERVER_NAME: 'Share Space', UPLOAD_ENABLE_E2EE: 'false' } });
+
+    test('an upload is never sent unencrypted before its own server has been asked about', async ({ desktop, server }) => {
+        const app = await desktop.launch();
+        const window = await app.window();
+        let down = false;
+        await desktop.setUp(window);
+        await allowFallback(window, desktop.serverUrl, true);
+        const [id] = Object.values(savedIds(desktop));
+        await app.app.context().route(`${desktop.serverUrl}/api/info`, (route) => (down ? route.abort('connectionrefused') : route.continue()));
+        const card = await newUpload(desktop, window, 'Asked é.bin', 750, { storedByServer: true });
+
+        await app.app.evaluate(({ ipcMain }) => {
+            const start = ipcMain._invokeHandlers.get('transfer:start');
+            globalThis.held = new Promise((resolve) => { globalThis.letGo = resolve; });
+            ipcMain._invokeHandlers.set('transfer:start', async (...args) => {
+                globalThis.holding = true;
+                await globalThis.held;
+                return start(...args);
+            });
+        });
+        down = true;
+        await cardButton(card, 'Upload').click();
+        await expect.poll(() => app.app.evaluate(() => globalThis.holding === true)).toBe(true);
+        down = false;
+        expect((await window.evaluate((one) => window.electronAPI.testServer(one), id)).check?.ok ?? true).toBe(true);
+        await app.app.evaluate(() => globalThis.letGo());
+        await expect.soft(window.getByText('Share Space was checked again since: Try again.').first()).toBeVisible();
+        expect(startsAt(server).map(({ encrypted }) => ({ encrypted })), 'nothing sent').toEqual([]);
+        expect((await transfersIn(window)).at(-1).state).toBe('waiting');
+
+        // Tried again, it asks; Cancel sends nothing, and Upload Anyway sends it.
+        await cardButton(card, 'Upload').click();
+        await securityWarning(window).getByRole('button', { name: 'Cancel' }).click();
+        await expect(securityWarning(window)).toHaveCount(0);
+        expect(startsAt(server), 'still nothing').toEqual([]);
+        await cardButton(card, 'Upload').click();
+        await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
+        await expect(card.locator('.kit-card-status')).toHaveText(/^Uploaded .*Not Encrypted$/, { timeout: 30_000 });
+        desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
+        expect(startsAt(server).map(({ encrypted }) => encrypted)).toEqual([false]);
+    });
+
+    test('Upload Anyway is for one server: falling back to another without end-to-end encryption is asked too', async ({ desktop, server, lanUrl }) => {
+        const app = await desktop.launch();
+        const window = await app.window();
+        await desktop.setUp(window, { url: lanUrl });
+        await desktop.setUp(window);
+        await allowFallback(window, lanUrl, true);
+        await app.app.context().route(`${lanUrl}/api/v4/uploads`, (route) => route.fulfill(FULL));
+        const secureHost = new URL(desktop.serverUrl).host;
+
+        const card = await newUpload(desktop, window, 'Asked twice é.bin', 760);
+        await cardButton(card, 'Upload').click();
+        await securityWarning(window).getByRole('button', { name: 'Upload Anyway' }).click();
+        const question = fallbackQuestion(window);
+        await expect.soft(question).toHaveAccessibleName(`Upload to ${secureHost} Instead?`);
+        expect(startsAt(server).map(({ at, encrypted }) => ({ at, encrypted })), 'nothing sent while it asks').toEqual([]);
+        await expect(question.locator('#kit-dialog-detail')).toHaveText(`${secureHost} doesn't support end-to-end encryption, so the server can read your files.`);
+        await question.getByRole('button', { name: 'Cancel' }).click();
+        await expect(card.locator('.kit-card-status')).toHaveText(/^Failed: /);
+        expect(startsAt(server), 'nor once declined').toEqual([]);
+
+        // Retry asks about its own server again.
+        await cardButton(card, 'Retry').click();
+        await cardButton(card, 'Upload').click();
+        await expect(securityWarning(window)).toBeVisible();
+        await securityWarning(window).getByRole('button', { name: 'Cancel' }).click();
+        expect(startsAt(server)).toEqual([]);
+    });
+});

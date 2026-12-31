@@ -6,7 +6,7 @@ const {
     accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
     nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, shownCodeOf, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
-const { NEW_SERVER, canTake, encryptsBy, modeInstead, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
+const { NEW_SERVER, canTake, encryptsBy, modeInstead, neverEncrypts, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
@@ -282,9 +282,10 @@ function answerWindowChannels(main) {
     // (the default, for one made with none saved), end-to-end encrypted or
     // not as the window found those servers (encrypt), or a share it was asked
     // about (Upload Anyway), to the share's server, as the share decided.
-    // Where the window's word on encryption differs from what main holds of a
-    // server's last check, it's refused: never sent plain to a server that
-    // encrypts. Each is queued, and runs as soon as it has a place. One that
+    // The window's word on encryption is held to main's last check of each
+    // server. "Not encrypted" is what the person said of that server, so it's
+    // taken only for one found to take uploads and never encrypt them;
+    // "encrypted" is refused there, and goes nowhere plain. Each is queued, and runs as soon as it has a place. One that
     // allows fallback, and that its server can't take by main's last check of
     // it (not reached, uploads off, too small, or outside its limits), moves
     // down the saved order instead as it gets its place (main.fallBack()),
@@ -320,12 +321,17 @@ function answerWindowChannels(main) {
             throw new Error('No server. Add one in Settings › Servers.');
         }
         const uploadsOff = (check) => check?.serverInfo?.capabilities?.upload?.enabled === false;
+        /** Whether its server can take it, by main's last check: one that can't, and allows fallback, moves on. */
+        const canGo = (id) => {
+            const upload = transfers.get(id);
+            return upload.options.allowFallback ? canTake(checks.get(targets.get(id).id), upload, { limits: true }) : { ok: true };
+        };
         for (const [id, target] of targets) {
             if (direct(id)) continue;
             const check = checks.get(target.id);
-            // With uploads off, it says nothing of encryption, and one that allows fallback isn't sent there.
-            if (uploadsOff(check) && transfers.get(id).options.allowFallback) continue;
-            if (check && encryptsBy(check, target) !== encrypt) throw new Error(`${target.name} was checked again since: Try again.`);
+            // One that moves on isn't sent there: encrypted, it needs nothing of that server.
+            const agrees = encrypt ? !check?.ok || encryptsBy(check, target) || !canGo(id).ok : neverEncrypts(check, target);
+            if (!agrees) throw new Error(`${target.name} was checked again since: Try again.`);
         }
         for (const [id, target] of targets) {
             const upload = transfers.get(id);
@@ -336,7 +342,7 @@ function answerWindowChannels(main) {
                 delete upload.fallFrom;
                 continue;
             }
-            const can = upload.options.allowFallback ? canTake(checks.get(target.id), upload, { limits: true }) : { ok: true };
+            const can = canGo(id);
             if (can.ok) {
                 upload.options.encrypt = encrypt;
                 delete upload.fallFrom;

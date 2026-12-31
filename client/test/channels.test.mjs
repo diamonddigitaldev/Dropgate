@@ -741,6 +741,7 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     assert.deepEqual(setup.work.filter(([name]) => name === 'host.check'), [], 'picking it asks no server anything: the page asks for its check');
 
     // Each starts on its own server, read from the saved list.
+    setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test', serverInfo: { ...FOUND.serverInfo, capabilities: { upload: { ...FOUND.serverInfo.capabilities.upload, e2ee: false } } } });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [first], encrypt: false });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [second], encrypt: true });
     assert.deepEqual(setup.work.filter(([name]) => name === 'start'), [

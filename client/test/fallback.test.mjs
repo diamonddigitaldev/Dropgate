@@ -1,7 +1,7 @@
 // The fallback: an upload that allows it (its Allow Fallback, from
 // its server's), and that its server can't take before any byte is sent,
 // moves to the next saved server below it, never to a less private one (plain
-// HTTP after HTTPS, not encrypted where it would have been, smaller limits)
+// HTTP after HTTPS, not end-to-end encrypted, smaller limits)
 // without the window asking; one too small for it can't take it. Main decides
 // each move from its own checks (core/servers.js), keeps the upload's place
 // while it does (core/transfers.js), and takes Allow Fallback from the page
@@ -87,7 +87,7 @@ test('a server can take an upload when it\'s reached, a Dropgate server this ver
     assert.deepEqual(canTake(found('https://one.test', { maxLifetimeHours: 0, maxFileDownloads: 0 }), long, { limits: true }), { ok: true });
 });
 
-test('a step down is plain HTTP after HTTPS, not encrypted where it would have been, or limits less than the upload asks for; anything else moves without asking', () => {
+test('a step down is plain HTTP after HTTPS, not end-to-end encrypted, or limits less than the upload asks for; anything else moves without asking', () => {
     const none = { plain: false, unencrypted: false, lifetime: null, downloads: null };
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test'), upload()), none);
     assert.equal(anyStepDown(none), false);
@@ -106,7 +106,9 @@ test('a step down is plain HTTP after HTTPS, not encrypted where it would have b
     assert.deepEqual(stepDowns(ACCEPTED, HTTP, found('http://two.test'), upload()), { ...none, unencrypted: true });
     // HTTPS with no end-to-end encryption.
     assert.deepEqual(stepDowns(HTTPS, { url: 'https://three.test' }, found('https://three.test', { e2ee: false }), upload()), { ...none, unencrypted: true });
-    // Plain after plain, both accepted: no step down, whether the person had said Upload Anyway (encrypt false) or not.
+    // Upload Anyway (encrypt false) is for the server it was said of, not the next.
+    assert.deepEqual(stepDowns({ url: 'https://three.test' }, HTTPS, found('https://one.test', { e2ee: false }), upload({ options: { encrypt: false } })), { ...none, unencrypted: true });
+    // Plain after plain, both accepted: encrypted there, so no step down, whatever was said of the one before.
     const four = { url: 'http://four.test', plainHttpAccepted: true };
     assert.deepEqual(stepDowns(ACCEPTED, four, found('http://four.test'), upload({ options: { encrypt: false } })), none);
     assert.deepEqual(stepDowns(ACCEPTED, four, found('http://four.test'), upload()), none);
@@ -231,7 +233,7 @@ function channels({ servers: list, checks: found = {} }) {
         const { files: [file] } = await main.invoke(IPC.FILES_ADD, page, [FILE]);
         return (await main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [file.handle], ...request })).id;
     };
-    return { main, page, transfers, started, addUpload, stored: () => current };
+    return { main, page, transfers, checks, started, addUpload, stored: () => current };
 }
 
 const saved = (change) => ({ id: randomUUID(), url: 'https://one.test', name: 'One', lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, allowFallback: false, ...change });
@@ -274,13 +276,37 @@ test('Upload, on a server main\'s last check says can\'t take it: one that allow
     const stays = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
 
-    // The page's word is what main holds that server to (not encrypted, by a check that didn't reach it).
-    await main.invoke(IPC.TRANSFER_START, page, { ids: [falls, stays], encrypt: false });
+    await main.invoke(IPC.TRANSFER_START, page, { ids: [falls, stays], encrypt: true });
     assert.deepEqual(started.map(([id]) => id), [falls, stays]);
     assert.equal(transfers.get(falls).fallFrom, "The server couldn't be reached.");
     assert.equal(Object.hasOwn(transfers.get(falls).options, 'encrypt'), false, 'no word: it goes encrypted where it can, or the window is asked');
-    assert.deepEqual([transfers.get(stays).fallFrom, transfers.get(stays).options.encrypt], [undefined, false]);
+    assert.deepEqual([transfers.get(stays).fallFrom, transfers.get(stays).options.encrypt], [undefined, true]);
     assert.deepEqual(transfers.get(falls).server, { url: 'http://one.test', allowInsecure: true }, 'where it was going: its saved server\'s address, never the page\'s');
+});
+
+test('Upload takes "not encrypted" only for a server found to take uploads and have no end-to-end encryption; "encrypted" is refused there', async () => {
+    const one = saved({ url: 'https://one.test' });
+    const setup = channels({ servers: [one, saved({ url: 'https://two.test', name: 'Two' })] });
+    const { main, page, transfers, started } = setup;
+    const falls = await setup.addUpload();
+    const stays = await setup.addUpload();
+    await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
+    const start = (id, encrypt) => main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt });
+    const again = /One was checked again since: Try again\./;
+
+    const unknown = [null, { ok: false, message: "The server couldn't be reached." }, { ...found('https://one.test'), serverInfo: {} },
+        found('https://one.test', { enabled: false, e2ee: undefined }), found('https://one.test')];
+    for (const check of unknown) {
+        if (check) setup.checks.set(one.id, check);
+        for (const id of [falls, stays]) await assert.rejects(start(id, false), again, JSON.stringify(check));
+    }
+    setup.checks.set(one.id, found('https://one.test', { e2ee: false }));
+    for (const id of [falls, stays]) await assert.rejects(start(id, true), again);
+    assert.deepEqual(started, []);
+    assert.deepEqual([falls, stays].map((id) => [transfers.get(id).state, transfers.get(id).options.encrypt]), [['waiting', undefined], ['waiting', undefined]]);
+
+    await start(stays, false);
+    assert.deepEqual([started.map(([id]) => id), transfers.get(stays).options.encrypt], [[stays], false]);
 });
 
 test('Upload, on a server whose limits an upload is outside: one that allows fallback moves on; within them, it starts there', async () => {

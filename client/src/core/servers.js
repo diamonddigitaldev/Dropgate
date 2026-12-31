@@ -273,13 +273,22 @@ const uploadServerOf = (server) => ({ id: server.id, name: server.name, host: ho
 const encryptsBy = (check, server = null) => Boolean(check?.ok && check.serverInfo?.capabilities?.upload?.e2ee) && typeof check.baseUrl === 'string'
     && /^https?:\/\//i.test(check.baseUrl) && (!plainHttpOf(check.baseUrl) || server?.plainHttpAccepted === true);
 
+/**
+ * Whether a server was found to take uploads, but none end-to-end encrypted:
+ * the only one the window can have asked about (the Upload Security Warning).
+ * Not one that wasn't checked or reached, or has uploads off, which isn't known.
+ * @param {object | null} check
+ * @param {{ plainHttpAccepted?: boolean } | null} [server] - The saved server checked.
+ */
+const neverEncrypts = (check, server = null) => Boolean(uploadsBy(check)) && uploadsBy(check).enabled !== false && !encryptsBy(check, server);
+
 // --- The fallback ---
 // An upload that allows it (its Allow Fallback, from its server's) and that
 // its server can't take before any byte is sent moves to the next saved
 // server below, in the saved order, checked only then. A server that would be
-// a step down (plain HTTP after HTTPS, not encrypted where it would have been,
-// a shorter lifetime or fewer downloads than the upload asks for) is never
-// used without the window asking. One too small for the upload can't take it,
+// a step down (plain HTTP after HTTPS, not end-to-end encrypted, a shorter
+// lifetime or fewer downloads than the upload asks for) is never used without
+// the window asking. One too small for the upload can't take it,
 // and is passed over. Main decides each move from its own checks, never from
 // the page.
 
@@ -378,14 +387,13 @@ function modeInstead(upload, check, { adapterChosen = false } = {}) {
 /**
  * How moving an upload from its server to another would be a step down, as
  * each one's check found it: plain HTTP after HTTPS (or loopback); not
- * end-to-end encrypted, where it would have been (its encrypt isn't the
- * person's own false, said to the Upload Security Warning); and the other's
- * limits, where they're less than the upload asks for. None of them: it moves
- * without asking.
+ * end-to-end encrypted, whatever was said of the server before (Upload Anyway
+ * is for one server); and the other's limits, where they're less than the
+ * upload asks for. None of them: it moves without asking.
  * @param {{ url: string }} from - The saved server it was going to.
  * @param {{ url: string, plainHttpAccepted?: boolean }} to - The one below.
  * @param {object} check - The one below's check.
- * @param {{ options: { lifetime: object, maxDownloads: number, encrypt?: boolean } }} upload
+ * @param {{ options: { lifetime: object, maxDownloads: number } }} upload
  * @returns {{ plain: boolean, unencrypted: boolean, lifetime: number | null, downloads: number | null }}
  *   lifetime and downloads: the other's limit, where the upload asks for more.
  */
@@ -393,7 +401,7 @@ function stepDowns(from, to, check, upload) {
     const limits = limitsBy(uploadsBy(check) ?? {});
     return {
         plain: !plainHttpOf(from.url) && plainHttpOf(to.url),
-        unencrypted: upload.options.encrypt !== false && !encryptsBy(check, to),
+        unencrypted: !encryptsBy(check, to),
         lifetime: lifetimeOutside(upload.options.lifetime, limits) ? limits.hours : null,
         downloads: downloadsOutside(upload.options.maxDownloads, limits) ? limits.downloads : null,
     };
@@ -428,6 +436,6 @@ function serversBelow(servers, from) {
 }
 
 module.exports = {
-    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, modeInstead, movesOn, newServer, plainHttpOf, serverOf, serversBelow,
+    FALLBACK_CODES, NEW_SERVER, SERVER_KEYS, ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, hostOf, modeInstead, movesOn, neverEncrypts, newServer, plainHttpOf, serverOf, serversBelow,
     serversFrom, stepDowns, uploadServerOf,
 };
