@@ -21,7 +21,7 @@ import { NUMBER, accountsOn, signInOf } from './helpers/accounts.mjs';
 import { fakeMain } from './helpers/main-process.mjs';
 
 const require = createRequire(import.meta.url);
-const { ENGINE, ENGINE_PUSHES, IPC, PUSHES } = require('../src/constants.js');
+const { ENGINE, ENGINE_PUSHES, IPC, PUSHES, TRANSFERS } = require('../src/constants.js');
 const { Handles } = require('../src/core/handles.js');
 const { ServerChecks, Servers } = require('../src/core/servers.js');
 const { Transfers, view } = require('../src/core/transfers.js');
@@ -110,6 +110,9 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         numberShown: () => accounts.numberShown(),
         copyNumber: record('copyNumber', Promise.resolve()),
         addDownload: record('addDownload', { id: randomUUID() }),
+        connectByCode: record('connectByCode', Promise.resolve({ id: randomUUID() })),
+        cancelCode: record('cancelCode'),
+        decline: record('decline'),
         saveTo: record('saveTo'),
         show: record('show'),
         chooseFolder: record('chooseFolder', Promise.resolve(null)),
@@ -123,6 +126,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         kit: main.kit,
         appInfo: { name: 'Dropgate Client', version: '4.0.0' },
         onUpdate: record('onUpdate'),
+        onShare: record('onShare'),
         onPauseEnding: record('onPauseEnding'),
         onFinished: record('onFinished'),
         onCredential: record('onCredential', Promise.resolve('token-one')),
@@ -281,6 +285,14 @@ test('transfer:add-upload takes handles this window holds, and nothing else: its
         link: null,
         message: null,
         deletable: false,
+        // A direct one's, unused here.
+        mode: 'standard',
+        offered: false,
+        accepted: false,
+        gives: null,
+        assurance: null,
+        endedBy: null,
+        declined: false,
     });
 
     // Unlimited is a lifetime of 0, whatever value was kept beside it.
@@ -869,7 +881,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
         step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
-        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, signingIn: false,
+        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', share: null, signingIn: false,
     }]);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(path.basename(folder)), 'no folder in what the window gets');
 });
@@ -969,7 +981,7 @@ test('transfer:add-download takes a link to an upload, as Dropgate makes it, and
         [], [link], [{ link: 42 }], [{ link, files: [0] }], [{ link: FILE }], [{ link: 'C:\\Users\\will\\file.bin' }], [{ link: `file:///${UPLOAD_ID}` }],
         [{ link: `ftp://dropgate.test/${UPLOAD_ID}` }], [{ link: 'javascript:alert(1)' }], [{ link: 'https://dropgate.test/' }],
         [{ link: 'https://dropgate.test/not-an-upload' }], [{ link: `https://dropgate.test/${UPLOAD_ID}/content` }], [{ link: `https://dropgate.test/b/${UPLOAD_ID}` }],
-        [{ link: `https://dropgate.test/p2p#${SECRET}` }], [{ link: `https://dropgate.test/${UPLOAD_ID}?x=1#${SECRET}` }],
+        [{ link: `https://dropgate.test/${UPLOAD_ID}?x=1#${SECRET}` }],
         [{ link: `https://user:pass@dropgate.test/${UPLOAD_ID}` }], [{ link: `https://dropgate.test/${UPLOAD_ID}#${SECRET.slice(1)}` }],
         [{ link: `https://dropgate.test/${UPLOAD_ID}#${SECRET}=` }], [{ link: `https://dropgate.test/${UPLOAD_ID}#${'x'.repeat(9_000)}` }],
         [{ link: `https://dropgate.test/${UPLOAD_ID} #${SECRET}` }],
@@ -1283,4 +1295,228 @@ test('Manage Accounts\' channels take a saved server, and IDs and changes of the
     assert.deepEqual(setup.calls.map(([action]) => action), ['accounts', 'invite', 'change', 'withdraw', 'remove']);
     const ended = await ask(IPC.ACCOUNTS_LIST);
     assert.deepEqual([ended.ended, ended.accounts], [true, undefined]);
+});
+
+const DIRECT_LINK = `https://dropgate.test/p2p#${SECRET}`;
+
+test('a direct transfer\'s link goes to main as a download\'s does, said to be direct, and only as Dropgate makes it', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    await refusesAll(setup, IPC.TRANSFER_ADD_DOWNLOAD, page, [
+        [{ link: 'https://dropgate.test/p2p' }], [{ link: `https://dropgate.test/P2P#${SECRET}` }], [{ link: `https://dropgate.test/p2p/#${SECRET}` }],
+        [{ link: `https://dropgate.test/p2p?x=1#${SECRET}` }], [{ link: `https://user@dropgate.test/p2p#${SECRET}` }], [{ link: `${DIRECT_LINK}=` }],
+        [{ link: 'https://dropgate.test/p2p#ABCD-1234' }], [{ link: DIRECT_LINK, direct: true }],
+    ], /Expected a link to an upload\./);
+    await setup.main.invoke(IPC.TRANSFER_ADD_DOWNLOAD, page, { link: DIRECT_LINK });
+    assert.deepEqual(setup.work.at(-1), ['addDownload', page.sender.id, { link: DIRECT_LINK, server: SERVER, host: 'dropgate.test', direct: true }]);
+});
+
+test('transfer:connect-code takes a code on a saved server, transfer:cancel-code nothing, and transfer:decline files offered to this window', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    const server = SETTINGS.defaultServer;
+    await refusesAll(setup, IPC.TRANSFER_CONNECT_CODE, page, [
+        [], ['ABCD-1234'], [{ code: 'ABCD-1234' }], [{ server }], [{ server: randomUUID(), code: 'ABCD-1234' }], [{ server: SERVER.url, code: 'ABCD-1234' }],
+        [{ server, code: 1234 }], [{ server, code: 'ABCD1' }], [{ server, code: 'ABCI-1234' }], [{ server, code: 'ABCD-12345' }], [{ server, code: DIRECT_LINK }],
+        [{ server, code: 'ABCD-1234', id: randomUUID() }],
+    ], /Expected a saved server, and a code\./);
+    for (const code of ['ABCD-1234', 'abcd1234']) {
+        await setup.main.invoke(IPC.TRANSFER_CONNECT_CODE, page, { server, code });
+        assert.deepEqual(setup.work.at(-1), ['connectByCode', page.sender.id, { server: SERVER, host: 'dropgate.test', code }]);
+    }
+    await refusesAll(setup, IPC.TRANSFER_CANCEL_CODE, page, [['ABCD-1234'], [null], [{}]], /Expected nothing\./);
+    await setup.main.invoke(IPC.TRANSFER_CANCEL_CODE, page);
+    assert.deepEqual(setup.work.at(-1), ['cancelCode', page.sender.id]);
+
+    const add = (fields) => setup.transfers.add({ kind: 'download', direct: true, owner: page.sender.id, server: SERVER, host: 'dropgate.test', files: [], options: null, ...fields }).id;
+    const files = [{ name: 'a.bin', size: 1 }];
+    const waiting = add({});
+    const theirs = add({ owner: 999, offered: true, files });
+    const mine = add({ offered: true, files });
+    await refusesAll(setup, IPC.TRANSFER_DECLINE, page, [[], [mine], [{ ids: [mine] }], [{ id: waiting }], [{ id: theirs }], [{ id: randomUUID() }], [{ id: mine, why: 'x' }]], /Expected files offered to this window\./);
+    await setup.main.invoke(IPC.TRANSFER_DECLINE, page, { id: mine });
+    assert.deepEqual(setup.work.at(-1), ['decline', mine]);
+
+    // Its choices, and Download, are this window's until it's accepted.
+    await setup.main.invoke(IPC.TRANSFER_SAVE_TO, page, { ids: [mine], folder: 'default' });
+    await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: mine, options: { asZip: true } });
+    assert.equal(setup.transfers.get(mine).asZip, true);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [theirs] }]], /Expected uploads waiting to start\./);
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [mine] });
+    assert.deepEqual(setup.work.at(-1), ['start', mine, SERVER]);
+    setup.transfers.accept(mine);
+    await refusesAll(setup, IPC.TRANSFER_DECLINE, page, [[{ id: mine }]], /Expected files offered to this window\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [mine] }]], /Expected uploads waiting to start\./);
+});
+
+test('an upload in direct mode starts with no word on encryption, on its saved server, and never moves to another', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    const { files: [file] } = await setup.main.invoke(IPC.FILES_ADD, page, [FILE]);
+    const { id } = await setup.main.invoke(IPC.TRANSFER_ADD_UPLOAD, page, { files: [file.handle] });
+    await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [[{ id, options: { mode: 'p2p' } }], [{ id, options: { mode: null } }], [{ id, options: { mode: true } }]], /Expected how it goes\./);
+    await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id, options: { mode: 'direct', allowFallback: true } });
+    assert.equal(setup.transfers.get(id).mode, 'direct');
+    // A server that can't take a hosted upload says nothing of a direct one here: core asks it.
+    setup.checks.set(SETTINGS.defaultServer, { ok: false, code: 'SERVER_UNREACHABLE', message: 'Unreachable.' });
+    await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id] });
+    assert.deepEqual(setup.work.at(-1), ['start', id, SERVER]);
+    assert.equal(setup.transfers.get(id).fallFrom, undefined);
+});
+
+const DIRECT_SNAPSHOT = {
+    status: 'transferring', text: 'Sending file 1 of 1…', percent: 33.3, processedBytes: 333, totalBytes: 1000, fileIndex: 0, totalFiles: 1, canPause: true, deadline: null, pausedBy: null, stalled: false, peerAway: false,
+};
+const SHARE = { link: DIRECT_LINK, code: 'ABCD-1234', codeState: 'ready', lastTry: null };
+
+test('a direct send\'s messages are checked both ways: its own snapshot, what it gives out apart from it, its own sign-in and its own outcome', async () => {
+    const setup = setUp();
+    const { main, work, host } = setup;
+    const id = randomUUID();
+    const hosted = randomUUID();
+    const file = { path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 };
+    host.directSend(id, SERVER, { pauseLimitMs: 60_000 }, [file]);
+    host.upload(hosted, SERVER, OPTIONS, [file]);
+    const { webContents } = main.windows[0];
+    const page = main.transferPage(webContents);
+    await main.invoke(ENGINE.READY, page);
+
+    // What it's sent: a grant for each file, never its path.
+    const [, sent] = webContents.sent.find(([channel]) => channel === ENGINE.DIRECT_SEND);
+    assert.deepEqual(sent, { id, server: SERVER, direct: { pauseLimitMs: 60_000 }, files: [{ handle: sent.files[0].handle, name: file.name, size: 1000 }] });
+    assert.doesNotMatch(JSON.stringify(sent), new RegExp(path.basename(folder)));
+
+    const snapshot = (change) => ({ ...DIRECT_SNAPSHOT, ...change });
+    await refusesAll(setup, ENGINE.UPDATE, page, [
+        [id, SNAPSHOT], [hosted, DIRECT_SNAPSHOT], [id, snapshot({ status: 'uploading' })], [id, snapshot({ status: 'elsewhere' })], [id, snapshot({ pausedBy: 'them' })], [id, snapshot({ stalled: 1 })],
+        [id, snapshot({ peerAway: null })], [id, snapshot({ link: DIRECT_LINK })], [id, snapshot({ code: 'ready' })], [id, snapshot({ phase: 'chunk' })], [id, snapshot({ reconnecting: true })], [id, snapshot({ path: FILE })],
+    ], /Expected a snapshot of an upload running\./);
+    const share = (change) => ({ ...SHARE, ...change });
+    await refusesAll(setup, ENGINE.DIRECT_SHARE, page, [
+        [], [id], [id, undefined], [id, DIRECT_LINK], [randomUUID(), SHARE], [hosted, SHARE], [id, share({ link: `https://dropgate.test/${UPLOAD_ID}#${SECRET}` })], [id, share({ link: null })],
+        [id, share({ code: 'abcd-1234' })], [id, share({ code: 'ABCD1234' })], [id, share({ code: null })], [id, share({ codeState: 'off' })], [id, share({ codeState: 'gone', code: null })],
+        [id, share({ lastTry: 'near' })], [id, share({ address: '192.0.2.1' })], [id, { link: DIRECT_LINK }],
+    ], /Expected what a direct send running gives out\./);
+    const asked = { id, operation: 'direct.send', reason: 'required', begun: false };
+    await refusesAll(setup, ENGINE.CREDENTIAL, page, [[{ ...asked, operation: 'hosted.upload' }], [{ ...asked, id: hosted }], [{ ...asked, operation: 'direct.receive' }]], /Expected what a sign-in is for\./);
+    await refusesAll(setup, ENGINE.FINISHED, page, [
+        [id, { status: 'success' }], [id, { status: 'success', link: DIRECT_LINK }], [id, { status: 'success', assurance: 'probably' }], [hosted, { status: 'success', assurance: 'saved' }],
+        [id, { status: 'cancelled', by: 'self', declined: false }], [id, { status: 'cancelled', by: 'peer' }], [id, { status: 'cancelled', by: 'peer', declined: 'yes' }], [hosted, { status: 'cancelled', by: 'peer', declined: true }],
+        [id, { status: 'cancelled', declined: true }],
+    ], /Expected how an upload running finished\./);
+    assert.deepEqual(work, []);
+
+    assert.deepEqual(await main.invoke(ENGINE.CREDENTIAL, page, asked), { token: 'token-one' });
+    for (const given of [SHARE, share({ code: null, codeState: 'unavailable', lastTry: 'failed' }), share({ code: null, codeState: 'off' }), null]) {
+        await main.invoke(ENGINE.DIRECT_SHARE, page, id, given);
+        assert.deepEqual(work.at(-1), ['onShare', id, given]);
+    }
+    for (const status of ['waiting', 'connecting', 'offered', 'transferring', 'paused', 'reconnecting', 'finalising', 'completed', 'cancelled', 'failed']) await main.invoke(ENGINE.UPDATE, page, id, snapshot({ status }));
+    await main.invoke(ENGINE.UPDATE, page, id, snapshot({ pausedBy: 'both', rate: 1024, eta: '14:32' }));
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'success', assurance: 'handed-off' });
+    assert.deepEqual(work.at(-1), ['onFinished', id, { status: 'success', assurance: 'handed-off' }]);
+    await main.invoke(ENGINE.FINISHED, page, hosted, { status: 'cancelled' });
+    assert.equal(host.keeping, false, 'nothing is left on a server to delete');
+    await host.close();
+});
+
+test('quitting straight after a hosted transfer is cancelled still asks the transfer window, whose request telling its server may be going', async () => {
+    const setup = setUp();
+    const { main, host } = setup;
+    const page = main.transferPage(null);
+    const id = randomUUID();
+    host.upload(id, SERVER, OPTIONS, [{ path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 }]);
+    const { webContents } = main.windows[0];
+    await main.invoke(ENGINE.READY, { ...page, sender: webContents });
+    await main.invoke(ENGINE.FINISHED, { ...page, sender: webContents }, id, { status: 'cancelled' });
+    assert.equal(host.busy, true);
+    const quit = host.quit();
+    const asked = webContents.sent.findLast(([channel]) => channel === ENGINE.QUIT);
+    assert.ok(asked, 'the transfer window is asked');
+    await main.invoke(ENGINE.ANSWER, { ...page, sender: webContents }, asked[1].call, {});
+    await quit;
+    assert.equal(host.busy, false);
+    await host.close();
+});
+
+test('a quit the transfer window has not answered in time leaves it to be asked again; answered, it is not', async (t) => {
+    // From the start: the timer that closes the idle transfer window would otherwise be a real one, and hold the test open.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { main, host } = setUp();
+    const page = main.transferPage(null);
+    const id = randomUUID();
+    host.upload(id, SERVER, OPTIONS, [{ path: FILE, name: 'Secret plans é.bin', size: 1000, mtimeMs: 1 }]);
+    const { webContents } = main.windows[0];
+    const from = { ...page, sender: webContents };
+    await main.invoke(ENGINE.READY, from);
+    await main.invoke(ENGINE.FINISHED, from, id, { status: 'cancelled' });
+    const asked = () => webContents.sent.filter(([channel]) => channel === ENGINE.QUIT);
+
+    const late = host.quit();
+    t.mock.timers.tick(TRANSFERS.QUIT_WAIT_MS);
+    await late;
+    assert.equal(asked().length, 1);
+    assert.equal(host.busy, true, 'its server may still be untold');
+
+    const again = host.quit();
+    assert.equal(asked().length, 2, 'the next quit asks again');
+    await main.invoke(ENGINE.ANSWER, from, asked()[1][1].call, {});
+    await again;
+    assert.equal(host.busy, false);
+    await host.quit();
+    assert.equal(asked().length, 2, 'every server told, nothing more is asked');
+    t.mock.timers.reset();
+    await host.close();
+});
+
+test('a direct receive\'s messages are checked both ways: its link kept there until it connects, a code passed on once, the offer, and the output', async () => {
+    const setup = setUp();
+    const { main, work, host } = setup;
+    const id = randomUUID();
+    host.keepLink(id, DIRECT_LINK);
+    const { webContents } = main.windows[0];
+    const page = main.transferPage(webContents);
+    await main.invoke(ENGINE.READY, page);
+    const sent = (channel) => webContents.sent.findLast(([name]) => name === channel)?.[1];
+    assert.deepEqual(sent(ENGINE.DIRECT_LINK), { id, link: DIRECT_LINK });
+    await assert.rejects(host.directConnect(randomUUID(), {}), /Paste the link again\./, 'a link that was never handed over');
+
+    // An offer or an end that can't be read fails its connecting: nothing waits on it for good.
+    const files = [{ name: 'a.bin', size: 1 }, { name: 'b.bin', size: 2 }];
+    for (const unread of [
+        undefined, {}, { files: [] }, { files, link: DIRECT_LINK }, { files, encrypted: true }, { files: [{ name: 'a.bin', size: -1 }] }, { files: [{ ...files[0], path: FILE }] },
+        { message: 'No.' }, { status: 'success', assurance: 'saved' }, { status: 'error' }, { status: 'cancelled', by: 'someone', declined: false },
+    ]) {
+        const trying = host.directConnect(randomUUID(), {}, { server: SERVER, code: 'ABCD-1234' });
+        await refusesAll(setup, ENGINE.ANSWER, page, [[sent(ENGINE.DIRECT_CONNECT).call, unread]], /Expected (the answer to a call|how an upload running finished)\./);
+        assert.equal((await trying).status, 'error', JSON.stringify(unread));
+        assert.deepEqual(sent(ENGINE.CANCEL), { id: sent(ENGINE.DIRECT_CONNECT).id }, 'what it was at is stopped');
+    }
+
+    const connecting = host.directConnect(id, {});
+    const { call, ...asked } = sent(ENGINE.DIRECT_CONNECT);
+    assert.deepEqual(asked, { id, direct: {} }, 'the link is there already');
+    await main.invoke(ENGINE.ANSWER, page, call, { files });
+    assert.deepEqual(await connecting, { files });
+    assert.equal(host.keeping, false, 'connected, its link is spent');
+    await refusesAll(setup, ENGINE.DIRECT_SHARE, page, [[id, SHARE], [id, null]], /Expected what a direct send running gives out\./);
+    await refusesAll(setup, ENGINE.CREDENTIAL, page, [[{ id, operation: 'direct.send', reason: 'required', begun: false }]], /Expected what a sign-in is for\./);
+
+    host.directAccept(id, folder, true, 2);
+    const { output, ...accepted } = sent(ENGINE.DIRECT_ACCEPT);
+    assert.deepEqual(accepted, { id, asZip: true });
+    assert.deepEqual(main.processes[0].messages.at(-1), { type: 'grant-output', output, folder, shape: 'zip' });
+    assert.throws(() => host.directAccept(id, folder, false, 2), /Expected files offered\./, 'once');
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'success', assurance: 'saved' });
+    assert.deepEqual(work.at(-1), ['onFinished', id, { status: 'success', assurance: 'saved' }]);
+
+    // By a code, which ends without an offer: the answer is all that's told of it.
+    const byCode = randomUUID();
+    const trying = host.directConnect(byCode, {}, { server: SERVER, code: 'ABCD-1234' });
+    const { call: second, ...withCode } = sent(ENGINE.DIRECT_CONNECT);
+    assert.deepEqual(withCode, { id: byCode, direct: {}, server: SERVER, code: 'ABCD-1234' });
+    await main.invoke(ENGINE.ANSWER, page, second, { status: 'error', message: "That code didn't work.", code: 'CODE_REJECTED' });
+    assert.deepEqual(await trying, { status: 'error', message: "That code didn't work.", code: 'CODE_REJECTED' });
+    await refusesAll(setup, ENGINE.FINISHED, page, [[byCode, { status: 'cancelled' }]], /Expected how an upload running finished\./);
+    await host.close();
 });

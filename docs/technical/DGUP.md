@@ -370,6 +370,8 @@ Dropgate-Upload: <uploadId>
 
 Responds `204`, with no body: the temporary file, the reservation and the upload go. An upload that isn't in progress, finished ones included, is `404`; cancelling never removes a finished upload.
 
+The core library cancels an upload even while the server is starting it: it waits for that answer, which has the upload's ID, then sends the cancel.
+
 ### 5.7 How Long an Upload Lasts
 
 - **5 minutes after its last new chunk,** or after its start until one comes, unless a pause holds it. Only a chunk the server didn't hold renews it: the status, a resume, a finish asked too early, a chunk refused, or one it already held sent again, don't. A chunk still arriving isn't quiet. So an upload that sends nothing can't keep the storage it reserved from others by asking about itself.
@@ -430,11 +432,11 @@ The lease is 32 random bytes, base64url with no padding (43 characters). The las
 - **A lease ends 5 minutes after its last request,** unless it's paused: any request under it renews it, and while its bytes are being sent it isn't quiet. **Paused, it ends when the pause runs out.** A request for its bytes, or a renew, ends a pause.
 - **Leases are in the server's memory only:** each holds the upload's ID, its own, whether it has sent any bytes, whether it's paused, and its deadline. Nothing about who took it. **None survives a restart.**
 - **The core library's pause** (`pause()` on a download's handle, [Core API](../core/api-reference.md#pausing)) closes the request for the bytes and holds what it has written, then pauses the lease; its `resume()` renews the lease, which ends the pause, and asks for the rest under it from the next whole chunk ([§8.4](#84-reconnecting-downloads)), so it's still one download. A lease the server no longer has, or one still paused at its deadline, fails the download: "The server dropped this paused download." A page's one lease ([§9.2](#92-the-download-page)) is paused only once none of its downloads runs, and isn't renewed meanwhile, since a renew ends a pause.
-- **The core library releases a download's lease once its sink has closed,** and the download completes without waiting for the answer. The request is kept alive, so it's sent even as a page closes.
+- **The core library releases a download's lease once its sink has closed,** and the download completes without waiting for the answer. The request is kept alive, so it's sent even as a page closes. A download cancelled before its first answer ends at once, but the library still waits for that answer (15 seconds at most), which names the lease, then releases it. A lease shared with other downloads goes to them instead.
 
 ### 6.3 Leases and Counting
 
-- **A lease counts as one download once, when it ends, if it sent any byte:** released, or run out. So a finished download counts, and so does one cancelled or abandoned part-way, when its lease ends; a lease that sent nothing counts nothing.
+- **A lease counts as one download once, when it ends, if it sent any byte:** released, or run out. So a finished download counts, and so does one cancelled or abandoned part-way, when its lease ends, even before the client has read a byte; a lease that sent nothing counts nothing.
 - **Under one lease, everything is one download:** retries, ranges, a download resumed after a pause, and every file of a bundle. The download page holds one lease while it's open, for a bundle's files one by one and its ZIP ([§9.2](#92-the-download-page)).
 - **At the limit, the upload goes at once:** when a lease's count reaches `maxDownloads`, the object, its record and its storage are removed. A bundle is one object, so nothing of it is left.
 - **A new download waits while others hold the limit's places:** when the open leases and the downloads counted already make `maxDownloads`, taking a lease, by the `POST` or by a request for the bytes with none, is `423`, `DOWNLOADS_BUSY`, with `Retry-After` (5 seconds). The client asks again then; once a lease ends having sent nothing, its place is free again.

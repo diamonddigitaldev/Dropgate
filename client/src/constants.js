@@ -37,12 +37,15 @@ const IPC = Object.freeze({
     SERVER_SET_OPTIONS: 'server:set-options',   // ({ id, options }) -> list: its settings for new uploads, { lifetime?, maxDownloads?, allowFallback? }
     TRANSFER_ADD_UPLOAD: 'transfer:add-upload', // ({ files: [handle] }) -> { id }, an upload waiting to start, with the server's settings for new uploads
     TRANSFER_ADD_FILES: 'transfer:add-files',   // ({ id, files: [handle] }) -> { added, skipped } onto the page's own upload waiting, or { started: true } once it has started
-    TRANSFER_START: 'transfer:start',           // ({ ids, encrypt? }) start them, in the transfer window: the page's own uploads (encrypt, as it found the server) and downloads, or a share's it was asked about (Upload Anyway)
+    TRANSFER_START: 'transfer:start',           // ({ ids, encrypt? }) start them, in the transfer window: the page's own uploads (encrypt, as it found the server; a direct one needs none) and downloads (a direct one's link: connect; its offer: accept it), or a share's it was asked about (Upload Anyway)
     TRANSFER_REMOVE: 'transfer:remove',         // ({ ids }) remove uploads waiting or ended: Remove, Clear Finished
     TRANSFER_RETRY: 'transfer:retry',           // ({ id }) a failed or cancelled upload waits for the page's Upload once more
-    TRANSFER_SET_OPTIONS: 'transfer:set-options', // ({ id, options }) Advanced Options on the page's own transfer waiting: an upload's { lifetime?, maxDownloads?, allowFallback?, files? } (the indexes it keeps) or { server } (a saved server's ID), a download's { files?, asZip? } (the indexes it saves, and whether as one ZIP)
+    TRANSFER_SET_OPTIONS: 'transfer:set-options', // ({ id, options }) Advanced Options on the page's own transfer waiting: an upload's { lifetime?, maxDownloads?, allowFallback?, files? } (the indexes it keeps) or { server } (a saved server's ID), a download's { files?, asZip? } (the indexes it saves, and whether as one ZIP); an upload's { mode } too: 'standard' (through the server) or 'direct' (device to device)
     TRANSFER_DELETE: 'transfer:delete',         // ({ id }) -> { message? }, a finished upload deleted from its server, with the manage token the transfer window holds
-    TRANSFER_ADD_DOWNLOAD: 'transfer:add-download', // ({ link }) -> { id }, a download that reads the link's list of files (no lease, nothing counted), then waits; main passes the link on and keeps none of it
+    TRANSFER_ADD_DOWNLOAD: 'transfer:add-download', // ({ link }) -> { id }, a download that reads the link's list of files (no lease, nothing counted), then waits; main passes the link on and keeps none of it. A direct transfer's link waits at once, its sender's server asked nothing
+    TRANSFER_CONNECT_CODE: 'transfer:connect-code', // ({ server, code }) -> { id } once the sender's files are offered: a download to accept (transfer:start) or decline; { message, code? } why not; or { cancelled: true }. One at a time: a new one cancels the last
+    TRANSFER_CANCEL_CODE: 'transfer:cancel-code', // () stop connecting by code
+    TRANSFER_DECLINE: 'transfer:decline',       // ({ id }) turn down the files a direct transfer's sender offers
     TRANSFER_SAVE_TO: 'transfer:save-to',       // ({ ids, folder }) where downloads waiting are saved: 'default' (Settings > Transfers') or a folder from folder:choose
     TRANSFER_SHOW: 'transfer:show',             // ({ id }) Show in Folder: the folder a finished download was saved in, with it selected; Open Folder: a bundle's own folder; nothing received is ever opened
     FOLDER_CHOOSE: 'folder:choose',             // () -> { folder, label } | null, the system's folder picker: an opaque ID for this run, and the folder's own name
@@ -115,6 +118,12 @@ const ENGINE = Object.freeze({
     CANCEL: 'engine:cancel',                    // { id }
     CHECK: 'engine:check',                      // { call, server: { url, allowInsecure } }, answered with engine:answer
     ACCOUNT: 'engine:account',                  // { call, server, action, number? | invite? | token?, … } one of core's account or admin calls (transfer.js' ACCOUNT_CALLS), answered with engine:answer (what it gave, or { message, code, retryAfterMs? })
+    // Direct transfers, device to device: `direct` is core's settings for the transfer (pauseLimitMs, reconnectWindowMs, stun), each left out core's own.
+    DIRECT_SEND: 'engine:direct-send',          // { id, server, direct, files: [{ handle, name, size }] }; handle is a read grant
+    DIRECT_LINK: 'engine:direct-link',          // { id, link } keep a direct link for its engine:direct-connect: nothing is asked of its server
+    DIRECT_CONNECT: 'engine:direct-connect',    // { id, call, direct, server?, code? } connect to the sender, by the link kept or by a code on that server; answered with engine:answer: the offer ({ files }), or how it ended without one ({ status: 'cancelled' | 'error', … })
+    DIRECT_ACCEPT: 'engine:direct-accept',      // { id, output, asZip } take the offer, into the output main granted the file service
+    DIRECT_DECLINE: 'engine:direct-decline',    // { id } turn the offer down: the sender is told
     DELETE: 'engine:delete',                    // { id, call } delete a finished upload with its manage token, answered with engine:answer ({ message? })
     FORGET: 'engine:forget',                    // { id } its card is gone: a finished upload's manage token, or a download's link, goes too
     QUIT: 'engine:quit',                        // { call } the app is quitting: cancel everything (its servers told), forget every manage token and link, then answer with engine:answer
@@ -122,13 +131,15 @@ const ENGINE = Object.freeze({
     READY: 'engine:ready',                      // () its page has set itself up: main hands it the port, then its work
     UPDATE: 'engine:update',                    // (id, snapshot) core's snapshot, which names no file and holds no key
     PAUSE_ENDING: 'engine:pause-ending',        // (id, deadline) a paused upload's or download's server drops it at this time (ms since 1970): notify
-    FINISHED: 'engine:finished',                // (id, { status: 'success', link? } | { status: 'cancelled' } | { status: 'error', message }): a completed upload's link, a download's nothing
-    ANSWER: 'engine:answer',                    // (call, value) the answer to a check, a metadata read, an account call, a pause, a resume, a delete or a quit
+    FINISHED: 'engine:finished',                // (id, { status: 'success', link? | assurance? } | { status: 'cancelled', by?, declined? } | { status: 'error', message }): a completed upload's link, a download's nothing, a direct transfer's how sure it is ('saved' or 'handed-off')
+    ANSWER: 'engine:answer',                    // (call, value) the answer to a check, a metadata read, an account call, a direct connect, a pause, a resume, a delete or a quit
     CREDENTIAL: 'engine:credential',            // ({ id, operation, reason, begun }) -> { token } | null: an upload running there wants a sign-in for its server; answered once there is one, or the person cancelled
+    DIRECT_SHARE: 'engine:direct-share',        // (id, { link, code, codeState, lastTry } | null) what a direct send's sender gives out, as it is now; null from the moment core accepts a recipient
 });
 
 /** What main sends the transfer window, which its page only listens for. */
-const ENGINE_PUSHES = Object.freeze([ENGINE.PORT, ENGINE.UPLOAD, ENGINE.METADATA, ENGINE.DOWNLOAD, ENGINE.PAUSE, ENGINE.RESUME, ENGINE.CANCEL, ENGINE.CHECK, ENGINE.ACCOUNT, ENGINE.DELETE, ENGINE.FORGET, ENGINE.QUIT]);
+const ENGINE_PUSHES = Object.freeze([ENGINE.PORT, ENGINE.UPLOAD, ENGINE.METADATA, ENGINE.DOWNLOAD, ENGINE.PAUSE, ENGINE.RESUME, ENGINE.CANCEL, ENGINE.CHECK, ENGINE.ACCOUNT,
+    ENGINE.DIRECT_SEND, ENGINE.DIRECT_LINK, ENGINE.DIRECT_CONNECT, ENGINE.DIRECT_ACCEPT, ENGINE.DIRECT_DECLINE, ENGINE.DELETE, ENGINE.FORGET, ENGINE.QUIT]);
 
 /**
  * The messages between main and the file service (a utilityProcess, over
@@ -188,6 +199,10 @@ const INTERFACE_UNAVAILABLE = 'INTERFACE_UNAVAILABLE';
 
 /** The code a transfer running fails with as the person changes the adapter: it can't carry on on its old route, and nothing restarts by itself. */
 const INTERFACE_CHANGED = 'INTERFACE_CHANGED';
+
+/** The code a direct transfer is refused with while an adapter is chosen, and why: WebRTC can't be held to one adapter. */
+const DIRECT_NEEDS_ANY_INTERFACE = 'DIRECT_NEEDS_ANY_INTERFACE';
+const DIRECT_REFUSED = "Direct transfers can't use a chosen network adapter. Change it in Settings › Network.";
 
 /**
  * How main runs the network service (network-host.js):
@@ -349,6 +364,6 @@ const TRANSFERS = Object.freeze({
 });
 
 module.exports = {
-    APP_NAME, IPC, PUSHES, ENGINE, ENGINE_PUSHES, FILE_SERVICE, NETWORK_SERVICE, NETWORK, INTERFACE_UNAVAILABLE, INTERFACE_CHANGED, LOCATION_DATA_FOLDER, REFRESHED_DATA_FOLDER, PARTIAL_FOLDER, READ_PIECE_BYTES, SIGN_INS_FILE,
+    APP_NAME, IPC, PUSHES, ENGINE, ENGINE_PUSHES, FILE_SERVICE, NETWORK_SERVICE, NETWORK, INTERFACE_UNAVAILABLE, INTERFACE_CHANGED, DIRECT_NEEDS_ANY_INTERFACE, DIRECT_REFUSED, LOCATION_DATA_FOLDER, REFRESHED_DATA_FOLDER, PARTIAL_FOLDER, READ_PIECE_BYTES, SIGN_INS_FILE,
     SETTINGS_DEFAULTS, MAIN_ONLY_SETTINGS, AT_ONCE_RANGE, MAX_INTERFACE_NAME, SETTINGS_CHECKS, SETTINGS_SCHEMA_VERSION, migrateSettings, V3_STORE_KEYS, WINDOW, BATCH_DEBOUNCE_MS, TRANSFERS,
 };

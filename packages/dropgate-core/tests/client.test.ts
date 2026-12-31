@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DropgateClient, DropgateError, INSECURE_RECEIVE_LIMIT, sources } from '../src/index.js';
 import type { DownloadOutcome, DownloadSink, DownloadSnapshot, FileSource, Outcome, UploadHandle, UploadSnapshot } from '../src/index.js';
 import { newOperationId } from '../src/operation.js';
+import { hearOut } from '../src/utils/network.js';
 import { cryptoProvider } from '../src/crypto/index.js';
 import { createObject, ObjectLayout } from '../src/object/index.js';
 import { CHUNK_SIZE, MANAGE_TOKEN, MANAGE_TOKEN_HASH, fakeV4 } from './helpers/fake-v4.js';
@@ -247,6 +248,28 @@ describe('DropgateClient', () => {
     expect(outcome).toEqual({ status: 'cancelled', cancellation: { by: 'self', source: 'hosted.upload' }, transport });
     // The signal passed in is the caller's: cancel() never aborts it.
     expect(external.signal.aborted).toBe(false);
+  });
+
+  it('an upload cancelled while the server is asked to start it ends at once, and the server is told to drop what it started', async () => {
+    const server = fakeServer();
+    let asked = () => {};
+    const starting = new Promise<void>((resolve) => { asked = resolve; });
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.answer(START, async (init) => {
+      asked();
+      await held;
+      return (await server.v4.handle('POST', '/api/v4/uploads', init))!;
+    });
+    const drops = () => server.requests.filter((r) => r.method === 'DELETE' && r.url.endsWith('/api/v4/upload')).length;
+    const upload = createClient(server.fetchFn).hosted.upload({ files: fileNamed('one.txt'), lifetimeMs: 60_000, encrypt: false });
+    await starting;
+    upload.cancel();
+    expect((await upload.result).status).toBe('cancelled');
+    expect(drops(), 'before the server has said which').toBe(0);
+    answer();
+    await expect.poll(drops).toBe(1);
+    expect(server.requests.filter((r) => r.url.includes('/chunks/')), 'chunks sent').toEqual([]);
   });
 
   it('aborting the AbortSignal passed in cancels the upload by signal, as its own cancel() would', async () => {
@@ -507,6 +530,38 @@ describe('Outcomes', () => {
     await expect.poll(() => server.paths()).toContain(CONTENT);
     controller.abort();
     expect(await download).toEqual({ status: 'cancelled', cancellation: { by: 'signal', source: 'hosted.download' }, transport });
+  });
+
+  it('a download cancelled before the server has answered it ends at once, and releases the lease the answer names', async () => {
+    const server = fakeServer();
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.answer(CONTENT, async (init) => {
+      await held;
+      return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+    });
+    const download = createClient(server.fetchFn).hosted.download({ id: FILE_ID, sink: nullSink() });
+    await expect.poll(() => server.paths()).toContain(CONTENT);
+    download.cancel();
+    expect((await download.result).status).toBe('cancelled');
+    expect(server.paths()).not.toContain(RELEASE);
+    answer();
+    await expect.poll(() => server.paths().filter((path) => path === RELEASE).length).toBe(1);
+  });
+
+  it('a request heard out is stopped 15 seconds after its operation, answered or not', async () => {
+    vi.useFakeTimers();
+    try {
+      const operation = new AbortController();
+      const heard = hearOut(operation.signal);
+      operation.abort();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(heard.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(heard.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a failure ends as failed, with the code for what went wrong', async () => {
@@ -2234,8 +2289,13 @@ describe('client.hosted.open()', () => {
     const server = fakeServer();
     await threeFiles(server, false);
     let answers = 0;
-    // The first request for the bytes gets no answer.
-    server.answer(CONTENT, async (init) => (answers++ === 0 ? noAnswer(init) : (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!));
+    const refused = gate();
+    // The first request for the bytes is refused, once its download is cancelled.
+    server.answer(CONTENT, async (init) => {
+      if (answers++ > 0) return (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+      await refused.promise;
+      return new Response(null, { status: 503 });
+    });
     const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
     const taking = opened.download({ files: [0], sink: recordingSink().sink });
     await expect.poll(() => server.takes()).toBe(1);
@@ -2245,11 +2305,42 @@ describe('client.hosted.open()', () => {
 
     taking.cancel();
     expect(codeOf(await taking.result)).toBe('cancelled');
+    refused.open();
     expect(codeOf(await waiting.result)).toBe('completed');
     expect(server.takes(), 'the second took it').toBe(2);
     expect(server.given).toHaveLength(1);
     await opened.close();
     expect(server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
+  });
+
+  it('a download cancelled while it takes the lease leaves it to the others, which are one download; closed meanwhile, it is released', async () => {
+    for (const closing of [false, true]) {
+      const server = fakeServer();
+      await threeFiles(server, false);
+      const answered = gate();
+      let answers = 0;
+      server.answer(CONTENT, async (init) => {
+        const res = (await server.v4.handle('GET', `/api/v4/objects/${FILE_ID}/content`, init))!;
+        if (answers++ === 0) await answered.promise;
+        return res;
+      });
+      const opened = await createClient(server.fetchFn).hosted.open({ id: FILE_ID });
+      const taking = opened.download({ files: [0], sink: recordingSink().sink });
+      await expect.poll(() => server.takes()).toBe(1);
+      const waiting = opened.download({ files: [1], sink: recordingSink().sink });
+      taking.cancel();
+      expect(codeOf(await taking.result)).toBe('cancelled');
+      if (closing) await opened.close();
+      answered.open();
+      expect(codeOf(await waiting.result)).toBe(closing ? 'cancelled' : 'completed');
+      expect(server.takes(), 'no other lease').toBe(1);
+      if (!closing) {
+        expect(server.paths(), 'not released under the one using it').not.toContain(RELEASE);
+        await opened.close();
+      }
+      await expect.poll(() => server.headerOf(RELEASE, 'Dropgate-Lease')).toEqual(server.given);
+      expect(server.given).toHaveLength(1);
+    }
   });
 
   it('close() cancels its downloads still running, then releases the lease; after it, a download is refused', async () => {

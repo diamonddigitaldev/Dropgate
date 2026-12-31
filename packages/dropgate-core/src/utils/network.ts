@@ -155,6 +155,39 @@ export function makeWaitSignal(parentSignal: AbortSignal, timeoutMs: number): Wa
   };
 }
 
+/** How long a request that's heard out (hearOut()) may still take once its operation has stopped. */
+const HEAR_OUT_MS = 15_000;
+
+/** The signal of a request that's heard out, and what ends it. */
+export interface HeardOut {
+  readonly signal: AbortSignal;
+  /** Aborts the request now. */
+  stop(reason?: unknown): void;
+  /** It has been answered, or has failed: nothing waits on it any more. */
+  done(): void;
+}
+
+/**
+ * For a request that makes the server hold something only its answer names: an
+ * upload's start, a download's lease. Once sent, it goes on when `signal`
+ * aborts, for at most HEAR_OUT_MS more, so what it made can be given up.
+ */
+export function hearOut(signal: AbortSignal): HeardOut {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = (reason?: unknown): void => controller.abort(reason);
+  const onAbort = (): void => { timer = setTimeout(() => stop(signal.reason), HEAR_OUT_MS); };
+  signal.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    stop,
+    done: () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 /**
  * Wrap a fetch implementation so every request it makes omits credentials.
  * Dropgate uses no cookies, so none are ever sent, and a browser never has to

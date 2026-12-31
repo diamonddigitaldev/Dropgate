@@ -9,9 +9,9 @@
 // The adapter is a stand-in, a loopback address the server doesn't listen as
 // (network-stand-in.cjs), so the server's record of where each connection came
 // from tells a bound one from any other, and nothing leaves the machine. Its
-// going is the service's list no longer holding it. The desktop app's own
-// direct transfers, and their refusal while an adapter is chosen, come later:
-// this opens the rendezvous with core in the transfer window's page.
+// going is the service's list no longer holding it. The app refuses its own
+// direct transfers while an adapter is chosen (direct.spec.mjs), so this opens
+// the rendezvous with core in the transfer window's page.
 import { STAND_IN, STAND_IN_ADDRESS, expect, test } from '../helpers/desktop.mjs';
 
 /** How soon the socket is closed: one read of the adapters, and the service's stop. */
