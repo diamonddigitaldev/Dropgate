@@ -357,20 +357,22 @@ const takesDirect = (check) => Boolean(check?.ok && check.serverInfo?.version &&
  * check found it, and why; or null to leave it as it is. A direct one goes back
  * to standard on a server that doesn't take direct transfers ('no-direct').
  * A standard one becomes direct where its server takes only those, or it's
- * over the upload limit ('over-limit'); but never with Allow Fallback on, as
- * the next server may take it. With no check that reached a Dropgate server,
+ * over the upload limit ('over-limit'), unless it was put back to standard by
+ * hand; but never with Allow Fallback on, as the next server may take it, nor
+ * where direct ones can't go (a network adapter is chosen). With no check that reached a Dropgate server,
  * it isn't known.
- * @param {{ mode: 'standard' | 'direct', files: { size: number }[], options: { allowFallback?: boolean } }} upload
+ * @param {{ mode: 'standard' | 'direct', putBack?: boolean, files: { size: number }[], options: { allowFallback?: boolean } }} upload
  * @param {object | null} check
+ * @param {{ adapterChosen?: boolean }} [network]
  * @returns {{ mode: 'standard' | 'direct', why: 'no-direct' | 'over-limit' | null } | null}
  */
-function modeInstead(upload, check) {
+function modeInstead(upload, check, { adapterChosen = false } = {}) {
     const allows = check?.ok && check.serverInfo?.version ? check.serverInfo.capabilities : null;
     if (!allows) return null;
     if (upload.mode === 'direct') return takesDirect(check) ? null : { mode: 'standard', why: 'no-direct' };
-    if (upload.options.allowFallback === true || !takesDirect(check)) return null;
+    if (upload.options.allowFallback === true || adapterChosen || !takesDirect(check)) return null;
     if (!allows.upload || allows.upload.enabled === false) return { mode: 'direct', why: null };
-    return overLimit(allows.upload, upload) ? { mode: 'direct', why: 'over-limit' } : null;
+    return !upload.putBack && overLimit(allows.upload, upload) ? { mode: 'direct', why: 'over-limit' } : null;
 }
 
 /**

@@ -99,6 +99,7 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         accounts,
         host: () => transferHost,
         network: () => networkHost,
+        adapterChosen: () => networkHost.chosen === true,
         windowReady: record('windowReady'),
         start: record('start'),
         pause: record('pause', Promise.resolve({})),
@@ -290,6 +291,7 @@ test('transfer:add-upload takes handles this window holds, and nothing else: its
         // A direct one's, unused here.
         mode: 'standard',
         switched: null,
+        putBack: false,
         offered: false,
         accepted: false,
         gives: null,
@@ -940,6 +942,18 @@ test('an upload takes the other mode as it\'s added, given files, moved or given
     await setup.main.invoke(IPC.TRANSFER_ADD_FILES, page, { id, files: [large.handle] });
     assert.deepEqual(now(), ['standard', null], 'over the limit, with Allow Fallback on');
     await set({ allowFallback: false });
+    assert.deepEqual(now(), ['direct', 'over-limit']);
+    // Put back by hand, it stays, so its own Allow Fallback can be turned on.
+    await set({ mode: 'standard' });
+    assert.deepEqual(now(), ['standard', null]);
+    await set({ maxDownloads: 1 });
+    assert.deepEqual(now(), ['standard', null]);
+    // Moved, it's as new; but never switched with an adapter chosen, which no direct one can use.
+    setup.networkHost.chosen = true;
+    await set({ server: both.id });
+    assert.deepEqual(now(), ['standard', null]);
+    setup.networkHost.chosen = false;
+    await set({ server: both.id });
     assert.deepEqual(now(), ['direct', 'over-limit']);
     // The page pressed Upload on a standard one, giving its word on encryption.
     await assert.rejects(setup.main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt: true }), /Expected no word on encryption for a direct transfer\./);

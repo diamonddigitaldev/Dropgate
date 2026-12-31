@@ -224,7 +224,7 @@ function channels({ servers: list, checks: found = {} }) {
     answerWindowChannels({
         kit: main.kit, handles: new Handles(), transfers, servers, checks, accounts: accountsOn(servers, os.tmpdir()).accounts, host: () => ({ check: async () => ({ ok: false }) }),
         windowReady: none, start: (id, server) => started.push([id, server]), pause: none, resume: none, cancel: none, delete: none, busy: () => false, failed: none,
-        copyLink: none, copyCode: none, copyNumber: none, addDownload: none, saveTo: none, show: none, chooseFolder: none, chose: () => false, defaultFolder: none, setDefaultFolder: none,
+        copyLink: none, copyCode: none, adapterChosen: () => false, copyNumber: none, addDownload: none, saveTo: none, show: none, chooseFolder: none, chose: () => false, defaultFolder: none, setDefaultFolder: none,
     });
     const page = main.windowPage();
     const addUpload = async (request = {}) => {

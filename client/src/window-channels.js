@@ -53,6 +53,7 @@ const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
  * @param {(id: string) => void} main.show - Show a finished download in its folder.
  * @param {(sender: Electron.WebContents) => Promise<{ folder: string, label: string } | null>} main.chooseFolder - The system's folder picker.
  * @param {(owner: number, folder: string) => boolean} main.chose - Whether this window chose this folder (folder:choose).
+ * @param {() => boolean} main.adapterChosen - Whether Settings > Network has an adapter chosen, which no direct transfer can use.
  * @param {() => { path: string, label: string, chosen: boolean }} main.defaultFolder - Where new downloads are saved.
  * @param {(owner: number, folder: string | null) => { path: string, label: string, chosen: boolean }} main.setDefaultFolder - Settings > Transfers' Browse or Reset.
  */
@@ -60,7 +61,7 @@ function answerWindowChannels(main) {
     const { kit, handles, transfers, servers, checks, accounts } = main;
     const has = (id) => transfers.has(id);
     /** An upload's files, server or options have changed: one its server can't take in its mode now takes the other. A check does the same as it's kept (main.js). */
-    const switchModes = () => transfers.switchModes((card) => modeInstead(card, checks.get(card.savedServer?.id)));
+    const switchModes = () => transfers.switchModes((card) => modeInstead(card, checks.get(card.savedServer?.id), { adapterChosen: main.adapterChosen() }));
 
     // A window's page has set itself up: a share's question waiting for it is sent now.
     kit.ipc.handle(IPC.WINDOW_READY, (event) => main.windowReady(event.sender));

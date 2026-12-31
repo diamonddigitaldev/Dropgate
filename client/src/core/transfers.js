@@ -112,7 +112,7 @@ class Transfers {
         const offered = fields.offered === true;
         const card = {
             id: randomUUID(), ...DIRECT_FRESH, ...fields, kind, state: offered ? 'sharing' : kind === 'download' && !fields.direct ? 'reading' : 'waiting', started: offered, snapshot: null,
-            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard', switched: null }),
+            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard', switched: null, putBack: false }),
         };
         this.#cards.set(card.id, card);
         this.changed(card);
@@ -421,7 +421,8 @@ class Transfers {
         if (lifetime) card.options.lifetime = { value: lifetime.value, unit: lifetime.unit };
         if (maxDownloads !== undefined) card.options.maxDownloads = maxDownloads;
         if (allowFallback !== undefined) card.options.allowFallback = allowFallback;
-        if (mode) Object.assign(card, { mode, switched: null });
+        // Standard by hand, after it was switched for being over the limit, stays: its Allow Fallback can then be turned on.
+        if (mode) Object.assign(card, { mode, switched: null, putBack: mode === 'standard' });
         if (files) card.files = files.map((index) => card.files[index]);
         this.changed(card);
         return card;
@@ -443,6 +444,7 @@ class Transfers {
         card.server = null;
         card.options = { ...card.options, lifetime: { value: lifetime.value, unit: lifetime.unit }, maxDownloads, allowFallback };
         card.switched = null;
+        card.putBack = false;
         this.changed(card);
         return card;
     }

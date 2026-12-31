@@ -214,6 +214,39 @@ test('Advanced Options shows only what fits the mode, and Bulk Edit sets it for 
     expect((await transfersIn(window))[0].server.id).toBe(both);
 });
 
+test("a start that can't go always says why: uploads turned off since, and a server that can't be reached", async ({ desktop, server }) => {
+    const { app, window } = await launched(desktop);
+    const toast = window.locator('#toast-host .toast-note');
+    const card = await pick(desktop, window, madeUpFile('Turned off é.bin', 20_000, 317));
+    let answer = async (route) => {
+        const response = await route.fetch();
+        const info = await response.json();
+        info.capabilities.upload.enabled = false;
+        await route.fulfill({ response, json: info });
+    };
+    await app.app.context().route(`${desktop.serverUrl}/api/info`, (route) => answer(route));
+    await cardButton(card, 'Upload').click();
+    await expect(toast).toContainText('File uploads are disabled on this server.');
+    await expect(cardButton(card, 'Start Transfer'), 'direct now, and not started').toBeVisible();
+    await toast.getByRole('button', { name: /Dismiss|Close/ }).click();
+    await expect(toast).toHaveCount(0);
+
+    // Not reached: its menus leave both open, on the card and in Bulk Edit.
+    answer = (route) => route.abort();
+    await cardButton(card, 'Start Transfer').click();
+    await expect(toast).toContainText("Couldn't connect to the server.");
+    await expect(status(card)).not.toHaveText('Starting…');
+    expect((await choices(window, card)).map(([, , open]) => open)).toEqual([true, true]);
+    const other = await pick(desktop, window, madeUpFile('Not reached é.bin', 20_000, 318));
+    await choose(other, 'Direct Transfer');
+    await window.locator('#upload-bulk').getByRole('checkbox', { name: 'Select all' }).check();
+    await window.locator('#upload-bulk').getByRole('button', { name: 'Bulk Edit', exact: true }).click();
+    await advancedOptions(window).getByLabel('Upload Mode').selectOption('standard');
+    await advancedOptions(window).getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect.poll(async () => (await transfersIn(window)).map(({ mode }) => mode)).toEqual(['standard', 'standard']);
+    expect([rendezvous(server), uploadsStarted(server).length], 'nothing sent').toEqual([0, 0]);
+});
+
 test.describe('on a server with uploads off', () => {
     test.use({ serverEnv: { ENABLE_UPLOAD: 'false' } });
 
@@ -250,6 +283,13 @@ test.describe('over the upload limit', () => {
         // Back, over the limit again; then with Allow Fallback on for new uploads there.
         await toOf(over).selectOption(both);
         await expect(settingsLine(over)).toHaveText(OVER_LIMIT);
+        await choose(over, 'Standard');
+        await expect(settingsLine(over), 'put back by hand').toBeHidden();
+        await over.getByRole('button', { name: 'Advanced Options' }).click();
+        await expect(advancedOptions(window).getByRole('switch', { name: 'Allow Fallback' })).toBeVisible();
+        await advancedOptions(window).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(advancedOptions(window)).toHaveCount(0);
+
         await openServers(window);
         const row = serverRow(window, desktop.serverUrl);
         const allow = row.getByRole('switch', { name: 'Allow Fallback' });
@@ -294,10 +334,13 @@ test('the code and link are shown and copied, and the link as a QR code; a wrong
     await expect(note(card)).toHaveText("Someone entered the wrong code. Here's a new one.");
     expect(next.link, 'its link is the same').toBe(link);
 
+    // Left open, as it is while the other device scans it.
+    await card.getByRole('button', { name: 'Show QR Code' }).click();
+    await expect(popup).toBeVisible();
     await typeTheCode(page, server.baseUrl, next.code);
     await expect(page.locator('#download-button')).toBeVisible({ timeout: 30_000 });
     await expect(status(card)).toHaveText('Waiting for them to accept…');
-    for (const gone of [codeBox(card), linkBox(card), note(card)]) await expect(gone).toHaveCount(0);
+    for (const gone of [popup, codeBox(card), linkBox(card), note(card)]) await expect(gone).toHaveCount(0);
     const kept = await window.evaluate(() => JSON.stringify([...document.querySelectorAll('input')].map(({ value }) => value)) + document.documentElement.outerHTML);
     for (const secret of [next.code, link]) expect(kept.includes(secret), 'still in the page').toBe(false);
 

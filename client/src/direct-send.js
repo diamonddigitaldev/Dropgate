@@ -67,14 +67,16 @@ export function directStatus(view, { timeLeft, timeAt }) {
 /**
  * What a direct send gives out while it waits for its recipient: its code, a
  * line about it when there's something to say, and its link. The page has
- * them only while they work: once main gives neither, the boxes are emptied.
+ * them only while they work: once main gives neither, the boxes are emptied,
+ * and the link's QR code is closed.
  * @param {object} parts - The page's own, each with its value to set (input).
  * @param {{ group: HTMLElement, input: HTMLInputElement }} parts.code
- * @param {{ group: HTMLElement, input: HTMLInputElement }} parts.link
+ * @param {{ group: HTMLElement, input: HTMLInputElement, closeQr: () => void }} parts.link
+ * @param {(text: string) => void} parts.say - Have a screen reader say the line about the code.
  * @param {() => void} again - Draw the card again: the line about the code has something new to say.
  * @returns {(view: any) => HTMLElement[]} The rows to show under a card's status, for the upload as it is now.
  */
-export function shareRows({ code: codeBox, link: linkBox }, again) {
+export function shareRows({ code: codeBox, link: linkBox, say }, again) {
     const note = document.createElement('div');
     note.className = 'share-note';
     codeBox.group.classList.add('share-code');
@@ -95,6 +97,7 @@ export function shareRows({ code: codeBox, link: linkBox }, again) {
             if (view.state !== 'sharing') last = { code: null, spent: false, note: '', noCodeTimer: null, noCode: false };
             codeBox.input.value = '';
             linkBox.input.value = '';
+            linkBox.closeQr();
             return [];
         }
         const { code, codeState, lastTry } = share;
@@ -112,7 +115,10 @@ export function shareRows({ code: codeBox, link: linkBox }, again) {
 
         // Its line, only as it changes, so it's read out once.
         const says = !waiting ? '' : code ? last.note : last.noCode ? NO_CODE : '';
-        if (note.textContent !== says) note.textContent = says;
+        if (note.textContent !== says) {
+            note.textContent = says;
+            say(says);
+        }
         if (codeBox.input.value !== (code ?? '')) codeBox.input.value = code ?? '';
         if (linkBox.input.value !== share.link) linkBox.input.value = share.link;
         return [...(code ? [codeBox.group] : []), ...(says ? [note] : []), linkBox.group];

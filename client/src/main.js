@@ -212,7 +212,7 @@ kit.settings.onChange((changes) => {
 const servers = new Servers(kit.settings);
 const checks = new ServerChecks((id) => {
     // Its uploads waiting that it can't take in their mode take the other.
-    transfers.switchModes((card) => (card.savedServer?.id === id ? modeInstead(card, checks.get(id)) : null));
+    transfers.switchModes((card) => (card.savedServer?.id === id ? modeInstead(card, checks.get(id), { adapterChosen: adapterChosen() }) : null));
     if (id === servers.default()?.id) network?.serverChecked();
     // Whoever is signed in there is read again: their name may have changed, or the sign-in ended.
     accounts.checked(id, checks.get(id)).catch(() => {});
@@ -603,6 +603,7 @@ answerWindowChannels({
     accounts,
     host: () => host,
     network: () => network,
+    adapterChosen: () => adapterChosen(),
     windowReady,
     start: startUpload,
     pause: (id) => (transfers.pause(id) ? host.pause(id) : Promise.resolve({})),

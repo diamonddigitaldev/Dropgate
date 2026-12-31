@@ -38,7 +38,7 @@ function part(tag, className, text) {
  * The link can hold a file's key: the code is drawn here, by qr-code-styling,
  * which the page loads, and leaves the page with the popup.
  * @param {string} link
- * @returns {boolean} Whether it could be drawn.
+ * @returns {(() => void) | null} What closes it, for a link that stops working while it's shown; null when it couldn't be drawn.
  */
 export function showQrCode(link) {
     const code = part('div', 'qr-code');
@@ -51,7 +51,7 @@ export function showQrCode(link) {
             dotsOptions: { color: '#222222', type: 'rounded' },
         }).append(code);
     } catch {
-        return false;
+        return null;
     }
 
     const title = part('h5', 'qr-title', 'Share via QR Code');
@@ -90,5 +90,5 @@ export function showQrCode(link) {
     dialog.showModal();
     // On the popup itself, as on the web pages, not its close button.
     dialog.focus();
-    return true;
+    return leave;
 }

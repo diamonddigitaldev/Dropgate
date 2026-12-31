@@ -669,9 +669,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             const code = copyBox('', 'Sharing code', 'Copy Code', () => copyCode(code.input.value));
             const link = copyBox('', 'Link', 'Copy Link', () => copyLink(link.input.value));
             link.input.classList.add('card-link');
-            link.group.append(qrButton(() => link.input.value));
+            let closeQr = () => {};
+            link.group.append(qrButton(() => link.input.value, (close) => { closeQr = close; }));
+            link.closeQr = () => closeQr();
             for (const { group } of [code, link]) group.classList.add('input-group-sm');
-            return shareRows({ code, link }, () => {
+            const say = (text) => { document.getElementById('share-said').textContent = text; };
+            return shareRows({ code, link, say }, () => {
                 const entry = shown.get(id);
                 if (entry) draw(entry.view);
             });
@@ -717,6 +720,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             if (entry.link) entry.link.value = view.link ?? '';
             const bar = ['running', 'paused'].includes(view.state);
+            const focused = document.activeElement;
             entry.card.update({
                 name: nameOf(view),
                 meta: metaOf(view),
@@ -731,6 +735,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // No "To" until there's a server to send it to.
                 route: entry.select.options.length > 0,
             });
+            // A row kept as those beside it come and go keeps the focus: the link's buttons, as its code is replaced.
+            if (focused !== document.activeElement && sharing.some((row) => row.contains(focused))) focused.focus({ preventScroll: true });
             drawBars();
         }
 
@@ -1413,10 +1419,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             return button;
         }
 
-        /** A link box's QR code button, on its end. */
-        function qrButton(linkOf) {
+        /** A link box's QR code button, on its end. onShown is given what closes the popup. */
+        function qrButton(linkOf, onShown = () => {}) {
             return iconButton('qr_code_2', 'Show QR Code', () => {
-                if (!showQrCode(linkOf())) kit.ui.toast("The QR code couldn't be shown.", { type: 'warning' });
+                const close = showQrCode(linkOf());
+                if (close) onShown(close);
+                else kit.ui.toast("The QR code couldn't be shown.", { type: 'warning' });
             });
         }
 
@@ -3190,15 +3198,15 @@ document.addEventListener('DOMContentLoaded', async () => {
          * the saved order: no warning about this server is asked for them.
          */
         async function startOn(server, ids) {
-            // Each goes only as it was when this was pressed: one whose mode the check switches waits, saying why.
+            // Each goes only as it was when this was pressed: one whose mode the check switches waits, and it's said why.
             const modes = new Map(ids.map((id) => [id, shown.get(id)?.view.mode]));
             const check = server ? await testServer(server.id) : null;
             const direct = await startDirect(server, check, ids.filter((id) => modes.get(id) === 'direct'));
             ids = ids.filter((id) => modes.get(id) === 'standard');
-            // With uploads here too that can't go either, one reason is said, below.
-            if (direct && (ids.length === 0 || compatibilityOf(server, check).compatible)) kit.ui.toast(direct, { type: 'warning' });
-            if (ids.length === 0) return;
             const compatible = compatibilityOf(server, check);
+            // With uploads here that can't go either, it's said once, below.
+            if (direct && (ids.length === 0 || compatible.compatible)) kit.ui.toast(direct, { type: 'warning' });
+            if (ids.length === 0) return;
             const upload = uploadsOf(check);
             /** Those handed to main to fall back: main's word on them may reach this page a moment later. */
             const handed = new Set();
@@ -3212,7 +3220,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await api.startTransfers(falling.map((view) => view.id), encryptsBy(check, server)).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
-                if (current().length > 0) api.uploadFinished({ status: 'error', error: compatible.message || "This version of Dropgate can't work with the server." });
+                const why = compatible.message || "This version of Dropgate can't work with the server.";
+                // Still standard, its card says why. One the check has just turned direct has nothing on it to say so.
+                const turned = ids.some((id) => shown.get(id)?.view.mode === 'direct');
+                if (current().length > 0) api.uploadFinished({ status: 'error', error: why });
+                if (direct || turned) kit.ui.toast(direct ?? why, { type: 'warning' });
                 return;
             }
             const outside = current().filter((view) => outsideLimits(view.options, upload));
@@ -3389,7 +3401,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 body.push(element('div', 'form-label mb-0', 'Files'), fileList);
             }
 
-            // What only an upload to a server has: shown for Standard alone, and not made where a server here can't take one.
+            // What only an upload to a server has: shown for Standard alone, and not made where a server here can't take one, or hasn't said what it allows.
             const hosted = servers.every((server) => compatibilityOf(server, checkOf(server?.id)).compatible) ? hostedOptions(views, servers) : null;
             const hostedPart = element('div', 'options-hosted');
             if (hosted) hostedPart.append(...hosted.body);
@@ -3405,7 +3417,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const check = () => {
                 const standard = modeNow() === 'standard';
                 hostedPart.hidden = !standard;
-                apply.disabled = standard && !hosted?.fits();
+                apply.disabled = standard && hosted !== null && !hosted.fits();
             };
             hosted?.onChange(check);
             mode?.select.addEventListener('change', check);
@@ -3414,12 +3426,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Apply closes it (the kit's own listener, first), and the options go to main as it fades.
             apply.addEventListener('click', async () => {
                 const chosen = modeNow();
-                const options = { ...(many && chosen ? { mode: chosen } : {}), ...(chosen === 'standard' && hosted ? hosted.read() : {}) };
+                const options = { ...(chosen === 'standard' && hosted ? hosted.read() : {}) };
                 if (!many && kept.length !== first.files.length) options.files = kept.map((file) => file.index);
-                if (Object.keys(options).length === 0) return;
                 const refused = [];
                 for (const view of views) {
-                    await api.setTransferOptions(view.id, options).catch(() => refused.push(view));
+                    // Its mode, only where that's another: one switched goes on saying why.
+                    const own = { ...(chosen && chosen !== view.mode ? { mode: chosen } : {}), ...options };
+                    if (Object.keys(own).length === 0) continue;
+                    await api.setTransferOptions(view.id, own).catch(() => refused.push(view));
                 }
                 if (refused.length > 0) {
                     kit.ui.toast(refused.length === 1 ? 'That upload has already started, so its options stay as they were.'
@@ -3434,7 +3448,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             select.id = 'options-mode';
             const same = views.every((view) => view.mode === views[0].mode);
             const able = {
-                standard: servers.every((server) => compatibilityOf(server, checkOf(server?.id)).compatible),
+                standard: servers.every((server) => !checkOf(server?.id)?.ok || compatibilityOf(server, checkOf(server.id)).compatible),
                 direct: servers.every((server) => !checkOf(server?.id)?.ok || takesDirect(checkOf(server.id))),
             };
             for (const { value, name } of [...(same ? [] : [{ value: '', name: '' }]), ...UPLOAD_MODES]) {

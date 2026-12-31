@@ -36,6 +36,13 @@ test('it stays standard with Allow Fallback on, on a server without direct trans
     for (const check of [null, { ok: false, message: 'No.' }, { ok: true, baseUrl: 'https://one.test', serverInfo: null }]) assert.equal(modeInstead(upload({ sizes: [2 * MB] }), check), null);
 });
 
+test('it stays standard over the limit where it was put back by hand, but not where uploads are off; and with an adapter chosen', () => {
+    const big = { ...upload({ sizes: [2 * MB] }), putBack: true };
+    assert.equal(modeInstead(big, found()), null);
+    assert.deepEqual(modeInstead(big, found({ upload: { enabled: false } })), { mode: 'direct', why: null });
+    for (const capabilities of [{}, { upload: { enabled: false } }]) assert.equal(modeInstead(upload({ sizes: [2 * MB] }), found(capabilities), { adapterChosen: true }), null);
+});
+
 test('a direct one goes back to standard only where a check says direct transfers can\'t be made, and is never put back as its files fit', () => {
     const direct = upload({ mode: 'direct' });
     assert.equal(modeInstead(direct, found()), null);
@@ -119,17 +126,22 @@ afterEach(() => {
 function rowsOf() {
     const [code, link] = [box(), box()];
     let drawn = 0;
-    const rows = shareRows({ code, link }, () => { drawn++; });
+    let closed = 0;
+    const said = [];
+    link.closeQr = () => { closed++; };
+    const rows = shareRows({ code, link, say: (text) => said.push(text) }, () => { drawn++; });
     const draw = (share, change = {}) => rows({ state: 'sharing', status: 'waiting', share: share && { link: LINK, code: null, codeState: 'ready', lastTry: null, ...share }, ...change })
         .map((row) => (row === code.group ? code.input.value : row === link.group ? 'link' : row.textContent));
-    return { draw, code, link, drawn: () => drawn };
+    return { draw, code, link, said, drawn: () => drawn, closed: () => closed };
 }
 
 test('the code and link show while it waits, and are gone from the page once someone is let in', () => {
-    const { draw, code, link } = rowsOf();
+    const { draw, code, link, closed } = rowsOf();
     assert.deepEqual(draw({ code: 'ABCD-1234' }), ['ABCD-1234', 'link']);
+    assert.equal(closed(), 0, 'its QR code stays open');
     assert.equal(link.input.value, LINK);
     assert.deepEqual(draw(null), []);
+    assert.equal(closed(), 1, 'and its QR code goes with it');
     assert.deepEqual([code.input.value, link.input.value], ['', '']);
     draw({ code: 'ABCD-1234' });
     assert.deepEqual(draw({ code: 'ABCD-1234' }, { status: 'offered' }), [], 'offered, whatever is still given');
@@ -138,11 +150,12 @@ test('the code and link show while it waits, and are gone from the page once som
 
 test('a code used up says how its try ended beside the new one, and not when someone connected and left', () => {
     for (const [lastTry, note] of [['wrong', "Someone entered the wrong code. Here's a new one."], ['failed', "The connection failed. Here's a new code."], ['connected', null]]) {
-        const { draw } = rowsOf();
+        const { draw, said } = rowsOf();
         draw({ code: 'ABCD-1234' });
         assert.deepEqual(draw({ code: null, codeState: 'unavailable' }, { status: 'connecting' }), ['link']);
         assert.deepEqual(draw({ code: 'EFGH-5678', lastTry }), ['EFGH-5678', ...(note ? [note] : []), 'link'], lastTry);
         assert.deepEqual(draw({ code: 'EFGH-5678', lastTry }), ['EFGH-5678', ...(note ? [note] : []), 'link'], 'and goes on saying it');
+        assert.deepEqual(said, note ? [note] : [], 'read out once');
         // Tried again as a new transfer: nothing of the last one's.
         draw(null, { state: 'waiting', status: null });
         assert.deepEqual(draw({ code: 'JKLM-9012', lastTry: null }), ['JKLM-9012', 'link']);
