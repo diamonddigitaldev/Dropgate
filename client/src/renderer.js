@@ -3082,10 +3082,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Share with Dropgate, to a server with no end-to-end encryption: main
         // opened this window to ask. Upload Anyway starts it; anything else
         // declines it.
-        api.onAskInsecure(async ({ id }) => {
+        api.onAskInsecure(async ({ id, host }) => {
             asking.add(id);
             if (shown.has(id)) draw(shown.get(id).view);
-            const go = await askUploadAnyway();
+            const go = await askUploadAnyway(host);
             asking.delete(id);
             if (go) api.startTransfers([id]).catch(() => {});
             else api.cancelTransfer(id).catch(() => {});
@@ -3102,7 +3102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (shown.has(id)) draw(shown.get(id).view);
             const go = await askFallback(question);
             asking.delete(id);
-            if (go) api.startTransfers([id], question.encrypt).catch(() => api.cancelTransfer(id).catch(() => {}));
+            if (go) api.startTransfers([id], question.encrypt, question.to.id).catch(() => api.cancelTransfer(id).catch(() => {}));
             else api.cancelTransfer(id).catch(() => {});
         });
 
@@ -3129,11 +3129,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         // A saved server checked by main itself (a fallback trying it): its row, and the uploads going there, say what it found.
         api.onServersChanged((list) => takeList(list));
 
-        /** The Upload Security Warning, before an upload that won't be end-to-end encrypted. */
-        function askUploadAnyway() {
+        /** The Upload Security Warning, before an upload that won't be end-to-end encrypted, naming its server. */
+        function askUploadAnyway(host) {
             return kit.ui.confirm({
                 title: 'Upload Security Warning',
-                body: "This server doesn't support end-to-end encryption.",
+                body: `${host} doesn't support end-to-end encryption.`,
                 detail: 'Its administrator could read your files.',
                 confirmLabel: 'Upload Anyway',
                 variant: 'warning',
@@ -3242,7 +3242,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const view of falling) handed.add(view.id);
             if (falling.length > 0) {
                 // Nobody was asked about encryption here, so never without it.
-                await api.startTransfers(falling.map((view) => view.id), true).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
+                await api.startTransfers(falling.map((view) => view.id), true, server.id).catch((error) => api.uploadFinished({ status: 'error', error: error?.message || String(error) }));
             }
             if (!compatible.compatible) {
                 const why = compatible.message || "This version of Dropgate can't work with the server.";
@@ -3265,14 +3265,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             if (current().length === 0) return;
             const encrypt = encryptsBy(check, savedById(server.id));
-            if (!encrypt && !(await askUploadAnyway())) {
+            if (!encrypt && !(await askUploadAnyway(current()[0].server.host))) {
                 api.uploadFinished({ status: 'error', error: 'Not encrypted, so it was cancelled.' });
                 return;
             }
             const waiting = current().map((view) => view.id);
             if (waiting.length === 0) return;
             try {
-                const left = await api.startTransfers(waiting, encrypt);
+                const left = await api.startTransfers(waiting, encrypt, server.id);
                 if (left?.message) api.uploadFinished({ status: 'error', error: left.message });
             } catch (error) {
                 api.uploadFinished({ status: 'error', error: error?.message || String(error) });

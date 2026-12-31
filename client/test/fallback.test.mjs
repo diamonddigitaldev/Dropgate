@@ -276,7 +276,7 @@ test('Upload, on a server main\'s last check says can\'t take it: one that allow
     const stays = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
 
-    await main.invoke(IPC.TRANSFER_START, page, { ids: [falls, stays], encrypt: true });
+    await main.invoke(IPC.TRANSFER_START, page, { ids: [falls, stays], encrypt: true, server: one.id });
     assert.deepEqual(started.map(([id]) => id), [falls, stays]);
     assert.equal(transfers.get(falls).fallFrom, "The server couldn't be reached.");
     assert.equal(Object.hasOwn(transfers.get(falls).options, 'encrypt'), false, 'no word: it goes encrypted where it can, or the window is asked');
@@ -286,12 +286,13 @@ test('Upload, on a server main\'s last check says can\'t take it: one that allow
 
 test('Upload takes "not encrypted" only for a server found to take uploads and have no end-to-end encryption; "encrypted" is refused there', async () => {
     const one = saved({ url: 'https://one.test' });
-    const setup = channels({ servers: [one, saved({ url: 'https://two.test', name: 'Two' })] });
+    const two = saved({ url: 'https://two.test', name: 'Two' });
+    const setup = channels({ servers: [one, two] });
     const { main, page, transfers, started } = setup;
     const falls = await setup.addUpload();
     const stays = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
-    const start = (id, encrypt) => main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt });
+    const start = (id, encrypt, server = one.id) => main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt, server });
     const again = /One was checked again since: Try again\./;
 
     const unknown = [null, { ok: false, message: "The server couldn't be reached." }, { ...found('https://one.test'), serverInfo: {} },
@@ -305,6 +306,10 @@ test('Upload takes "not encrypted" only for a server found to take uploads and h
     assert.deepEqual(started, []);
     assert.deepEqual([falls, stays].map((id) => [transfers.get(id).state, transfers.get(id).options.encrypt]), [['waiting', undefined], ['waiting', undefined]]);
 
+    // Said of another server, it's never taken for this one, either way.
+    for (const [id, encrypt] of [[falls, false], [stays, false], [falls, true]]) await assert.rejects(start(id, encrypt, two.id), again);
+    assert.deepEqual(started, []);
+
     await start(stays, false);
     assert.deepEqual([started.map(([id]) => id), transfers.get(stays).options.encrypt], [[stays], false]);
 
@@ -313,6 +318,33 @@ test('Upload takes "not encrypted" only for a server found to take uploads and h
     transfers.get(falls).ask = { owner: transfers.get(falls).owner, sent: true, fallback: {} };
     await start(falls, false);
     assert.deepEqual([started.at(-1)[0], transfers.get(falls).fallFrom, transfers.get(falls).options.encrypt], [falls, unknown[1].message, undefined]);
+
+    // And once it's found to encrypt, it goes there encrypted.
+    setup.checks.set(one.id, found('https://one.test'));
+    const better = await setup.addUpload();
+    transfers.get(better).ask = { owner: transfers.get(better).owner, sent: true, fallback: {} };
+    await start(better, false);
+    assert.deepEqual([started.at(-1)[0], transfers.get(better).options.encrypt], [better, true]);
+});
+
+test('a share the window was asked about goes as it was asked, but encrypted if its server was found to encrypt since', async () => {
+    const one = saved({ url: 'https://one.test' });
+    const { main, page, transfers, checks, started } = channels({ servers: [one] });
+    const share = () => {
+        const card = transfers.add({
+            owner: null, share: {}, files: [{ path: FILE, name: 'Shared.bin', size: 1000 }],
+            savedServer: { id: one.id, name: 'One', host: 'one.test' }, server: { url: 'https://one.test', allowInsecure: false },
+            options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, allowFallback: false, encrypt: false },
+        });
+        card.ask = { owner: page.sender.id, sent: true };
+        return card.id;
+    };
+    for (const [check, encrypt] of [[found('https://one.test', { e2ee: false }), false], [{ ok: false, message: "The server couldn't be reached." }, false], [found('https://one.test'), true]]) {
+        checks.set(one.id, check);
+        const id = share();
+        await main.invoke(IPC.TRANSFER_START, page, { ids: [id] });
+        assert.deepEqual([started.at(-1)[0], transfers.get(id).options.encrypt], [id, encrypt]);
+    }
 });
 
 test('Upload, on a server whose limits an upload is outside: one that allows fallback moves on; within them, it starts there', async () => {
@@ -322,14 +354,14 @@ test('Upload, on a server whose limits an upload is outside: one that allows fal
     const [outside, within] = [await setup.addUpload(), await setup.addUpload()];
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: outside, options: { allowFallback: true } });
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: within, options: { lifetime: { value: 1, unit: 'days' }, allowFallback: true } });
-    await main.invoke(IPC.TRANSFER_START, page, { ids: [outside, within], encrypt: true });
+    await main.invoke(IPC.TRANSFER_START, page, { ids: [outside, within], encrypt: true, server: one.id });
     assert.equal(transfers.get(outside).fallFrom, 'The server keeps files up to 24 hours.');
     assert.deepEqual([transfers.get(within).fallFrom, transfers.get(within).options.encrypt], [undefined, true]);
 
     // The page's word still has to be main's: never a plain upload to a server that encrypts.
     const third = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: third, options: { allowFallback: true } });
-    await assert.rejects(main.invoke(IPC.TRANSFER_START, page, { ids: [third], encrypt: false }), /One was checked again since: Try again\./);
+    await assert.rejects(main.invoke(IPC.TRANSFER_START, page, { ids: [third], encrypt: false, server: one.id }), /One was checked again since: Try again\./);
 });
 
 test('the transfer window tells main core\'s code and whether the server had taken the upload\'s start, and nothing else', () => {

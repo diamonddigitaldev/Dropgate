@@ -591,6 +591,11 @@ class Transfers {
         delete card.ask;
         delete card.fellFrom;
         delete card.fallFrom;
+        // Nor its word on encryption: its start says it again.
+        if (card.kind === 'upload') {
+            card.options = { ...card.options };
+            delete card.options.encrypt;
+        }
         this.#set(card, 'waiting');
         return card;
     }

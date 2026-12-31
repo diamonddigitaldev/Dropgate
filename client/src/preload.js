@@ -96,7 +96,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     addUpload: (upload) => ipcRenderer.invoke(CH.TRANSFER_ADD_UPLOAD, upload),
     addToUpload: (id, files) => ipcRenderer.invoke(CH.TRANSFER_ADD_FILES, { id, files }),
     // encrypt is given for the page's own uploads only: a share it was asked about decided its own.
-    startTransfers: (ids, encrypt) => ipcRenderer.invoke(CH.TRANSFER_START, encrypt === undefined ? { ids } : { ids, encrypt }),
+    startTransfers: (ids, encrypt, server) => ipcRenderer.invoke(CH.TRANSFER_START, encrypt === undefined ? { ids } : { ids, encrypt, server }),
     removeTransfers: (ids) => ipcRenderer.invoke(CH.TRANSFER_REMOVE, { ids }),
     retryTransfer: (id) => ipcRenderer.invoke(CH.TRANSFER_RETRY, { id }),
     setTransferOptions: (id, options) => ipcRenderer.invoke(CH.TRANSFER_SET_OPTIONS, { id, options }),

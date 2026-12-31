@@ -34,7 +34,7 @@ const addUpload = (window, paths, mode = 'direct') => window.evaluate(async ([fi
     return id;
 }, [paths, mode]);
 
-const start = (window, id, encrypt) => window.evaluate(([one, word]) => window.electronAPI.startTransfers([one], word ?? undefined), [id, encrypt]);
+const start = (window, id) => window.evaluate((one) => window.electronAPI.startTransfers([one]), id);
 const cancel = (window, id) => window.evaluate((one) => window.electronAPI.cancelTransfer(one), id);
 const addDownload = (window, link) => window.evaluate(async (one) => (await window.electronAPI.addDownload(one)).id, link);
 
@@ -136,15 +136,16 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
     const onDisk = big.path;
 
     try {
+        const { defaultServer } = await saved(window);
         // In the same breath as it starts, and a little after: before core has it, while its room opens, and once it waits.
         for (const wait of [0, 5, 20, 60, 200, 1_000]) {
             for (const mode of ['direct', 'standard']) {
                 const id = await addUpload(window, [onDisk], mode);
-                await window.evaluate(async ([one, ms, word]) => {
-                    const started = window.electronAPI.startTransfers([one], word ?? undefined);
+                await window.evaluate(async ([one, ms, server]) => {
+                    const started = server ? window.electronAPI.startTransfers([one], true, server) : window.electronAPI.startTransfers([one]);
                     if (ms) await new Promise((resolve) => { setTimeout(resolve, ms); });
                     await Promise.all([started, window.electronAPI.cancelTransfer(one)]);
-                }, [id, wait, mode === 'direct' ? null : true]);
+                }, [id, wait, mode === 'direct' ? null : defaultServer]);
                 await expect.poll(() => stateOf(window, id), { message: `${mode}, cancelled after ${wait} ms` }).toMatch(/^(cancelled|done)$/);
                 expect(await stateOf(window, id), `${mode}, cancelled after ${wait} ms`).toBe('cancelled');
             }
