@@ -276,10 +276,29 @@ test.describe('on a server with no time limit and any number of downloads', () =
         const HOURS_12 = { value: 12, unit: 'hours' };
         await expect.poll(kept, 'only the lifetime').toEqual([[HOURS_12, 2, true], [HOURS_12, 7, false]]);
 
-        // One press turns it on for both, a second off.
+        // One press turns it on for both, a second off. Its knob comes from the dash in the middle, or is just there with reduced motion.
+        const press = () => fallback.evaluate((input) => {
+            const knob = () => new DOMMatrix(getComputedStyle(input, '::before').transform).e;
+            const from = knob();
+            input.click();
+            const moves = input.getAnimations({ subtree: true }).filter(({ effect }) => effect.pseudoElement === '::before');
+            return { from, starts: knob(), moves: moves.map(({ transitionProperty }) => transitionProperty).sort() };
+        });
+        for (const reducedMotion of ['no-preference', 'reduce']) {
+            await window.emulateMedia({ reducedMotion });
+            await open();
+            const { from, starts, moves } = await press();
+            expect(from).toBeGreaterThan(0);
+            if (reducedMotion === 'reduce') await expect.poll(() => fallback.evaluate((input) => input.getAnimations({ subtree: true }).length)).toBe(0);
+            else expect([starts, moves]).toEqual([from, ['clip-path', 'transform']]);
+            await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(dialog).toHaveCount(0);
+        }
+        await window.emulateMedia({ reducedMotion: null });
         await open();
         await expect(lifetime, 'the same for both now').toHaveValue('12');
-        await fallback.click();
+        await fallback.focus();
+        await window.keyboard.press('Space');
         await expect(dialog).toMatchAriaSnapshot('- switch "Allow Fallback" [checked]');
         await expect(dialog.locator('#options-fallback-help')).toContainText("If an upload's server can't take it");
         await fallback.click();

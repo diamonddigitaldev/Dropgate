@@ -341,9 +341,26 @@ textarea,
     margin-bottom: 0.3rem;
 }
 
-/* A switch whose uploads differ is a checkbox until it's pressed: the kit's dash across the middle, and no knob. */
+/* A switch whose uploads differ is a checkbox until it's pressed, with a dash
+   across the middle: the knob itself, there and clipped to the kit's dash, so
+   the kit's own is hidden. It holds still while pressed. Once it is, the dash
+   opens into the knob, which then slides to on as the kit's does. */
 .form-switch .form-check-input:indeterminate::before {
-    opacity: 0;
+    width: calc(1em - 6px);
+    background-color: var(--accent-contrast);
+    clip-path: inset(calc(50% - 0.07em) calc(50% - 0.28em) round 0);
+    transform: translate(0.5em, -50%);
+}
+
+.form-switch .form-check-input:indeterminate::after {
+    content: none;
+}
+
+.form-switch .form-check-input.from-mixed::before {
+    clip-path: inset(0 0 round 1em);
+    transition: clip-path var(--dur-micro) var(--ease-standard),
+                transform var(--dur-state) var(--ease-spring) var(--dur-micro),
+                width var(--dur-micro) var(--ease-standard);
 }
 
 /* What only an upload to a server has, laid out as if each part were the dialog's own. */

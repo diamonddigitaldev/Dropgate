@@ -3497,6 +3497,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         /**
+         * Show one of the kit's switches (switchField()) as mixed until it's
+         * first pressed, which turns it on: a dash for its knob (styles.css),
+         * with a help line of its own. A switch is only ever on or off to a
+         * screen reader, so until then it's a checkbox, which can be mixed.
+         * @param {{ element: HTMLElement, input: HTMLInputElement }} field - Made with `checked` false.
+         * @param {string} help
+         */
+        function showMixed({ element: field, input }, help) {
+            input.indeterminate = true;
+            input.removeAttribute('role');
+            field.querySelector('.form-text').textContent = help;
+            // Its knob comes from the dash, this once.
+            const settled = () => input.classList.remove('from-mixed');
+            input.addEventListener('change', () => {
+                input.setAttribute('role', 'switch');
+                input.classList.add('from-mixed');
+                input.addEventListener('change', settled, { once: true });
+            }, { once: true });
+            input.addEventListener('transitionend', ({ propertyName, pseudoElement }) => {
+                if (pseudoElement === '::before' && propertyName === 'transform') settled();
+            });
+        }
+
+        /**
          * Advanced Options for uploads that go to a server: their fields, what
          * those say, whether each is one their servers allow (its help line says
          * why not), and what to call as they change. Where several differ, a
@@ -3591,14 +3615,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     off: `This upload goes to ${allowing[0].host} only.`,
                 },
             });
-            if (mixedFallback) {
-                fallback.input.indeterminate = true;
-                // A switch is only ever on or off to a screen reader, so until it's pressed it's a checkbox, which can be mixed.
-                fallback.input.removeAttribute('role');
-                fallback.input.addEventListener('change', () => fallback.input.setAttribute('role', 'switch'), { once: true });
-                // The kit's help line, which says what it does once it's pressed.
-                fallback.element.querySelector('.form-text').textContent = 'On for some of these uploads.';
-            }
+            if (mixedFallback) showMixed(fallback, 'On for some of these uploads.');
             for (const field of [lifetimeField, downloadsField]) field.wrap.classList.add('options-field');
 
             /** Whether these uploads differ here and still will: nothing was typed or picked. Text that isn't a number has no value either, but isn't nothing. */
