@@ -22,6 +22,8 @@ const FILE_NAME = 'accounts.sqlite';
 const FILE_FORMAT = 1;
 /** How long to wait while another process, such as the admin-invite command, has the file. */
 const FILE_BUSY_MS = 5000;
+/** How long between tries for the file in whenFree(). Windows makes it about 15. */
+const FILE_RETRY_MS = 2;
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -117,6 +119,45 @@ const parseName = (given) => {
 const isUnwritable = (err) => ['EACCES', 'EPERM', 'EROFS', 'EEXIST', 'ENOTDIR'].includes(err?.code)
     || /^SQLITE_(READONLY|CANTOPEN)/.test(String(err?.code));
 
+/**
+ * Does something that needs the file, as soon as it's free. SQLite's own wait
+ * soon tries only every 100 ms, so beside a server that writes again and again,
+ * as on a slow disk, it can miss every moment the file is free. This tries far
+ * more often. Only for what does nothing if the file is busy.
+ */
+const whenFree = (db, run) => {
+    const until = performance.now() + FILE_BUSY_MS;
+    db.pragma('busy_timeout = 0');
+    try {
+        for (;;) {
+            try {
+                return run();
+            } catch (err) {
+                if (err?.code !== 'SQLITE_BUSY' || performance.now() >= until) throw err;
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FILE_RETRY_MS);
+        }
+    } finally {
+        db.pragma(`busy_timeout = ${FILE_BUSY_MS}`);
+    }
+};
+
+/**
+ * Runs `write` in one transaction, once the file is free. Only its start is
+ * tried often: the end waits for those reading in SQLite's own way, which keeps
+ * new ones out meanwhile.
+ */
+const writeWhenFree = (db, write) => {
+    whenFree(db, () => db.exec('BEGIN IMMEDIATE'));
+    try {
+        const result = write();
+        db.exec('COMMIT');
+        return result;
+    } finally {
+        if (db.inTransaction) db.exec('ROLLBACK');
+    }
+};
+
 /** Opens the accounts file, making it if there isn't one, and gives it with its salt. */
 const openFile = (dataDir) => {
     const file = path.join(dataDir, FILE_NAME);
@@ -128,9 +169,9 @@ const openFile = (dataDir) => {
         db = new Database(file, { timeout: FILE_BUSY_MS });
         // No write-ahead log, which would keep old rows after a change, and a
         // removed row is overwritten with zeros.
-        db.pragma('journal_mode = DELETE');
+        whenFree(db, () => db.pragma('journal_mode = DELETE'));
         db.pragma('secure_delete = ON');
-        const salt = db.transaction(() => {
+        const salt = writeWhenFree(db, () => {
             if (db.prepare('SELECT count(*) FROM sqlite_schema').pluck().get() === 0) {
                 db.exec(TABLES);
                 db.prepare(`INSERT INTO server (key, value) VALUES ('format', ${FILE_FORMAT}), ('salt', ?)`).run(crypto.randomBytes(SALT_BYTES));
@@ -141,7 +182,7 @@ const openFile = (dataDir) => {
             // written is found now and not at the first invite.
             db.pragma(`user_version = ${FILE_FORMAT}`);
             return kept('salt');
-        }).immediate();
+        });
         return { db, salt };
     } catch (err) {
         db?.close();
@@ -313,7 +354,7 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         const name = parseName(given);
         if (!ROLES.has(role) || name === undefined) return { refused: 'INVALID_REQUEST' };
         const invite = { id: randomId(), secret: randomSecret(), expiresAt: now() + lifetimeMs };
-        sql.addInvite.run(invite.id, sha256(invite.secret), role, name, invite.expiresAt);
+        writeWhenFree(db, () => sql.addInvite.run(invite.id, sha256(invite.secret), role, name, invite.expiresAt));
         return invite;
     };
 
@@ -430,7 +471,7 @@ const createAccounts = ({ dataDir, log = () => {}, now = () => Date.now(), sessi
         for (const [key, held] of sessions) if (held.expiresAt <= time) sessions.delete(key);
         if (firstAdmin && firstAdmin.expiresAt <= time) firstAdmin = null;
         try {
-            sql.removeExpiredInvites.run(time);
+            writeWhenFree(db, () => sql.removeExpiredInvites.run(time));
         } catch (err) {
             // They're refused all the same, and the next sweep tries again.
             log('error', `Expired invites couldn't be removed${/^[A-Z_]{1,40}$/.test(String(err?.code)) ? ` (${err.code})` : ''}.`);
