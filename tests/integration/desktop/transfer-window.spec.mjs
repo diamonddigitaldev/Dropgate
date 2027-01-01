@@ -68,6 +68,14 @@ test('the transfer window is hidden, sandboxed and isolated, in a session that k
         image.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
     })), 'an image').toBe('refused');
 
+    // Its first direct connection doesn't wait for the graphics card to say which video it can encode: it can take seconds.
+    expect(await app.app.evaluate(({ app: main }) => main.commandLine.hasSwitch('disable-accelerated-video-encode')), 'video encoding is off').toBe(true);
+    expect(await transfer.evaluate(() => {
+        const before = performance.now();
+        new RTCPeerConnection().close();
+        return performance.now() - before;
+    }), 'ms the first connection holds the window up').toBeLessThan(1_000);
+
     // No permission is granted, or ever asked for.
     expect(await transfer.evaluate(() => Notification.requestPermission()), 'notifications').toBe('denied');
     expect(await transfer.evaluate(() => navigator.permissions.query({ name: 'geolocation' }).then((p) => p.state)), 'location').toBe('denied');

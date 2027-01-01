@@ -333,6 +333,10 @@ let toldOfTray = false;
 // Core's code for an upload with no sign-in to give a server that wants one.
 const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
 
+// The first direct connection of each run asks the graphics card which video it can encode, and the transfer window stops
+// until it answers: seconds, on some. Dropgate sends no video, so it isn't asked.
+app.commandLine.appendSwitch('disable-accelerated-video-encode');
+
 // Quitting: from before-quit on, nothing starts and the window no longer hides
 // to the tray; once the transfer window has cancelled everything, it quits.
 let quitting = false;
