@@ -1,7 +1,7 @@
 // Upload before there's anywhere to send it, and Upload only while it can go.
 // With no server saved, Upload opens with a card saying to add one, whose Add
 // Server opens the form there; an upload made meanwhile has no "To", says No
-// Server Yet, and its Upload is greyed out, as Upload All is; the bulk bar has
+// Servers Configured, and its Upload is greyed out, as Upload All is; the bulk bar has
 // no "Upload all to". Once a server is added they all take it. Upload, and
 // Upload All, are greyed out too on a server whose check says it never takes
 // uploads, unless the upload allows fallback; one on a server not reached or
