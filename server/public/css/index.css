@@ -133,9 +133,14 @@ select:disabled {
   align-items: center;
   gap: 0.5rem;
   border: 1px solid var(--bs-border-color);
+  /* Its text names the server's address, which can be longer than the card. */
+  overflow-wrap: anywhere;
 }
 
 .security-status-card .material-icons-round {
+  /* The glyph's name is its text: never broken, nor made narrower. */
+  flex-shrink: 0;
+  overflow-wrap: normal;
   font-size: 24px;
 }
 
