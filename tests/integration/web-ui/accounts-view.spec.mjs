@@ -471,7 +471,7 @@ test('a sign-in that has ended is asked for again, and the view opens after it',
     await page.locator('#inviteNewBtn').click();
     await expect(page.locator('#inviteNewName')).toBeFocused();
     await page.locator('#inviteNewGo').click();
-    await expect(signInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has ended. Sign in again to carry on.');
+    await expect(signInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has expired. Sign in again to carry on.');
     await expect(page.locator('#inviteNewModal')).toBeHidden();
     await expect(page.locator('#accountsCard')).toBeHidden();
     await enterNumber(page, rotated.number);

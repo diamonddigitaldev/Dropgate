@@ -27,6 +27,9 @@ test.use({ serverEnv: { ...ACCOUNTS_ON, SERVER_NAME: 'share Space' } });
 
 const NOT_KEPT = "This computer has no keyring, so you're signed out when Dropgate closes.";
 
+/** The test's server as the app's messages name it: by its address, never the name it gives itself. */
+const hostOf = (desktop) => new URL(desktop.serverUrl).host;
+
 const grouped = (number) => number.replace(/(\d{4})(?=\d)/g, '$1 ');
 const signInsFile = (desktop) => path.join(desktop.profile, 'sign-ins');
 
@@ -81,7 +84,7 @@ test('the Account box signs in, saying what went wrong where the help was; the s
     await box.getByRole('button', { name: 'Sign In', exact: true }).click();
     const dialog = signInDialog(window);
     const field = dialog.getByLabel('Account number');
-    await expect(dialog).toContainText('Sign in to share Space.');
+    await expect(dialog).toContainText(`Sign in to ${hostOf(desktop)}.`);
     await expect(field).toBeFocused();
     await expect(field).toHaveAttribute('type', 'password');
     await dialog.getByRole('button', { name: 'Show Number' }).click();
@@ -145,7 +148,7 @@ test('Sign Out ends the sign-in at the server and deletes it, and so does removi
     await signIn(window, box, number);
     await expect(box).toContainText('Signed in as an admin.');
     await box.getByRole('button', { name: 'Sign Out' }).click();
-    await expect(window.locator('#toast-host')).toContainText('Signed out of share Space.');
+    await expect(window.locator('#toast-host')).toContainText(`Signed out of ${hostOf(desktop)}.`);
     await expect(box.getByRole('button', { name: 'Sign In', exact: true })).toBeFocused();
     await expect.poll(() => requestsTo(server, 'POST', '/api/v4/account/sign-out').length).toBe(1);
     expect(fs.existsSync(signInsFile(desktop))).toBe(false);
@@ -153,7 +156,7 @@ test('Sign Out ends the sign-in at the server and deletes it, and so does removi
     await signIn(window, box, number);
     await serverRow(window, desktop.serverUrl).getByRole('button', { name: 'Remove', exact: true }).click();
     const question = window.getByRole('alertdialog', { name: 'Remove This Server?' });
-    await expect(question).toContainText("share Space and its settings are removed. You're signed out of it.");
+    await expect(question).toContainText(`${hostOf(desktop)} and its settings are removed. You're signed out of it.`);
     await question.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect.poll(() => requestsTo(server, 'POST', '/api/v4/account/sign-out').length).toBe(2);
     expect(savedServers(desktop)).toEqual([]);
@@ -244,7 +247,7 @@ test.describe('from two places at once', () => {
         secrets.addFiles([file]);
         await page.locator('#fileInput').setInputFiles([{ name: file.name, mimeType: 'application/octet-stream', buffer: file.buffer }]);
         await page.locator('#startBtn').click();
-        await expect(webSignInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has ended. Sign in again to carry on.');
+        await expect(webSignInDialog(page).locator('#signInReason')).toHaveText('Your sign-in has expired. Sign in again to carry on.');
         await enterNumber(page, second);
         await expect(webSignInDialog(page)).toContainText('No account has that number.');
         await enterNumber(page, third);
@@ -333,7 +336,7 @@ test('a new number that waits its turn behind another dialog is still held open 
         }, id);
         answer.letGo();
         const other = signInDialog(window);
-        await expect(other).toContainText('Sign in to Home Server to start your upload.');
+        await expect(other).toContainText(`Sign in to ${new URL(next.baseUrl).host} to start your upload.`);
         // For longer than the number is held once shown. Neither closing the window nor quitting loses it.
         await window.waitForTimeout(1_200);
         await app.app.evaluate(({ app: electron, BrowserWindow }) => {
@@ -471,11 +474,11 @@ test('an upload with no sign-in asks for one, and waits; cancelled, it fails wit
     const card = await newUpload(desktop, window, 'Waits for it é.bin', 502);
     await uploadButton(window).click();
     const dialog = signInDialog(window);
-    await expect(dialog).toContainText('Sign in to share Space to start your upload.');
+    await expect(dialog).toContainText(`Sign in to ${hostOf(desktop)} to start your upload.`);
     await expect(dialog.getByText('If you cancel, the next server is tried.')).toBeHidden();
     await expect(uploadStatus(window)).toHaveText('Waiting for Sign-In…');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(uploadStatus(window)).toHaveText('Failed: share Space needs a sign-in.');
+    await expect(uploadStatus(window)).toHaveText(`Failed: ${hostOf(desktop)} needs a sign-in.`);
     expect(uploadsStarted(server)).toHaveLength(0);
 
     await cardButton(card, 'Retry').click();
@@ -486,7 +489,7 @@ test('an upload with no sign-in asks for one, and waits; cancelled, it fails wit
     secrets.addNumber(await endSignIns(server, number));
     await newUpload(desktop, window, 'After it ended é.bin', 503);
     await uploadButton(window).click();
-    await expect(dialog).toContainText(/Sign in to share Space to start your upload\.|Your sign-in to share Space has ended\. Sign in again to carry on\./);
+    await expect(dialog).toContainText(/Sign in to 127\.0\.0\.1:\d+ to start your upload\.|Your sign-in to 127\.0\.0\.1:\d+ has expired\. Sign in again to carry on\./);
     // Cancelled from its own card's side, the question goes with it.
     const [{ id }] = (await window.evaluate(() => window.electronAPI.listTransfers())).filter(({ state }) => state === 'running');
     await window.evaluate((upload) => window.electronAPI.cancelTransfer(upload), id);
@@ -513,7 +516,7 @@ test('an upload whose sign-in ends twice part-way fails, saying its server needs
     await expect.poll(() => waiting.length, { message: 'the chunk on its way again' }).toBe(2);
     secrets.addNumber(await endSignIns(server, second));
     waiting[1]();
-    await expect(uploadStatus(window)).toHaveText('Failed: share Space needs a sign-in.');
+    await expect(uploadStatus(window)).toHaveText(`Failed: ${hostOf(desktop)} needs a sign-in.`);
 });
 
 test('accounts turned on since the server was checked: the upload fails, and Retry asks', async ({ desktop, server, secrets }) => {
@@ -531,7 +534,7 @@ test('accounts turned on since the server was checked: the upload fails, and Ret
     await addServer(window, desktop.serverUrl);
     const card = await newUpload(desktop, window, 'Turned on since é.bin', 507);
     await uploadButton(window).click();
-    await expect(uploadStatus(window)).toHaveText('Failed: share Space needs a sign-in.');
+    await expect(uploadStatus(window)).toHaveText(`Failed: ${hostOf(desktop)} needs a sign-in.`);
     before = false;
     await cardButton(card, 'Retry').click();
     await uploadButton(window).click();
@@ -548,7 +551,7 @@ test('Share with Dropgate with no sign-in opens the window to ask; signed in, it
 
     const app = await desktop.launch(desktop.addFile(files[0]), '--upload', ...NO_KEYRING);
     const window = await app.window();
-    await expect(signInDialog(window)).toContainText('Sign in to share Space to start your upload.');
+    await expect(signInDialog(window)).toContainText(`Sign in to ${hostOf(desktop)} to start your upload.`);
     await enter(window, number);
     await expect.poll(() => app.eventsOf('clipboard').length, { timeout: 30_000 }).toBe(1);
     secrets.addLink(app.eventsOf('clipboard')[0].text);
@@ -560,7 +563,7 @@ test('Share with Dropgate with no sign-in opens the window to ask; signed in, it
     const main = await open.window();
     await shareWhileOpen(desktop, main, desktop.addFile(files[1]));
     await signInDialog(main).getByRole('button', { name: 'Cancel' }).click();
-    await expect(uploadStatus(main)).toHaveText('Failed: share Space needs a sign-in.');
+    await expect(uploadStatus(main)).toHaveText(`Failed: ${hostOf(desktop)} needs a sign-in.`);
     await expect(cardButton(uploadCard(main), 'Retry')).toBeVisible();
 });
 
@@ -649,12 +652,12 @@ test("Sign In never says the next server is tried where it isn't: no server belo
             await expect(uploadStatus(window)).toHaveText(why);
         };
         await allowFallback.click();
-        await refused('No server below é.bin', 515, 'Failed: share Space needs a sign-in. No server is saved below it to try.');
+        await refused('No server below é.bin', 515, `Failed: ${hostOf(desktop)} needs a sign-in. No server is saved below it to try.`);
 
         await addServer(window, next.baseUrl);
         await openServers(window);
         await allowFallback.click();
-        await refused('Not allowed é.bin', 516, 'Failed: share Space needs a sign-in.');
+        await refused('Not allowed é.bin', 516, `Failed: ${hostOf(desktop)} needs a sign-in.`);
 
         // Its sign-in ends part-way.
         await openServers(window);
@@ -673,7 +676,7 @@ test("Sign In never says the next server is tried where it isn't: no server belo
         await expect.poll(() => chunks, { message: 'the chunk on its way' }).toBe(1);
         secrets.addNumber(await endSignIns(server, number));
         letGo();
-        await expect(signInDialog(window)).toContainText('Your sign-in to share Space has ended. Sign in again to carry on.');
+        await expect(signInDialog(window)).toContainText(`Your sign-in to ${hostOf(desktop)} has expired. Sign in again to carry on.`);
         await expect(says).toBeHidden();
         await signInDialog(window).getByRole('button', { name: 'Cancel' }).click();
         await expect(uploadStatus(window)).toHaveText(/^Failed: /);
@@ -694,7 +697,7 @@ test('Rotate Account Number with a sign-in that has ended asks for another', asy
         await window.getByRole('dialog', { name: 'Rotate Account Number?' }).getByRole('button', { name: 'Rotate', exact: true }).click();
     };
     await rotate();
-    await expect(signInDialog(window)).toContainText('Sign in to share Space.');
+    await expect(signInDialog(window)).toContainText(`Sign in to ${hostOf(desktop)}.`);
     await expect(await enter(window, next)).toBeHidden();
     await expect(box).toContainText('Signed in as Will.');
     await rotate();

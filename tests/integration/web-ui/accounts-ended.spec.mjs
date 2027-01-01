@@ -17,7 +17,7 @@ import { account, ACCOUNTS_ON, enterNumber, newAccount, newInvite, NUMBER_SHOWN,
 import { secretsOf } from '../helpers/privacy.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
-const ENDED = 'Your sign-in has ended. Sign in again to carry on.';
+const ENDED = 'Your sign-in has expired. Sign in again to carry on.';
 const CHUNKS = '**/api/v4/upload/chunks/*';
 
 /** How often the page has asked the server who is signed in. */

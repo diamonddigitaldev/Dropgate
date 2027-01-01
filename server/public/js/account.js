@@ -31,7 +31,7 @@ const FIRST_LINES = {
   header: '',
   'hosted.upload': 'Sign in to start your upload.',
   'direct.send': 'Sign in to start sending.',
-  expired: 'Your sign-in has ended. Sign in again to carry on.',
+  expired: 'Your sign-in has expired. Sign in again to carry on.',
 };
 
 const SIGN_IN_HELP = 'An account number is 16 digits.';

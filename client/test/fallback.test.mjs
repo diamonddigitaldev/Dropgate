@@ -293,7 +293,7 @@ test('Upload takes "not encrypted" only for a server found to take uploads and h
     const stays = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: falls, options: { allowFallback: true } });
     const start = (id, encrypt, server = one.id) => main.invoke(IPC.TRANSFER_START, page, { ids: [id], encrypt, server });
-    const again = /One was checked again since: Try again\./;
+    const again = /one\.test was checked again since: Try again\./;
 
     const unknown = [null, { ok: false, message: "The server couldn't be reached." }, { ...found('https://one.test'), serverInfo: {} },
         found('https://one.test', { enabled: false, e2ee: undefined }), found('https://one.test')];
@@ -361,7 +361,7 @@ test('Upload, on a server whose limits an upload is outside: one that allows fal
     // The page's word still has to be main's: never a plain upload to a server that encrypts.
     const third = await setup.addUpload();
     await main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: third, options: { allowFallback: true } });
-    await assert.rejects(main.invoke(IPC.TRANSFER_START, page, { ids: [third], encrypt: false, server: one.id }), /One was checked again since: Try again\./);
+    await assert.rejects(main.invoke(IPC.TRANSFER_START, page, { ids: [third], encrypt: false, server: one.id }), /one\.test was checked again since: Try again\./);
 });
 
 test('the transfer window tells main core\'s code and whether the server had taken the upload\'s start, and nothing else', () => {

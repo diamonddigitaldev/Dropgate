@@ -1,0 +1,77 @@
+// How the app names a server (server-names.js): its address in messages, and
+// its name in lists and on cards, with the address where the name alone could
+// be taken for another saved server's.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+import { hostOf, serverLabel } from '../src/server-names.js';
+
+const { newServer, uploadServerOf } = createRequire(import.meta.url)('../src/core/servers.js');
+
+/** Saved servers, from [name, address] pairs. */
+const savedAs = (...pairs) => pairs.map(([name, url], i) => ({ id: `s${i}`, name, url }));
+/** Each one's label beside the others. */
+const labels = (...pairs) => {
+    const saved = savedAs(...pairs);
+    return saved.map((server) => serverLabel(server, saved));
+};
+
+const FILES = 'https://files.example.com:8443';
+
+test("a server's address is its host, with its port unless that's the usual one", () => {
+    assert.equal(hostOf(FILES), 'files.example.com:8443');
+    assert.equal(hostOf('https://files.example.com:443'), 'files.example.com');
+    assert.equal(hostOf('http://192.168.1.10:80'), '192.168.1.10');
+    assert.equal(hostOf('http://192.168.1.10:52443'), '192.168.1.10:52443');
+    assert.equal(hostOf('http://[fe80::1]:8080'), '[fe80::1]:8080');
+    assert.equal(hostOf('files.example.com:8443'), 'files.example.com:8443', 'with no scheme, as typed');
+    assert.equal(hostOf('not an address'), 'not an address');
+});
+
+test('a name no other saved server has is shown alone', () => {
+    assert.deepEqual(labels(['Share Space', FILES], ['Home', 'https://home.example.com']), ['Share Space', 'Home']);
+    assert.deepEqual(labels(['Share Space', FILES]), ['Share Space']);
+});
+
+test('two saved servers with the same name each have their address, whatever its capitals and spaces', () => {
+    assert.deepEqual(labels(['Share Space', FILES], ['Share Space', 'https://b.example.com']), ['Share Space (files.example.com:8443)', 'Share Space (b.example.com)']);
+    for (const same of ['share space', 'ShareSpace', ' Share  Space ', 'Share\u00a0Space', 'Share\u200bSpace', 'Ｓｈａｒｅ Space']) {
+        assert.deepEqual(labels(['Share Space', FILES], [same, 'https://b.example.com']), ['Share Space (files.example.com:8443)', `${same} (b.example.com)`], JSON.stringify(same));
+    }
+});
+
+test("a server whose name says another's address has its own beside it; the one at that address needs nothing more", () => {
+    for (const posing of ['files.example.com:8443', 'Files.Example.com:8443', 'files.example.com', 'https://files.example.com:8443', 'files.example.com:8443 (Main)']) {
+        assert.deepEqual(labels(['Share Space', FILES], [posing, 'https://other.example.net']), ['Share Space', `${posing} (other.example.net)`], posing);
+    }
+    // The real one is named by its address too, as one that gives no name is.
+    assert.deepEqual(labels(['files.example.com:8443', FILES], ['files.example.com:8443', 'https://other.example.net']), ['files.example.com:8443', 'files.example.com:8443 (other.example.net)']);
+    // Another port of the same machine is another server.
+    assert.deepEqual(labels(['Share Space', FILES], ['files.example.com:8443', 'https://files.example.com:9000']), ['Share Space', 'files.example.com:8443 (files.example.com:9000)']);
+});
+
+test('a name that only happens to hold part of an address is shown alone', () => {
+    assert.deepEqual(labels(['One', 'http://nas'], ['Nasturtium', 'https://b.example.com']), ['One', 'Nasturtium'], 'an address of one word');
+    assert.deepEqual(labels(['One', 'http://nas'], ['NAS', 'https://b.example.com']), ['One', 'NAS (b.example.com)'], 'the whole of one');
+    assert.deepEqual(labels(['10.0.0.1', 'http://10.0.0.1'], ['10.0.0.10', 'http://10.0.0.10']), ['10.0.0.1', '10.0.0.10'], 'each named by its own address');
+    assert.deepEqual(labels(['One', FILES], ['files.example.com', 'https://files.example.com:9000']), ['One', 'files.example.com'], "the same machine's own name");
+});
+
+test('two that share their name and their host have their full address; a third with the name has its host', () => {
+    assert.deepEqual(labels(['Share Space', 'http://files.example.com'], ['share space', 'https://files.example.com'], ['Share Space', 'https://b.example.com']),
+        ['Share Space (http://files.example.com)', 'share space (https://files.example.com)', 'Share Space (b.example.com)']);
+    assert.deepEqual(labels(['files.example.com', 'http://files.example.com'], ['files.example.com', 'https://files.example.com']),
+        ['files.example.com (http://files.example.com)', 'files.example.com (https://files.example.com)'], 'named by their address');
+});
+
+test("an upload's server removed since is named the same way, by the host the upload kept", () => {
+    const gone = uploadServerOf({ ...newServer(FILES, { name: 'Share Space' }), id: 'gone' });
+    assert.equal(serverLabel(gone, savedAs(['Home', 'https://home.example.com'])), 'Share Space');
+    assert.equal(serverLabel(gone, savedAs(['Share Space', 'https://b.example.com'])), 'Share Space (files.example.com:8443)');
+    assert.equal(serverLabel({ ...gone, name: 'b.example.com' }, savedAs(['Home', 'https://b.example.com'])), 'b.example.com (files.example.com:8443)');
+});
+
+test('a server with no name is shown by its host', () => {
+    assert.deepEqual(labels(['', FILES], ['Home', 'https://home.example.com']), ['files.example.com:8443', 'Home']);
+    assert.equal(newServer(FILES, null).name, 'files.example.com:8443');
+});

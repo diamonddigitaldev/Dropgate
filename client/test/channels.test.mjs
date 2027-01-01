@@ -411,9 +411,9 @@ test('transfer:start holds the page\'s word on encryption to the server\'s: a pl
     const ids = [await add(accepted.id), await add(unflagged.id), await add(local.id)];
     for (const server of [accepted, unflagged, local]) setup.checks.set(server.id, { ...FOUND, baseUrl: server.url });
 
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[0]], encrypt: false, server: accepted.id }]], /Accepted was checked again since: Try again\./);
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[1]], encrypt: true, server: unflagged.id }]], /Unflagged was checked again since: Try again\./);
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[2]], encrypt: false, server: local.id }]], /Local was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[0]], encrypt: false, server: accepted.id }]], /192\.168\.1\.2:52443 was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[1]], encrypt: true, server: unflagged.id }]], /192\.168\.1\.3:52443 was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [ids[2]], encrypt: false, server: local.id }]], /127\.0\.0\.1:52443 was checked again since: Try again\./);
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[0]], encrypt: true, server: accepted.id });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[1]], encrypt: false, server: unflagged.id });
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [ids[2]], encrypt: true, server: local.id });
@@ -758,9 +758,9 @@ test('an upload\'s "To" is a saved server, by its ID: it takes that server\'s se
     await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: plain, options: { server: two.id } });
     setup.checks.set(one.id, FOUND);
     setup.checks.set(two.id, { ...FOUND, baseUrl: 'http://two.test' });
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [secure], encrypt: false, server: one.id }]], /One was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [secure], encrypt: false, server: one.id }]], /one\.test was checked again since: Try again\./);
     // Plain HTTP, accepted: encrypted too.
-    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: false, server: two.id }], [{ ids: [plain, secure], encrypt: false, server: two.id }]], /Two was checked again since: Try again\./);
+    await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [plain], encrypt: false, server: two.id }], [{ ids: [plain, secure], encrypt: false, server: two.id }]], /two\.test was checked again since: Try again\./);
     assert.equal(setup.transfers.get(secure).state, 'waiting');
     await setup.main.invoke(IPC.TRANSFER_START, page, { ids: [secure], encrypt: true, server: one.id });
     assert.equal(setup.transfers.get(secure).options.encrypt, true);

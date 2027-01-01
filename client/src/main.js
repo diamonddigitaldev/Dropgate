@@ -10,6 +10,7 @@ const {
 } = require('./constants');
 const { menuItems } = require('./menu');
 const { Accounts } = require('./core/accounts');
+const { serverLabel } = require('./server-names.js');
 const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
 const { endNotice, countsLine } = require('./core/notices');
@@ -1033,7 +1034,7 @@ async function fallBack(card, reason, code) {
     const from = card.movedFrom ?? card.savedServer;
     const below = serversBelow(servers.list().servers, card.savedServer?.id);
     for (const next of below) {
-        if (!transfers.trying(id, `Trying ${next.name}…`)) return;
+        if (!transfers.trying(id, `Trying ${serverLabel(next, servers.list().servers)}…`)) return;
         const check = await host.check(serverOf(next.url)).catch(() => ({ ok: false }));
         if (servers.get(next.id)) {
             checks.set(next.id, check);
@@ -1069,7 +1070,7 @@ async function fallBack(card, reason, code) {
     finishUpload(result, transfers.ended(id, result));
 }
 
-/** A reason that starts with a server's name says so with its code, so the page never recases it. */
+/** A reason that starts with a server's address says so with its code, so the page never recases it. */
 const namedCode = (code) => (code === SIGN_IN_NEEDED ? { code } : {});
 
 /** The fallback, as an upload starts it: should it ever stop on an error of its own, the upload fails with its server's reason, rather than wait. */
@@ -1216,8 +1217,8 @@ function runDirect(card) {
     }
 }
 
-/** A failed transfer's reason: no sign-in was given is said of its server by name, not in core's words. */
-const messageOf = (card, message, code) => (code === SIGN_IN_NEEDED && card.savedServer ? `${card.savedServer.name} needs a sign-in.` : message);
+/** A failed transfer's reason: no sign-in was given is said of its server by its address, not in core's words. */
+const messageOf = (card, message, code) => (code === SIGN_IN_NEEDED && card.savedServer ? `${card.savedServer.host} needs a sign-in.` : message);
 
 /**
  * A direct transfer's one outcome, however it came: its card says it, and the

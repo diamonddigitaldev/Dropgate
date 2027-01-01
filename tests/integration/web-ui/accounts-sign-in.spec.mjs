@@ -336,7 +336,7 @@ test('Redeem Invite takes a whole link, and the path in the server\'s log, and a
     await signInDialog(page).getByRole('button', { name: 'Redeem Invite' }).click();
     await dialog.getByLabel('Invite link').fill(path);
     await dialog.getByRole('button', { name: 'Redeem' }).click();
-    await expect(card.locator('#numberAdmin')).toHaveText("You're an admin of Dropgate Server.");
+    await expect(card.locator('#numberAdmin')).toHaveText("You're an admin of this server.");
     await card.getByRole('button', { name: 'Continue' }).click();
     // Back to the card it left: the finished upload's.
     await expect(page.locator('#shareCard')).toBeVisible();

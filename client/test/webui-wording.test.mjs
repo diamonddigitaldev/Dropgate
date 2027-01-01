@@ -16,6 +16,12 @@
 //   Dropgate", the number first, as a narrow tab shows it), how far an upload
 //   has got ("42% complete.", under a title that says "Uploading…"), and a link from an
 //   older version, which the server can't open and the app can't download.
+// - The two differ on purpose in how they name a server. The
+//   desktop app has several, so its security, sign-in and delete messages give
+//   the address. The Web UI only ever talks to its own, so the same messages say
+//   "this server" or "the server" there, but for its encryption lines and its
+//   Upload Security Warning, which give the address as the desktop app's do. A
+//   pair that differs so has `webText`.
 // - The Web UI's own words keep the house's rules, as the desktop app's do
 //   (copy.test.mjs): a one-character ellipsis, a capital after a colon, Title
 //   Case between bullets, no em dash and no "card". Core's messages, which both
@@ -110,12 +116,15 @@ const PAIRS = [
     { what: 'a server on plain HTTP', text: `Not encrypted: ${X} is plain HTTP, so the server can read your files.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a server on plain HTTP that encrypts', text: `End-to-end encrypted, but ${X} is plain HTTP.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'plain HTTP, before a transfer', text: 'Connection Not Secure', desktop: 'renderer.js', web: 'views/partials/plain-http-warning.ejs' },
-    { what: "plain HTTP's warning, as the banner says it", text: "This server isn't using HTTPS. Use it only on a network you trust.", desktop: 'renderer.js', web: 'views/partials/insecure-banner.ejs' },
+    { what: "plain HTTP's warning, as the banner says it", text: `${X} isn't using HTTPS. Use it only on a network you trust.`, webText: "This server isn't using HTTPS. Use it only on a network you trust.", desktop: 'renderer.js', web: 'views/partials/insecure-banner.ejs' },
     { what: "the Upload Security Warning's title", text: 'Upload Security Warning', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'the Upload Security Warning', text: `${X} doesn't support end-to-end encryption.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: "the Upload Security Warning's detail", text: 'Its administrator could read your files.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "the Upload Security Warning's yes", text: 'Upload Anyway', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "a prompt's no", text: 'Cancel', desktop: 'kit', web: 'views/pages/index.ejs' },
+    // A sign-in: the desktop app's gives the server's address.
+    { what: 'an upload with no sign-in', text: `${X} needs a sign-in.`, webText: 'This server needs a sign-in.', desktop: 'main.js', web: 'public/js/webui-main.js' },
+    { what: 'a sign-in that expired', text: `Your sign-in to ${X} has expired. Sign in again to carry on.`, webText: 'Your sign-in has expired. Sign in again to carry on.', desktop: 'renderer.js', web: 'public/js/account.js' },
     // An upload under way.
     { what: 'an upload starting', text: 'Starting…', desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     // Each puts its own percentage and bullet before it.
@@ -144,7 +153,7 @@ const PAIRS = [
     { what: 'a new account number copied', text: 'Number copied.', desktop: 'renderer.js', web: 'public/js/toasts.js' },
     { what: "a new account number that couldn't be copied", text: "Couldn't copy the number.", desktop: 'renderer.js', web: 'public/js/toasts.js' },
     { what: "Delete's prompt", text: 'Delete This Upload?', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
-    { what: 'what Delete does', text: `${X} removes it at once, and the link stops working.`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
+    { what: 'what Delete does', text: `${X} removes it at once, and the link stops working.`, webText: 'This server removes it at once, and the link stops working.', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: "Delete's yes", text: 'Delete', desktop: 'renderer.js', web: 'views/pages/index.ejs' },
     { what: 'a delete that failed', text: `Couldn't delete ${X}: ${X}`, desktop: 'renderer.js', web: 'public/js/webui-main.js' },
     { what: 'a delete that failed with no reason', text: "The upload couldn't be deleted.", desktop: 'transfer.js', web: 'public/js/webui-main.js' },

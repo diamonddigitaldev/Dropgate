@@ -84,7 +84,6 @@ const els = {
   newUpload: $('newUpload'),
   deleteUpload: $('deleteUpload'),
   deleteUploadModal: $('deleteUploadModal'),
-  deleteUploadText: $('deleteUploadText'),
   confirmDeleteUpload: $('confirmDeleteUpload'),
 
   qrModal: $('qrModal'),
@@ -459,11 +458,11 @@ function acceptPlainHttpFor(transfer) {
 
 /**
  * Why a transfer failed, in core's words, but for one that needed a sign-in
- * it didn't get, which says so as the desktop app's card does.
+ * it didn't get, which says so as the desktop app's card does, of this server.
  */
 function failureReason(err, fallback) {
   if (DropgateError.is(err, 'AUTH_REQUIRED') || DropgateError.is(err, 'AUTH_EXPIRED')) {
-    return `${state.info?.name || location.host} needs a sign-in.`;
+    return 'This server needs a sign-in.';
   }
   return sentence(err?.message || fallback);
 }
@@ -732,7 +731,6 @@ function setShareIcon(icon, color) {
 async function deleteUploaded() {
   const uploaded = state.uploaded;
   if (!uploaded) return;
-  els.deleteUploadText.textContent = `${location.host} removes it at once, and the link stops working.`;
   const confirmed = await confirmWithModal(els.deleteUploadModal, els.confirmDeleteUpload, false, els.deleteUpload);
   if (!confirmed || state.uploaded !== uploaded) return;
 

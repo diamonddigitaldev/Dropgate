@@ -70,6 +70,7 @@
 
 import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
 import { showQrCode, startInView } from './links.js';
+import { hostOf, serverLabel } from './server-names.js';
 
 const api = window.electronAPI;
 const kitApi = window.kitAPI;
@@ -92,7 +93,7 @@ const GOING = ['queued', 'running', 'paused'];
 /** The code a transfer and a server check have while the chosen adapter isn't there: constants.js' INTERFACE_UNAVAILABLE. Its reason starts with the adapter's name, which is never recased. */
 const INTERFACE_UNAVAILABLE = 'INTERFACE_UNAVAILABLE';
 
-/** The code of an upload whose server needs a sign-in it wasn't given (core's). Its reason starts with the server's name, which is never recased either. */
+/** The code of an upload whose server needs a sign-in it wasn't given (core's). Its reason starts with the server's address, which is never recased either. */
 const SIGN_IN_NEEDED = 'AUTH_REQUIRED';
 
 /** An invite: its link, its path as a server's log gives it, or its secret alone. Which server it's for is core's to check. */
@@ -297,16 +298,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             removeUploads(scope());
         }, { view: 'upload' });
 
-        /**
-         * A saved server's name in a "To" select: its name, with its host
-         * where another saved server has the same name (many keep "Dropgate
-         * Server"), and "(Default)" on the default.
-         */
-        function serverLabel(server) {
-            const twin = saved.servers.some((other) => other.id !== server.id && other.name === server.name);
-            const name = twin ? `${server.name} (${hostName(server.url)})` : server.name;
-            return server.id === defaultSaved()?.id ? `${name} (Default)` : name;
-        }
+        /** A server's name in a list or on a card, as server-names.js gives it: a saved one's, or an upload's whose server was removed since. */
+        const labelOf = (server) => serverLabel(savedById(server.id) ?? server, saved.servers);
 
         /**
          * Fill a "To" select: every saved server, in order, by name, with
@@ -316,7 +309,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * the bulk bar its "Upload all to", until one is added.
          * @param {HTMLSelectElement} select
          * @param {string | null} chosen
-         * @param {{ id: string, name: string } | null} [gone]
+         * @param {{ id: string, name: string, host: string } | null} [gone]
          */
         function fillServers(select, chosen, gone = null) {
             const option = (value, label) => {
@@ -324,8 +317,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 made.value = value;
                 return made;
             };
-            const options = saved.servers.map((server) => option(server.id, serverLabel(server)));
-            if (gone && !savedById(gone.id)) options.push(option(gone.id, gone.name));
+            const options = saved.servers.map((server) => option(server.id, `${labelOf(server)}${server.id === defaultSaved()?.id ? ' (Default)' : ''}`));
+            if (gone && !savedById(gone.id)) options.push(option(gone.id, labelOf(gone)));
             select.replaceChildren(...options);
             if (options.length > 0) select.value = options.some((o) => o.value === chosen) ? chosen : defaultSaved()?.id ?? options[0].value;
         }
@@ -419,7 +412,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'done':
                     // One that fell back says which server took it.
                     if (view.movedFrom && view.server) {
-                        return { text: `Uploaded to ${view.server.name} · ${view.options?.encrypt ? 'End-to-End Encrypted' : 'Not Encrypted'}`, tone: 'success' };
+                        return { text: `Uploaded to ${labelOf(view.server)} · ${view.options?.encrypt ? 'End-to-End Encrypted' : 'Not Encrypted'}`, tone: 'success' };
                     }
                     return { text: view.options?.encrypt ? 'Uploaded · End-to-End Encrypted' : 'Uploaded · Not Encrypted', tone: 'success' };
                 case 'failed': return { text: `Failed: ${failedText(view, 'The upload stopped.')}`, tone: 'danger' };
@@ -463,7 +456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (plainHttp && (view.options?.encrypt === true || view.state === 'waiting')) {
                 return { text: 'End-to-End Encrypted · Plain HTTP', tone: 'warning' };
             }
-            const differs = view.movedFrom ? [`Moved From ${view.movedFrom.name}`] : [];
+            const differs = view.movedFrom ? [`Moved From ${labelOf(view.movedFrom)}`] : [];
             const usual = newUploadOptions(view);
             if (view.options && usual) {
                 if (!sameLifetime(view.options.lifetime, usual.lifetime)) differs.push(lifetimeTitle(view.options.lifetime));
@@ -1305,11 +1298,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** Whether a server takes direct transfers this version can make, as a check found it (as main reads it too). */
         const takesDirect = (check) => Boolean(check?.ok && check.serverInfo?.version && check.dgdtp?.compatible) && check.serverInfo.capabilities?.p2p?.enabled === true;
 
-        /** "Connection Not Secure": before a plain-HTTP server is saved (Save Anyway). */
-        function askPlainHttp(confirmLabel) {
+        /** "Connection Not Secure": before a plain-HTTP server is saved (Save Anyway), naming its address. */
+        function askPlainHttp(host, confirmLabel) {
             return kit.ui.confirm({
                 title: 'Connection Not Secure',
-                body: "This server isn't using HTTPS. Use it only on a network you trust.",
+                body: `${host} isn't using HTTPS. Use it only on a network you trust.`,
                 confirmLabel,
                 variant: 'warning',
                 icon: 'warning',
@@ -1514,14 +1507,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const server = saved.servers.find((s) => s.id === id);
                 if (!server) return;
                 // Main refuses one an upload uses, waiting or going, too: one waiting could otherwise be left with nowhere to go.
-                const refusal = `Can't remove ${server.name} while an upload uses it.`;
+                const refusal = `Can't remove ${hostOf(server.url)} while an upload uses it.`;
                 if ([...shown.values()].some(({ view }) => view.server?.id === id && !ENDED.includes(view.state))) {
                     kit.ui.toast(refusal, { type: 'warning' });
                     return;
                 }
                 const ok = await kit.ui.confirm({
                     title: 'Remove This Server?',
-                    body: `${server.name} and its settings are removed.${saved.signIns[id] ? " You're signed out of it." : ''}`,
+                    body: `${hostOf(server.url)} and its settings are removed.${saved.signIns[id] ? " You're signed out of it." : ''}`,
                     confirmLabel: 'Remove',
                     variant: 'danger',
                     icon: 'delete',
@@ -1683,7 +1676,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // once, and never comes back. An admin manages the server's accounts there
         // too (Manage Accounts), and the page has them only while that's open.
 
-        /** Uploads failing for want of a sign-in: core's code, whose reason starts with the server's name. */
+        /** Uploads failing for want of a sign-in: core's code, whose reason starts with the server's address. */
         const failedText = (view, otherwise) => ([INTERFACE_UNAVAILABLE, SIGN_IN_NEEDED].includes(view.code) ? view.message : sentence(view.message ?? otherwise));
 
         /** A server row's Account box, built once: its buttons keep the focus as it's painted. */
@@ -1714,7 +1707,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return;
                 }
                 signIn.focus();
-                kit.ui.toast(`Signed out of ${server.name}.`, { type: 'info' });
+                kit.ui.toast(`Signed out of ${hostOf(server.url)}.`, { type: 'info' });
             });
             const buttons = element('div', 'server-actions');
             buttons.append(signIn, redeem, manage, rotate, signOut);
@@ -1892,7 +1885,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Sign In's own form: an account number, which main signs in with. It gives whether it did. */
         async function signInForm(server, state, plain) {
-            const why = element('p', 'mb-0');
+            const why = element('p', 'mb-0 text-break');
             const input = element('input', 'form-control selectable number-input');
             input.id = 'sign-in-number';
             input.type = 'password';
@@ -1920,10 +1913,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Sign In', value: true, variant: 'primary', close: false }],
             });
             let busy = false;
+            const host = hostOf(server.url);
             state.paint = () => {
-                why.textContent = !state.ask ? `Sign in to ${server.name}.`
-                    : state.ask.reason === 'expired' ? `Your sign-in to ${server.name} has ended. Sign in again to carry on.`
-                        : `Sign in to ${server.name} to start your upload.`;
+                why.textContent = !state.ask ? `Sign in to ${host}.`
+                    : state.ask.reason === 'expired' ? `Your sign-in to ${host} has expired. Sign in again to carry on.`
+                        : `Sign in to ${host} to start your upload.`;
                 next.hidden = !state.ask?.fallback;
             };
             // While it's signing in, what comes of that counts: it closes after.
@@ -2470,6 +2464,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             let checked = null;
             /** Whether that's plain HTTP to another machine, as its check reached it: Add Server asks first. */
             let plain = false;
+            /** The address it was found at, for that question. */
+            let foundAt = '';
             const reset = () => {
                 checked = null;
                 plain = false;
@@ -2485,7 +2481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const state = serverState({ url: check.baseUrl }, check);
                 const upload = uploadsOf(check);
                 const how = element('div', `small text-${state.tone}-emphasis`, state.items.filter((item) => !item.startsWith('Dropgate ')).join(' · '));
-                found.replaceChildren(element('div', 'fw-semibold', `${info.name || hostName(check.baseUrl)} · Dropgate ${check.serverVersion ?? info.version}`), how,
+                found.replaceChildren(element('div', 'fw-semibold', `${info.name || hostOf(check.baseUrl)} · Dropgate ${check.serverVersion ?? info.version}`), how,
                     ...(upload ? [element('div', 'small text-body-secondary', limitsTitle(upload))] : []),
                     ...(state.detail ? [element('div', 'small', state.detail)] : []),
                     element('div', 'server-address selectable', check.baseUrl),
@@ -2524,6 +2520,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                         showFound(check, Boolean(invite));
                         checked = value;
                         plain = plainHttpOf(check.baseUrl);
+                        foundAt = check.baseUrl;
                         go.textContent = invite ? 'Add and Sign In' : 'Add Server';
                         say(null);
                         setHelp(field.help, '');
@@ -2536,7 +2533,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (asked) {
                     dialog.close(false);
                     // An invite brings an account number, so it's asked about as any sign-in is, which covers saving the server too.
-                    if (!(await (invite ? askPlainSignIn() : askPlainHttp('Save Anyway')))) return;
+                    if (!(await (invite ? askPlainSignIn() : askPlainHttp(hostOf(foundAt), 'Save Anyway')))) return;
                 }
                 const before = new Set(saved.servers.map((server) => server.id));
                 const restore = asked ? () => {} : kit.ui.busy(go, 'Adding…');
@@ -2569,22 +2566,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                 openRows.add(answer.server.id);
                 takeList(answer);
                 dialog.close(answer.server.id);
-                if (before.has(answer.server.id)) kit.ui.toast(`${answer.server.name} is saved already.`, { type: 'info' });
+                if (before.has(answer.server.id)) kit.ui.toast(`${hostOf(answer.server.url)} is saved already.`, { type: 'info' });
             });
         }
 
         /** A server's name on its card, which must have one: its host, if its saved name is blank or gone. */
         function titleOf(server) {
-            return String(server.name || hostName(server.url));
-        }
-
-        /** An address's host, as the client reads it (one with no scheme is HTTPS): a server's name until it gives its own. */
-        function hostName(address) {
-            try {
-                return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `https://${address}`).host || address;
-            } catch {
-                return address;
-            }
+            return String(server.name || hostOf(server.url));
         }
 
         // --- Initial Settings Load ---
@@ -3351,7 +3339,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 : `${countOf(views.length, 'upload')} here ask for more than that.`;
             return kit.ui.confirm({
                 title: "Outside This Server's Limits",
-                body: `${hostName(server.url)} ${limitsSentence(upload)}. ${asks}`,
+                body: `${hostOf(server.url)} ${limitsSentence(upload)}. ${asks}`,
                 detail: views.length === 1
                     ? 'The server may have lowered its limits since this upload was added.'
                     : 'The server may have lowered its limits since these uploads were added.',
@@ -3531,7 +3519,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * @returns {{ body: HTMLElement[], read: () => object, fits: () => boolean, onChange: (listener: () => void) => void }}
          */
         function hostedOptions(views, servers) {
-            const allowing = servers.map((server) => ({ server, host: hostName(server.url), limits: limitsOf(uploadsOf(checkOf(server.id))) }));
+            const allowing = servers.map((server) => ({ server, host: hostOf(server.url), limits: limitsOf(uploadsOf(checkOf(server.id))) }));
             /** The server whose limit on this is tightest (0 is none). */
             const tightest = (of) => allowing.reduce((best, one) => ((one.limits[of] !== 0 && (best.limits[of] === 0 || one.limits[of] < best.limits[of])) ? one : best));
             const [first] = views;

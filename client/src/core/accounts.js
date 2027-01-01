@@ -230,7 +230,7 @@ class Accounts {
         await this.signIns.ready;
         const url = this.servers.get(id)?.url;
         const held = url ? this.signIns.get(url) : null;
-        if (!held) return { message: 'Your sign-in has ended.', code: 'AUTH_EXPIRED', ended: true };
+        if (!held) return { message: 'Your sign-in has expired.', code: 'AUTH_EXPIRED', ended: true };
         const answer = await this.ask(serverOf(url), action, { token: held.token, ...request });
         if (answer.message === undefined) {
             done(url, held.token, answer);
@@ -256,7 +256,7 @@ class Accounts {
     async rotate(id) {
         const { url } = this.servers.get(id);
         const held = this.signIns.get(url);
-        if (!held) return { message: 'Your sign-in has ended.', code: 'AUTH_EXPIRED', ended: true };
+        if (!held) return { message: 'Your sign-in has expired.', code: 'AUTH_EXPIRED', ended: true };
         const page = this.#page;
         const asked = this.ask(serverOf(url), 'rotate', { token: held.token });
         const key = url.toLowerCase();
