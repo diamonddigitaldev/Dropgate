@@ -42,7 +42,7 @@ const IPC = Object.freeze({
     TRANSFER_RETRY: 'transfer:retry',           // ({ id }) a failed or cancelled upload waits for the page's Upload once more
     TRANSFER_SET_OPTIONS: 'transfer:set-options', // ({ id, options }) Advanced Options on the page's own transfer waiting: an upload's { lifetime?, maxDownloads?, allowFallback?, files? } (the indexes it keeps) or { server } (a saved server's ID), a download's { files?, asZip? } (the indexes it saves, and whether as one ZIP); an upload's { mode } too: 'standard' (through the server) or 'direct' (device to device)
     TRANSFER_DELETE: 'transfer:delete',         // ({ id }) -> { message? }, a finished upload deleted from its server, with the manage token the transfer window holds
-    TRANSFER_ADD_DOWNLOAD: 'transfer:add-download', // ({ link }) -> { id }, a download that reads the link's list of files (no lease, nothing counted), then waits; main passes the link on and keeps none of it. A direct transfer's link waits at once, its sender's server asked nothing
+    TRANSFER_ADD_DOWNLOAD: 'transfer:add-download', // ({ link }) -> { id }, a download that reads the link's list of files (no lease, nothing counted), then waits; main passes the link on and keeps none of it. A direct transfer's link connects to its sender at once
     TRANSFER_CONNECT_CODE: 'transfer:connect-code', // ({ server, code }) -> { id } once the sender's files are offered: a download to accept (transfer:start) or decline; { message, code? } why not; or { cancelled: true }. One at a time: a new one cancels the last
     TRANSFER_CANCEL_CODE: 'transfer:cancel-code', // () stop connecting by code
     TRANSFER_DECLINE: 'transfer:decline',       // ({ id }) turn down the files a direct transfer's sender offers

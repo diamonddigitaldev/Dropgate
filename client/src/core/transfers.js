@@ -102,7 +102,7 @@ class Transfers {
      * A transfer, waiting to start: an upload, or a download reading its list of files.
      * An upload names the saved server it goes to (savedServer); where it goes
      * (server) is read from that as it starts, or a share's is given now.
-     * A direct download made from a link waits to connect; one made by a code
+     * A direct download made from a link is started as it's added; one made by a code
      * is made once its files are offered (offered), with the ID it connected by.
      * @param {{ id?: string, direct?: boolean, offered?: boolean, kind?: 'upload' | 'download', owner: number | null, share?: boolean, server?: object, savedServer?: object | null, files: object[], options: object | null, host?: string, saveTo?: object }} fields
      * @returns {any} the transfer, with its new ID

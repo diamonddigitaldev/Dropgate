@@ -95,6 +95,13 @@ test('one box takes a code as it is typed or pasted, and a link, and sends nothi
         await pasteInto(input, text);
         await expect(input).toHaveValue(shown);
     }
+    // An input method's text is put right once it's done, not before.
+    await input.fill('');
+    const session = await window.context().newCDPSession(window);
+    await session.send('Input.imeSetComposition', { text: 'kwtp 4821', selectionStart: 9, selectionEnd: 9 });
+    await expect(input).toHaveValue('kwtp 4821');
+    await session.send('Input.insertText', { text: 'kwtp 4821' });
+    await expect(input).toHaveValue('KWTP-4821');
     await input.fill('not a code');
     await window.keyboard.press('Enter');
     await expect(line(window)).toHaveText(NOT_ONE);
@@ -164,14 +171,17 @@ test('a code typed end to end brings the files, byte for byte; a wrong one makes
     const wrong = wrongly(code);
     desktop.secrets.addCode(wrong);
 
+    // With a space in it and a digit too many, then that one taken out: deleting changes nothing else.
     await box(window).click();
-    await box(window).pressSequentially(wrong.toLowerCase());
+    await window.keyboard.insertText(`${wrong.toLowerCase().replace('-', ' ')}9`);
+    await window.keyboard.press('Backspace');
+    await expect(box(window)).toHaveValue(wrong.toLowerCase().replace('-', ' '));
     await window.waitForTimeout(300);
     expect(rendezvous(server), 'connections, with a whole code in and not added').toBe(1);
     await window.keyboard.press('Enter');
     await expect(line(window)).toHaveText(MISMATCH, { timeout: 30_000 });
     await expect(box(window)).toHaveAttribute('aria-invalid', 'true');
-    await expect(box(window)).toHaveValue(wrong);
+    await expect(box(window)).toHaveValue(wrong.toLowerCase().replace('-', ' '));
     await expect(downloadCards(window)).toHaveCount(0);
     expect(await box(window).evaluate((el) => [document.activeElement === el, el.selectionStart, el.selectionEnd]), 'selected, to be typed over').toEqual([true, 0, 9]);
     await expect(cancelCode(window)).toBeHidden();
@@ -524,6 +534,26 @@ test('a receive says each of its steps, is paused by either side, and cancelled 
     } finally {
         big.remove();
     }
+});
+
+test('a download just added is brought into view, by a link or a code, with the focus left in the box', async ({ desktop, server, page }) => {
+    const { app, window } = await launched(desktop);
+    await (await app.app.browserWindow(window)).evaluate((w) => { w.unmaximize(); w.setSize(...w.getMinimumSize()); });
+    const nobody = `${server.baseUrl}/p2p#${'t'.repeat(43)}`;
+    desktop.secrets.addLink(nobody);
+    for (let n = 1; n <= 4; n++) {
+        await addLink(window, nobody);
+        await expect(downloadCards(window)).toHaveCount(n);
+    }
+    await expect(downloadCards(window).last()).toBeInViewport();
+    await window.locator('#download-area').evaluate((area) => { for (const el of [area, ...area.querySelectorAll('*')]) el.scrollTop = 0; });
+    await expect(downloadCards(window).last()).not.toBeInViewport();
+    const { code } = await sendDirectFromHomePage(page, [madeUpFile('Last é.bin', 20_000, 430)]);
+    await addCode(window, code);
+    await expect(downloadCards(window)).toHaveCount(5, { timeout: 30_000 });
+    await expect(downloadCards(window).last()).toContainText('The sender is waiting.');
+    await expect(downloadCards(window).last()).toBeInViewport();
+    await expect(box(window)).toBeFocused();
 });
 
 test('Download All accepts every offer, and only those', async ({ desktop, page, otherContext }) => {

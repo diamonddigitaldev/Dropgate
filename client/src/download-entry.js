@@ -18,6 +18,8 @@ const FROM_A_DIGIT = new RegExp(`^([${LETTER}]{4})[-\\s]*(\\d{1,4})$`, 'i');
 const START_OF_A_CODE = new RegExp(`^(?:[${LETTER}]{1,4}|[${LETTER}]{4}-?\\d{0,3})$`, 'i');
 // A code in text stands apart: no letter or digit against it, and no dash joining it to more of them (an upload's ID).
 const CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)([${LETTER}]{4})[-\\s]?(\\d{4})(?![A-Za-z0-9])(?!-[A-Za-z0-9])`, 'gi');
+/** A web address in text, with any punctuation after it. */
+const ADDRESS = /https?:\/\/[^\s<>]+/gi;
 
 const NOT_ONE = "That isn't a code or a Dropgate link.";
 const OLDER = "This app can't open links from older versions of Dropgate.";
@@ -63,13 +65,21 @@ export function canAdd(value) {
     return typed !== '' && !START_OF_A_CODE.test(typed);
 }
 
-/** What a paste puts in place of all that was in the box: a code, a link, or the one code in a message; or null, for a piece of text that goes in where the caret is. */
+/**
+ * What a paste puts in place of all that was in the box: a code, a link, or
+ * the one Dropgate link in a message, or else the one code; or null, for a
+ * piece of text that goes in where the caret is.
+ */
 export function pasted(text) {
     const trimmed = text.trim();
     const code = asCode(trimmed);
     if (code && CODE.test(code)) return code;
     if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
-    const found = new Set([...trimmed.matchAll(CODE_IN_TEXT)].map(([, letters, digits]) => `${letters}-${digits}`.toUpperCase()));
+    const addresses = trimmed.match(ADDRESS) ?? [];
+    const links = new Set(addresses.map((address) => address.replace(/[.,;:!?)\]}'"]+$/, '')).filter((address) => kindOf(address) !== null));
+    if (links.size > 0) return links.size === 1 ? [...links][0] : null;
+    // What looks like a code inside an address isn't one.
+    const found = new Set([...trimmed.replace(ADDRESS, ' ').matchAll(CODE_IN_TEXT)].map(([, letters, digits]) => `${letters}-${digits}`.toUpperCase()));
     return found.size === 1 ? [...found][0] : null;
 }
 
@@ -77,11 +87,12 @@ export function pasted(text) {
  * Bring the box to life.
  * @param {HTMLElement} root - #download-entry, in the page.
  * @param {object} does
- * @param {(link: string) => Promise<unknown>} does.addLink - Make a download of a link, or throw when it isn't one.
+ * @param {(link: string) => Promise<{ id: string }>} does.addLink - Make a download of a link, or throw when it isn't one.
  * @param {(server: string, code: string) => Promise<{ id: string } | { cancelled: true, by?: 'peer' } | { message: string }>} does.connect - Connect by a code: its download is main's to show.
  * @param {() => void} does.cancel - Stop connecting.
+ * @param {(id: string) => void} does.show - Bring a download just made into view: it's last in the list.
  */
-export function mountDownloadEntry(root, { addLink, connect, cancel }) {
+export function mountDownloadEntry(root, { addLink, connect, cancel, show }) {
     const part = (id) => root.querySelector(`#${id}`);
     const [input, server, add, stop, line] = ['entry-input', 'entry-server', 'entry-add', 'entry-cancel', 'entry-status'].map(part);
     const said = line.querySelector('.entry-status-text');
@@ -129,7 +140,9 @@ export function mountDownloadEntry(root, { addLink, connect, cancel }) {
 
     async function go() {
         if (going || !canAdd(input.value)) return;
-        const value = input.value.trim();
+        // A code as it's sent, whatever it was typed with between its halves.
+        const typed = input.value;
+        const value = asCode(typed) ?? typed.trim();
         const kind = kindOf(value);
         if (kind === null || kind === 'older') {
             settle({ message: kind === 'older' ? OLDER : NOT_ONE, error: true });
@@ -137,15 +150,15 @@ export function mountDownloadEntry(root, { addLink, connect, cancel }) {
         }
         if (kind !== 'code') {
             going = { code: false };
-            try {
-                await addLink(value);
-                // Something else typed meanwhile stays.
-                const same = input.value.trim() === value;
-                if (same) settle(undefined, { done: true });
-                else going = null;
-            } catch {
+            const made = await addLink(value).catch(() => null);
+            if (!made) {
                 settle({ message: NOT_ONE, error: true });
+                return;
             }
+            // Something else typed meanwhile stays.
+            if (input.value === typed) settle(undefined, { done: true });
+            else going = null;
+            show(made.id);
             return;
         }
         if (!server.value) {
@@ -159,8 +172,10 @@ export function mountDownloadEntry(root, { addLink, connect, cancel }) {
         // Add has given way to Cancel, which mustn't be what a second press of Enter does.
         if (focus) input.focus();
         const answer = await connect(server.value, value).catch((error) => ({ message: error?.message || "Couldn't connect to the other device." }));
-        if (answer.id) settle(undefined, { done: true });
-        else if (answer.cancelled) settle(answer.by === 'peer' ? { message: SENDER_CANCELLED, error: true } : undefined);
+        if (answer.id) {
+            settle(undefined, { done: true });
+            show(answer.id);
+        } else if (answer.cancelled) settle(answer.by === 'peer' ? { message: SENDER_CANCELLED, error: true } : undefined);
         else settle({ message: answer.message, error: true });
     }
 
@@ -170,15 +185,23 @@ export function mountDownloadEntry(root, { addLink, connect, cancel }) {
         paint();
     }
 
+    /** A code, or its start, put as people read it, with the caret where it was in it. */
+    function tidy() {
+        const code = asCode(input.value);
+        if (!code || code === input.value) return;
+        const before = input.value.slice(0, input.selectionStart ?? input.value.length).replace(/[\s-]/g, '').length;
+        const caret = before > 4 ? before + 1 : before;
+        input.value = code;
+        input.setSelectionRange(caret, caret);
+    }
+
     input.addEventListener('input', (event) => {
         // Deleting is always the field's own, and so is a keyboard's composition until it's done.
-        const code = event.isComposing || String(event.inputType ?? '').startsWith('delete') ? null : asCode(input.value);
-        if (code && code !== input.value) {
-            const before = input.value.slice(0, input.selectionStart ?? input.value.length).replace(/[\s-]/g, '').length;
-            const caret = before > 4 ? before + 1 : before;
-            input.value = code;
-            input.setSelectionRange(caret, caret);
-        }
+        if (!event.isComposing && !String(event.inputType ?? '').startsWith('delete')) tidy();
+        changed();
+    });
+    input.addEventListener('compositionend', () => {
+        tidy();
         changed();
     });
     input.addEventListener('paste', (event) => {

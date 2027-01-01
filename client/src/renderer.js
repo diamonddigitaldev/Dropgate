@@ -977,6 +977,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             addLink: (link) => api.addDownload(link),
             connect: (server, code) => api.connectByCode(server, code),
             cancel: () => api.cancelCode().catch(() => {}),
+            show: (id) => downloadsShown.get(id)?.card.element.scrollIntoView({ block: 'nearest' }),
         });
         /** The servers a code can be tried on, as they're saved now. */
         const refreshCodeServers = () => downloadEntry.servers((select, chosen) => {
