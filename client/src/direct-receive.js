@@ -133,6 +133,8 @@ export function mountCodeEntry(root, { connect, cancel, connected, onLink }) {
             input.value = code;
             input.dispatchEvent(new Event('input'));
         },
+        /** Whether a code is being tried: it has no card yet. */
+        connecting: () => going !== null,
         /** The saved servers changed: `fill(select, chosen)` lists them, with the one picked here chosen while it's saved, or the default. Shown only when there's a choice. */
         servers(fill) {
             fill(server, picked);

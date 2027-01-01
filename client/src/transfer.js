@@ -215,14 +215,9 @@ function countedFetch(input, init) {
     return request;
 }
 
-/** Someone else's files, for a card to list: named as they'd be saved together, so none reads as what it isn't (by a mark that turns the text after it round, say), or as another. */
+/** Someone else's files, for a card to list: each by its safe name, as it's saved, so none reads as what it isn't (by a mark that turns the text after it round, say). Two may be the same: they're numbered as they're saved, not here, where a long list of one name would hold up every transfer. */
 function filesToList(files) {
-    const names = new Set();
-    return files.map(({ name, size }) => {
-        const safe = filenames.unique(filenames.sanitize(name), (candidate) => names.has(candidate.toLowerCase()));
-        names.add(safe.toLowerCase());
-        return { name: safe, size };
-    });
+    return files.map(({ name, size }) => ({ name: filenames.sanitize(name), size }));
 }
 
 /** The clients whose server, as their check found it, takes uploads with no sign-in. */

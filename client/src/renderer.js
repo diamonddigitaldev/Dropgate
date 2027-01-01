@@ -3023,9 +3023,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             // A direct one holds its connection whatever its step, and can't be picked up where it was.
             const stopping = [...shown.values(), ...downloadsShown.values()].map(({ view }) => view)
                 .filter((view) => view.state === 'running' || (isDirect(view) && ['sharing', 'paused'].includes(view.state)));
-            const running = stopping.length;
+            // A code being tried is one too, with no card yet.
+            const connecting = codeEntry.connecting();
+            const running = stopping.length + (connecting ? 1 : 0);
             if (running > 0) {
-                const body = stopping.some(isDirect)
+                const body = connecting || stopping.some(isDirect)
                     ? `This stops ${countOf(running, 'transfer')}. Direct transfers need a new code or link to start again.`
                     : `This stops ${countOf(running, 'running transfer')}. Retry starts ${running === 1 ? 'it' : 'them'} again.`;
                 const ok = await kit.ui.confirm({

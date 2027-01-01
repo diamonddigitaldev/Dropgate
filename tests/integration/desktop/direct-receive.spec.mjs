@@ -16,7 +16,7 @@ import path from 'node:path';
 import { randomInt } from 'node:crypto';
 import { filenames } from '../../../client/src/dropgate-core.js';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
-import { addLink, addServer, cardButton, downloadCard, downloadCards, downloadStatus, expect, pickFolder, test, transfersIn } from '../helpers/desktop.mjs';
+import { STAND_IN, STAND_IN_ADDRESS, addLink, addServer, cardButton, downloadCard, downloadCards, downloadStatus, expect, pickFolder, test, transfersIn } from '../helpers/desktop.mjs';
 import { madeUpFile, readZip, sparseFile, summary } from '../helpers/files.mjs';
 import { nextCode, pasteInto, sendDirectFromHomePage } from '../helpers/webui.mjs';
 
@@ -178,11 +178,17 @@ test('connecting by a code can be cancelled, and with no server saved a code say
         const up = socket.connectToServer();
         up.onMessage((message) => { if (!deaf) socket.send(message); });
     });
-    const { code } = await sendDirectFromHomePage(page, [madeUpFile('Never comes é.bin', 20_000, 402)]);
-    deaf = true;
+    /** A new code for each try, as one try spends it. */
+    const nextCode = async () => {
+        deaf = false;
+        const { code } = await sendDirectFromHomePage(page, [madeUpFile('Never comes é.bin', 20_000, 402)]);
+        deaf = true;
+        return code;
+    };
+    const first = await nextCode();
     await desktop.setUp(window);
     await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
-    await pasteInto(boxes(window), code);
+    await pasteInto(boxes(window), first);
     await expect(line(window)).toHaveText('Connecting…');
     await expect(boxes(window)).toHaveAttribute('readonly', '');
     await cancelCode(window).click();
@@ -193,12 +199,25 @@ test('connecting by a code can be cancelled, and with no server saved a code say
     await expect(downloadCards(window)).toHaveCount(0);
 
     // The focus gone elsewhere meanwhile stays there as the try ends.
-    await pasteInto(boxes(window), code);
+    await pasteInto(boxes(window), await nextCode());
     await expect(line(window)).toHaveText('Connecting…');
     await window.locator('#link-input').click();
+    await expect(line(window), 'still connecting').toHaveText('Connecting…');
     await window.evaluate(() => window.electronAPI.cancelCode());
     await expect(cancelCode(window)).toBeHidden();
     await expect(window.locator('#link-input')).toBeFocused();
+
+    // Another adapter ends a try too, so it's asked about first.
+    await pasteInto(boxes(window), await nextCode());
+    await expect(line(window)).toHaveText('Connecting…');
+    await window.getByRole('button', { name: 'Settings', exact: true }).click();
+    await window.getByRole('tab', { name: 'Network' }).click();
+    await window.locator('#network-interface').selectOption({ label: `${STAND_IN} · ${STAND_IN_ADDRESS}` });
+    const question = window.getByRole('alertdialog', { name: 'Change the Network Interface?' });
+    await expect(question).toContainText('This stops 1 transfer. Direct transfers need a new code or link to start again.');
+    await question.getByRole('button', { name: 'Change and Stop' }).click();
+    await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
+    await expect(line(window)).toHaveText('The network interface changed.');
 });
 
 test('just opened, with its default server not answering yet, a link is added and a code connects on another saved server', async ({ desktop, server, page }) => {
@@ -231,12 +250,17 @@ test('just opened, with its default server not answering yet, a link is added an
 
         const { code, link } = await sendDirectFromHomePage(page, [madeUpFile('Early é.bin', 20_000, 425)]);
         silent = true;
-        const window = await (await desktop.launch()).window();
+        // The window as soon as it's open: window() waits until it has set itself up, which that check holds up.
+        const { app: again } = await desktop.launch();
+        const isMain = (one) => one.url().endsWith('/index.html');
+        await expect.poll(() => again.windows().some(isMain)).toBe(true);
+        const window = again.windows().find(isMain);
         await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
+        await serverOf(window).selectOption({ index: 1 });
         await addLink(window, link);
         await expect(downloadStatus(window)).toHaveText('Ready to Connect');
-        await serverOf(window).selectOption({ index: 1 });
-        expect([asked, givenUp], 'checks of the default, and those the app has given up on').toEqual([1, 0]);
+        await expect.poll(() => asked).toBe(1);
+        expect(givenUp, 'whether the app has given up on the default').toBe(0);
 
         await pasteInto(boxes(window), code);
         await expect(downloadStatus(window)).toHaveText('The sender is waiting.', { timeout: 30_000 });
