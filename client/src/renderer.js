@@ -251,7 +251,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          */
         function blockedOf(view) {
             const server = savedById(view.server?.id);
-            if (!server) return 'No Server Yet';
+            if (!server) return 'No Servers Configured';
             const check = checkOf(server.id);
             if ((view.mode !== 'direct' && view.options?.allowFallback) || !check?.ok) return null;
             const { compatible, message } = compatibilityOf(server, check, view.mode);
@@ -1434,7 +1434,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Every row, in the list's order, with the count above them; a removed server's row goes. */
         function renderServers() {
-            $('servers-count').textContent = saved.servers.length > 0 ? countOf(saved.servers.length, 'server') : 'No servers yet';
+            $('servers-count').textContent = saved.servers.length > 0 ? countOf(saved.servers.length, 'server') : 'No servers configured';
             for (const [id, row] of rows) {
                 if (!saved.servers.some((server) => server.id === id)) {
                     row.element.remove();

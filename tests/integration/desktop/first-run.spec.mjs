@@ -33,7 +33,7 @@ async function addUploads(desktop, window, names) {
     }
 }
 
-test('with no server, Upload says to add one; an upload waits with no To, says No Server Yet, and neither Upload nor Upload All can start it; Add Server there adds one, and they go', async ({ desktop }) => {
+test('with no server, Upload says to add one; an upload waits with no To, says No Servers Configured, and neither Upload nor Upload All can start it; Add Server there adds one, and they go', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await expect(firstRun(window)).toBeVisible();
@@ -42,7 +42,7 @@ test('with no server, Upload says to add one; an upload waits with no To, says N
     await addUploads(desktop, window, ['First run.bin', 'First run two.bin']);
     const card = named(window, 'First run.bin');
     await expect(card.locator('.kit-card-route')).toBeHidden();
-    await expect(card.locator('.kit-card-status')).toHaveText('No Server Yet');
+    await expect(card.locator('.kit-card-status')).toHaveText('No Servers Configured');
     await expect(card.locator('.kit-card-status')).toHaveClass(/\bkit-tone-warning\b/);
     await expect(cardButton(card, 'Upload')).toBeVisible();
     await expect(cardButton(card, 'Upload')).toBeDisabled();

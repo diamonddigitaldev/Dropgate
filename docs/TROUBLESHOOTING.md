@@ -194,8 +194,8 @@ If clients see “Too many requests”:
 **A server's row says "Not Checked"**
 - As the app starts it checks only the default server, so the others aren't asked anything until they're used: an upload moved to one, starting on it, or falling back to it, checks it ([at launch only the default server is asked anything…](../tests/integration/desktop/upload-servers.spec.mjs), [an upload its server refuses before any byte is sent moves to the next server below, checked only then…](../tests/integration/desktop/fallback.spec.mjs)). Choose **Test** to check one: its limits then show, and its settings for new uploads can be changed ([a row looks as the mockup…](../tests/integration/desktop/servers.spec.mjs)).
 
-**An upload says "No Server Yet", or "Can't Upload: …", and its Upload is greyed out**
-- **No Server Yet**: no server is saved. Choose **Add Server** at the top of **Upload**, or add one in **Settings**, under **Servers**, and every upload waiting takes it.
+**An upload says "No Servers Configured", or "Can't Upload: …", and its Upload is greyed out**
+- **No Servers Configured**: no server is saved. Choose **Add Server** at the top of **Upload**, or add one in **Settings**, under **Servers**, and every upload waiting takes it.
 - **Can't Upload: …**: its server's last check says it never takes uploads, for the reason given. Move it to another server with its **To**, or turn on **Allow Fallback** for it (its **Advanced Options**, or its server's row for new uploads), and it moves on. A server that couldn't be reached, or hasn't been checked yet, leaves **Upload** on: it checks the server again ([on a server whose check says it takes no uploads…](../tests/integration/desktop/first-run.spec.mjs)).
 
 **A server's row says "Update Needed" or "Uploads Off"**
