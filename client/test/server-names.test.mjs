@@ -102,6 +102,7 @@ test("nothing in a name moves the address after it, or pushes it far away", () =
     }
     assert.deepEqual(labels(['\u200b', 'http://files.example.com'], ['', 'https://files.example.com']), ['http://files.example.com', 'https://files.example.com'], 'nothing to see, at one host');
     assert.deepEqual(labels(['Share\tSpace', FILES]), ['Share Space'], 'a tab is a blank');
+    assert.deepEqual(labels(['A \u0600123', FILES]), ['A \u0600123'], 'a sign that shows is kept');
     assert.deepEqual(labels(['\u202E\u200b', FILES]), ['files.example.com:8443'], 'a name with nothing to see');
     assert.deepEqual(labels(['👩‍💻 Files', FILES]), ['👩‍💻 Files'], 'an emoji of several characters is whole');
 });

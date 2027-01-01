@@ -26,7 +26,7 @@ function parsed(url) {
 
 /** A name as it's shown: what can't be seen but moves the text around it is left out, and a run of blanks of any kind is one space, so what follows stays beside it. */
 const shown = (name) => String(name ?? '').replace(/(?!\s)[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
-    .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]*/gu, ' ').trim();
+    .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u2800\p{Default_Ignorable_Code_Point}]*/gu, ' ').trim();
 
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
 const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
