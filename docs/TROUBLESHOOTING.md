@@ -245,9 +245,15 @@ If clients see “Too many requests”:
 **"Couldn't open the folder: It was moved or deleted."**
 - **Open Folder** opens the folder a link to several files was saved in, and it isn't where it was. The files are wherever it was moved to.
 
+**A direct transfer's code doesn't connect**
+- **"That code didn't match. Ask the sender for the new one."** One try uses a code up, right or wrong, and the sender's device shows a new one.
+- With more than one server saved, the code is tried only on the one chosen under **Server**. Choose the sender's, or ask for the link, which names its server.
+- **"Add a server in Settings › Servers to use a code."** No server is saved yet. The sender's link works without one.
+- **"Direct transfers can't use a chosen network adapter. Change it in Settings › Network."** Choose **Any interface** there.
+
 **A pasted link isn't taken**
 - **Download** takes a link to an upload, `https://<server>/<id>`, with `#` and its key after it when it's encrypted.
-- **"Only links to uploads work here for now."** A direct transfer's code, with its dash or without, or its link (`/p2p#<key>`): open it in your browser instead, on the server's Web UI.
+- It takes a direct transfer's link too, `https://<server>/p2p#<key>`, and a code pasted there goes to the boxes above it.
 - **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=` (or `%3D`, as some chat apps write it). Ask its sender to update and send the files again.
 - **"That isn't a Dropgate link."** Anything else, such as a link with a query, or one to a page that isn't an upload's.
 

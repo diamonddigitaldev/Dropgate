@@ -66,8 +66,10 @@
 //
 // An upload goes to its server, or straight to another device, as its Upload
 // Mode says: a direct one shows its code and its link while it waits for
-// someone to connect (direct-send.js).
+// someone to connect (direct-send.js). One is received on Download, by its code
+// or its link (direct-receive.js).
 
+import { mountCodeEntry, offeredFiles, receiveStatus } from './direct-receive.js';
 import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
 import { showQrCode, startInView } from './links.js';
 import { hostOf, serverLabel } from './server-names.js';
@@ -356,9 +358,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         /** A reason after a colon starts with a capital. */
         const sentence = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
+        /** Whether a transfer goes straight to or from the other device: an upload's Upload Mode says so, and a download itself. */
+        const isDirect = (view) => view.mode === 'direct' || view.direct === true;
+
         /** Whether a transfer running has lost its server, or a direct one the other device, which is waited for until its deadline. */
         const reconnecting = (view) => typeof view.deadline === 'number'
-            && (view.mode === 'direct' ? view.status === 'reconnecting' && ['running', 'paused'].includes(view.state) : view.state === 'running' && view.reconnecting);
+            && (isDirect(view) ? view.status === 'reconnecting' && ['running', 'paused'].includes(view.state) : view.state === 'running' && view.reconnecting);
 
         /** Whether an upload is part-way through its files, a piece sent again included. */
         const partWay = (view) => (view.mode === 'direct' || ['chunk', 'retry-wait', 'retry'].includes(view.phase)) && typeof view.percent === 'number';
@@ -551,7 +556,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         function settled(view, { kind, answered }) {
             if (!['running', 'paused'].includes(view.state)) return true;
             // A direct one stays paused while the other device holds it: what's asked here is whether this one does.
-            if (view.mode === 'direct') return heldHere(view) === (kind === 'pause') || answered;
+            if (isDirect(view)) return heldHere(view) === (kind === 'pause') || answered;
             if (kind === 'pause') return view.state === 'paused' || (answered && view.canPause);
             return (view.state === 'running' && view.status !== 'paused') || (answered && view.state === 'paused');
         }
@@ -770,6 +775,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     asking.delete(id);
                     grid.remove(entry.card);
                 }
+                declined.delete(id);
                 const download = downloadsShown.get(id);
                 if (download) {
                     downloadsShown.delete(id);
@@ -827,6 +833,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Download starts it; once it's saved, Show in Folder shows it in its
         // folder (Open Folder opens a bundle's own), and nothing received is
         // ever opened.
+        //
+        // A direct transfer's code is typed into the boxes over the link box,
+        // and its eighth character connects to the sender, on the server beside
+        // them: its download comes with the files offered. Its link, in the link
+        // box, makes a download that waits for Connect. All its files are saved
+        // or none: Download or Decline.
 
         /**
          * Each download drawn, by the ID main made: what main last said of it, its card and its Save to select.
@@ -906,12 +918,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             for (const entry of downloadsShown.values()) fillFolders(entry.select, entry.view.saveTo?.folder ?? 'default');
         }
 
+        /** Whether a direct one is connecting, or its files are offered: nothing of it is accepted yet. */
+        const connecting = (view) => view.direct === true && view.state === 'sharing';
+        /** Whether it waits for its own blue button: a link's Connect, or Download. */
+        const downloadReady = (view) => view.state === 'waiting' || (connecting(view) && view.offered);
         /** Whether a download's Save to can change: it hasn't started. */
-        const saveable = (view) => Boolean(view) && ['reading', 'waiting'].includes(view.state);
-        /** Whether its files and Save as one ZIP can be chosen: a bundle's, waiting. */
-        const choosable = (view) => Boolean(view) && view.state === 'waiting' && view.files.length > 1;
+        const saveable = (view) => Boolean(view) && (['reading', 'waiting'].includes(view.state) || connecting(view));
+        /** Whether its files (a direct one saves them all) and Save as one ZIP can be chosen: a bundle's, waiting. A direct one may turn out to be one, until its files are offered. */
+        const choosable = (view) => Boolean(view) && (view.state === 'waiting' || connecting(view)) && (view.files.length > 1 || (view.direct && (view.files.length === 0 || view.asZip)));
         /** Whether it can go: reading, waiting, or ended. One going is cancelled first. */
-        const downloadRemovable = (view) => Boolean(view) && (saveable(view) || ENDED.includes(view.state));
+        const downloadRemovable = (view) => Boolean(view) && (['reading', 'waiting'].includes(view.state) || ENDED.includes(view.state));
+        /** The direct ones whose files were declined here. */
+        const declined = new Set();
 
         const saveAllTo = element('select', 'form-select form-select-sm');
         let saveAllWas = 'default';
@@ -941,7 +959,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         $('download-bulk').append(downloadBulk.element);
 
         const downloadActions = kit.ui.actionBar({
-            run: { label: 'Download All', onClick: () => startDownloads(downloadScope().filter(({ view }) => view.state === 'waiting').map(({ view }) => view)) },
+            run: { label: 'Download All', onClick: () => startDownloads(downloadScope().map(({ view }) => view).filter(downloadReady)) },
             // Each download has its own Cancel, so the bar never swaps to its abort.
             abort: { onClick: () => {} },
             clear: { label: 'Clear Finished', onClick: () => removeDownloads([...downloadsShown.values()].filter(({ view }) => ENDED.includes(view.state))) },
@@ -956,12 +974,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             removeDownloads(downloadScope());
         }, { view: 'download' });
 
-        /** A link's shape, as the page can tell it: an upload's, a direct transfer's or a code, one an older Dropgate made, or none. */
+        /** A link's shape, as the page can tell it: an upload's, a direct transfer's, its code, one an older Dropgate made, or none. */
         function linkKind(value) {
             // Dropgate 3's direct transfer has its code in the path, and its bundle's page is /b/<id>. The server takes
             // anything there for one. Today's direct link is /p2p, with its key after the #.
             if (/^https?:\/\/[^/\s?#@]+\/(?:p2p|b)\/[^/\s?#]+\/?(?:[?#].*)?$/i.test(value)) return 'older';
-            if (/^[a-z]{4}-?\d{4}$/i.test(value) || /^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
+            if (/^[a-hj-np-z]{4}-?\d{4}$/i.test(value)) return 'code';
+            if (/^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
             const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
             if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';
             // A Dropgate 3 file's key is standard base64 (44 characters), whose = and / a chat app may have percent-encoded.
@@ -976,20 +995,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             return null;
         }
 
-        /** Add the link in the box: a download, or a toast saying why not. The box is emptied once it's handed over. */
+        /** Add the link in the box: a download, or a toast saying why not. The box is emptied once it's handed over. A code goes to its own boxes. */
         async function addLink() {
             const value = linkInput.value.trim();
             if (!value) return;
             const kind = linkKind(value);
-            if (kind === 'direct') {
-                kit.ui.toast('Only links to uploads work here for now.', { type: 'info' });
+            if (kind === 'code') {
+                linkInput.value = '';
+                codeEntry.take(value);
                 return;
             }
             if (kind === 'older') {
                 kit.ui.toast("This app can't open links from older versions of Dropgate.", { type: 'warning' });
                 return;
             }
-            if (kind !== 'hosted') {
+            if (kind === null) {
                 kit.ui.toast("That isn't a Dropgate link.", { type: 'danger' });
                 return;
             }
@@ -1004,19 +1024,51 @@ document.addEventListener('DOMContentLoaded', async () => {
         linkInput.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') addLink();
         });
+        linkInput.addEventListener('paste', (event) => {
+            const code = event.clipboardData?.getData('text/plain').trim() ?? '';
+            if (linkKind(code) !== 'code') return;
+            event.preventDefault();
+            codeEntry.take(code);
+        });
+
+        const codeEntry = mountCodeEntry($('code-entry'), {
+            connect: (server, code) => api.connectByCode(server, code),
+            cancel: () => api.cancelCode().catch(() => {}),
+            // Its card is next: Tab goes to its Download, unless the focus has gone elsewhere since.
+            connected: (id, here) => {
+                const entry = downloadsShown.get(id);
+                if (here) focusCard(entry);
+                entry?.card.element.scrollIntoView({ block: 'nearest' });
+            },
+            onLink: (link) => {
+                linkInput.value = link;
+                addLink();
+            },
+        });
+        /** The servers a code can be tried on, as they're saved now. */
+        const refreshCodeServers = () => codeEntry.servers((select, chosen) => {
+            const made = element('select');
+            fillServers(made, chosen);
+            const { value } = made;
+            // Left as it is while nothing it says has changed: it may be open.
+            if (made.innerHTML !== select.innerHTML) select.replaceChildren(...made.options);
+            select.value = value;
+        });
+        refreshCodeServers();
 
         /** A download's name on its card: its file's, or how many files; while its list is read, that. */
         function downloadName(view) {
             if (view.state === 'reading') return 'Reading the link…';
-            if (view.files.length === 0) return `Link from ${view.host}`;
+            if (view.files.length === 0) return view.direct ? 'Direct Transfer' : `Link from ${view.host}`;
             return view.files.length === 1 ? view.files[0].name : countOf(view.files.length, 'file');
         }
 
-        /** Its meta line: the size, and with several files the first's name and how many more; its server; whether it's encrypted. */
+        /** Its meta line: the size, and with several files the first's name and how many more; and an upload's server, and whether it's encrypted. */
         function downloadMeta(view) {
-            if (view.files.length === 0) return view.host;
+            if (view.files.length === 0) return view.direct ? `From ${view.host}` : view.host;
             const total = view.files.reduce((sum, file) => sum + file.size, 0);
             const more = view.files.length > 1 ? ` · ${view.files[0].name} and ${view.files.length - 1} more` : '';
+            if (view.direct) return `${formatBytes(total)}${more}`;
             return `${formatBytes(total)}${more} · ${view.host}${view.encrypted ? ' · Encrypted' : ''}`;
         }
 
@@ -1025,6 +1077,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * not all, and whether as one ZIP ("3 of 8 Files · As One ZIP"), or nothing.
          */
         function downloadSettings(view) {
+            if (view.direct) return view.asZip ? 'As One ZIP' : undefined;
             if (view.files.length < 2) return undefined;
             const parts = [];
             if (view.chosen) parts.push(`${view.chosen.length} of ${view.files.length} Files`);
@@ -1041,6 +1094,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Its status line. */
         function downloadStatus(view) {
+            if (view.direct && view.state !== 'done') return receiveStatus(view, { timeLeft: formatTimeLeft, timeAt: formatDeadline, declinedHere: declined.has(view.id) });
             switch (view.state) {
                 case 'reading': return { text: 'Reading Files…', tone: 'running' };
                 case 'waiting': return { text: 'Ready', tone: 'ready' };
@@ -1069,8 +1123,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         function downloadButtons(view) {
             const { id } = view;
             const cancel = { label: 'Cancel', variant: 'outline-danger', onClick: () => api.cancelTransfer(id).catch(() => {}) };
+            if (view.direct && ['running', 'paused'].includes(view.state)) return directActionsOf(view);
             switch (view.state) {
-                case 'waiting': return [{ label: 'Download', variant: 'primary', onClick: () => startDownloads([view]) }];
+                case 'sharing': return !view.offered ? [cancel] : [
+                    { label: 'Download', variant: 'primary', onClick: () => startDownloads([view]) },
+                    { label: 'Decline', variant: 'outline-danger', onClick: () => { declined.add(id); api.declineTransfer(id).catch(() => {}); } },
+                ];
+                case 'waiting': return [{ label: view.direct ? 'Connect' : 'Download', variant: 'primary', onClick: () => startDownloads([view]) }];
                 case 'running': {
                     // Saving, it's finishing: nothing to pause, and too late to cancel.
                     if (view.status === 'completing') return [];
@@ -1090,7 +1149,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }] : [];
                 case 'failed':
                 case 'cancelled':
-                    return view.files.length > 0 ? [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }] : [];
+                    // A direct link works once: it can be tried again only if its sender's files were never offered.
+                    return view.direct === (view.files.length === 0) ? [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }] : [];
                 default: return [];
             }
         }
@@ -1107,13 +1167,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     was = await changeSaveTo(select, () => [downloadsShown.get(view.id)?.view], was);
                 });
                 const card = kit.ui.card({
-                    icon: 'download',
+                    icon: view.direct ? 'sync_alt' : 'download',
                     name: downloadName(view),
                     onConfigure: () => openDownloadOptions([downloadsShown.get(view.id)?.view]),
                     onRemove: () => removeDownloads([downloadsShown.get(view.id)]),
                     route: { label: 'Save to', control: select },
                 });
-                entry = { view, card, select };
+                entry = { view, card, select, offer: null };
                 downloadsShown.set(view.id, entry);
                 downloadIdOf.set(card, view.id);
                 downloadGrid.add(card);
@@ -1122,19 +1182,26 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (settling.has(view.id) && settled(view, settling.get(view.id))) settling.delete(view.id);
             if (document.activeElement !== entry.select) fillFolders(entry.select, view.saveTo?.folder ?? 'default');
             const bar = ['running', 'paused'].includes(view.state);
+            const offering = connecting(view) && view.files.length > 1;
+            if (offering) entry.offer ??= offeredFiles(view.files, formatBytes);
+            const percent = view.status === 'completing' ? null : view.status === 'finalising' ? 100 : view.percent ?? null;
+            const focused = document.activeElement;
+            const onCard = entry.card.element.contains(focused);
             entry.card.update({
                 name: downloadName(view),
                 meta: downloadMeta(view),
                 settings: downloadSettings(view),
                 status: downloadStatus(view),
-                ...(bar ? { percent: view.status === 'completing' ? null : view.percent ?? null, paused: view.state === 'paused' } : {}),
-                rows: speedRows(entry),
+                ...(bar ? { percent, paused: view.state === 'paused' } : {}),
+                rows: offering ? [entry.offer] : speedRows(entry),
                 actions: downloadButtons(view),
-                // Save to, while its list is read and it waits; hidden until there's a file to save.
-                ...(view.files.length === 0 ? { route: false } : {}),
+                // Save to, while its list is read and it waits; hidden until there's a file to save, or a direct one to come.
+                ...(view.files.length === 0 && !(view.direct && saveable(view)) ? { route: false } : {}),
                 locked: !saveable(view),
                 canRemove: downloadRemovable(view),
             });
+            // A direct one's button pressed gives way to the next step's: the card keeps the focus.
+            if (view.direct && onCard && !focused.isConnected) focusCard(entry);
             drawDownloadBars();
         }
 
@@ -1161,10 +1228,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             $('download-grid').hidden = views.length === 0;
             const count = (state) => views.filter((view) => view.state === state).length;
             const running = views.filter((view) => view.state === 'running');
-            const parts = [[running.length, 'Running'], [count('paused'), 'Paused'], [count('queued'), 'Queued'], [count('waiting'), 'Ready']]
+            const ready = views.filter(downloadReady).length;
+            const parts = [[running.length, 'Running'], [count('sharing') + count('waiting') - ready, 'Connecting'], [count('paused'), 'Paused'], [count('queued'), 'Queued'], [ready, 'Ready']]
                 .filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`);
             const percents = running.map((view) => view.percent).filter((percent) => typeof percent === 'number');
-            const going = downloadScope().filter(({ view }) => view.state === 'waiting').length;
+            const going = downloadScope().filter(({ view }) => downloadReady(view)).length;
             downloadActions.update({
                 summary: views.length > 0 ? countOf(views.length, 'Download') : '',
                 detail: parts.join(' · '),
@@ -1182,13 +1250,14 @@ document.addEventListener('DOMContentLoaded', async () => {
          * Advanced Options on downloads waiting. For a bundle (its card's): its
          * files, each ticked to download or not (at least one), and Save as
          * one ZIP. For several (Bulk Edit, those selected): Save as one ZIP,
-         * for each bundle among them. A single file has nothing more to
+         * for each bundle among them. A direct one has only Save as one ZIP, as
+         * all its files are saved or none. A single file has nothing more to
          * choose: where it's saved is its Save to. Apply sets them on main's
          * download; Cancel leaves it as it was.
          * @param {any[]} views
          */
         function openDownloadOptions(views) {
-            const waiting = views.filter((view) => view?.state === 'waiting');
+            const waiting = views.filter((view) => view && (view.state === 'waiting' || connecting(view)));
             if (waiting.length === 0) return;
             const bundles = waiting.filter(choosable);
             const many = waiting.length > 1;
@@ -1204,15 +1273,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             // The files of one bundle: each ticked to download, or not.
             const [first] = bundles;
+            const picking = !many && !first.direct;
             const chosen = new Set(first.chosen ?? first.files.map((_, index) => index));
             const filesHelp = element('div', 'form-text reserved');
             filesHelp.id = 'options-download-files-help';
             let apply = null;
             const check = () => {
-                filesHelp.textContent = !many && chosen.size === 0 ? 'Choose at least one file to download.' : '';
-                if (apply) apply.disabled = !many && chosen.size === 0;
+                filesHelp.textContent = picking && chosen.size === 0 ? 'Choose at least one file to download.' : '';
+                if (apply) apply.disabled = picking && chosen.size === 0;
             };
-            if (!many) {
+            if (picking) {
                 const list = element('div', 'options-files');
                 list.setAttribute('role', 'group');
                 list.setAttribute('aria-label', 'Files to download');
@@ -1256,7 +1326,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const files = [...chosen].sort((a, b) => a - b);
                 let refused = 0;
                 for (const view of bundles) {
-                    await api.setTransferOptions(view.id, many ? { asZip } : { files, asZip }).catch(() => { refused++; });
+                    await api.setTransferOptions(view.id, picking ? { files, asZip } : { asZip }).catch(() => { refused++; });
                 }
                 if (refused > 0) {
                     kit.ui.toast(many ? 'Some of those downloads have started, so their options stay as they were.' : 'That download has started, so its options stay as they were.', { type: 'warning' });
@@ -3752,6 +3822,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          */
         function refreshServer() {
             fillServers(bulkTarget, bulkTarget.value || null);
+            refreshCodeServers();
             for (const entry of shown.values()) draw(entry.view);
             drawBars();
         }

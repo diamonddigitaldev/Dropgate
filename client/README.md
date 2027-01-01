@@ -42,7 +42,7 @@ Drop your files, hit **Upload** and share the link, or send them straight to the
 
 * **Several at Once** - Up to 3 uploads and downloads run at once (up to 6, if you choose) and the rest wait their turn. They keep going in the tray when you close the window.
 
-* **Direct Transfer** - Send files straight to the other device with a code or a link. They aren't stored on the server.
+* **Direct Transfer** - Send and receive files straight between two devices with a code or a link. They aren't stored on the server.
 
 * **Pause and Resume** - Pause an upload or a download and pick it up where it stopped, for as long as the server keeps it.
 
@@ -124,7 +124,7 @@ Files opened with the app (**Open with**, files dropped on its icon, or opened w
 
 ### Downloading
 
-1. **Paste a Dropgate link** into the box on **Download**, and choose **Add** (or press **Enter**). The app reads the upload's list of files first, which counts as no download, and shows its name and size (or how many files it has), waiting, **Ready**. A direct transfer's code or link isn't taken yet: the desktop app gets direct transfers later.
+1. **Paste a Dropgate link** into the box on **Download**, and choose **Add** (or press **Enter**). The app reads the upload's list of files first, which counts as no download, and shows its name and size (or how many files it has), waiting, **Ready**. A direct transfer's code goes in the boxes above it: see [Direct Transfer (P2P)](#direct-transfer-p2p).
 2. **Save to** on it says where it's saved: the folder in **Settings**, under **Transfers** (your system's Downloads folder unless you've chosen another), or **Choose Folder…** to pick one for it. **Save all to**, on the bar above, sets it for every download waiting, or those selected.
 3. **Hit Download** on it, or **Download All** (**Download 2 Selected** with some selected). The file is decrypted on your device as it comes, and its status line says **Saving…** as it's put in place, then where it was saved.
 
@@ -246,7 +246,9 @@ Nothing of what a check finds (an External IP, its country, its ISP) is written 
 
 ## Direct Transfer (P2P)
 
-On a server with **Direct Transfer (P2P)** enabled, the desktop app can send files straight to the other device. The server only helps the two find each other ([PRIVACY](../docs/PRIVACY.md#-direct-transfers)).
+On a server with **Direct Transfer (P2P)** enabled, the desktop app can send files straight to the other device, and receive them. The server only helps the two find each other ([PRIVACY](../docs/PRIVACY.md#-direct-transfers)).
+
+### Sending Directly
 
 1. **Choose Direct Transfer** from the **Upload Mode** menu beside an upload's **To**, or in **Bulk Edit** for several. **Standard** uploads to the server, as before.
 2. **Hit Start Transfer**, or **Upload All**, which starts each upload in its own mode. A server with accounts asks you to sign in, as for an upload.
@@ -258,7 +260,17 @@ On a server with **Direct Transfer (P2P)** enabled, the desktop app can send fil
 * **Retry** gives a new code and a new link.
 * **It can't be held to a chosen network adapter:** with one chosen under **Settings**, in **Network**, a direct transfer won't start.
 
-The app can't receive a direct transfer yet: **Download** takes links to uploads, and says so when it's given a direct transfer's code or link. Open those in your browser.
+### Receiving Directly
+
+1. **Type the sender's code** into the boxes on **Download**, or paste it. It connects at its eighth character. With more than one server saved, choose the sender's under **Server** first: a code only works on its own server, and only once. If it's wrong, ask the sender for the new one.
+2. **Or paste the sender's link** into the **Link** box, choose **Add**, then hit **Connect**. Its server needn't be saved. Nothing is asked of it until you connect.
+3. **Check the files.** Their names and sizes are listed before anything is saved. Until you hit **Download**, you can change **Save to**, or choose **Save as one ZIP** in **Advanced Options**. You get all the files or none.
+4. **Hit Download,** or **Decline**. An offer ends after 10 minutes.
+
+* **Several files** go into a new folder of their own, under names made safe, as a download's do.
+* **Either device can pause.** Cancelling deletes what has arrived.
+* **Receiving never asks you to sign in.**
+* **Retry** shows only where a link failed before its files were listed. After that, ask the sender for a new one.
 
 
 ## Development
@@ -318,6 +330,7 @@ These tests read the app's source rather than launching it, so they don't need a
 * **Window security.** Every window the app makes itself, the transfer window, keeps `contextIsolation` on, `nodeIntegration` off and the sandbox on, as the main window (electron-kit's) does; Share with Dropgate makes none. The main window's page has a CSP too: only its own scripts, styles, fonts and images, and no request at all; nothing in it is inline.
 * **Several at once.** The main process's registry runs 3 transfers at once (or as many as **Transfers at once** says), uploads and downloads together, queues the rest in the order added and starts them as places free, gives a paused one no place (resumed with none free, it waits as queued; while its resume is asked of the server, it keeps its place), answers Restart Now's question while any runs, is paused or is queued, and starts nothing once the app is quitting. One that has ended keeps its link or its reason until it's removed, and takes no place. The window gets each transfer's names and sizes, never a path: a change of state at once, and progress at most 4 times a second.
 * **Upload Mode, and a direct send's card** ([`test/upload-mode.test.mjs`](test/upload-mode.test.mjs)). When a server's check switches an upload's mode, and when it doesn't; the words for each step of a direct send; and its code and link, gone from the page once someone connects.
+* **A direct receive's card, and the code boxes** ([`test/direct-receive.test.mjs`](test/direct-receive.test.mjs)). The words for each step of a direct receive; the files offered, listed by name and size; and the code boxes, the same as the web pages' (their script, their styles and their markup). When the web pages' change, copy [`code-input.js`](../server/public/js/code-input.js) to `src/` and [`code-input.css`](../server/public/css/code-input.css) to `src/styles/`.
 * **Direct transfers, under the window.** A direct transfer is in no place while it waits for the other device, and isn't queued; accepted, it runs even with every place taken, and counts in them; paused, it gives its place up; resumed on either device, it runs at once ([`test/transfers.test.mjs`](test/transfers.test.mjs)). Its link and code come from the transfer window in a message of their own, never with its progress, and are gone the moment a recipient is accepted; every message of one is checked both ways, and a direct one's is refused for a transfer through a server, and the reverse ([`test/channels.test.mjs`](test/channels.test.mjs)).
 * **The transfer window's page** ([`test/transfer-page.test.mjs`](test/transfer-page.test.mjs)). The page's own script, on a stand-in for core: a transfer of any kind cancelled at any step from the moment the page hears of it ends cancelled, once, with nothing left going in core; and quitting tells a direct transfer's other device that the app closed, whatever its step.
 * **When the transfer window and the file service run.** On a stand-in Electron with its clock mocked: the transfer window closes 30 seconds after its last work ends, and not while any runs or it holds a finished upload's manage token (which it forgets as its upload is removed or deleted, or the app quits), and the file service with it; the transfer window gets its port to the file service once its page is ready, before any upload's work, and each upload's grants are revoked as it ends; quitting asks the transfer window to cancel everything, and waits 5 seconds for it at most.

@@ -84,6 +84,7 @@ textarea,
 .upload-view > #action-bar,
 .upload-view > #download-bulk,
 .upload-view > #download-action-bar,
+.upload-view > .code-entry,
 .upload-view > .link-entry {
     flex-shrink: 0;
 }
@@ -126,9 +127,68 @@ textarea,
     display: none;
 }
 
-/* Download's link box: the link, Add, and its help line, over the cards. */
+/* Download's code boxes and, under them, its link box: the link, Add, and its
+   help line, over the cards. */
+.code-top .form-label,
 .link-entry .form-label {
     margin-bottom: 0.25rem;
+}
+
+/* The web pages' code boxes (styles/code-input.css), smaller and to the left,
+   with the server beside them and one line under both. */
+.code-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem 1rem;
+}
+
+.code-top .code-row {
+    justify-content: flex-start;
+}
+
+.code-top .code-cells {
+    grid-template-columns: repeat(4, 2.2rem) 0.8rem repeat(4, 2.2rem);
+    gap: 0.3rem;
+    height: 2.6rem;
+}
+
+.code-top .code-cell {
+    font-size: 1.15rem;
+}
+
+/* The caret between two boxes is halfway across their gap. */
+.code-top .code-cell.caret-before::after {
+    left: -0.15rem;
+}
+
+.code-top .code-cell.caret-after::after {
+    left: calc(100% + 0.15rem);
+}
+
+.code-server {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 240px;
+}
+
+/* As tall with its Cancel as without, so nothing under it moves. */
+.code-line {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 1.6rem;
+    margin-top: 0.3rem;
+}
+
+.code-line > .code-status,
+.code-line > .code-hint {
+    margin-top: 0;
+    text-align: start;
+}
+
+.code-line > .btn {
+    padding-block: 0;
 }
 
 /* A waiting upload with files over it: they join it when they're dropped. The kit has no such state, so it's on the app's own class. */
@@ -166,6 +226,36 @@ textarea,
 .share-note {
     font-size: 0.78rem;
     color: var(--bs-secondary-color);
+}
+
+/* The files a direct transfer's sender offers, on its card. */
+.offer-files {
+    margin: 0;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--radius-card);
+    font-size: 0.8rem;
+    list-style: none;
+}
+
+.offer-files > li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.offer-file-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.offer-file-size,
+.offer-more {
+    color: var(--bs-secondary-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 /* ── The QR code popup ───────────────────────────────────────────────────── */

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="../node_modules/material-icons/iconfont/round.css">
     <link rel="stylesheet" href="../node_modules/@diamonddigitaldev/electron-kit/css/kit.css">
     <link rel="stylesheet" href="styles/accent.css">
+    <link rel="stylesheet" href="styles/code-input.css">
     <link rel="stylesheet" href="styles.css">
     <!-- Draws the page in the OS theme before the body parses, then follows it. -->
     <script src="../node_modules/@diamonddigitaldev/electron-kit/page/theme.js"></script>
@@ -56,11 +57,41 @@
         <div id="action-bar"></div>
     </div>
 
-    <!-- Download: a link pasted makes a download, which reads its list of files
+    <!-- Download: a direct transfer's code, typed into its eight boxes, connects
+         to its sender (direct-receive.js; the boxes are the web pages' own,
+         code-input.js). A link pasted makes a download, which reads its list of files
          (no download is counted), then waits; a card for each (renderer.js, the
          kit's cards in its card grid), the bulk bar over them, and the action
          bar under them. -->
     <div id="download-view" class="upload-view">
+        <div class="code-entry" id="code-entry">
+            <div class="code-top">
+                <div>
+                    <label for="code-input" class="form-label">Sharing code</label>
+                    <div class="code-row">
+                        <div class="code-field">
+                            <div class="code-cells" aria-hidden="true">
+                                <span class="code-cell"></span><span class="code-cell"></span><span class="code-cell"></span><span class="code-cell"></span>
+                                <span class="code-dash"></span>
+                                <span class="code-cell"></span><span class="code-cell"></span><span class="code-cell"></span><span class="code-cell"></span>
+                            </div>
+                            <input id="code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters"
+                                autocorrect="off" spellcheck="false" aria-describedby="code-hint code-status">
+                        </div>
+                    </div>
+                </div>
+                <!-- Shown while more than one server is saved: a code is only ever one server's. -->
+                <div class="code-server" hidden>
+                    <label for="code-server" class="form-label">Server</label>
+                    <select id="code-server" class="form-select form-select-sm"></select>
+                </div>
+            </div>
+            <div class="code-line">
+                <div id="code-status" class="code-status" role="status"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span class="code-status-text"></span></div>
+                <button type="button" class="btn btn-outline-danger btn-sm" id="code-cancel" hidden>Cancel</button>
+                <div id="code-hint" class="form-text code-hint">Four letters, then four digits. You may also paste a code or a link.</div>
+            </div>
+        </div>
         <div class="link-entry">
             <label for="link-input" class="form-label">Link</label>
             <div class="input-group input-group-sm">
@@ -71,7 +102,7 @@
         </div>
         <div id="download-bulk"></div>
         <div id="download-area" class="upload-area">
-            <div id="download-empty" class="empty-state text-body-secondary small p-3">Paste a link above to add a download.</div>
+            <div id="download-empty" class="empty-state text-body-secondary small p-3">Enter a code or paste a link above.</div>
             <div id="download-grid"></div>
         </div>
         <!-- The kit's action bar: the counts, the running ones' progress, Clear Finished and Download All. -->

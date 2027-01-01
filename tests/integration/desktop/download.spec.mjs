@@ -3,9 +3,9 @@
 // nothing) and waits, Ready, until Download; then the file is written byte for
 // byte into its Save to folder (the system's Downloads unless another is
 // chosen, the test's own here), under its own name, and Show in Folder shows
-// it there: nothing received is ever opened. A direct transfer's code or link
-// says those come later; a link that isn't Dropgate's is refused. Main never
-// carries the file's bytes.
+// it there: nothing received is ever opened. A link that isn't Dropgate's is
+// refused (a direct transfer's: direct-receive.spec.mjs). Main never carries the
+// file's bytes.
 //
 // The uploads are made by the test, with the client's own copy of core
 // (helpers/hosted.mjs), end-to-end encrypted, over the test server's plain
@@ -108,7 +108,7 @@ test('a download saves its file even when its first open reaches the file servic
     expect(summary(fs.readFileSync(path.join(desktop.downloads, file.name)))).toEqual(summary(file.buffer));
 });
 
-test('a code or a direct transfer\'s link says direct transfers come later; one from Dropgate 3 says so; a link that isn\'t Dropgate\'s is refused; none makes a download', async ({ desktop, server }) => {
+test('a link from Dropgate 3 says so, and one that isn\'t Dropgate\'s is refused; neither makes a download', async ({ desktop, server }) => {
     const app = await desktop.launch();
     const window = await app.window();
     const id = 'f5aa7a2f-ce3a-4deb-b92f-2da74b6b9bae';
@@ -116,8 +116,9 @@ test('a code or a direct transfer\'s link says direct transfers come later; one 
     // A Dropgate 3 file's key: standard base64, 32 bytes.
     const oldKey = `${'k'.repeat(20)}/${'k'.repeat(20)}+k=`;
     const answers = {
-        'Only links to uploads work here for now.': ['ABCD-1234', 'abcd1234', `${server.baseUrl}/p2p#${key}`, `${server.baseUrl}/p2p/#${key}`],
-        "That isn't a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`],
+        "That isn't a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`,
+            // A direct transfer's with no key, or one cut short, and a code with a letter none has.
+            `${server.baseUrl}/p2p`, `${server.baseUrl}/p2p#${key.slice(1)}`, 'ABCI-1234'],
         // A direct transfer's has its code in the path, mistyped or not, and a bundle's its ID, whole or not. A file's key may have been percent-encoded by a chat app.
         "This app can't open links from older versions of Dropgate.": [
             `${server.baseUrl}/p2p/ABCD-1234`, `${server.baseUrl}/p2p/ABCD-123`, `${server.baseUrl}/b/${id}#${key}`,

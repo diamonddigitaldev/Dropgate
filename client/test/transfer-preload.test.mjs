@@ -141,11 +141,15 @@ test('the window runs no core and makes no request: core, and every server check
     const index = readSource('index.html');
     const links = readSource('links.js');
     const direct = readSource('direct-send.js');
+    const receive = readSource('direct-receive.js');
+    const boxes = readSource('code-input.js');
     const names = readSource('server-names.js');
-    assert.deepEqual(renderer.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]), ['./direct-send.js', './links.js', './server-names.js'], 'renderer.js imports only a direct send\'s card, the link boxes and how servers are named');
-    assert.doesNotMatch(renderer + direct + links + names, /\bimport\(/);
-    for (const [name, source] of Object.entries({ 'links.js': links, 'direct-send.js': direct, 'server-names.js': names })) assert.doesNotMatch(source, /^\s*import\b/m, `${name} imports nothing`);
-    assert.doesNotMatch(renderer + direct + links + names + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+    const importsOf = (source) => source.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]);
+    assert.deepEqual(importsOf(renderer), ['./direct-receive.js', './direct-send.js', './links.js', './server-names.js'], 'renderer.js imports only a direct transfer\'s cards, the link boxes and how servers are named');
+    assert.deepEqual(importsOf(receive), ['./code-input.js', './direct-send.js'], 'direct-receive.js imports only the code boxes, and the words it shares with a send');
+    assert.doesNotMatch(renderer + direct + receive + boxes + links + names, /\bimport\(/);
+    for (const [name, source] of Object.entries({ 'links.js': links, 'direct-send.js': direct, 'code-input.js': boxes, 'server-names.js': names })) assert.doesNotMatch(source, /^\s*import\b/m, `${name} imports nothing`);
+    assert.doesNotMatch(renderer + direct + receive + boxes + links + names + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     assert.doesNotMatch(main, /\bnet\.(?:request|fetch)\(|require\('(?:node:)?https?'\)/, 'main asks no server anything (the kit\'s updater is the kit\'s)');
 });
 
