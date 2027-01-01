@@ -26,7 +26,7 @@ function parsed(url) {
 
 /** A name as it's shown: what can't be seen but moves the text around it is left out, and a run of blanks of any kind is one space, so what follows stays beside it. */
 const shown = (name) => String(name ?? '').replace(/(?!\s)[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
-    .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u115F\u1160\u2800\u3164\uFFA0\u200B-\u200D\u2060]*/g, ' ').trim();
+    .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]*/gu, ' ').trim();
 
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
 const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
@@ -52,7 +52,8 @@ function saysOf(name) {
     const words = shown(name).split(/[\s()<>,;"']+/).filter((word) => /^https?:\/\//i.test(word) || /[^\0-\x7F]/.test(word));
     const hosts = shown(name).split(/[^\p{L}\p{M}\p{N}.-]+/u).filter((word) => /[^\0-\x7F]/.test(word));
     const places = [...words, ...hosts].map((word) => parsed(word)).filter(Boolean).flatMap((at) => [plain(at.host), plain(at.hostname)]);
-    return (address) => whole === address || (/^https?:\/\/[^\s/]+\/?$/i.test(shown(name)) && places.includes(address))
+    const only = /^https?:\/\/[^\s/]+\/?$/i.test(shown(name)) || hosts[0] === shown(name);
+    return (address) => whole === address || (only && places.includes(address))
         || (/[.:]/.test(address) && (whole.includes(address) || places.includes(address)));
 }
 
