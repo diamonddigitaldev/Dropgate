@@ -229,7 +229,7 @@
           <div class="card-body p-4 text-center">
             <div class="text-primary mb-2"><span class="material-icons-round" aria-hidden="true">person_add</span></div>
             <h2 class="h5 mb-2">You&#39;re Invited</h2>
-            <div class="text-body-secondary">Accept to get an account on <%= serverName %>.</div>
+            <div class="text-body-secondary">Accept to get an account on this server.</div>
             <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
               <button class="btn btn-primary" id="inviteAccept" type="button">Accept</button>
               <button class="btn btn-secondary" id="inviteNotNow" type="button">Not Now</button>
@@ -242,7 +242,7 @@
           <form class="card-body p-4 text-center" id="numberForm" novalidate>
             <div class="text-success mb-2"><span class="material-icons-round" aria-hidden="true">check_circle</span></div>
             <h2 class="h5 mb-2">Your Account Number</h2>
-            <div class="text-body-secondary" id="numberAdmin" hidden>You&#39;re an admin of <%= serverName %>.</div>
+            <div class="text-body-secondary" id="numberAdmin" hidden>You&#39;re an admin of this server.</div>
             <input type="text" class="visually-hidden" name="username" autocomplete="username" tabindex="-1" aria-hidden="true" readonly data-server-address />
             <div class="input-group number-group mt-3">
               <input class="form-control number-box" id="newNumber" name="password" readonly autocomplete="new-password" aria-label="Account number" />
@@ -336,8 +336,7 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
-          <%# The server's address, put in as it opens (webui-main.js). %>
-          <p class="mb-0" id="deleteUploadText"></p>
+          <p class="mb-0">This server removes it at once, and the link stops working.</p>
         </div>
         <div class="modal-footer border-0">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>

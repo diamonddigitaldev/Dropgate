@@ -15,7 +15,7 @@ import {
 } from '../helpers/desktop.mjs';
 
 const SIZE = 200_000;
-const QUESTION = "This server isn't using HTTPS. Use it only on a network you trust.";
+const QUESTION = (url) => `${new URL(url).host} isn't using HTTPS. Use it only on a network you trust.`;
 
 /** Add Server's dialog with an address checked and found, and Add Server pressed. */
 async function addAndAsk(window, url) {
@@ -59,7 +59,7 @@ test('Add Server asks "Connection Not Secure" after Check: Cancel saves nothing,
     const question = plainHttpQuestion(window);
     await expect(question).toBeVisible();
     await expect(dialog, 'the form, closed for the question').toBeHidden();
-    await expect(question.locator('.kit-dialog-text')).toHaveText(QUESTION);
+    await expect(question.locator('.kit-dialog-text')).toHaveText(QUESTION(lanUrl));
     await expect(question.locator('.kit-dialog-footer').getByRole('button')).toHaveText(['Cancel', 'Save Anyway']);
     await question.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(question).toBeHidden();

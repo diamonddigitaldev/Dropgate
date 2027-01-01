@@ -40,7 +40,7 @@ async function openInvite(page, baseURL, path) {
 async function expectInvited(page) {
     const card = page.locator('#inviteCard');
     await expect(card.getByRole('heading')).toHaveText("You're Invited");
-    await expect(card).toContainText('Accept to get an account on Dropgate Server.');
+    await expect(card).toContainText('Accept to get an account on this server.');
     // The primary one first, on the page and for the keyboard.
     await expect(card.getByRole('button')).toHaveText(['Accept', 'Not Now']);
     await expect(card.getByRole('button')).toHaveClass(['btn btn-primary', 'btn btn-secondary']);
@@ -185,7 +185,7 @@ test("an admin's invite says so", async ({ page, server, secrets, baseURL }) => 
     const path = await firstAdminPath(server, secrets);
     await openInvite(page, baseURL, path);
     await page.locator('#inviteAccept').click();
-    await expect(page.locator('#numberAdmin')).toHaveText("You're an admin of Dropgate Server.");
+    await expect(page.locator('#numberAdmin')).toHaveText("You're an admin of this server.");
     await page.locator('#numberContinue').click();
     await page.locator('#accountBtn').click();
     await expect(page.locator('#accountSignedInAs')).toHaveText('Signed in as an admin');

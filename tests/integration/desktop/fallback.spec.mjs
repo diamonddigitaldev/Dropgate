@@ -120,13 +120,22 @@ test('an upload its server refuses before any byte is sent moves to the next ser
     expect(requestsAt(server, since).secure, 'the one below, asked nothing yet').toEqual([]);
 
     // Upload: refused at the plain one it's going to, it goes to the one below, encrypted, unasked.
+    // The one below's check waits, so the card still says which is being tried.
+    let letGo;
+    const free = new Promise((resolve) => { letGo = resolve; });
+    await app.app.context().route(`${desktop.serverUrl}/api/info`, async (route) => {
+        await free;
+        await route.continue();
+    });
     await cardButton(card, 'Upload').click();
-    await expect(card.locator('.kit-card-status')).toHaveText('Uploaded to Share Space · End-to-End Encrypted', { timeout: 30_000 });
+    await expect(card.locator('.kit-card-status')).toContainText(`Trying Share Space (${new URL(desktop.serverUrl).host})…`);
+    letGo();
+    await expect(card.locator('.kit-card-status'), 'both have one name, so each has its address').toHaveText(`Uploaded to Share Space (${new URL(desktop.serverUrl).host}) · End-to-End Encrypted`, { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     await expect(fallbackQuestion(window), 'no step down: nothing asked').toHaveCount(0);
     await expect(securityWarning(window), 'encrypted on the plain one too: no warning').toHaveCount(0);
     // The server it moved from; and its Allow Fallback, the plain one's, which the one that took it doesn't have.
-    await expect(card.locator('.kit-card-settings')).toHaveText('Moved From Share Space · Allow Fallback');
+    await expect(card.locator('.kit-card-settings')).toHaveText(`Moved From Share Space (${new URL(lanUrl).host}) · Allow Fallback`);
     await expect(toOf(card), 'the server that took it').toHaveValue(ids[desktop.serverUrl]);
     await expect(toOf(card)).toBeDisabled();
 
@@ -168,7 +177,7 @@ test('a step down is never used without asking: plain HTTP after HTTPS, with a s
 
     // Upload There: it goes to the plain address, end-to-end encrypted, held to its limits.
     await question.getByRole('button', { name: 'Upload There' }).click();
-    await expect(card.locator('.kit-card-status')).toHaveText('Uploaded to Share Space · End-to-End Encrypted', { timeout: 30_000 });
+    await expect(card.locator('.kit-card-status')).toHaveText(`Uploaded to Share Space (${plainHost}) · End-to-End Encrypted`, { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     expect(startsAt(server).map(({ at, encrypted, lifetimeMs, maxDownloads }) => ({ at, encrypted, lifetimeMs, maxDownloads })))
         .toEqual([{ at: 'plain', encrypted: true, lifetimeMs: 6 * HOUR, maxDownloads: 1 }]);
@@ -284,7 +293,7 @@ test.describe('on servers without end-to-end encryption', () => {
         down = false;
         expect((await window.evaluate((one) => window.electronAPI.testServer(one), id)).check?.ok).toBe(true);
         await app.app.evaluate(() => globalThis.letGo());
-        await expect.soft(window.getByText('Share Space was checked again since: Try again.').first()).toBeVisible();
+        await expect.soft(window.getByText(`${new URL(desktop.serverUrl).host} was checked again since: Try again.`).first()).toBeVisible();
         expect(startsAt(server).map(({ encrypted }) => ({ encrypted })), 'nothing sent').toEqual([]);
         expect((await transfersIn(window)).at(-1).state).toBe('waiting');
 

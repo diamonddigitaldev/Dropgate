@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('crypto');
 const { countOf } = require('@diamonddigitaldev/electron-kit/format');
+const { hostOf } = require('../server-names.js');
 
 // The saved servers: the list uploads go to, in order (the order a fallback
 // tries them in), and which one is the default,
@@ -44,15 +45,6 @@ function plainHttpOf(url) {
         return !LOOPBACK_HOSTS.includes(new URL(url).hostname);
     } catch {
         return true;
-    }
-}
-
-/** A server's name, until it gives its own: its address's host, as typed (one with no scheme is HTTPS). */
-function hostOf(url) {
-    try {
-        return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`).host || url;
-    } catch {
-        return url;
     }
 }
 

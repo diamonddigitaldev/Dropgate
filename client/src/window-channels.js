@@ -6,7 +6,7 @@ const {
     accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
     nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, shownCodeOf, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
-const { NEW_SERVER, canTake, encryptsBy, modeInstead, neverEncrypts, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
+const { NEW_SERVER, canTake, encryptsBy, hostOf, modeInstead, neverEncrypts, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
 // The window's channels: what its page asks main, through window.electronAPI.
@@ -338,7 +338,7 @@ function answerWindowChannels(main) {
             const movesOn = (encrypt || transfers.get(id).ask) && !canGo(id).ok;
             const agrees = movesOn || (encryptedTo(id, target) ? !check?.ok || encryptsBy(check, target) : neverEncrypts(check, target));
             // Nor is the word on one server ever taken for another.
-            if (target.id !== saidOf || !agrees) throw new Error(`${target.name} was checked again since: Try again.`);
+            if (target.id !== saidOf || !agrees) throw new Error(`${hostOf(target.url)} was checked again since: Try again.`);
         }
         for (const [id, target] of targets) {
             const upload = transfers.get(id);

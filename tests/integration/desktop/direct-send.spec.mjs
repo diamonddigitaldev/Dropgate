@@ -535,11 +535,11 @@ test.describe('on a server with accounts', () => {
         await choose(card, 'Direct Transfer');
         await cardButton(card, 'Start Transfer').click();
         const dialog = signInDialog(window);
-        await expect(dialog).toContainText('Sign in to share Space to start your upload.');
+        await expect(dialog).toContainText(`Sign in to ${new URL(desktop.serverUrl).host} to start your upload.`);
         await expect(status(card)).toHaveText('Waiting for Sign-In…');
         await expect(card.locator('.kit-card-actions button')).toHaveText(['Cancel']);
         await dialog.getByRole('button', { name: 'Cancel' }).click();
-        await expect(status(card)).toHaveText('share Space needs a sign-in.');
+        await expect(status(card)).toHaveText(`${new URL(desktop.serverUrl).host} needs a sign-in.`);
 
         await cardButton(card, 'Retry').click();
         await cardButton(card, 'Start Transfer').click();

@@ -116,7 +116,7 @@ test('Add Server checks an address first, showing its name, version, encryption 
     await dialog.getByLabel('Server address').fill(desktop.serverUrl);
     await dialog.getByRole('button', { name: 'Check', exact: true }).click();
     await dialog.getByRole('button', { name: 'Add Server', exact: true }).click();
-    await expect(window.getByText('Share Space is saved already.')).toBeVisible();
+    await expect(window.getByText(`${new URL(desktop.serverUrl).host} is saved already.`)).toBeVisible();
     await expect(serverRows(window)).toHaveCount(1);
 
     // Each Check and Add Server, busy: disabled, with the kit's spinner.
@@ -190,7 +190,7 @@ test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) chan
     await openServers(window);
     await plain.getByRole('button', { name: 'Remove' }).click();
     const asks = window.getByRole('alertdialog', { name: 'Remove This Server?' });
-    await expect(asks).toContainText('Share Space and its settings are removed.');
+    await expect(asks).toContainText(`${new URL(server.baseUrl).host} and its settings are removed.`);
     await asks.getByRole('button', { name: 'Cancel' }).click();
     await expect(serverRows(window)).toHaveCount(2);
     await plain.getByRole('button', { name: 'Remove' }).click();
@@ -212,7 +212,7 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     await desktop.setUp(window);
     const [{ id }] = stored(desktop).servers;
     const row = serverRow(window, desktop.serverUrl);
-    const refusal = window.getByText("Can't remove Share Space while an upload uses it.", { exact: true });
+    const refusal = window.getByText(`Can't remove ${new URL(desktop.serverUrl).host} while an upload uses it.`, { exact: true });
     const asks = window.getByRole('alertdialog', { name: 'Remove This Server?' });
     /** Remove, in its row: refused with the toast, asking nothing; and main refuses the bridge's own call too. */
     const refused = async (why) => {
@@ -248,7 +248,7 @@ test('Remove is refused while an upload uses the server, waiting or under way, b
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     await openServers(window);
     await row.getByRole('button', { name: 'Remove' }).click();
-    await expect(asks.locator('.kit-dialog-text')).toHaveText('Share Space and its settings are removed.');
+    await expect(asks.locator('.kit-dialog-text')).toHaveText(`${new URL(desktop.serverUrl).host} and its settings are removed.`);
     await asks.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(serverRows(window)).toHaveCount(0);
     expect(storedList(desktop).urls).toEqual([]);
