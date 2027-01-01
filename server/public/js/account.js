@@ -75,6 +75,13 @@ export function setBusy(button, busy, label) {
 }
 
 /**
+ * A form's button can't be pressed while its one required box is empty, and
+ * with it off, Enter in the box does nothing either. setBusy() turns the button
+ * back on, so this is asked again after it.
+ */
+const needs = (button, input) => { button.disabled = !input.value.trim(); };
+
+/**
  * A field's help line, or in its place what's wrong with it, in red: the
  * field is marked invalid too, and its alert says it aloud, so colour never
  * carries it alone.
@@ -239,6 +246,7 @@ function hideModal(modalEl) {
 }
 
 const signInLine = () => fieldLine({ input: $('signInNumber'), help: $('signInHelp'), alert: $('signInAlert'), text: SIGN_IN_HELP });
+const paintSignInGo = () => { if (!signInBusy) needs($('signInGo'), $('signInNumber')); };
 
 function showNumberField(shown) {
   const input = $('signInNumber');
@@ -261,6 +269,7 @@ function openSignIn(reason, opener) {
   $('signInNumber').value = '';
   showNumberField(false);
   signInLine().clear();
+  paintSignInGo();
   afterSignIn = null;
 
   showModal(modalEl, opener);
@@ -301,6 +310,7 @@ async function submitSignIn() {
     $('signInNumber').focus();
   } finally {
     setBusy(go, false);
+    paintSignInGo();
     $('signInNumber').readOnly = false;
     $('signInCancel').disabled = false;
     $('redeemInviteBtn').disabled = false;
@@ -313,7 +323,10 @@ function wireSignIn() {
     void submitSignIn();
   });
   $('signInShow').addEventListener('click', () => showNumberField($('signInNumber').type === 'password'));
-  $('signInNumber').addEventListener('input', () => signInLine().clear());
+  $('signInNumber').addEventListener('input', () => {
+    signInLine().clear();
+    paintSignInGo();
+  });
   $('signInCancel').addEventListener('click', () => hideModal($('signInModal')));
   $('redeemInviteBtn').addEventListener('click', () => {
     afterSignIn = () => openRedeem();
@@ -330,11 +343,13 @@ let redeemBusy = false;
 let redeemed = null;
 
 const redeemLine = () => fieldLine({ input: $('redeemLink'), help: $('redeemHelp'), alert: $('redeemAlert'), text: REDEEM_HELP });
+const paintRedeemGo = () => { if (!redeemBusy) needs($('redeemGo'), $('redeemLink')); };
 
 function openRedeem() {
   const modalEl = $('redeemModal');
   $('redeemLink').value = '';
   redeemLine().clear();
+  paintRedeemGo();
   redeemed = null;
   // The focus goes back to the corner, or to what asked for the sign-in.
   showModal(modalEl, $('signInBtn').hidden ? document.body : $('signInBtn'));
@@ -369,6 +384,7 @@ async function submitRedeem() {
     $('redeemLink').focus();
   } finally {
     setBusy(go, false);
+    paintRedeemGo();
     $('redeemLink').readOnly = false;
     $('redeemCancel').disabled = false;
   }
@@ -379,7 +395,10 @@ function wireRedeem() {
     e.preventDefault();
     void submitRedeem();
   });
-  $('redeemLink').addEventListener('input', () => redeemLine().clear());
+  $('redeemLink').addEventListener('input', () => {
+    redeemLine().clear();
+    paintRedeemGo();
+  });
   $('redeemCancel').addEventListener('click', () => hideModal($('redeemModal')));
   $('redeemModal').addEventListener('hide.bs.modal', (e) => { if (redeemBusy) e.preventDefault(); });
 }
