@@ -101,7 +101,8 @@ function fieldLine({ input, help, alert, text }) {
       help.textContent = text;
       help.classList.remove('is-error');
       input.classList.remove('is-invalid');
-      input.removeAttribute('aria-invalid');
+      // Said outright: with none, a browser may call an empty required box invalid.
+      input.setAttribute('aria-invalid', 'false');
       alert.textContent = '';
     },
   };
@@ -327,6 +328,8 @@ function wireSignIn() {
     signInLine().clear();
     paintSignInGo();
   });
+  // A password manager might say only that it changed.
+  $('signInNumber').addEventListener('change', paintSignInGo);
   $('signInCancel').addEventListener('click', () => hideModal($('signInModal')));
   $('redeemInviteBtn').addEventListener('click', () => {
     afterSignIn = () => openRedeem();
@@ -399,6 +402,7 @@ function wireRedeem() {
     redeemLine().clear();
     paintRedeemGo();
   });
+  $('redeemLink').addEventListener('change', paintRedeemGo);
   $('redeemCancel').addEventListener('click', () => hideModal($('redeemModal')));
   $('redeemModal').addEventListener('hide.bs.modal', (e) => { if (redeemBusy) e.preventDefault(); });
 }

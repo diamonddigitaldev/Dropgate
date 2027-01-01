@@ -445,6 +445,8 @@ for (const { name, field: ids, go, wrong, error, sent, open } of [
         await open(page);
         await expect(field).toBeFocused();
         await expect(field).toHaveAttribute('required');
+        // Said outright, so no browser tells a screen reader that the empty box is wrong.
+        await expect(field).toHaveAttribute('aria-invalid', 'false');
         await expectOff('opened');
         await field.fill('   ');
         await expectOff('only spaces');
@@ -467,6 +469,13 @@ for (const { name, field: ids, go, wrong, error, sent, open } of [
         await open(page);
         await expect(field).toBeFocused();
         await expectOff('opened again');
+
+        // Filled by something that says only that it changed, as some password managers might.
+        await field.evaluate((el, value) => {
+            el.value = value;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }, wrong);
+        await expect(button).toBeEnabled();
 
         // Emptied by something else, such as a password manager, while it was busy.
         let answer;
