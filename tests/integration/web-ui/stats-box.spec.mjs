@@ -17,6 +17,7 @@
 //
 // A download's bytes are let through by the test (holdDownloads()), so it's as
 // long as the test needs, whatever the machine.
+import { ACCOUNTS_ON, newAccount, openHome, signInFromCorner } from '../helpers/accounts.mjs';
 import { expectContrast } from '../helpers/contrast.mjs';
 import { expectEvenSpace } from '../helpers/even-space.mjs';
 import { madeUpFile } from '../helpers/files.mjs';
@@ -553,6 +554,54 @@ test.describe('an upload', () => {
         await away(page);
         await expectEvenSpace(page.locator('#shareCard'), 'upload complete, after the box');
         await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+});
+
+test.describe('an upload with the account button over the page', () => {
+    test.use({ serverEnv: { ...SERVER, ...ACCOUNTS_ON } });
+
+    test('that fails on a page scrolled to its end, only just taller than the window, goes without moving the page', async ({ page, server, secrets }) => {
+        const { number } = await newAccount(server, secrets);
+        /** An upload under way with its box out, in a window this tall, and what makes it fail. */
+        const underWay = async (height) => {
+            await page.setViewportSize({ width: 700, height });
+            await openHome(page);
+            await signInFromCorner(page, number);
+            const waiting = [];
+            let sent = 0;
+            await page.route('**/api/v4/upload/chunks/*', (route) => {
+                sent += 1;
+                if (sent <= 20) return new Promise((resolve) => { setTimeout(() => resolve(route.continue().catch(() => { })), 100); });
+                return new Promise((resolve) => { waiting.push(() => resolve(route.fulfill({ status: 400, json: {} }).catch(() => { }))); });
+            });
+            await startUpload(page, madeUpFile('Failed é.bin', 6_000_000, 923));
+            await out(page);
+            await expect.poll(() => box(page).evaluate((el) => el.offsetHeight - el.firstElementChild.offsetHeight)).toBe(0);
+            await expect.poll(() => waiting.length).toBeGreaterThan(0);
+            return async () => {
+                for (const fail of waiting.splice(0)) fail();
+                await expect(page.locator('#progressTitle')).toHaveText('Upload Failed');
+                await away(page);
+                await page.unrouteAll({ behavior: 'ignoreErrors' });
+            };
+        };
+        // How tall the page is once the upload has failed, from one in a window far too short for it.
+        await (await underWay(200))();
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await expectLetGo(page);
+        const tall = await page.evaluate(() => document.documentElement.scrollHeight);
+
+        const fail = await underWay(tall - 20);
+        await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+        const at = await page.evaluate(() => window.scrollY);
+        expect(at, 'px the page is scrolled').toBeGreaterThan(40);
+        await watchFrames(page);
+        await fail();
+        // The room kept under the card is worked out a frame after the box goes.
+        await page.evaluate(async () => {
+            for (let i = 0; i < 5; i++) await new Promise((resolve) => { requestAnimationFrame(resolve); });
+        });
+        expect((await frames(page)).filter((f) => Math.abs(f.scrolled - at) > 1).map((f) => f.scrolled), 'frames with the page scrolled elsewhere').toEqual([]);
     });
 });
 
