@@ -59,8 +59,12 @@ test('a paste of a code, a link, or a message with one code in it takes the plac
         assert.equal(pasted(`${older} or KWTP-4821`), 'KWTP-4821');
     }
     assert.equal(pasted('https://shop.example/b/123?ref=1 then use KWTP-4821'), 'KWTP-4821');
+    // The next sentence, with no space after the last.
+    const next = `https://share.example.com/${ID}#${KEY}`;
+    for (const one of [link, direct]) for (const before of ['', 'Here: ']) assert.equal(pasted(`${before}${one}.Thanks`), one);
+    assert.equal(pasted(`${link}.Also ${next}`), null, 'two links');
     // An address that only starts as an upload's link does is left whole, for Add to turn down.
-    for (const more of ['?x=1', '.png']) assert.equal(pasted(`https://drop.example.com/${ID}${more}`), `https://drop.example.com/${ID}${more}`);
+    for (const more of ['?x=1', '.png', `?#${KEY}`]) assert.equal(pasted(`https://drop.example.com/${ID}${more}`), `https://drop.example.com/${ID}${more}`);
     assert.equal(pasted('https://drop.example.com/p2p/ABCD-1234 old'), 'https://drop.example.com/p2p/ABCD-1234', 'an older link, so that is what Add says');
     assert.equal(pasted(`${link} ${link.replace('drop', 'share')}`), null, 'two links');
     assert.equal(pasted('Go to https://drop.example.com and type KWTP-4821'), 'KWTP-4821', "another address isn't a link to add");
