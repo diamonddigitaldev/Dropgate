@@ -92,7 +92,15 @@ test('Redeem Invite takes a link or the path the server logs, saying what went w
     await expect(field).toBeFocused();
     await expect(help).toHaveText('Paste the link you were sent.');
 
-    for (const wrong of ['', 'https://drop.example.com', `https://elsewhere.test/invite#${NO_SUCH_INVITE}`]) {
+    // Nothing to redeem yet.
+    for (const nothing of ['', '  ']) {
+        await field.fill(nothing);
+        await expect(dialog.getByRole('button', { name: 'Redeem', exact: true }), JSON.stringify(nothing)).toBeDisabled();
+        await field.press('Enter');
+        await expect(help).toHaveText('Paste the link you were sent.');
+    }
+
+    for (const wrong of ['https://drop.example.com', `https://elsewhere.test/invite#${NO_SUCH_INVITE}`]) {
         await redeem(window, wrong);
         await expect(help, wrong).toHaveText(NOT_FOR_HERE);
         await expect(dialog.getByRole('alert')).toHaveText(NOT_FOR_HERE);

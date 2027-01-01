@@ -8,6 +8,7 @@
 //   upload's "To" list, and once one of them is removed.
 // - A name written from right to left, which its address follows as drawn, and
 //   one with "(Default)" in it, as the list marks the default server.
+// - Two such names that are drawn the same, though written in another order.
 // - A server whose address is as long as a browser takes, in every dialog and
 //   toast that names it, in the smallest window: whole, and in a dialog, inside
 //   it. A card's status line has all of it in its tooltip.
@@ -116,6 +117,39 @@ test("a name written from right to left has its address after it, and one with (
         const keys = await window.context().newCDPSession(window);
         await keys.send('Input.dispatchKeyEvent', { type: 'char', text: 'ש' });
         await expect(list.locator('option:checked')).toContainText('שרת');
+    } finally {
+        for (const other of others) await other.stop();
+    }
+});
+
+test('two names drawn the same each have their address, though they were written in another order', async ({ desktop }) => {
+    const names = ['שרת 2', '2 שרת'];
+    const others = [];
+    try {
+        for (const SERVER_NAME of names) others.push(await startServer({ env: { ENABLE_UPLOAD: 'true', SERVER_NAME } }));
+        const urls = others.map(({ baseUrl }) => baseUrl);
+        desktop.alsoAllowed.push(...urls.map((url) => new URL(url).origin));
+        const app = await desktop.launch();
+        const window = await app.window();
+        for (const url of urls) await addServer(window, url);
+        const card = await newUpload(desktop, window, 'Drawn the same é.bin', 905);
+        const list = card.getByRole('combobox', { name: 'Upload to' });
+        await expect(list.locator('option')).toHaveCount(2);
+
+        // The names alone, as the window draws them: one picture.
+        const pictures = [];
+        for (const name of names) {
+            await window.evaluate((text) => {
+                const line = document.getElementById('drawn') ?? document.body.appendChild(document.createElement('div'));
+                line.id = 'drawn';
+                line.textContent = text;
+            }, name);
+            pictures.push((await window.locator('#drawn').screenshot()).toString('base64'));
+        }
+        await window.locator('#drawn').evaluate((line) => line.remove());
+        expect(pictures[0] === pictures[1], 'whether the two names are drawn the same').toBe(true);
+
+        for (const [index, url] of urls.entries()) await expect(list.locator('option').nth(index)).toContainText(`(${hostOf(url)})`);
     } finally {
         for (const other of others) await other.stop();
     }

@@ -33,13 +33,40 @@ const NO_CODE_AFTER_MS = 2_000;
 export const heldHere = (view) => ['self', 'both'].includes(view.pausedBy);
 
 /**
+ * The status line of a direct transfer whose files are accepted, sent or
+ * received: how far it has got, who holds it, or how long the other device is
+ * waited for.
+ * @param {any} view - The transfer, as main says it is.
+ * @param {{ verb: string, other: 'recipient' | 'sender' }} side - What this device does, and who the other person is.
+ * @param {{ timeLeft: (ms: number) => string, timeAt: (ms: number) => string }} say - As directStatus() takes it.
+ * @returns {{ text: string, tone: string }}
+ */
+export function movingStatus(view, { verb, other }, { timeLeft, timeAt }) {
+    const { status, step, deadline } = view;
+    switch (status) {
+        case 'transferring': {
+            const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
+            const text = `${verb} · ${Math.floor(view.percent ?? 0)}% Complete${of}`;
+            return view.stalled ? { text: `${text} · Stalled`, tone: 'warning' } : { text, tone: 'running' };
+        }
+        case 'paused': return { text: deadline ? `${step} Ends at ${timeAt(deadline)}.` : step, tone: 'warning' };
+        case 'reconnecting': {
+            const what = view.peerAway ? `Waiting for the ${other} to come back.` : 'Reconnecting…';
+            return { text: deadline ? `${what} ${timeLeft(deadline)} left.` : what, tone: 'warning' };
+        }
+        // Connecting, and finishing: core's words.
+        default: return { text: step || 'Starting…', tone: 'running' };
+    }
+}
+
+/**
  * A direct send's status line, from when it's started to its end.
  * @param {any} view - The upload, as main says it is.
  * @param {{ timeLeft: (ms: number) => string, timeAt: (ms: number) => string }} say - A deadline in words: how long is left ("1:42"), and when it is ("14:32").
  * @returns {{ text: string, tone: string }}
  */
 export function directStatus(view, { timeLeft, timeAt }) {
-    const { state, status, step, deadline } = view;
+    const { state, status } = view;
     if (state === 'done') {
         return { text: view.assurance === 'saved' ? 'The recipient has the files.' : "Delivered to the recipient's browser.", tone: 'success' };
     }
@@ -52,18 +79,7 @@ export function directStatus(view, { timeLeft, timeAt }) {
     switch (status) {
         case 'waiting': return { text: 'Waiting for the recipient…', tone: 'running' };
         case 'offered': return { text: 'Waiting for them to accept…', tone: 'running' };
-        case 'transferring': {
-            const of = view.files.length > 1 && Number.isInteger(view.fileIndex) ? ` · File ${view.fileIndex + 1} of ${view.files.length}` : '';
-            const text = `Sending · ${Math.floor(view.percent ?? 0)}% Complete${of}`;
-            return view.stalled ? { text: `${text} · Stalled`, tone: 'warning' } : { text, tone: 'running' };
-        }
-        case 'paused': return { text: deadline ? `${step} Ends at ${timeAt(deadline)}.` : step, tone: 'warning' };
-        case 'reconnecting': {
-            const what = view.peerAway ? 'Waiting for the recipient to come back.' : 'Reconnecting…';
-            return { text: deadline ? `${what} ${timeLeft(deadline)} left.` : what, tone: 'warning' };
-        }
-        // Connecting, and finishing: core's words.
-        default: return { text: step || 'Starting…', tone: 'running' };
+        default: return movingStatus(view, { verb: 'Sending', other: 'recipient' }, { timeLeft, timeAt });
     }
 }
 

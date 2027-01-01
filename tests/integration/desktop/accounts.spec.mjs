@@ -92,6 +92,15 @@ test('the Account box signs in, saying what went wrong where the help was; the s
     await dialog.getByRole('button', { name: 'Hide Number' }).click();
     const help = dialog.locator('.form-text.reserved');
 
+    // Nothing to sign in with yet.
+    const go = dialog.getByRole('button', { name: 'Sign In', exact: true });
+    for (const nothing of ['', '  ']) {
+        await field.fill(nothing);
+        await expect(go, JSON.stringify(nothing)).toBeDisabled();
+        await field.press('Enter');
+        await expect(field).not.toHaveAttribute('aria-invalid');
+    }
+
     await enter(window, '1234');
     await expect(dialog.getByRole('alert')).toHaveText('An account number is 16 digits.');
     await expect(field).toHaveAttribute('aria-invalid', 'true');

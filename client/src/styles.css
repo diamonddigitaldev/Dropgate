@@ -84,7 +84,7 @@ textarea,
 .upload-view > #action-bar,
 .upload-view > #download-bulk,
 .upload-view > #download-action-bar,
-.upload-view > .link-entry {
+.upload-view > .download-entry {
     flex-shrink: 0;
 }
 
@@ -105,7 +105,7 @@ textarea,
     background-color: rgba(var(--accent-rgb), var(--wash-active-fill));
 }
 
-/* The drop zone while there are no uploads, and Download's line while there are no downloads: in the middle of the area, as Diamond File Converter's drop zone is. */
+/* The drop zone while there are no uploads: in the middle of the area, as Diamond File Converter's drop zone is. */
 .upload-area:has(> .empty-state:not([hidden])) {
     display: flex;
     flex-direction: column;
@@ -121,14 +121,113 @@ textarea,
 
 .empty-state[hidden],
 #upload-grid[hidden],
-#download-empty[hidden],
 #download-grid[hidden] {
     display: none;
 }
 
-/* Download's link box: the link, Add, and its help line, over the cards. */
-.link-entry .form-label {
-    margin-bottom: 0.25rem;
+/* ── Download ────────────────────────────────────────────────────────────── */
+
+/* Add Files is Upload's. Its place stays, so the header is as tall on both. */
+.app-shell[data-view="download"] #toolbar {
+    visibility: hidden;
+}
+
+/* One box for a code or a link, with the server beside a code, then Add: a slim row over the cards. */
+.entry-row {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.entry-row > .form-control {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.entry-row > .form-select {
+    flex: 0 1 220px;
+    min-width: 130px;
+}
+
+.entry-row > .btn {
+    flex: none;
+    min-width: 4.5rem;
+}
+
+.entry-row > [hidden] {
+    display: none;
+}
+
+/* The line under it: there only while it says something, as the cards would stand off for nothing. */
+.entry-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--bs-secondary-color);
+}
+
+.entry-status:is(.is-busy, .is-error) {
+    margin-top: 0.35rem;
+}
+
+.entry-status.is-error {
+    color: var(--bs-form-invalid-color);
+}
+
+.entry-status > .spinner-border {
+    flex: none;
+    color: var(--accent-text);
+}
+
+.entry-status:not(.is-busy) > .spinner-border,
+#download-view:not(.is-empty) > .download-entry > :is(.entry-icon, .entry-title),
+#download-view.is-empty > #download-bulk {
+    display: none;
+}
+
+/* With no downloads, it's in the middle of the empty area, under the download
+   glyph, in the same place in the page's markup, so it keeps the focus. */
+#download-view.is-empty {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+#download-view.is-empty > :is(.download-entry, #download-area) {
+    grid-area: 1 / 1;
+}
+
+#download-view.is-empty > .download-entry {
+    z-index: 1;
+    place-self: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.9rem;
+    width: min(540px, 100% - 2rem);
+}
+
+/* The glyph and the words as the drop zone's on Upload. */
+.entry-icon {
+    color: var(--accent-text);
+    font-size: 48px;
+    opacity: var(--opacity-muted);
+}
+
+.entry-title {
+    margin: 0;
+    color: var(--bs-secondary-color);
+    font-size: 1.05rem;
+}
+
+#download-view.is-empty .entry-row {
+    width: 100%;
+}
+
+/* As tall empty as with a line in it, so nothing moves as it says something. */
+#download-view.is-empty .entry-status {
+    margin-top: 0;
+    min-height: 1.25rem;
+    text-align: center;
 }
 
 /* A waiting upload with files over it: they join it when they're dropped. The kit has no such state, so it's on the app's own class. */
@@ -166,6 +265,36 @@ textarea,
 .share-note {
     font-size: 0.78rem;
     color: var(--bs-secondary-color);
+}
+
+/* The files a direct transfer's sender offers, on its card. */
+.offer-files {
+    margin: 0;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--radius-card);
+    font-size: 0.8rem;
+    list-style: none;
+}
+
+.offer-files > li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.offer-file-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.offer-file-size,
+.offer-more {
+    color: var(--bs-secondary-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 /* ── The QR code popup ───────────────────────────────────────────────────── */

@@ -36,6 +36,17 @@ const apart = (name) => (RIGHT_TO_LEFT.test(name) ? `${name}\u200E` : name);
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
 const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
 
+/**
+ * A name as it's compared with another's. One with letters written from right
+ * to left is drawn in another order than it's written in, and brackets in it
+ * are turned around: "שרת 2" and "2 שרת" are drawn the same. So two such names
+ * are the same once they have the same characters, in any order.
+ */
+const drawn = (name) => {
+    const same = folded(name);
+    return RIGHT_TO_LEFT.test(same) ? [...same.replace(/\p{Bidi_Mirrored}/gu, '(')].sort().join('') : same;
+};
+
 /** An address as it's compared: an IPv6 one with no port is without its brackets, and a name without the dot that may end it. */
 const plain = (address) => address.replace(/^\[([^\]]*)\]$/, '$1').replace(/\.(?=:|$)/, '').toLowerCase();
 
@@ -64,7 +75,7 @@ function saysOf(name) {
 
 /**
  * A server's name in a list or on a card. Its address follows in brackets where
- * another saved server has the same name, or where its name says another saved
+ * another saved server has the same name or one drawn the same, or where its name says another saved
  * server's address, or has "(Default)" in it, which is how the "To" list marks
  * the default server. Two that share both their name and their host (one on
  * http://, one on https://) have their full address there.
@@ -78,10 +89,10 @@ export function serverLabel(server, saved) {
     const label = apart(name);
     const same = folded(name);
     const own = placeOf(server);
-    const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ same: folded(other.name) || folded(hostOf(other.url)), ...placeOf(other) }));
+    const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ drawn: drawn(other.name) || drawn(hostOf(other.url)), ...placeOf(other) }));
     // With nothing to see in its name, its address is all there is to show.
     if (!same) return server.url && others.some(({ host }) => host === own.host) ? server.url : address;
-    const twins = others.filter((other) => other.same === same);
+    const twins = others.filter((other) => other.drawn === drawn(name));
     if (server.url && twins.some(({ host }) => host === own.host)) return `${label} (${server.url})`;
     // Named by its own address, which says all there is to say.
     if (plain(same) === own.host) return label;
