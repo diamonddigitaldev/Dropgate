@@ -995,6 +995,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             return null;
         }
 
+        const syncAddLink = needs($('add-link-btn'), linkInput);
+
         /** Add the link in the box: a download, or a toast saying why not. The box is emptied once it's handed over. A code goes to its own boxes. */
         async function addLink() {
             const value = linkInput.value.trim();
@@ -1003,6 +1005,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (kind === 'code') {
                 linkInput.value = '';
                 codeEntry.take(value);
+                syncAddLink();
                 return;
             }
             if (kind === 'older') {
@@ -1016,6 +1019,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
                 await api.addDownload(value);
                 linkInput.value = '';
+                syncAddLink();
             } catch {
                 kit.ui.toast("That isn't a Dropgate link.", { type: 'danger' });
             }
@@ -1042,6 +1046,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             },
             onLink: (link) => {
                 linkInput.value = link;
+                syncAddLink();
                 addLink();
             },
         });
@@ -1998,6 +2003,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             state.paint();
 
             const go = dialog.action(true);
+            needs(go, input);
             go.addEventListener('click', async () => {
                 if (busy) return;
                 const number = input.value.replace(/[\s-]/g, '');
@@ -2053,6 +2059,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
             let answer = null;
             const go = dialog.action(true);
+            needs(go, input);
             go.addEventListener('click', async () => {
                 const invite = input.value.trim();
                 if (!INVITE.test(invite)) {
@@ -2525,6 +2532,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Check', value: 'check', variant: 'primary', close: false }],
             });
             const go = dialog.action('check');
+            const syncGo = needs(go, input);
             let open = true;
             dialog.closed.then(() => {
                 open = false;
@@ -2562,10 +2570,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             go.addEventListener('click', async () => {
                 const value = input.value.trim();
-                if (!value) {
-                    say("Enter the server's address.");
-                    return;
-                }
                 const [, address = value, invite = null] = INVITE_LINK.exec(value) ?? [];
                 // An invite's secret alone says no server, and mustn't be asked for as one.
                 if (/^[A-Za-z0-9_-]{43}$/.test(value)) {
@@ -2582,6 +2586,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     const restore = kit.ui.busy(go, 'Checking…');
                     const check = await api.checkServer(address).catch(() => null);
                     restore();
+                    // The address may have been cleared meanwhile.
+                    syncGo();
                     if (!open || input.value.trim() !== value) return;
                     if (!check) say('Enter an address such as https://drop.example.com.');
                     else if (!check.ok) say(connectionFailedText(address, check));
@@ -2614,6 +2620,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 letGo();
                 restore();
                 input.disabled = false;
+                syncGo();
                 if (answer?.number) {
                     if (answer.server) openRows.add(answer.server.id);
                     takeList(answer);
@@ -3800,6 +3807,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             wrap.append(labelElement, control, help);
             return { wrap, help };
+        }
+
+        /**
+         * A button that sends what's typed in a field: greyed out while there's
+         * nothing in it but spaces, so Enter there does nothing either. What's
+         * wrong with what is typed is said once it's pressed. A busy button is
+         * left alone. Typing keeps it right; where the app itself changes the
+         * text, or stops the button being busy, it calls the function given
+         * back. A button that had the focus gives it to the field.
+         * @returns {() => void}
+         */
+        function needs(button, input) {
+            const sync = () => {
+                if (button.classList.contains('kit-busy')) return;
+                const had = document.activeElement === button;
+                button.disabled = input.value.trim() === '';
+                if (button.disabled && had) input.focus();
+            };
+            input.addEventListener('input', sync);
+            sync();
+            return sync;
         }
 
         // --- Utility Functions ---

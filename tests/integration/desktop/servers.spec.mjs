@@ -125,6 +125,49 @@ test('Add Server checks an address first, showing its name, version, encryption 
     for (const one of seen) expect(one, one.label).toEqual({ label: one.label, disabled: true, spinner: true });
 });
 
+test('Check waits for an address: greyed out with none, or only spaces, where Enter does nothing, and again if it is cleared while it checks; a wrong one still says why', async ({ desktop }) => {
+    const app = await desktop.launch();
+    const window = await app.window();
+    await openServers(window);
+    await window.locator('#add-server-btn').click();
+    const dialog = addServerDialog(window);
+    const field = dialog.getByLabel('Server address');
+    const help = dialog.locator('#add-server-address-help');
+    const check = dialog.getByRole('button', { name: 'Check', exact: true });
+    const usual = 'Starts with https://, or http:// for a server with no HTTPS.';
+    await expect(check).toBeDisabled();
+    for (const nothing of ['', '   ']) {
+        await field.fill(nothing);
+        await expect(check, JSON.stringify(nothing)).toBeDisabled();
+        await field.press('Enter');
+        await expect(help).toHaveText(usual);
+        await expect(field).not.toHaveAttribute('aria-invalid');
+    }
+
+    await field.fill('x'.repeat(43));
+    await expect(check).toBeEnabled();
+    await field.press('Enter');
+    await expect(help).toHaveText('Enter an address such as https://drop.example.com.');
+    await expect(check, 'with something wrong typed').toBeEnabled();
+
+    // Cleared while its check is still to be answered.
+    let held = null;
+    await app.app.context().route(`${desktop.serverUrl}/api/info`, (route) => {
+        held = route;
+    }, { times: 1 });
+    await field.fill(desktop.serverUrl);
+    await check.click();
+    await expect.poll(() => held !== null, { message: 'the check, held' }).toBe(true);
+    await field.fill('');
+    await held.continue();
+    await expect(dialog.locator('.kit-busy')).toHaveCount(0);
+    await expect(check).toBeDisabled();
+    await expect(help).toHaveText(usual);
+    await expect(dialog.locator('.server-found')).toBeHidden();
+    await field.fill('x');
+    await expect(check).toBeEnabled();
+});
+
 test('Add, Set as Default, Move Up, Move Down and Remove (which asks first) change the saved list; each server\'s settings for new uploads are bounded by its limits, and a new upload starts on the default with its settings', async ({ desktop, server }) => {
     const app = await desktop.launch();
     const window = await app.window();

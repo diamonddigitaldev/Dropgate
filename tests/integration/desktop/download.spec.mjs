@@ -38,6 +38,8 @@ test('a pasted link reads its list of files with no lease and waits; Download sa
     await addLink(window, link);
     await expect(downloadStatus(window)).toHaveText('Ready');
     await expect(window.locator('#link-input'), 'the box, once the link is handed over').toHaveValue('');
+    await expect(window.locator('#add-link-btn'), 'with the box empty again').toBeDisabled();
+    await expect(window.locator('#link-input'), 'the focus Add had').toBeFocused();
     const card = downloadCard(window);
     await expect(card.locator('.kit-card-name')).toHaveText(file.name);
     await expect(card.locator('.kit-card-meta')).toHaveText(`293 KB · ${new URL(link).host} · Encrypted`);
@@ -126,6 +128,11 @@ test('a link from Dropgate 3 says so, and one that isn\'t Dropgate\'s is refused
             `${server.baseUrl}/${id}#${oldKey}`, `${server.baseUrl}/${id}#${oldKey.replace('=', '%3D')}`, `${server.baseUrl}/${id}#${encodeURIComponent(oldKey)}`,
         ],
     };
+    // With nothing in the box, or only spaces, there's nothing to add.
+    await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
+    await expect(window.locator('#add-link-btn')).toBeDisabled();
+    await window.locator('#link-input').fill('  ');
+    await expect(window.locator('#add-link-btn')).toBeDisabled();
     for (const [words, links] of Object.entries(answers)) {
         const said = window.getByText(words);
         for (const typed of links) {
