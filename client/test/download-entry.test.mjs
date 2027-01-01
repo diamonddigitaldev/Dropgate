@@ -41,7 +41,7 @@ test('a paste of a code, a link, or a message with one code in it takes the plac
     assert.equal(pasted(`Here (${link}). Bye!`), link, 'less the punctuation after it');
     const direct = `https://drop.example.com/p2p#${KEY}`;
     for (const one of [link, direct, `https://drop.example.com/${ID}`]) {
-        for (const [before, after] of [['', '.'], ['', '?'], ['**', '**'], ['“', '”'], ['«', '»'], ['', '。'], ['', '…'], ['(', ')'], ['<', '>'], ['打开', '，谢谢'], ['', ' or KWTP-4821'], ['See https://shop.example/b/123 and ', '']]) {
+        for (const [before, after] of [['', '.'], ['', '?'], ['Got ', '??'], ['(did you get ', '?)'], ['Did you get "', '?"'], ['June 2024, got ', '?!'], ['**', '**'], ['“', '”'], ['«', '»'], ['', '。'], ['', '…'], ['(', ')'], ['<', '>'], ['打开', '，谢谢'], ['', ' or KWTP-4821'], ['See https://shop.example/b/123 and ', '']]) {
             assert.equal(pasted(`${before}${one}${after}`), one, `${before}…${after}`);
         }
     }
@@ -53,11 +53,27 @@ test('a paste of a code, a link, or a message with one code in it takes the plac
     // An older link isn't cut to one of today's, and a link with more to it isn't cut short.
     for (const older of [`https://drop.example.com/${ID}#${KEY}=`, `https://drop.example.com/${ID}#${KEY}%3D`, 'https://münchen.example/p2p/ABCD-1234']) assert.equal(pasted(older), older);
     assert.equal(pasted(`Here: https://drop.example.com/${ID}#${KEY}=.`), `https://drop.example.com/${ID}#${KEY}=`);
-    assert.equal(pasted(`https://drop.example.com/${ID}?x=1`), `https://drop.example.com/${ID}?x=1`);
+    // A date isn't a code beside an older link, and its real code still is one.
+    for (const older of [`https://drop.example.com/${ID}#${KEY}=`, `https://drop.example.com/b/${ID}`]) {
+        assert.equal(pasted(`From June 2024: ${older}`), older);
+        assert.equal(pasted(`${older} or KWTP-4821`), 'KWTP-4821');
+    }
+    assert.equal(pasted('https://shop.example/b/123?ref=1 then use KWTP-4821'), 'KWTP-4821');
+    // An address that only starts as an upload's link does is left whole, for Add to turn down.
+    for (const more of ['?x=1', '.png']) assert.equal(pasted(`https://drop.example.com/${ID}${more}`), `https://drop.example.com/${ID}${more}`);
     assert.equal(pasted('https://drop.example.com/p2p/ABCD-1234 old'), 'https://drop.example.com/p2p/ABCD-1234', 'an older link, so that is what Add says');
     assert.equal(pasted(`${link} ${link.replace('drop', 'share')}`), null, 'two links');
     assert.equal(pasted('Go to https://drop.example.com and type KWTP-4821'), 'KWTP-4821', "another address isn't a link to add");
     for (const text of ['See https://example.com/abcd-1234 for more', 'See https://example.com/?ref=abcd-1234 for more', 'See https://münchen.example/abcd-1234 for more']) assert.equal(pasted(text), null, 'nor is a piece of one a code');
     // Two codes, a code's shape inside something longer, or a piece of one: as any field takes it.
     for (const text of ['KWTP-4821 or ABCD-1234', 'cf8a1b76-edff-4471-9abc-2da74b6b9bae', 'KWTP-48215', 'kwtp', '48', '']) assert.equal(pasted(text), null, text);
+});
+
+test('a paste of any length is read at once', () => {
+    const long = 300_000;
+    for (const text of [`https://a/${')'.repeat(long)}x`, 'https://'.repeat(40_000), `https://${'x'.repeat(long)}`, `${`https://a/p2p#${KEY}k `.repeat(5_000)}`, 'KWTP '.repeat(60_000), `KWTP${' '.repeat(long)}x`, '?'.repeat(long)]) {
+        const before = performance.now();
+        pasted(text);
+        assert.ok(performance.now() - before < 1_000, `${text.slice(0, 20)}… took ${Math.round(performance.now() - before)} ms`);
+    }
 });

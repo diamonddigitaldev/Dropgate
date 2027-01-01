@@ -20,9 +20,11 @@ const START_OF_A_CODE = new RegExp(`^(?:[${LETTER}]{1,4}|[${LETTER}]{4}-?\\d{0,3
 const CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9/])(?<![A-Za-z0-9]-)([${LETTER}]{4})[-\\s]?(\\d{4})(?![A-Za-z0-9])(?!-[A-Za-z0-9])`, 'gi');
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** A link Add takes, in text: an upload's or a direct one, whole, so not an older one whose key goes on, nor one with more after its ID. */
-const LINK_IN_TEXT = new RegExp(`https?://[^\\s/?#@<>]+/(?:${ID}(?:#[\\w-]{43})?|p2p#[\\w-]{43})(?![\\w=%+/#-]|\\?\\S)`, 'gi');
+const LINK_IN_TEXT = new RegExp(`https?://[^\\s/?#@<>]+/(?:${ID}(?:#[\\w-]{43})?|p2p#[\\w-]{43})(?![\\w=%+/#-]|\\?[\\w%]|\\.\\w)`, 'gi');
 /** Any web address in text, up to a comma, a semicolon or a character no address is written with. */
 const ADDRESS = /https?:\/\/[!-+\--:=?-~]+/gi;
+/** The punctuation after an address. Looked for only from its start, so a long run of it takes no time. */
+const AFTER_ONE = /(?<![.:!?)\]}'"*])[.:!?)\]}'"*]+$/;
 
 const NOT_ONE = "That isn't a code or a Dropgate link.";
 const OLDER = "This app can't open links from older versions of Dropgate.";
@@ -83,12 +85,13 @@ export function pasted(text) {
     };
     const links = trimmed.match(LINK_IN_TEXT);
     if (links) return oneOf(links);
-    if (kindOf(trimmed) === 'older') return trimmed;
-    // What looks like a code inside an address isn't one.
-    const codes = [...trimmed.replace(ADDRESS, ' ').matchAll(CODE_IN_TEXT)];
+    if (!/\s/.test(trimmed) && kindOf(trimmed) === 'older') return trimmed;
+    const older = oneOf((trimmed.match(ADDRESS) ?? []).map((address) => address.replace(AFTER_ONE, '')).filter((address) => kindOf(address) === 'older'));
+    // What looks like a code inside an address isn't one. Beside an older link, nor is one with a space in it, as in "June 2024".
+    const codes = [...trimmed.replace(ADDRESS, ' ').matchAll(CODE_IN_TEXT)].filter(([found]) => !older || !/\s/.test(found));
     if (codes.length > 0) return oneOf(codes.map(([, letters, digits]) => `${letters}-${digits}`.toUpperCase()));
     if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
-    return oneOf((trimmed.match(ADDRESS) ?? []).map((address) => address.replace(/[.:!?)\]}'"*]+$/, '')).filter((address) => kindOf(address) === 'older'));
+    return older;
 }
 
 /**
