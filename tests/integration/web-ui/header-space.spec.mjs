@@ -1,9 +1,10 @@
-// The space around the title on the home page's views and every other page
-// with the plain-HTTP banner: 24px under it, or under its lead line, whether
-// the banner or a card comes next; and 16px between the corner (Sign In, or
-// who's signed in) and the title on a phone, where one is right above the
-// other. Nothing scrolls sideways on a phone, with a long name in the corner.
-import { ACCOUNTS_ON, newInvite, openHome, openMenu } from '../helpers/accounts.mjs';
+// The top of every page and every view of the home page: 24px under the title,
+// or under its lead line, whether the plain-HTTP banner or a card comes next.
+// The corner (Sign In, or who's signed in) is 16px from the page's top and
+// right edges in every view, at least 16px above the title, and takes no room
+// with accounts off. Nothing scrolls sideways on a phone, with a long name in
+// the corner.
+import { ACCOUNTS_ON, newAccount, newInvite, openHome, openMenu, signInFromCorner } from '../helpers/accounts.mjs';
 import { expect, test } from '../helpers/test.mjs';
 
 test.use({ serverEnv: ACCOUNTS_ON });
@@ -13,8 +14,10 @@ const PHONES = [320, 375, 393];
 
 /**
  * The page's top: the space from the title (or its lead line) to what's shown
- * next, from the banner to its card, and from the corner's button to the title,
- * each null where there's none; and how far the page scrolls sideways.
+ * next and from the banner to its card, the corner's button's
+ * distance from the page's top and right edges, and whether the title is at
+ * least 16px under it, each null where there's none; and how far the page
+ * scrolls sideways.
  */
 const topOf = (page) => page.evaluate(() => {
     const shown = (el) => el.getClientRects().length > 0;
@@ -32,7 +35,8 @@ const topOf = (page) => page.evaluate(() => {
     return {
         under: space(lead ?? title, next(lead ?? title)),
         underBanner: shown(banner) ? space(banner, next(banner)) : null,
-        corner: corner ? space(corner, title) : null,
+        corner: corner ? [corner.getBoundingClientRect().top + window.scrollY, document.documentElement.clientWidth - corner.getBoundingClientRect().right].map(Math.round) : null,
+        clear: corner ? space(corner, title) >= 16 : null,
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     };
 });
@@ -44,7 +48,8 @@ async function expectSpace(page, what, { banner, corner = true }) {
         await expect.poll(() => topOf(page), { message: `${what} at ${width}px` }).toEqual({
             under: 24,
             underBanner: banner ? 24 : null,
-            corner: corner ? (width === 1280 ? 4 : 16) : null,
+            corner: corner ? [16, 16] : null,
+            clear: corner ? true : null,
             sideways: 0,
         });
     }
@@ -85,4 +90,50 @@ test("the other pages' banner has the same space above it as below", async ({ pa
         await expect(page.locator('#insecure-banner')).toBeVisible();
         await expectSpace(page, path, { banner: true, corner: false });
     }
+});
+
+const WINDOWS = [[1280, 800], [1000, 420], [667, 375], [375, 667], [320, 480]];
+
+test('in any window, the corner covers nothing, and its menu opens inside the page', async ({ page, server, secrets }) => {
+    const { number } = await newAccount(server, secrets, { name: LONG_NAME, role: 'admin' });
+    await openHome(page);
+    await signInFromCorner(page, number);
+    for (const [width, height] of WINDOWS) {
+        const at = `at ${width} x ${height}`;
+        await page.setViewportSize({ width, height });
+        await openMenu(page);
+        const found = await page.evaluate(() => {
+            const box = (el) => el.getBoundingClientRect();
+            const corner = box(document.getElementById('accountBtn'));
+            const menu = box(document.getElementById('accountMenuList'));
+            const meets = (b) => corner.left < b.right && b.left < corner.right && corner.top < b.bottom && b.top < corner.bottom;
+            const page = document.documentElement;
+            return {
+                covered: ['#title-container img', '#title-container h1', '#tagline', '#panels .card'].filter((s) => meets(box(document.querySelector(s)))),
+                sides: menu.left >= 0 && menu.right <= page.clientWidth,
+                // A menu taller than the window is reached by scrolling.
+                ends: menu.top + window.scrollY >= 0 && menu.bottom + window.scrollY <= page.scrollHeight,
+                under: menu.top >= corner.bottom,
+                sideways: page.scrollWidth - page.clientWidth,
+            };
+        });
+        expect(found, at).toEqual({ covered: [], sides: true, ends: true, under: true, sideways: 0 });
+        // Drawn over the page, its last item can be reached and pressed.
+        await page.keyboard.press('End');
+        await page.getByRole('menuitem', { name: 'Sign Out' }).click({ trial: true });
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
+    }
+});
+
+test.describe('with accounts off', () => {
+    test.use({ serverEnv: {} });
+
+    test('the corner takes no room', async ({ page }) => {
+        await openHome(page);
+        await page.setViewportSize({ width: 375, height: 667 });
+        await expect(page.locator('#accountBar')).toBeHidden();
+        // The page is longer than the window, so its title is at the top: only the page's own 16px is above it, once it has faded in.
+        await expect.poll(() => page.locator('#title-container').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY))).toBe(16);
+    });
 });

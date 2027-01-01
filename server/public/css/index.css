@@ -302,20 +302,14 @@ select:disabled {
   }
 }
 /* -- Accounts -------------------------------------------------------------------
-   The corner (account.js): Sign In, or who's signed in with their menu, over
-   the title on a server with accounts on. */
+   The corner (account.js): Sign In, or who's signed in with their menu, in the
+   page's top right corner on a server with accounts on. It's a row of its own
+   above everything else, so it covers nothing in a short or narrow window. */
 .acct-bar {
   display: flex;
+  flex-shrink: 0;
   justify-content: flex-end;
-  min-height: 31px;
-  margin-bottom: 0.25rem;
-}
-
-/* On a phone the title is right under the corner, not beside it. */
-@media (max-width: 575.98px) {
-  .acct-bar {
-    margin-bottom: 1rem;
-  }
+  margin-bottom: 1rem;
 }
 
 .acct-menu {
