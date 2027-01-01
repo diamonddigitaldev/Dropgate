@@ -1,4 +1,4 @@
-import { DropgateClient, DropgateError, TransferStats, formatEta, lifetime } from './dropgate-core.js';
+import { DropgateClient, DropgateError, TransferStats, filenames, formatEta, lifetime } from './dropgate-core.js';
 import { followConnection } from './upload-connection.js';
 
 // The transfer window's page: hidden, sandboxed, in a session of its own, with
@@ -213,6 +213,16 @@ function countedFetch(input, init) {
     requests.add(counted);
     counted.then(() => requests.delete(counted), () => requests.delete(counted));
     return request;
+}
+
+/** Someone else's files, for a card to list: named as they'd be saved together, so none reads as what it isn't (by a mark that turns the text after it round, say), or as another. */
+function filesToList(files) {
+    const names = new Set();
+    return files.map(({ name, size }) => {
+        const safe = filenames.unique(filenames.sanitize(name), (candidate) => names.has(candidate.toLowerCase()));
+        names.add(safe.toLowerCase());
+        return { name: safe, size };
+    });
 }
 
 /** The clients whose server, as their check found it, takes uploads with no sign-in. */
@@ -546,7 +556,7 @@ engine.onMetadata(async ({ id, call, link }) => {
         };
         links.set(id, kept);
         const meta = await (await clientFor(kept.server)).hosted.metadata({ id: kept.upload, secret: kept.secret });
-        value = { files: meta.files.map(({ name, size }) => ({ name, size })), encrypted: meta.encrypted };
+        value = { files: filesToList(meta.files), encrypted: meta.encrypted };
     } catch (error) {
         links.delete(id);
         value = { message: error?.message || "The link's list of files couldn't be read." };
@@ -648,7 +658,7 @@ engine.onDirectConnect(({ id, call, direct, server, code }) => run(id, async (tr
         return;
     }
     links.delete(id);
-    engine.answer(call, { files: offer.files.map(({ name, size }) => ({ name, size })) });
+    engine.answer(call, { files: filesToList(offer.files) });
     // Main makes a code's card only now, so it's told where it is again.
     if (running.get(id) === transfer) send(id, transfer, operation.snapshot, { now: true });
     const ended = await outcome;

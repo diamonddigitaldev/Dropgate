@@ -54,6 +54,9 @@ async function bundleOf(desktop, server, seed) {
     return { files, link, id };
 }
 
+/** Its files as they're listed: named as they'd be saved. */
+const LISTED = ['Minutes é.pdf', 'a_b', 'a_b (1)', '_CON.txt'];
+
 /** Tick a download's files in Advanced Options so only those named stay, set Save as one ZIP, and Apply. */
 async function choose(window, card, { keep, asZip }) {
     await card.getByRole('button', { name: 'Advanced Options' }).click();
@@ -91,7 +94,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     // Advanced Options: its files, each ticked, and Save as one ZIP, off, with its help line.
     await card.getByRole('button', { name: 'Advanced Options' }).click();
     const dialog = advancedOptions(window);
-    await expect(dialog.locator('.options-file-name')).toHaveText(files.map((file) => file.name));
+    await expect(dialog.locator('.options-file-name')).toHaveText(LISTED);
     for (const box of await dialog.getByRole('checkbox').all()) await expect(box).toBeChecked();
     const zip = dialog.getByRole('switch', { name: 'Save as one ZIP' });
     await expect(zip).not.toBeChecked();
@@ -103,7 +106,7 @@ test('a bundle\'s chosen files are saved as files into a new folder of their own
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(card.locator('.kit-card-settings'), 'Cancel leaves it as it was').toBeHidden();
 
-    await choose(window, card, { keep: ['Minutes é.pdf', 'a:b', 'a_b'], asZip: false });
+    await choose(window, card, { keep: ['Minutes é.pdf', 'a_b', 'a_b (1)'], asZip: false });
     await expect(card.locator('.kit-card-settings')).toHaveText('3 of 4 Files');
 
     // Names a bundle saved now could have, taken already: its folder is made unique.
@@ -157,7 +160,7 @@ test('a bundle as one ZIP: only its chosen files, read back whole under core\'s 
     await window.locator('#download-bulk').getByRole('button', { name: 'Deselect' }).click();
 
     // The first, three of its four files.
-    await choose(window, firstCard, { keep: ['a:b', 'a_b', 'CON.txt'], asZip: true });
+    await choose(window, firstCard, { keep: ['a_b', 'a_b (1)', '_CON.txt'], asZip: true });
     await expect(firstCard.locator('.kit-card-settings')).toHaveText('3 of 4 Files · As One ZIP');
     const names = savedNamesFromNow();
     await cardButton(firstCard, 'Download').click();

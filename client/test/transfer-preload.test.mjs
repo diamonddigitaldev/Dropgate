@@ -125,7 +125,7 @@ test('the transfer page allows nothing but its own scripts, requests to servers 
     const [, csp] = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/) ?? [];
     assert.equal(csp, "default-src 'none'; script-src 'self'; connect-src http: https: ws: wss:");
     assert.deepEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), ['<script type="module" src="transfer.js">']);
-    assert.match(page, /^import \{ DropgateClient, DropgateError, TransferStats, formatEta, lifetime \} from '\.\/dropgate-core\.js';/);
+    assert.match(page, /^import \{ DropgateClient, DropgateError, TransferStats, filenames, formatEta, lifetime \} from '\.\/dropgate-core\.js';/);
     assert.match(page, /const engine = window\.engine;/);
     assert.doesNotMatch(page, /\bkitAPI\b|\belectronAPI\b|\brequire\s*\(|\bprocess\.|innerHTML|\beval\(/);
     // The port is taken only from this window's own preload.
