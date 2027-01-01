@@ -541,18 +541,19 @@ test('a download just added is brought into view, by a link or a code, with the 
     await (await app.app.browserWindow(window)).evaluate((w) => { w.unmaximize(); w.setSize(...w.getMinimumSize()); });
     const nobody = `${server.baseUrl}/p2p#${'t'.repeat(43)}`;
     desktop.secrets.addLink(nobody);
-    for (let n = 1; n <= 4; n++) {
+    // Enough for the last to be well out of sight: on Linux the title bar is thinner, so the list is taller than on Windows.
+    for (let n = 1; n <= 5; n++) {
         await addLink(window, nobody);
         await expect(downloadCards(window)).toHaveCount(n);
     }
-    await expect(downloadCards(window).last()).toBeInViewport();
+    await expect(downloadCards(window).last(), 'all of it').toBeInViewport({ ratio: 0.99 });
     await window.locator('#download-area').evaluate((area) => { for (const el of [area, ...area.querySelectorAll('*')]) el.scrollTop = 0; });
     await expect(downloadCards(window).last()).not.toBeInViewport();
     const { code } = await sendDirectFromHomePage(page, [madeUpFile('Last é.bin', 20_000, 430)]);
     await addCode(window, code);
-    await expect(downloadCards(window)).toHaveCount(5, { timeout: 30_000 });
+    await expect(downloadCards(window)).toHaveCount(6, { timeout: 30_000 });
     await expect(downloadCards(window).last()).toContainText('The sender is waiting.');
-    await expect(downloadCards(window).last()).toBeInViewport();
+    await expect(downloadCards(window).last(), 'all of it').toBeInViewport({ ratio: 0.99 });
     await expect(box(window)).toBeFocused();
 });
 
