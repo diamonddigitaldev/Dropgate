@@ -81,12 +81,27 @@ test("an address is the same one however it's written", () => {
         ['https://münchen.example', 'münchen.example'], ['https://münchen.example', 'xn--mnchen-3ya.example'], ['https://münchen.example', 'Files (München.example)'],
         ['http://nas', 'http://nas'], ['http://[fe80::1]:8080', 'fe80::1'], ['http://[fe80::1]:8080', '[fe80::1]:8080'], ['https://a.example.com.', 'a.example.com'], ['https://a.example.com', 'a.example.com.'],
     ]) assert.deepEqual(labels(['One', url], [name, 'https://b.example.com']), ['One', `${name} (b.example.com)`], `${name} beside ${url}`);
+    for (const name of ['[münchen.example]', '“münchen.example”', 'Files/münchen.example', 'Files:münchen.example', 'münchen.example!']) {
+        assert.deepEqual(labels(['One', 'https://münchen.example'], [name, 'https://b.example.com']), ['One', `${name} (b.example.com)`], name);
+    }
+    assert.deepEqual(labels(['One', 'https://files.example.com'], ['Files/files.example.com!', 'https://b.example.com']), ['One', 'Files/files.example.com! (b.example.com)']);
+    // An IPv6 address that ends as another's port does is another address.
+    assert.deepEqual(labels(['One', 'http://[2001:db8::1]:8080'], ['[2001:db8::1]:8080', 'http://[2001:db8::1:8080]']), ['One', '[2001:db8::1]:8080 ([2001:db8::1:8080])']);
+    // What only looks like one to a URL's parser isn't said.
+    for (const [url, name] of [['http://files', 'Files/Backups'], ['http://home', 'Home:'], ['http://nas', 'Not http://nas'], ['http://2.0.0.1', 'Dropgate 2.1']]) {
+        assert.deepEqual(labels(['One', url], [name, 'https://b.example.com']), ['One', name], name);
+    }
     assert.deepEqual(labels(['One', 'http://nas'], ['My nas', 'https://b.example.com']), ['One', 'My nas'], 'a word in a name');
 });
 
 test("nothing in a name moves the address after it, or pushes it far away", () => {
     assert.deepEqual(labels(['Share', FILES], ['Share\u202E', 'https://b.example.com']), ['Share (files.example.com:8443)', 'Share (b.example.com)']);
     assert.deepEqual(labels(['Share', FILES], [`Share${'\u00a0'.repeat(80)}`, 'https://b.example.com']), ['Share (files.example.com:8443)', 'Share (b.example.com)']);
+    for (const padding of [' \u200b'.repeat(40), '\u00a0\u200e'.repeat(40), '\u2066\u202e\u2069']) {
+        assert.deepEqual(labels(['Share', FILES], [`Share${padding}`, 'https://b.example.com'])[1], 'Share (b.example.com)', JSON.stringify(padding));
+    }
+    assert.deepEqual(labels(['\u200b', 'http://files.example.com'], ['', 'https://files.example.com']), ['http://files.example.com', 'https://files.example.com'], 'nothing to see, at one host');
+    assert.deepEqual(labels(['Share\tSpace', FILES]), ['Share Space'], 'a tab is a blank');
     assert.deepEqual(labels(['\u202E\u200b', FILES]), ['files.example.com:8443'], 'a name with nothing to see');
     assert.deepEqual(labels(['👩‍💻 Files', FILES]), ['👩‍💻 Files'], 'an emoji of several characters is whole');
 });

@@ -24,15 +24,15 @@ function parsed(url) {
     }
 }
 
-/** A name as it's shown: blanks of any kind are one space, and what can't be seen but moves the text around it is left out, so what follows stays in its place. */
-const shown = (name) => String(name ?? '').replace(/[\s\u115F\u1160\u2800\u3164\uFFA0]+/g, ' ')
-    .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, '').trim();
+/** A name as it's shown: what can't be seen but moves the text around it is left out, and a run of blanks of any kind is one space, so what follows stays beside it. */
+const shown = (name) => String(name ?? '').replace(/(?!\s)[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
+    .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u115F\u1160\u2800\u3164\uFFA0\u200B-\u200D\u2060]*/g, ' ').trim();
 
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
 const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
 
-/** An address as it's compared: an IPv6 one without its brackets, and a name without the dot that may end it. */
-const plain = (address) => address.replace(/[[\]]/g, '').replace(/\.(?=:|$)/, '').toLowerCase();
+/** An address as it's compared: an IPv6 one with no port is without its brackets, and a name without the dot that may end it. */
+const plain = (address) => address.replace(/^\[([^\]]*)\]$/, '$1').replace(/\.(?=:|$)/, '').toLowerCase();
 
 /** A server's host and hostname, as they're compared: a saved one's from its url, or the host kept with an upload whose server was removed. */
 function placeOf({ url, host }) {
@@ -47,10 +47,12 @@ function placeOf({ url, host }) {
  * many names have such a word in them.
  */
 function saysOf(name) {
-    const words = shown(name).split(/[\s()<>,;"']+/).filter(Boolean);
-    const places = words.map(parsed).filter(Boolean).flatMap((at) => [plain(at.host), plain(at.hostname)]);
     const whole = plain(folded(name));
-    return (address) => whole === address || (words.length === 1 && places.includes(address))
+    // Only what the name's own text doesn't show is read as an address: one with a scheme, or not in plain letters, with its port or whatever is beside it.
+    const words = shown(name).split(/[\s()<>,;"']+/).filter((word) => /^https?:\/\//i.test(word) || /[^\0-\x7F]/.test(word));
+    const hosts = shown(name).split(/[^\p{L}\p{M}\p{N}.-]+/u).filter((word) => /[^\0-\x7F]/.test(word));
+    const places = [...words, ...hosts].map((word) => parsed(word)).filter(Boolean).flatMap((at) => [plain(at.host), plain(at.hostname)]);
+    return (address) => whole === address || (/^https?:\/\/[^\s/]+\/?$/i.test(shown(name)) && places.includes(address))
         || (/[.:]/.test(address) && (whole.includes(address) || places.includes(address)));
 }
 
@@ -67,9 +69,10 @@ export function serverLabel(server, saved) {
     const address = hostOf(server.url ?? server.host);
     const name = shown(server.name);
     const same = folded(name);
-    if (!same) return address;
     const own = placeOf(server);
     const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ same: folded(other.name) || folded(hostOf(other.url)), ...placeOf(other) }));
+    // With nothing to see in its name, its address is all there is to show.
+    if (!same) return server.url && others.some(({ host }) => host === own.host) ? server.url : address;
     const twins = others.filter((other) => other.same === same);
     if (server.url && twins.some(({ host }) => host === own.host)) return `${name} (${server.url})`;
     // Named by its own address, which says all there is to say.
