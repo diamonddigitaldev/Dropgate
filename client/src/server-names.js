@@ -1,6 +1,5 @@
-// How the app names a server. A server gives itself its name, so that alone
-// never says which one it is: two can share a name, and one can call itself
-// another's address.
+// How the app names a server. A server gives itself its name, so the name alone
+// doesn't always say which one it is.
 // - Security, sign-in and remove messages use hostOf(): its address.
 // - Lists and cards use serverLabel(): its name, with its address where the
 //   name alone could be taken for another saved server's.
@@ -25,16 +24,34 @@ function parsed(url) {
     }
 }
 
+/** A name as it's shown: blanks of any kind are one space, and what can't be seen but moves the text around it is left out, so what follows stays in its place. */
+const shown = (name) => String(name ?? '').replace(/[\s\u115F\u1160\u2800\u3164\uFFA0]+/g, ' ')
+    .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, '').trim();
+
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
-const folded = (name) => String(name ?? '').normalize('NFKC').replace(/[\s\p{Cf}]+/gu, '').toLowerCase();
+const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
 
-/** Whether a name says an address. One of a single word with no port ("nas") has to be the whole name, as many names have such a word in them. */
-const says = (name, address) => name === address || (/[.:]/.test(address) && name.includes(address));
+/** An address as it's compared: an IPv6 one without its brackets, and a name without the dot that may end it. */
+const plain = (address) => address.replace(/[[\]]/g, '').replace(/\.(?=:|$)/, '').toLowerCase();
 
-/** A server's host and hostname: a saved one's from its url, or the host kept with an upload whose server was removed. */
+/** A server's host and hostname, as they're compared: a saved one's from its url, or the host kept with an upload whose server was removed. */
 function placeOf({ url, host }) {
     const at = parsed(url ?? host);
-    return { host: at?.host || (url ?? host), hostname: at?.hostname || (url ?? host) };
+    return { host: plain(at?.host || (url ?? host)), hostname: plain(at?.hostname || (url ?? host)) };
+}
+
+/**
+ * Whether a name says an address: has it in it, or has one that leads to the
+ * same place, such as "münchen.example" for "xn--mnchen-3ya.example". An
+ * address of a single word with no port ("nas") has to be the whole name, as
+ * many names have such a word in them.
+ */
+function saysOf(name) {
+    const words = shown(name).split(/[\s()<>,;"']+/).filter(Boolean);
+    const places = words.map(parsed).filter(Boolean).flatMap((at) => [plain(at.host), plain(at.hostname)]);
+    const whole = plain(folded(name));
+    return (address) => whole === address || (words.length === 1 && places.includes(address))
+        || (/[.:]/.test(address) && (whole.includes(address) || places.includes(address)));
 }
 
 /**
@@ -47,14 +64,17 @@ function placeOf({ url, host }) {
  * @returns {string}
  */
 export function serverLabel(server, saved) {
+    const address = hostOf(server.url ?? server.host);
+    const name = shown(server.name);
+    const same = folded(name);
+    if (!same) return address;
     const own = placeOf(server);
-    if (!server.name) return own.host;
-    const name = folded(server.name);
-    const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ name: folded(other.name || hostOf(other.url)), ...placeOf(other) }));
-    const twins = others.filter((other) => other.name === name);
-    if (server.url && twins.some(({ host }) => host === own.host)) return `${server.name} (${server.url})`;
+    const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ same: folded(other.name) || folded(hostOf(other.url)), ...placeOf(other) }));
+    const twins = others.filter((other) => other.same === same);
+    if (server.url && twins.some(({ host }) => host === own.host)) return `${name} (${server.url})`;
     // Named by its own address, which says all there is to say.
-    if (name === own.host) return server.name;
-    const posing = others.some(({ host, hostname }) => (host !== own.host && says(name, host)) || (hostname !== own.hostname && says(name, hostname)));
-    return twins.length > 0 || posing ? `${server.name} (${own.host})` : server.name;
+    if (plain(same) === own.host) return name;
+    const says = saysOf(name);
+    const another = others.some(({ host, hostname }) => (host !== own.host && says(host)) || (hostname !== own.hostname && says(hostname)));
+    return twins.length > 0 || another ? `${name} (${address})` : name;
 }

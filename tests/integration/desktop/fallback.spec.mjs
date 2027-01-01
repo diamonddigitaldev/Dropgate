@@ -120,7 +120,16 @@ test('an upload its server refuses before any byte is sent moves to the next ser
     expect(requestsAt(server, since).secure, 'the one below, asked nothing yet').toEqual([]);
 
     // Upload: refused at the plain one it's going to, it goes to the one below, encrypted, unasked.
+    // The one below's check waits, so the card still says which is being tried.
+    let letGo;
+    const free = new Promise((resolve) => { letGo = resolve; });
+    await app.app.context().route(`${desktop.serverUrl}/api/info`, async (route) => {
+        await free;
+        await route.continue();
+    });
     await cardButton(card, 'Upload').click();
+    await expect(card.locator('.kit-card-status')).toContainText(`Trying Share Space (${new URL(desktop.serverUrl).host})…`);
+    letGo();
     await expect(card.locator('.kit-card-status'), 'both have one name, so each has its address').toHaveText(`Uploaded to Share Space (${new URL(desktop.serverUrl).host}) · End-to-End Encrypted`, { timeout: 30_000 });
     desktop.secrets.addLink(await card.getByRole('textbox', { name: 'Link' }).inputValue());
     await expect(fallbackQuestion(window), 'no step down: nothing asked').toHaveCount(0);

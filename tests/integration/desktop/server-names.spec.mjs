@@ -48,19 +48,28 @@ test.describe('names that could be taken for another server', () => {
         const others = [];
         try {
             for (const SERVER_NAME of ['SHARE  space', host]) others.push(await startServer({ env: { ENABLE_UPLOAD: 'true', SERVER_NAME } }));
-            const [twin, posing] = others.map(({ baseUrl }) => baseUrl);
-            desktop.alsoAllowed.push(...[twin, posing].map((url) => new URL(url).origin));
+            const [twin, named] = others.map(({ baseUrl }) => baseUrl);
+            desktop.alsoAllowed.push(...[twin, named].map((url) => new URL(url).origin));
             const app = await desktop.launch();
             const window = await app.window();
-            for (const url of [desktop.serverUrl, twin, posing]) await addServer(window, url);
+            for (const url of [desktop.serverUrl, twin, named]) await addServer(window, url);
 
-            const card = await newUpload(desktop, window, 'To which é.bin', 901);
+            let card = await newUpload(desktop, window, 'To which é.bin', 901);
+            // By its file: another card comes after it.
+            card = uploadCards(window).filter({ hasText: 'To which' });
             const options = card.getByRole('combobox', { name: 'Upload to' }).locator('option');
-            await expect(options).toHaveText([`Share Space (${host}) (Default)`, `SHARE space (${hostOf(twin)})`, `${host} (${hostOf(posing)})`]);
+            await expect(options).toHaveText([`Share Space (${host}) (Default)`, `SHARE space (${hostOf(twin)})`, `${host} (${hostOf(named)})`]);
 
+            // One sent to the twin, which is removed once it's done: the card's list still has it, with the address the upload kept.
+            const sent = await newUpload(desktop, window, 'To the twin é.bin', 903);
+            await sent.locator('select').first().selectOption({ label: `SHARE space (${hostOf(twin)})` });
+            await cardButton(sent, 'Upload').click();
+            await expect(sent.getByRole('textbox', { name: 'Link' })).toBeVisible({ timeout: 30_000 });
+            desktop.secrets.addLink(await sent.getByRole('textbox', { name: 'Link' }).inputValue());
             await remove(window, twin);
             await window.locator('#nav-rail').getByRole('button', { name: 'Upload' }).click();
-            await expect(options).toHaveText(['Share Space (Default)', `${host} (${hostOf(posing)})`]);
+            await expect(options).toHaveText(['Share Space (Default)', `${host} (${hostOf(named)})`]);
+            await expect(sent.locator('select').first().locator('option:checked')).toHaveText(`SHARE space (${hostOf(twin)})`);
         } finally {
             for (const other of others) await other.stop();
         }
