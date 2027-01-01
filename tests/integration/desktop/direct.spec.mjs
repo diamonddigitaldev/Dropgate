@@ -36,6 +36,7 @@ const addUpload = (window, paths, mode = 'direct') => window.evaluate(async ([fi
 
 const start = (window, id) => window.evaluate((one) => window.electronAPI.startTransfers([one]), id);
 const cancel = (window, id) => window.evaluate((one) => window.electronAPI.cancelTransfer(one), id);
+/** Add a direct link, which connects at once, and give its card's id. */
 const addDownload = (window, link) => window.evaluate(async (one) => (await window.electronAPI.addDownload(one)).id, link);
 
 /** Connect by a code, on the default server: the download's ID, or why it couldn't. */
@@ -88,8 +89,7 @@ test('files go from the app to a page and back byte for byte, with nothing of th
     const back = files.filter(({ buffer }) => buffer.length > 0);
     const { link } = await sendDirectFromHomePage(sender, back);
     const id = await addDownload(window, link);
-    expect(await cardOf(window, id)).toMatchObject({ state: 'waiting', direct: true, files: [] });
-    await start(window, id);
+    expect(await cardOf(window, id)).toMatchObject({ state: 'sharing', direct: true });
     await expect.poll(async () => (await cardOf(window, id)).offered, { message: 'the files are offered', timeout: 30_000 }).toBe(true);
     expect((await cardOf(window, id)).files).toEqual(back.map(({ name, buffer }) => ({ name, size: buffer.length })));
     expect(fs.readdirSync(desktop.downloads), 'nothing is saved until they are accepted').toEqual([]);
@@ -169,7 +169,6 @@ test('cancelled at each step from the moment it starts, nothing goes on: no room
             const sender = await otherContext.newPage();
             const { link } = await sendDirectFromHomePage(sender, [file]);
             const id = await addDownload(window, link);
-            await start(window, id);
             if (step !== 'connecting') await expect.poll(async () => (await cardOf(window, id)).offered, { timeout: 30_000 }).toBe(true);
             if (step === 'running') await start(window, id);
             await cancel(window, id);
@@ -201,7 +200,6 @@ test('quitting part-way tells the other device that Dropgate closed, whichever s
     const sender = await otherContext.newPage();
     const { link } = await sendDirectFromHomePage(sender, [file]);
     const id = await addDownload(again, link);
-    await start(again, id);
     await expect.poll(async () => (await cardOf(again, id)).offered, { timeout: 30_000 }).toBe(true);
     await start(again, id);
     await until(again, id, 'running');
@@ -233,9 +231,9 @@ test('with a network adapter chosen, sending and receiving directly are refused,
 
     const before = upgrades();
     const send = await addUpload(window, [onDisk]);
+    await start(window, send);
     const receive = await addDownload(window, link);
     for (const id of [send, receive]) {
-        await start(window, id);
         await until(window, id, 'failed');
         expect(await cardOf(window, id)).toMatchObject({ message: REFUSED, code: 'DIRECT_NEEDS_ANY_INTERFACE' });
     }
@@ -246,8 +244,8 @@ test('with a network adapter chosen, sending and receiving directly are refused,
     await window.evaluate(() => window.electronAPI.setNetworkInterface(null));
     for (const id of [send, receive]) {
         await window.evaluate((one) => window.electronAPI.retryTransfer(one), id);
-        await start(window, id);
     }
+    await start(window, send);
     await expect.poll(async () => (await cardOf(window, send)).share !== null, { message: 'the send gives its link' }).toBe(true);
     desktop.secrets.addLink((await cardOf(window, send)).share.link);
     await expect.poll(async () => (await cardOf(window, receive)).offered, { message: 'the files are offered', timeout: 30_000 }).toBe(true);

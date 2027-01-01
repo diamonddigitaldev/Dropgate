@@ -251,11 +251,12 @@ If clients see “Too many requests”:
 - **"Add a server in Settings › Servers to use a code."** No server is saved yet. The sender's link works without one.
 - **"Direct transfers can't use a chosen network adapter. Change it in Settings › Network."** Choose **Any interface** there.
 
-**A pasted link isn't taken**
+**A code or a link isn't taken**
 - **Download** takes a link to an upload, `https://<server>/<id>`, with `#` and its key after it when it's encrypted.
-- It takes a direct transfer's link too, `https://<server>/p2p#<key>`, and a code pasted there goes to the boxes above it.
+- It takes a direct transfer's link too, `https://<server>/p2p#<key>`, and its code: four letters, then four digits, in any case, with or without the dash. **Add** stays greyed out until the whole code is in.
+- **"Add a server in Settings › Servers to use a code."** A code works only on the sender's own server, so that one has to be saved. Their link needs no saved server.
 - **"This app can't open links from older versions of Dropgate."** A link from Dropgate 3: a bundle's (`/b/<id>`), a direct transfer's (`/p2p/<code>`), or a single file's whose key after the `#` is 44 characters ending in `=` (or `%3D`, as some chat apps write it). Ask its sender to update and send the files again.
-- **"That isn't a Dropgate link."** Anything else, such as a link with a query, or one to a page that isn't an upload's.
+- **"That isn't a code or a Dropgate link."** Anything else, such as a code with an I or an O in it, a link with a query, or one to a page that isn't an upload's.
 
 **"<adapter> isn't connected", or "Failed: <adapter> isn't connected."**
 - Dropgate is held to that adapter (**Settings**, under **Network**: **Network interface**), and it isn't there: a VPN that has disconnected, say. Nothing connects until it's back, and nothing goes out through another adapter: uploads and downloads that were running fail, one queued fails at its turn, a paused one's **Resume** is refused, a server's **Test** says **Can't connect**, and update checks fail ([an upload running fails at once, one queued at its turn, nothing moves to the next server…](../tests/integration/desktop/network.spec.mjs)).

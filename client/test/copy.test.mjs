@@ -26,9 +26,9 @@ const everything = [...scripts, ...pages].flatMap(({ name, words }) => words.map
 const slipsOf = (rule) => everything.flatMap(({ where, text }) => copySlips(text).filter((reason) => rule.test(reason)).map((reason) => `${where}: ${reason} in ${text}`));
 
 test('the checks read every script and page of the client\'s own, with their words and none of their comments', () => {
-    assert.deepEqual(scripts.map(({ name }) => name).sort(), ['code-input.js', 'constants.js', 'core/accounts.js', 'core/adapters.js', 'core/bound-dns.js', 'core/external-ip.js', 'core/file-service.js', 'core/handles.js',
+    assert.deepEqual(scripts.map(({ name }) => name).sort(), ['constants.js', 'core/accounts.js', 'core/adapters.js', 'core/bound-dns.js', 'core/external-ip.js', 'core/file-service.js', 'core/handles.js',
         'core/link-copies.js', 'core/location-refresh.js', 'core/location.js', 'core/network-service.js', 'core/notices.js', 'core/payloads.js', 'core/routes.js', 'core/servers.js', 'core/share.js', 'core/sign-ins.js', 'core/socks5.js', 'core/stun.js', 'core/transfers.js',
-        'direct-receive.js', 'direct-send.js', 'file-service.js', 'links.js', 'main.js', 'menu.js', 'network-host.js', 'network-service.js', 'preload.js', 'renderer.js', 'server-names.js', 'transfer-host.js', 'transfer-preload.js', 'transfer.js', 'tray.js', 'upload-connection.js',
+        'direct-receive.js', 'direct-send.js', 'download-entry.js', 'file-service.js', 'links.js', 'main.js', 'menu.js', 'network-host.js', 'network-service.js', 'preload.js', 'renderer.js', 'server-names.js', 'transfer-host.js', 'transfer-preload.js', 'transfer.js', 'tray.js', 'upload-connection.js',
         'window-channels.js']);
     assert.deepEqual(pages.map(({ name }) => name).sort(), ['index.html', 'transfer.html']);
     const texts = new Set(everything.map(({ text }) => text));

@@ -726,8 +726,8 @@ function setDefaultFolder(owner, folder) {
  * list of files in the transfer window (with no lease: nothing is counted),
  * then waits for Download, saved to the default folder unless it's changed.
  * The link goes to the transfer window, and main keeps none of it: only the
- * server's address and host, for the card. A direct transfer's link waits to
- * connect, and its server is asked nothing until then.
+ * server's address and host, for the card. A direct transfer's link connects
+ * to its sender at once, and its files are offered here before any is saved.
  * @param {number} owner
  * @param {{ link: string, server: { url: string, allowInsecure: boolean }, host: string, direct?: true }} download
  */
@@ -736,6 +736,7 @@ function addDownload(owner, { link, server, host: linkHost, direct = false }) {
     const { id } = card;
     if (direct) {
         host.keepLink(id, link);
+        startUpload(id, server);
         return { id };
     }
     host.metadata(id, link).then((answer) => {

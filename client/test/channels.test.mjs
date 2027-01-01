@@ -1446,6 +1446,20 @@ test('a direct transfer\'s link goes to main as a download\'s does, said to be d
     assert.deepEqual(setup.work.at(-1), ['addDownload', page.sender.id, { link: DIRECT_LINK, server: SERVER, host: 'dropgate.test', direct: true }]);
 });
 
+test('Retry on a direct download connects again at once, and on an uploaded one waits for Download', async () => {
+    const setup = setUp();
+    const page = setup.main.windowPage();
+    const add = (direct) => setup.transfers.add({ kind: 'download', direct, owner: page.sender.id, server: SERVER, host: 'dropgate.test', files: [], options: null }).id;
+    const [straight, hosted] = [add(true), add(false)];
+    setup.transfers.read(hosted, { files: [{ name: 'a.bin', size: 1 }], encrypted: true });
+    for (const id of [straight, hosted]) setup.transfers.ended(id, { status: 'error', error: 'No.' });
+    const before = setup.work.length;
+    await setup.main.invoke(IPC.TRANSFER_RETRY, page, { id: hosted });
+    assert.deepEqual([setup.transfers.get(hosted).state, setup.work.slice(before)], ['waiting', []]);
+    await setup.main.invoke(IPC.TRANSFER_RETRY, page, { id: straight });
+    assert.deepEqual(setup.work.slice(before), [['start', straight, SERVER]]);
+});
+
 test('transfer:connect-code takes a code on a saved server, transfer:cancel-code nothing, and transfer:decline files offered to this window', async () => {
     const setup = setUp();
     const page = setup.main.windowPage();

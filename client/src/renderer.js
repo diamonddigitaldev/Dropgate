@@ -69,8 +69,9 @@
 // someone to connect (direct-send.js). One is received on Download, by its code
 // or its link (direct-receive.js).
 
-import { mountCodeEntry, offeredFiles, receiveStatus } from './direct-receive.js';
+import { offeredFiles, receiveStatus } from './direct-receive.js';
 import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
+import { mountDownloadEntry } from './download-entry.js';
 import { showQrCode, startInView } from './links.js';
 import { hostOf, serverLabel } from './server-names.js';
 
@@ -834,10 +835,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // folder (Open Folder opens a bundle's own), and nothing received is
         // ever opened.
         //
-        // A direct transfer's code is typed into the boxes over the link box,
-        // and its eighth character connects to the sender, on the server beside
-        // them: its download comes with the files offered. Its link, in the link
-        // box, makes a download that waits for Connect. All its files are saved
+        // One box (download-entry.js) takes a link or a direct transfer's code. A
+        // direct link connects to the sender as it's added, and a code does on
+        // the server beside it: the files offered are listed, and all are saved
         // or none: Download or Decline.
 
         /**
@@ -846,7 +846,6 @@ document.addEventListener('DOMContentLoaded', async () => {
          */
         const downloadsShown = new Map();
         const downloadIdOf = new Map();
-        const linkInput = $('link-input');
         const downloadGrid = kit.ui.cardGrid($('download-grid'), { view: 'download', onSelect: () => drawDownloadBars() });
         const downloadScope = () => (downloadGrid.selection.length > 0 ? downloadGrid.selection : downloadGrid.cards)
             .map((card) => downloadsShown.get(downloadIdOf.get(card))).filter(Boolean);
@@ -920,8 +919,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         /** Whether a direct one is connecting, or its files are offered: nothing of it is accepted yet. */
         const connecting = (view) => view.direct === true && view.state === 'sharing';
-        /** Whether it waits for its own blue button: a link's Connect, or Download. */
-        const downloadReady = (view) => view.state === 'waiting' || (connecting(view) && view.offered);
+        /** Whether it waits for its Download: its list is read, or its sender's files are offered. */
+        const downloadReady = (view) => (view.state === 'waiting' && !view.direct) || (connecting(view) && view.offered);
         /** Whether a download's Save to can change: it hasn't started. */
         const saveable = (view) => Boolean(view) && (['reading', 'waiting'].includes(view.state) || connecting(view));
         /** Whether its files (a direct one saves them all) and Save as one ZIP can be chosen: a bundle's, waiting. A direct one may turn out to be one, until its files are offered. */
@@ -974,84 +973,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             removeDownloads(downloadScope());
         }, { view: 'download' });
 
-        /** A link's shape, as the page can tell it: an upload's, a direct transfer's, its code, one an older Dropgate made, or none. */
-        function linkKind(value) {
-            // Dropgate 3's direct transfer has its code in the path, and its bundle's page is /b/<id>. The server takes
-            // anything there for one. Today's direct link is /p2p, with its key after the #.
-            if (/^https?:\/\/[^/\s?#@]+\/(?:p2p|b)\/[^/\s?#]+\/?(?:[?#].*)?$/i.test(value)) return 'older';
-            if (/^[a-hj-np-z]{4}-?\d{4}$/i.test(value)) return 'code';
-            if (/^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
-            const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-            if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';
-            // A Dropgate 3 file's key is standard base64 (44 characters), whose = and / a chat app may have percent-encoded.
-            const [address, ...after] = value.split('#');
-            let key = after.join('#');
-            try {
-                key = decodeURIComponent(key);
-            } catch {
-                // Not percent-encoding: the key as it was written.
-            }
-            if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}$`, 'i').test(address) && /^[A-Za-z0-9+/]{43}=$/.test(key)) return 'older';
-            return null;
-        }
-
-        const syncAddLink = needs($('add-link-btn'), linkInput);
-
-        /** Add the link in the box: a download, or a toast saying why not. The box is emptied once it's handed over. A code goes to its own boxes. */
-        async function addLink() {
-            const value = linkInput.value.trim();
-            if (!value) return;
-            const kind = linkKind(value);
-            if (kind === 'code') {
-                linkInput.value = '';
-                codeEntry.take(value);
-                syncAddLink();
-                return;
-            }
-            if (kind === 'older') {
-                kit.ui.toast("This app can't open links from older versions of Dropgate.", { type: 'warning' });
-                return;
-            }
-            if (kind === null) {
-                kit.ui.toast("That isn't a Dropgate link.", { type: 'danger' });
-                return;
-            }
-            try {
-                await api.addDownload(value);
-                linkInput.value = '';
-                syncAddLink();
-            } catch {
-                kit.ui.toast("That isn't a Dropgate link.", { type: 'danger' });
-            }
-        }
-        $('add-link-btn').addEventListener('click', () => addLink());
-        linkInput.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter') addLink();
-        });
-        linkInput.addEventListener('paste', (event) => {
-            const code = event.clipboardData?.getData('text/plain').trim() ?? '';
-            if (linkKind(code) !== 'code') return;
-            event.preventDefault();
-            codeEntry.take(code);
-        });
-
-        const codeEntry = mountCodeEntry($('code-entry'), {
+        const downloadEntry = mountDownloadEntry($('download-entry'), {
+            addLink: (link) => api.addDownload(link),
             connect: (server, code) => api.connectByCode(server, code),
             cancel: () => api.cancelCode().catch(() => {}),
-            // Its card is next: Tab goes to its Download, unless the focus has gone elsewhere since.
-            connected: (id, here) => {
-                const entry = downloadsShown.get(id);
-                if (here) focusCard(entry);
-                entry?.card.element.scrollIntoView({ block: 'nearest' });
-            },
-            onLink: (link) => {
-                linkInput.value = link;
-                syncAddLink();
-                addLink();
-            },
         });
         /** The servers a code can be tried on, as they're saved now. */
-        const refreshCodeServers = () => codeEntry.servers((select, chosen) => {
+        const refreshCodeServers = () => downloadEntry.servers((select, chosen) => {
             const made = element('select');
             fillServers(made, chosen);
             const { value } = made;
@@ -1135,7 +1063,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     { label: 'Download', variant: 'primary', onClick: () => startDownloads([view]) },
                     { label: 'Decline', variant: 'outline-danger', onClick: () => { declined.add(id); api.declineTransfer(id).catch(() => {}); } },
                 ];
-                case 'waiting': return [{ label: view.direct ? 'Connect' : 'Download', variant: 'primary', onClick: () => startDownloads([view]) }];
+                // A direct one connects as it's added.
+                case 'waiting': return view.direct ? [] : [{ label: 'Download', variant: 'primary', onClick: () => startDownloads([view]) }];
                 case 'running': {
                     // Saving, it's finishing: nothing to pause, and too late to cancel.
                     if (view.status === 'completing') return [];
@@ -1227,10 +1156,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }
 
-        /** The bars under and over the downloads: the counts, progress and buttons; the line while there are none. */
+        /** The bars under and over the downloads: the counts, progress and buttons; and where the box is, in the middle while there are none. */
         function drawDownloadBars() {
             const views = [...downloadsShown.values()].map(({ view }) => view);
-            $('download-empty').hidden = views.length > 0;
+            $('download-view').classList.toggle('is-empty', views.length === 0);
+            downloadEntry.slim(views.length > 0);
             $('download-grid').hidden = views.length === 0;
             const count = (state) => views.filter((view) => view.state === state).length;
             const running = views.filter((view) => view.state === 'running');
@@ -2003,6 +1933,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             state.paint();
 
             const go = dialog.action(true);
+            input.required = true;
             needs(go, input);
             go.addEventListener('click', async () => {
                 if (busy) return;
@@ -2059,6 +1990,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             });
             let answer = null;
             const go = dialog.action(true);
+            input.required = true;
             needs(go, input);
             go.addEventListener('click', async () => {
                 const invite = input.value.trim();
@@ -2532,6 +2464,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 actions: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Check', value: 'check', variant: 'primary', close: false }],
             });
             const go = dialog.action('check');
+            input.required = true;
             const syncGo = needs(go, input);
             let open = true;
             dialog.closed.then(() => {
@@ -3031,7 +2964,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const stopping = [...shown.values(), ...downloadsShown.values()].map(({ view }) => view)
                 .filter((view) => view.state === 'running' || (isDirect(view) && ['sharing', 'paused'].includes(view.state)));
             // A code being tried is one too, with no card yet.
-            const connecting = codeEntry.connecting();
+            const connecting = downloadEntry.connecting();
             const running = stopping.length + (connecting ? 1 : 0);
             if (running > 0) {
                 const body = connecting || stopping.some(isDirect)
@@ -3816,6 +3749,7 @@ document.addEventListener('DOMContentLoaded', async () => {
          * left alone. Typing keeps it right; where the app itself changes the
          * text, or stops the button being busy, it calls the function given
          * back. A button that had the focus gives it to the field.
+         * Each field it's given is marked `required`.
          * @returns {() => void}
          */
         function needs(button, input) {

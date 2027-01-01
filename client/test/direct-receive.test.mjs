@@ -1,26 +1,8 @@
 // A direct transfer received (direct-receive.js), with no page: what its card
-// says at each step, the files its sender offers, and the code boxes, which are
-// the web pages' own.
+// says at each step, and the files its sender offers.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { offeredFiles, receiveStatus } from '../src/direct-receive.js';
-
-const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-
-test('the code boxes are the web pages\' own: one script, one stylesheet, the same boxes and the same hint', () => {
-    assert.equal(read('client/src/code-input.js'), read('server/public/js/code-input.js'), 'copy server/public/js/code-input.js over client/src/code-input.js');
-    assert.equal(read('client/src/styles/code-input.css'), read('server/public/css/code-input.css'), 'copy server/public/css/code-input.css over client/src/styles/code-input.css');
-    const [app, web] = [read('client/src/index.html'), read('server/views/partials/code-entry.ejs')];
-    /** One element's markup, its own ID and the blanks between tags aside. */
-    const part = (source, pattern) => source.match(pattern)?.[0].replace(/\s+/g, ' ').replaceAll('> <', '><');
-    for (const [what, pattern] of [['the boxes', /<div class="code-cells"[\s\S]*?<\/div>/], ['the status line', /<div id="code-status"[\s\S]*?<\/div>/], ['the hint', /<div id="code-hint"[\s\S]*?<\/div>/]]) {
-        assert.ok(part(web, pattern), `${what}, on the web pages`);
-        assert.equal(part(app, pattern), part(web, pattern), what);
-    }
-    const attributes = (source) => Object.fromEntries([...source.match(/<input id="code-?[iI]nput"[\s\S]*?>/)[0].matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]).filter(([name]) => !['id', 'autocomplete'].includes(name)));
-    assert.deepEqual(attributes(app), attributes(web), "the input's attributes");
-});
 
 const FILES = [{ name: 'one.bin', size: 1 }, { name: 'two.bin', size: 2 }, { name: 'three.bin', size: 3 }];
 /** What a receive's card says, with these changes to one that's moving. */
@@ -33,7 +15,7 @@ const says = (change, { declinedHere = false } = {}) => {
 };
 
 test('each step of a receive says what it is, naming the sender', () => {
-    assert.deepEqual(says({ state: 'waiting', status: null }), ['Ready to Connect', 'ready']);
+    assert.deepEqual(says({ state: 'waiting', status: null }), ['Connecting to the sender…', 'running'], 'a link connects as it is added');
     assert.deepEqual(says({ state: 'sharing', status: 'connecting', step: 'Connecting…' }), ['Connecting to the sender…', 'running']);
     assert.deepEqual(says({ state: 'sharing', status: 'offered', offered: true, step: 'Connected. Waiting for you to accept.' }), ['The sender is waiting.', 'ready']);
     assert.deepEqual(says({ status: 'offered', step: 'Connected. Waiting for you to accept.' }), ['Starting…', 'running'], 'accepted, and nothing has come yet');

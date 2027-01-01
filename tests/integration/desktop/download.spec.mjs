@@ -37,9 +37,9 @@ test('a pasted link reads its list of files with no lease and waits; Download sa
 
     await addLink(window, link);
     await expect(downloadStatus(window)).toHaveText('Ready');
-    await expect(window.locator('#link-input'), 'the box, once the link is handed over').toHaveValue('');
-    await expect(window.locator('#add-link-btn'), 'with the box empty again').toBeDisabled();
-    await expect(window.locator('#link-input'), 'the focus Add had').toBeFocused();
+    await expect(window.locator('#entry-input'), 'the box, once the link is handed over').toHaveValue('');
+    await expect(window.locator('#entry-add'), 'with the box empty again').toBeDisabled();
+    await expect(window.locator('#entry-input'), 'the focus Add had').toBeFocused();
     const card = downloadCard(window);
     await expect(card.locator('.kit-card-name')).toHaveText(file.name);
     await expect(card.locator('.kit-card-meta')).toHaveText(`293 KB · ${new URL(link).host} · Encrypted`);
@@ -118,7 +118,7 @@ test('a link from Dropgate 3 says so, and one that isn\'t Dropgate\'s is refused
     // A Dropgate 3 file's key: standard base64, 32 bytes.
     const oldKey = `${'k'.repeat(20)}/${'k'.repeat(20)}+k=`;
     const answers = {
-        "That isn't a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`,
+        "That isn't a code or a Dropgate link.": ['https://example.com/', 'not a link at all', `${server.baseUrl}/f5aa7a2f-ce3a-4deb-b92f#${key}`, `ftp://127.0.0.1/${id}`, `${server.baseUrl}/${id}#${key}%3`,
             // A direct transfer's with no key, or one cut short, and a code with a letter none has.
             `${server.baseUrl}/p2p`, `${server.baseUrl}/p2p#${key.slice(1)}`, 'ABCI-1234'],
         // A direct transfer's has its code in the path, mistyped or not, and a bundle's its ID, whole or not. A file's key may have been percent-encoded by a chat app.
@@ -130,16 +130,20 @@ test('a link from Dropgate 3 says so, and one that isn\'t Dropgate\'s is refused
     };
     // With nothing in the box, or only spaces, there's nothing to add.
     await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
-    await expect(window.locator('#add-link-btn')).toBeDisabled();
-    await window.locator('#link-input').fill('  ');
-    await expect(window.locator('#add-link-btn')).toBeDisabled();
+    const [box, add, line] = ['#entry-input', '#entry-add', '#entry-status'].map((id) => window.locator(id));
+    await expect(add).toBeDisabled();
+    await box.fill('  ');
+    await expect(add).toBeDisabled();
     for (const [words, links] of Object.entries(answers)) {
-        const said = window.getByText(words);
         for (const typed of links) {
             await addLink(window, typed);
-            await expect(said, typed).toBeVisible();
-            // The whole toast goes at once: the next one's is its own, and none lies over the Download button.
-            await said.evaluate((el) => el.closest('.toast-note').remove());
+            await expect(line, typed).toHaveText(words);
+            await expect(box, 'kept, to put right').toHaveValue(typed);
+            await expect(box).toBeFocused();
+            await expect(box).toHaveAttribute('aria-invalid', 'true');
+            await box.fill('x');
+            await expect(line, 'typing clears it').toHaveText('');
+            await expect(box).not.toHaveAttribute('aria-invalid');
         }
     }
     await expect(downloadCards(window)).toHaveCount(0);
