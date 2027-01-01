@@ -165,6 +165,11 @@ textarea,
     left: calc(100% + 0.3rem);
 }
 
+/* While a code connects, it can't be typed in, so there's no caret. */
+.code-top .code-field:has(input:read-only) .code-cell::after {
+    content: none;
+}
+
 .code-server {
     flex: 1 1 140px;
     min-width: 0;
