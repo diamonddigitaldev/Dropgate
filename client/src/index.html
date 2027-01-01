@@ -25,7 +25,7 @@
          Transfers, Privacy and Network tabs, then Update, then Credits, and the
          bottom bar, hidden unless it's turned on in Settings > Network. -->
 
-    <!-- Add Files, in the header while a section shows: the files picked are an upload, on Upload. -->
+    <!-- Add Files, in the header on Upload: the files picked are an upload. -->
     <div id="toolbar" class="d-flex gap-2">
         <button id="add-files-btn" class="btn btn-sm btn-secondary d-inline-flex align-items-center gap-1" type="button">
             <span class="material-icons-round button-icon" aria-hidden="true">add</span><span>Add Files</span>
@@ -56,22 +56,27 @@
         <div id="action-bar"></div>
     </div>
 
-    <!-- Download: a link pasted makes a download, which reads its list of files
-         (no download is counted), then waits; a card for each (renderer.js, the
-         kit's cards in its card grid), the bulk bar over them, and the action
-         bar under them. -->
-    <div id="download-view" class="upload-view">
-        <div class="link-entry">
-            <label for="link-input" class="form-label">Link</label>
-            <div class="input-group input-group-sm">
-                <input type="text" class="form-control selectable" id="link-input" placeholder="https://drop.example.com/…#…" spellcheck="false" autocomplete="off">
-                <button class="btn btn-outline-secondary" type="button" id="add-link-btn">Add</button>
+    <!-- Download: one box for a link or a direct transfer's code, and Add
+         (download-entry.js): in the middle while there are no downloads
+         (is-empty), a slim row once there are. Then a card for each (renderer.js,
+         the kit's cards in its card grid), the bulk bar over them, and the
+         action bar under them. -->
+    <div id="download-view" class="upload-view is-empty">
+        <div id="download-entry" class="download-entry">
+            <span class="material-icons-round entry-icon" aria-hidden="true">download</span>
+            <p class="entry-title">Enter a Code or Paste a Link</p>
+            <div class="entry-row">
+                <input type="text" class="form-control form-control-sm selectable" id="entry-input" aria-label="Code or link" aria-describedby="entry-status" required
+                    placeholder="KWTP-4821 or https://…" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
+                <!-- Shown for a code, while more than one server is saved: a code is only ever one server's. -->
+                <select class="form-select form-select-sm" id="entry-server" aria-label="Server" hidden></select>
+                <button type="button" class="btn btn-sm btn-primary" id="entry-add" disabled>Add</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="entry-cancel" hidden>Cancel</button>
             </div>
-            <div class="form-text" id="link-help">Nothing is downloaded or counted until you press Download.</div>
+            <div id="entry-status" class="entry-status" role="status"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span class="entry-status-text"></span></div>
         </div>
         <div id="download-bulk"></div>
         <div id="download-area" class="upload-area">
-            <div id="download-empty" class="empty-state text-body-secondary small p-3">Paste a link above to add a download.</div>
             <div id="download-grid"></div>
         </div>
         <!-- The kit's action bar: the counts, the running ones' progress, Clear Finished and Download All. -->

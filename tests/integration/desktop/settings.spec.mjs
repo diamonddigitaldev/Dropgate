@@ -18,7 +18,7 @@ test('starts with no server and the default options, then remembers the server a
     await expect(window.getByRole('region', { name: 'Add a Server to Start' })).toBeVisible();
     await expect(actionLine(window)).toHaveText('');
     await openServers(window);
-    await expect(window.locator('#servers-count')).toHaveText('No servers yet');
+    await expect(window.locator('#servers-count')).toHaveText('No servers configured');
     await expect(serverRows(window)).toHaveCount(0);
     expect(server.requests(), 'requests the server got from a new profile').toEqual([]);
 

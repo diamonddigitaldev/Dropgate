@@ -117,6 +117,14 @@ test('a name written from right to left has what follows it drawn after it', () 
     assert.deepEqual(labels(['שרת\u2069', 'http://10.0.0.5']), ['שרת\u200E'], "a mark of the name's own is left out");
 });
 
+test('two names drawn the same each have their address, in whatever order they were written', () => {
+    for (const [one, other] of [['שרת 2', '2 שרת'], ['خادم 2', '2 خادم'], ['שרת (2)', '(2) שרת'], ['שרת )', '( שרת'], ['שרת Files', 'files שרת']]) {
+        assert.deepEqual(labels([one, 'http://10.0.0.5'], [other, 'http://10.0.0.6']), [`${one}\u200E (10.0.0.5)`, `${other}\u200E (10.0.0.6)`], `${one} beside ${other}`);
+    }
+    assert.deepEqual(labels(['שרת 2', 'http://10.0.0.5'], ['שרת 3', 'http://10.0.0.6']), ['שרת 2\u200E', 'שרת 3\u200E'], 'two that are drawn apart');
+    assert.deepEqual(labels(['Files 2', 'http://10.0.0.5'], ['2 Files', 'http://10.0.0.6']), ['Files 2', '2 Files'], 'written from left to right, the order shows');
+});
+
 test("a name that says it's the default, as the list marks it, has its address", () => {
     for (const name of ['Home (Default)', 'Home(DEFAULT)', 'Home ( default )', 'Home （Default）', 'Home (Default).', 'Home (Default))', '(Default) Home', '(Default)']) {
         assert.deepEqual(labels([name, FILES]), [`${name} (files.example.com:8443)`], name);

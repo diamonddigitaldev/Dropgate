@@ -1,7 +1,7 @@
 // Upload before there's anywhere to send it, and Upload only while it can go.
 // With no server saved, Upload opens with a card saying to add one, whose Add
 // Server opens the form there; an upload made meanwhile has no "To", says No
-// Server Yet, and its Upload is greyed out, as Upload All is; the bulk bar has
+// Servers Configured, and its Upload is greyed out, as Upload All is; the bulk bar has
 // no "Upload all to". Once a server is added they all take it. Upload, and
 // Upload All, are greyed out too on a server whose check says it never takes
 // uploads, unless the upload allows fallback; one on a server not reached or
@@ -33,7 +33,7 @@ async function addUploads(desktop, window, names) {
     }
 }
 
-test('with no server, Upload says to add one; an upload waits with no To, says No Server Yet, and neither Upload nor Upload All can start it; Add Server there adds one, and they go', async ({ desktop }) => {
+test('with no server, Upload says to add one; an upload waits with no To, says No Servers Configured, and neither Upload nor Upload All can start it; Add Server there adds one, and they go', async ({ desktop }) => {
     const app = await desktop.launch();
     const window = await app.window();
     await expect(firstRun(window)).toBeVisible();
@@ -42,7 +42,7 @@ test('with no server, Upload says to add one; an upload waits with no To, says N
     await addUploads(desktop, window, ['First run.bin', 'First run two.bin']);
     const card = named(window, 'First run.bin');
     await expect(card.locator('.kit-card-route')).toBeHidden();
-    await expect(card.locator('.kit-card-status')).toHaveText('No Server Yet');
+    await expect(card.locator('.kit-card-status')).toHaveText('No Servers Configured');
     await expect(card.locator('.kit-card-status')).toHaveClass(/\bkit-tone-warning\b/);
     await expect(cardButton(card, 'Upload')).toBeVisible();
     await expect(cardButton(card, 'Upload')).toBeDisabled();

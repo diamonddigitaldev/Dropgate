@@ -440,7 +440,8 @@ function answerWindowChannels(main) {
         };
         const fileCount = (id) => transfers.get(id).files.length;
         if (isId(request?.id) && transfers.get(request.id)?.kind === 'download') {
-            const ownDownload = (id) => own('download')(id) || (transfers.canAccept(id) && transfers.get(id).owner === event.sender.id);
+            // A direct one's can change until it's accepted.
+            const ownDownload = (id) => own('download')(id) || (isDirect(transfers.get(id)) && canSaveTo(transfers.get(id)) && transfers.get(id).owner === event.sender.id);
             const { id, options } = downloadOptionsOf(request, ownDownload, fileCount);
             if (!transfers.choose(id, options)) throw new Error('Expected a download of this window\'s waiting to start.');
             return;
@@ -459,9 +460,12 @@ function answerWindowChannels(main) {
 
     // Try a failed or cancelled upload again: it waits for this window's Upload
     // once more, on its server, or the default if its server was removed since.
+    // A direct download connects again at once, as it did when its link was added.
     kit.ipc.handle(IPC.TRANSFER_RETRY, (event, request) => {
         if (!transfers.retry(uploadOf(request, has), event.sender.id)) throw new Error('Expected an upload or a download that failed or was cancelled.');
         rehome();
+        const again = transfers.get(request.id);
+        if (again.kind === 'download' && again.direct) main.start(again.id, again.server);
     });
 
     // Pause Upload and Resume Upload, from any window. The answer is core's reason

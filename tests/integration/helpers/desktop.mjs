@@ -822,15 +822,16 @@ export const downloadCard = (window) => downloadCards(window).last();
 export const downloadStatus = (window) => downloadCard(window).locator('.kit-card-status');
 
 /**
- * Paste a link into Download's box and add it, as a person does: Download
- * shows first, and the box is left as the app leaves it.
+ * Put a link, or a code, into Download's box and add it, as a person does:
+ * Download shows first, and the box is left as the app leaves it. A direct
+ * link, or a code, connects to its sender.
  * @param {import('@playwright/test').Page} window
  * @param {string} link
  */
 export async function addLink(window, link) {
     await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
-    await window.locator('#link-input').fill(link);
-    await window.locator('#add-link-btn').click();
+    await window.locator('#entry-input').fill(link);
+    await window.locator('#entry-add').click();
 }
 
 /**

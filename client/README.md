@@ -42,7 +42,7 @@ Drop your files, hit **Upload** and share the link, or send them straight to the
 
 * **Several at Once** - Up to 3 uploads and downloads run at once (up to 6, if you choose) and the rest wait their turn. They keep going in the tray when you close the window.
 
-* **Direct Transfer** - Send files straight to the other device with a code or a link. They aren't stored on the server.
+* **Direct Transfer** - Send and receive files straight between two devices with a code or a link. They aren't stored on the server.
 
 * **Pause and Resume** - Pause an upload or a download and pick it up where it stopped, for as long as the server keeps it.
 
@@ -116,7 +116,7 @@ The app has two sections, in the sidebar: **Upload** and **Download**. Each uplo
 ### Uploading
 
 1. **Add your server**: until you have one, **Upload** opens with **Add a Server to Start**, whose **Add Server** opens the form there; or add one in **Settings**, under **Servers** (for example, your home server or a private Dropgate instance): choose **Add Server**, enter its address and choose **Check**, which shows what it found (its name and version, whether uploads there are end-to-end encrypted, and its limits), then **Add Server** to save it. A server on plain HTTP to another machine is asked about first (**Connection Not Secure**): **Save Anyway** saves it, and **Cancel** saves nothing ([tests](../tests/integration/desktop/plain-http.spec.mjs)). The first server you add is the default, where new uploads go. In its row, under **New uploads to this server**, set the file lifetime and max downloads each new upload starts with, within what the server allows.
-2. **Add files** on **Upload**: drag and drop them into the window, or choose **Add Files**. The files added together are one upload, with one link, and it waits on its own, **Ready**, on the default server, with that server's settings for new uploads. With no server saved yet it says **No Server Yet**, with no **To**, and its **Upload** is greyed out until you add one; then it takes that server. Files dropped onto an upload that's waiting join it; a file already in it is skipped. Dropped onto one that has started, they're a new upload. Folders and empty files are skipped, and the app says so.
+2. **Add files** on **Upload**: drag and drop them into the window, or choose **Add Files**. The files added together are one upload, with one link, and it waits on its own, **Ready**, on the default server, with that server's settings for new uploads. With no server saved yet it says **No Servers Configured**, with no **To**, and its **Upload** is greyed out until you add one; then it takes that server. Files dropped onto an upload that's waiting join it; a file already in it is skipped. Dropped onto one that has started, they're a new upload. Folders and empty files are skipped, and the app says so.
 3. **Choose its server**, if not the default: an upload's **To** lists every server you've saved, by name (with its address where another could be taken for it by name), and **Upload all to** on the bar above (**Upload selected to** with some selected) sets several at once. An upload moved to another server takes that server's settings for new uploads, and its line, its Advanced Options, its encryption and its Pause follow that server. A server is checked when an upload is moved to it, unless the app has already found it since it started. Once an upload starts, its server can't be changed ([tests](../tests/integration/desktop/upload-servers.spec.mjs)).
 4. **Hit Upload** on it, or **Upload All** for every one that can go (**Upload 2 Selected** with some selected). Each goes to its own server, checked again first. An upload's **Upload** is greyed out while its server's last check says it never takes uploads (not a Dropgate server, uploads off, or a version this app can't work with), its status saying why, unless it allows fallback ([tests](../tests/integration/desktop/first-run.spec.mjs)). An upload is end-to-end encrypted whenever its server supports it: over HTTPS, on this machine (`localhost`, `127.0.0.1` or `[::1]`), or over plain HTTP once you've chosen **Save Anyway** for the server. Its card then says when the server is on plain HTTP. When an upload can't be encrypted, Upload asks first (the **Upload Security Warning**, once for each such server's uploads it starts). When it finishes, the **download link is copied to your clipboard**, and the upload shows it, with **Copy Link** to copy it again and a button that shows it as a QR code.
 
@@ -124,7 +124,7 @@ Files opened with the app (**Open with**, files dropped on its icon, or opened w
 
 ### Downloading
 
-1. **Paste a Dropgate link** into the box on **Download**, and choose **Add** (or press **Enter**). The app reads the upload's list of files first, which counts as no download, and shows its name and size (or how many files it has), waiting, **Ready**. A direct transfer's code or link isn't taken yet: the desktop app gets direct transfers later.
+1. **Paste a Dropgate link** into the box on **Download**, and choose **Add** (or press **Enter**). The app reads the upload's list of files first, which counts as no download, and shows its name and size (or how many files it has), waiting, **Ready**. The same box takes a direct transfer's link or code: see [Direct Transfer (P2P)](#direct-transfer-p2p).
 2. **Save to** on it says where it's saved: the folder in **Settings**, under **Transfers** (your system's Downloads folder unless you've chosen another), or **Choose Folder…** to pick one for it. **Save all to**, on the bar above, sets it for every download waiting, or those selected.
 3. **Hit Download** on it, or **Download All** (**Download 2 Selected** with some selected). The file is decrypted on your device as it comes, and its status line says **Saving…** as it's put in place, then where it was saved.
 
@@ -246,7 +246,9 @@ Nothing of what a check finds (an External IP, its country, its ISP) is written 
 
 ## Direct Transfer (P2P)
 
-On a server with **Direct Transfer (P2P)** enabled, the desktop app can send files straight to the other device. The server only helps the two find each other ([PRIVACY](../docs/PRIVACY.md#-direct-transfers)).
+On a server with **Direct Transfer (P2P)** enabled, the desktop app can send files straight to the other device, and receive them. The server only helps the two find each other ([PRIVACY](../docs/PRIVACY.md#-direct-transfers)).
+
+### Sending Directly
 
 1. **Choose Direct Transfer** from the **Upload Mode** menu beside an upload's **To**, or in **Bulk Edit** for several. **Standard** uploads to the server, as before.
 2. **Hit Start Transfer**, or **Upload All**, which starts each upload in its own mode. A server with accounts asks you to sign in, as for an upload.
@@ -258,7 +260,17 @@ On a server with **Direct Transfer (P2P)** enabled, the desktop app can send fil
 * **Retry** gives a new code and a new link.
 * **It can't be held to a chosen network adapter:** with one chosen under **Settings**, in **Network**, a direct transfer won't start.
 
-The app can't receive a direct transfer yet: **Download** takes links to uploads, and says so when it's given a direct transfer's code or link. Open those in your browser.
+### Receiving Directly
+
+1. **Type or paste the sender's code, or their link,** into the box on **Download**. For a code with more than one server saved, choose the sender's server beside it: a code only works on its own server. A link's server needn't be saved.
+2. **Choose Add** to connect. Nothing is sent before that. The sender sees your IP address as you connect, before you see the files. A code works once: if it's wrong, ask the sender for the new one.
+3. **Check the files.** Their names and sizes are listed before anything is saved. Until you hit **Download**, you can change **Save to**, or choose **Save as one ZIP** in **Advanced Options**. You get all the files or none.
+4. **Hit Download,** or **Decline**. An offer ends after 10 minutes.
+
+* **Several files** go into a new folder of their own, under names made safe, as a download's do.
+* **Either device can pause.** Cancelling deletes what has arrived.
+* **Receiving never asks you to sign in.**
+* **Retry** shows only where a link failed before its files were listed. After that, ask the sender for a new one.
 
 
 ## Development
@@ -318,6 +330,8 @@ These tests read the app's source rather than launching it, so they don't need a
 * **Window security.** Every window the app makes itself, the transfer window, keeps `contextIsolation` on, `nodeIntegration` off and the sandbox on, as the main window (electron-kit's) does; Share with Dropgate makes none. The main window's page has a CSP too: only its own scripts, styles, fonts and images, and no request at all; nothing in it is inline.
 * **Several at once.** The main process's registry runs 3 transfers at once (or as many as **Transfers at once** says), uploads and downloads together, queues the rest in the order added and starts them as places free, gives a paused one no place (resumed with none free, it waits as queued; while its resume is asked of the server, it keeps its place), answers Restart Now's question while any runs, is paused or is queued, and starts nothing once the app is quitting. One that has ended keeps its link or its reason until it's removed, and takes no place. The window gets each transfer's names and sizes, never a path: a change of state at once, and progress at most 4 times a second.
 * **Upload Mode, and a direct send's card** ([`test/upload-mode.test.mjs`](test/upload-mode.test.mjs)). When a server's check switches an upload's mode, and when it doesn't; the words for each step of a direct send; and its code and link, gone from the page once someone connects.
+* **A direct receive's card** ([`test/direct-receive.test.mjs`](test/direct-receive.test.mjs)). The words for each step of a direct receive, and the files offered, listed by name and size.
+* **Download's box** ([`test/download-entry.test.mjs`](test/download-entry.test.mjs)). What it takes what's typed for (an upload's link, a direct one, a code, a link an older Dropgate made, or none), how a code is shown, when **Add** can be pressed, and what a paste puts in.
 * **Direct transfers, under the window.** A direct transfer is in no place while it waits for the other device, and isn't queued; accepted, it runs even with every place taken, and counts in them; paused, it gives its place up; resumed on either device, it runs at once ([`test/transfers.test.mjs`](test/transfers.test.mjs)). Its link and code come from the transfer window in a message of their own, never with its progress, and are gone the moment a recipient is accepted; every message of one is checked both ways, and a direct one's is refused for a transfer through a server, and the reverse ([`test/channels.test.mjs`](test/channels.test.mjs)).
 * **The transfer window's page** ([`test/transfer-page.test.mjs`](test/transfer-page.test.mjs)). The page's own script, on a stand-in for core: a transfer of any kind cancelled at any step from the moment the page hears of it ends cancelled, once, with nothing left going in core; and quitting tells a direct transfer's other device that the app closed, whatever its step.
 * **When the transfer window and the file service run.** On a stand-in Electron with its clock mocked: the transfer window closes 30 seconds after its last work ends, and not while any runs or it holds a finished upload's manage token (which it forgets as its upload is removed or deleted, or the app quits), and the file service with it; the transfer window gets its port to the file service once its page is ready, before any upload's work, and each upload's grants are revoked as it ends; quitting asks the transfer window to cancel everything, and waits 5 seconds for it at most.

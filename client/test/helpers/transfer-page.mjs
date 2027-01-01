@@ -148,7 +148,7 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
         window: { engine, addEventListener() {} },
         // One left going when a test ends doesn't hold the run.
         setInterval: (...args) => setInterval(...args).unref(),
-        core: { DropgateClient, DropgateError, TransferStats, formatEta: () => '14:32', lifetime: { toMs: (value) => value } },
+        core: { DropgateClient, DropgateError, TransferStats, filenames: { sanitize: (name) => name, unique: (name) => name }, formatEta: () => '14:32', lifetime: { toMs: (value) => value } },
     };
     const source = fs.readFileSync(path.join(SRC, 'transfer.js'), 'utf8')
         .replace(/^import (\{[^}]+\}) from '\.\/dropgate-core\.js';/m, `const { window, setInterval } = globalThis.${key};\nconst $1 = globalThis.${key}.core;`)
