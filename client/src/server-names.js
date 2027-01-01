@@ -24,9 +24,14 @@ function parsed(url) {
     }
 }
 
-/** A name as it's shown: what can't be seen but moves the text around it is left out, and a run of blanks of any kind is one space, so what follows stays beside it. */
-const shown = (name) => String(name ?? '').replace(/(?!\s)[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
+/** A name as it's shown: what can't be seen but moves or splits the text around it is left out, and a run of blanks of any kind is one space, so what follows stays beside it. */
+const shown = (name) => String(name ?? '').replace(/(?!\s)[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFFF9-\uFFFC]/gu, '')
     .replace(/[\s\u115F\u1160\u2800\u3164\uFFA0][\s\u2800\p{Default_Ignorable_Code_Point}]*/gu, ' ').trim();
+
+/** Letters, digits and signs of the scripts written from right to left. */
+const RIGHT_TO_LEFT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+/** A name as it's put in a label: one written from right to left has a mark after it that doesn't show, as what follows would be drawn before it otherwise. Nothing goes before the name, so typing its first letter finds it in a list. */
+const apart = (name) => (RIGHT_TO_LEFT.test(name) ? `${name}\u200E` : name);
 
 /** A name as it's compared: capitals, spaces and characters that don't show make no difference. */
 const folded = (name) => shown(name).normalize('NFKC').replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').toLowerCase();
@@ -60,7 +65,8 @@ function saysOf(name) {
 /**
  * A server's name in a list or on a card. Its address follows in brackets where
  * another saved server has the same name, or where its name says another saved
- * server's address. Two that share both their name and their host (one on
+ * server's address, or has "(Default)" in it, which is how the "To" list marks
+ * the default server. Two that share both their name and their host (one on
  * http://, one on https://) have their full address there.
  * @param {{ id: string, name: string, url?: string, host?: string }} server
  * @param {{ id: string, name: string, url: string }[]} saved - Every saved server, this one or not.
@@ -69,16 +75,17 @@ function saysOf(name) {
 export function serverLabel(server, saved) {
     const address = hostOf(server.url ?? server.host);
     const name = shown(server.name);
+    const label = apart(name);
     const same = folded(name);
     const own = placeOf(server);
     const others = saved.filter(({ id }) => id !== server.id).map((other) => ({ same: folded(other.name) || folded(hostOf(other.url)), ...placeOf(other) }));
     // With nothing to see in its name, its address is all there is to show.
     if (!same) return server.url && others.some(({ host }) => host === own.host) ? server.url : address;
     const twins = others.filter((other) => other.same === same);
-    if (server.url && twins.some(({ host }) => host === own.host)) return `${name} (${server.url})`;
+    if (server.url && twins.some(({ host }) => host === own.host)) return `${label} (${server.url})`;
     // Named by its own address, which says all there is to say.
-    if (plain(same) === own.host) return name;
+    if (plain(same) === own.host) return label;
     const says = saysOf(name);
     const another = others.some(({ host, hostname }) => (host !== own.host && says(host)) || (hostname !== own.hostname && says(hostname)));
-    return twins.length > 0 || another ? `${name} (${address})` : name;
+    return twins.length > 0 || another || same.includes('(default)') ? `${label} (${address})` : label;
 }

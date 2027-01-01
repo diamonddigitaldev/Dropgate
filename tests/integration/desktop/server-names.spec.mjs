@@ -6,6 +6,8 @@
 //
 // - Two servers with one name, and one named like another's address, in an
 //   upload's "To" list, and once one of them is removed.
+// - A name written from right to left, which its address follows as drawn, and
+//   one with "(Default)" in it, as the list marks the default server.
 // - A server whose address is as long as a browser takes, in every dialog and
 //   toast that names it, in the smallest window: whole, and in a dialog, inside
 //   it. A card's status line has all of it in its tooltip.
@@ -74,6 +76,49 @@ test.describe('names that could be taken for another server', () => {
             for (const other of others) await other.stop();
         }
     });
+});
+
+test("a name written from right to left has its address after it, and one with (Default) in it isn't taken for the default", async ({ desktop }) => {
+    const others = [];
+    try {
+        for (const SERVER_NAME of ['שרת', 'שרת', 'Home (Default)']) others.push(await startServer({ env: { ENABLE_UPLOAD: 'true', SERVER_NAME } }));
+        const urls = others.map(({ baseUrl }) => baseUrl);
+        desktop.alsoAllowed.push(...urls.map((url) => new URL(url).origin));
+        const app = await desktop.launch();
+        const window = await app.window();
+        for (const url of urls) await addServer(window, url);
+        const card = await newUpload(desktop, window, 'Right to left é.bin', 904);
+        const options = card.getByRole('combobox', { name: 'Upload to' }).locator('option');
+        await expect(options).toHaveCount(3);
+        await expect(options.nth(0)).toContainText(`(${hostOf(urls[0])}) (Default)`);
+        await expect(options.nth(2)).toHaveText(`Home (Default) (${hostOf(urls[2])})`);
+        // An option of a closed list isn't laid out, so its words are, on a line of their own.
+        const gap = await options.nth(1).evaluate((option, host) => {
+            const line = document.createElement('div');
+            line.textContent = option.textContent;
+            document.body.append(line);
+            const at = (part) => {
+                const range = document.createRange();
+                const start = line.textContent.indexOf(part);
+                range.setStart(line.firstChild, start);
+                range.setEnd(line.firstChild, start + part.length);
+                return range.getBoundingClientRect();
+            };
+            const between = at(host).left - at('שרת').right;
+            line.remove();
+            return between;
+        }, hostOf(urls[1]));
+        expect(gap, 'how far the address starts after the name ends, in pixels').toBeGreaterThan(0);
+        // Typing its first letter finds it, as it does any other name.
+        const list = card.getByRole('combobox', { name: 'Upload to' });
+        await list.selectOption({ index: 2 });
+        await list.focus();
+        const keys = await window.context().newCDPSession(window);
+        await keys.send('Input.dispatchKeyEvent', { type: 'char', text: 'ש' });
+        await expect(list.locator('option:checked')).toContainText('שרת');
+    } finally {
+        for (const other of others) await other.stop();
+    }
 });
 
 test.describe('a long address', () => {
