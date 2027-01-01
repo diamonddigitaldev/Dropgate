@@ -402,13 +402,23 @@ if (location.pathname.replace(/\/+$/, '').toLowerCase() === '/invite') {
   inviteView = true;
 }
 
-/** Which of the invite view's cards shows, or none to leave it. */
+/** The line under the page's name with each of the invite view's cards. */
+const INVITE_LINES = {
+  invite: 'This link is an invite.',
+  number: 'Your account is ready.',
+  invalid: "This link can't be used.",
+};
+
+/**
+ * Shows one of the invite view's cards, or none to leave it.
+ * @param {keyof typeof INVITE_LINES | null} which
+ */
 function showInviteCard(which) {
   $('inviteCard').hidden = which !== 'invite';
   $('numberCard').hidden = which !== 'number';
   $('inviteInvalidCard').hidden = which !== 'invalid';
   inviteView = which !== null;
-  away(inviteView);
+  away(which && INVITE_LINES[which]);
   paintCorner();
 }
 
@@ -633,7 +643,7 @@ export function accountEscape() {
  * @param {object} opts
  * @param {import('./dropgate-core.js').DropgateClient} opts.client - The page's client, made with accountAuth.
  * @param {(text: string, type?: string) => void} opts.showToast
- * @param {(away: boolean) => void} opts.setAway - Hides the home page's cards for the invite and Accounts views, and shows them again.
+ * @param {(line: string | null) => void} opts.setAway - Hides the home page's cards for the invite and Accounts views, with the view's line under the page's name, and shows them again with null.
  * @param {(url: string, opener: HTMLElement) => Promise<void>} opts.showQRModal - Shows a link as a QR code, until it's closed.
  */
 export function mountAccounts(opts) {

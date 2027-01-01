@@ -106,7 +106,8 @@ test('an admin opens Accounts from the menu: every account and invite, in place 
     await expect(card.getByRole('heading', { level: 3 })).toHaveText('Invites');
     await expect(card.getByRole('button', { name: 'Back' })).toBeVisible();
     await expect(card.getByRole('button', { name: 'New Invite' })).toBeVisible();
-    for (const away of ['#panels', '#codeCard', '#tagline', '#accountsLoading', '#invitesNone']) await expect(page.locator(away), away).toBeHidden();
+    for (const away of ['#panels', '#codeCard', '#accountsLoading', '#invitesNone']) await expect(page.locator(away), away).toBeHidden();
+    await expect(page.locator('#tagline')).toHaveText("Manage this server's accounts and invites.");
 
     expect(await rowsOf(page, '#accountsList')).toEqual([
         { name: 'No name', tags: [], buttons: ['Rename', 'Make Admin', 'Disable', 'Remove'] },
@@ -127,6 +128,7 @@ test('an admin opens Accounts from the menu: every account and invite, in place 
     await card.getByRole('button', { name: 'Back' }).click();
     await expect(card).toBeHidden();
     for (const shown of ['#panels', '#codeCard', '#tagline']) await expect(page.locator(shown), shown).toBeVisible();
+    await expect(page.locator('#tagline')).toHaveText('Send files securely, or enter a sharing code to receive.');
     await expect(page.locator('#dzFileCount')).toBeVisible();
     await expect(page.locator('#dzFileCount')).toHaveText(/1 file selected/i);
     await expect(page.locator('#accountBtn')).toBeFocused();
@@ -852,15 +854,19 @@ test('an upload under way carries on behind the view, and its link is there afte
     await page.locator('#fileInput').setInputFiles([file]);
     await page.locator('#startBtn').click();
     await expect(page.locator('#progressCard')).toBeVisible();
+    await expect(page.locator('#tagline')).toHaveText('Standard Upload');
     await openAccounts(page);
     await expect(page.locator('#progressCard')).toBeHidden();
+    await expect(page.locator('#tagline')).toHaveText("Manage this server's accounts and invites.");
     await page.keyboard.press('Escape');
     await page.locator('#accountsBack').click();
     await expect(page.locator('#progressCard')).toBeVisible();
+    await expect(page.locator('#tagline')).toHaveText('Standard Upload');
     await openAccounts(page);
     release();
     await expect(page.locator('#shareLink')).toHaveValue(/#/);
     await expect(page.locator('#shareCard')).toBeHidden();
+    await expect(page.locator('#tagline')).toHaveText("Manage this server's accounts and invites.");
     secretsOf(page).addLink(await page.locator('#shareLink').inputValue());
     await page.locator('#accountsBack').click();
     await expect(page.locator('#shareCard')).toBeVisible();
@@ -871,7 +877,7 @@ test("Accounts and Rotate Account Number aren't in the menu while a new account'
     await page.goto(await firstAdminPath(server, secrets));
     await page.locator('#inviteAccept').click();
     await expect(page.locator('#numberCard')).toBeVisible();
-    await expect(page.locator('#tagline')).toBeHidden();
+    await expect(page.locator('#tagline')).toHaveText('Your account is ready.');
     await openMenu(page);
     expect(await menuItems(page)).toEqual(['Sign Out']);
     await page.keyboard.press('Escape');

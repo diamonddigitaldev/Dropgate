@@ -31,6 +31,11 @@ main {
   border: 2px solid var(--bs-border-color);
 }
 
+/* The line under the page's name breaks into even lines too. */
+.lead {
+  text-wrap: balance;
+}
+
 /* What a status card says under its title, and any note under that, breaks into
    even lines, so no word is left alone on the last. A status card is a centred
    one, or a page's #status-card. */
@@ -48,8 +53,7 @@ main {
 /* A page opened over plain HTTP from another machine says so under its lead
    line, above its card, in the warning tone, on every page (page-common.js).
    Bootstrap's warning shades meet AA in both themes. Its space above is the
-   lead line's own where there is one, as the two margins overlap; where the
-   lead line is hidden (an invite, a new number, Accounts), it's under the title. */
+   lead line's own, as the two margins overlap. */
 .insecure-banner {
   margin: 1.5rem auto;
   padding: 0.5rem 1rem;
