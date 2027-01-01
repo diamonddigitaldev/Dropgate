@@ -39,7 +39,21 @@ test('a paste of a code, a link, or a message with one code in it takes the plac
     const link = `https://drop.example.com/${ID}#${KEY}`;
     assert.equal(pasted(`Files from June 2024: ${link}`), link);
     assert.equal(pasted(`Here (${link}). Bye!`), link, 'less the punctuation after it');
-    assert.equal(pasted(`https://drop.example.com/p2p#${KEY} or KWTP-4821`), `https://drop.example.com/p2p#${KEY}`);
+    const direct = `https://drop.example.com/p2p#${KEY}`;
+    for (const one of [link, direct, `https://drop.example.com/${ID}`]) {
+        for (const [before, after] of [['', '.'], ['', '?'], ['**', '**'], ['“', '”'], ['«', '»'], ['', '。'], ['', '…'], ['(', ')'], ['<', '>'], ['打开', '，谢谢'], ['', ' or KWTP-4821'], ['See https://shop.example/b/123 and ', '']]) {
+            assert.equal(pasted(`${before}${one}${after}`), one, `${before}…${after}`);
+        }
+    }
+    // An address that can't be added doesn't take a code's place, and nor does text run on after one hide it.
+    for (const text of [
+        'Go to https://drop.example.com/p2p and type KWTP-4821', 'See https://shop.example/b/123 then use KWTP-4821',
+        'Server https://drop.example.com,code:KWTP-4821 thanks', 'https://drop.example.com;KWTP-4821', '打开https://drop.example.com，输入KWTP-4821 谢谢',
+    ]) assert.equal(pasted(text), 'KWTP-4821', text);
+    // An older link isn't cut to one of today's, and a link with more to it isn't cut short.
+    for (const older of [`https://drop.example.com/${ID}#${KEY}=`, `https://drop.example.com/${ID}#${KEY}%3D`, 'https://münchen.example/p2p/ABCD-1234']) assert.equal(pasted(older), older);
+    assert.equal(pasted(`Here: https://drop.example.com/${ID}#${KEY}=.`), `https://drop.example.com/${ID}#${KEY}=`);
+    assert.equal(pasted(`https://drop.example.com/${ID}?x=1`), `https://drop.example.com/${ID}?x=1`);
     assert.equal(pasted('https://drop.example.com/p2p/ABCD-1234 old'), 'https://drop.example.com/p2p/ABCD-1234', 'an older link, so that is what Add says');
     assert.equal(pasted(`${link} ${link.replace('drop', 'share')}`), null, 'two links');
     assert.equal(pasted('Go to https://drop.example.com and type KWTP-4821'), 'KWTP-4821', "another address isn't a link to add");

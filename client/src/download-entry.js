@@ -16,10 +16,13 @@ const CODE = new RegExp(`^[${LETTER}]{4}-?\\d{4}$`, 'i');
 /** A code, or its start from the first digit on, with a dash, a space or nothing between its halves. */
 const FROM_A_DIGIT = new RegExp(`^([${LETTER}]{4})[-\\s]*(\\d{1,4})$`, 'i');
 const START_OF_A_CODE = new RegExp(`^(?:[${LETTER}]{1,4}|[${LETTER}]{4}-?\\d{0,3})$`, 'i');
-// A code in text stands apart: no letter or digit against it, and no dash joining it to more of them (an upload's ID).
-const CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9])(?<![A-Za-z0-9]-)([${LETTER}]{4})[-\\s]?(\\d{4})(?![A-Za-z0-9])(?!-[A-Za-z0-9])`, 'gi');
-/** A web address in text, with any punctuation after it. */
-const ADDRESS = /https?:\/\/[^\s<>]+/gi;
+// A code in text stands apart: no letter, digit or slash against it, and no dash joining it to more of them (an upload's ID).
+const CODE_IN_TEXT = new RegExp(`(?<![A-Za-z0-9/])(?<![A-Za-z0-9]-)([${LETTER}]{4})[-\\s]?(\\d{4})(?![A-Za-z0-9])(?!-[A-Za-z0-9])`, 'gi');
+const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** A link Add takes, in text: an upload's or a direct one, whole, so not an older one whose key goes on, nor one with more after its ID. */
+const LINK_IN_TEXT = new RegExp(`https?://[^\\s/?#@<>]+/(?:${ID}(?:#[\\w-]{43})?|p2p#[\\w-]{43})(?![\\w=%+/#-]|\\?\\S)`, 'gi');
+/** Any web address in text, up to a comma, a semicolon or a character no address is written with. */
+const ADDRESS = /https?:\/\/[!-+\--:=?-~]+/gi;
 
 const NOT_ONE = "That isn't a code or a Dropgate link.";
 const OLDER = "This app can't open links from older versions of Dropgate.";
@@ -39,8 +42,7 @@ export function kindOf(value) {
     if (/^https?:\/\/[^/\s?#@]+\/(?:p2p|b)\/[^/\s?#]+\/?(?:[?#].*)?$/i.test(value)) return 'older';
     if (CODE.test(value)) return 'code';
     if (/^https?:\/\/[^/\s]+\/p2p(?:[/#?]|$)/i.test(value)) return 'direct';
-    const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-    if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';
+    if (new RegExp(`^https?://[^/\\s?#@]+/${ID}(?:#[A-Za-z0-9_-]{43})?$`, 'i').test(value)) return 'hosted';
     // A Dropgate 3 file's key is standard base64 (44 characters), whose = and / a chat app may have percent-encoded.
     const [address, ...after] = value.split('#');
     let key = after.join('#');
@@ -49,7 +51,7 @@ export function kindOf(value) {
     } catch {
         // Not percent-encoding: the key as it was written.
     }
-    if (new RegExp(`^https?://[^/\\s?#@]+/${uuid}$`, 'i').test(address) && /^[A-Za-z0-9+/]{43}=$/.test(key)) return 'older';
+    if (new RegExp(`^https?://[^/\\s?#@]+/${ID}$`, 'i').test(address) && /^[A-Za-z0-9+/]{43}=$/.test(key)) return 'older';
     return null;
 }
 
@@ -67,20 +69,26 @@ export function canAdd(value) {
 
 /**
  * What a paste puts in place of all that was in the box: a code, a link, or
- * the one Dropgate link in a message, or else the one code; or null, for a
- * piece of text that goes in where the caret is.
+ * from a message its one link, or else its one code, or else its one link from
+ * an older Dropgate, for Add to say so. Or null, for a piece of text that goes
+ * in where the caret is.
  */
 export function pasted(text) {
     const trimmed = text.trim();
     const code = asCode(trimmed);
     if (code && CODE.test(code)) return code;
-    if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
-    const addresses = trimmed.match(ADDRESS) ?? [];
-    const links = new Set(addresses.map((address) => address.replace(/[.,;:!?)\]}'"]+$/, '')).filter((address) => kindOf(address) !== null));
-    if (links.size > 0) return links.size === 1 ? [...links][0] : null;
+    const oneOf = (found) => {
+        const different = new Set(found);
+        return different.size === 1 ? [...different][0] : null;
+    };
+    const links = trimmed.match(LINK_IN_TEXT);
+    if (links) return oneOf(links);
+    if (kindOf(trimmed) === 'older') return trimmed;
     // What looks like a code inside an address isn't one.
-    const found = new Set([...trimmed.replace(ADDRESS, ' ').matchAll(CODE_IN_TEXT)].map(([, letters, digits]) => `${letters}-${digits}`.toUpperCase()));
-    return found.size === 1 ? [...found][0] : null;
+    const codes = [...trimmed.replace(ADDRESS, ' ').matchAll(CODE_IN_TEXT)];
+    if (codes.length > 0) return oneOf(codes.map(([, letters, digits]) => `${letters}-${digits}`.toUpperCase()));
+    if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
+    return oneOf((trimmed.match(ADDRESS) ?? []).map((address) => address.replace(/[.:!?)\]}'"*]+$/, '')).filter((address) => kindOf(address) === 'older'));
 }
 
 /**
