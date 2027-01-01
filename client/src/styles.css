@@ -139,7 +139,6 @@ textarea,
 .code-top {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
     gap: 0.6rem 1rem;
 }
 
@@ -157,13 +156,13 @@ textarea,
     font-size: 1.15rem;
 }
 
-/* The caret between two boxes is halfway across their gap. */
+/* The caret between two boxes is halfway across their gap; after the last, it's clear of its focus ring. */
 .code-top .code-cell.caret-before::after {
     left: -0.15rem;
 }
 
 .code-top .code-cell.caret-after::after {
-    left: calc(100% + 0.15rem);
+    left: calc(100% + 0.3rem);
 }
 
 .code-server {
@@ -172,11 +171,15 @@ textarea,
     max-width: 240px;
 }
 
+/* As tall as the boxes beside it. */
+.code-server > .form-select {
+    height: 2.6rem;
+}
+
 /* As tall with its Cancel as without, so nothing under it moves. */
 .code-line {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
     min-height: 1.6rem;
     margin-top: 0.3rem;
 }
@@ -188,6 +191,7 @@ textarea,
 }
 
 .code-line > .btn {
+    margin-inline-start: 0.6rem;
     padding-block: 0;
 }
 

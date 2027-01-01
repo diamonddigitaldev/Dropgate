@@ -11,8 +11,10 @@
 // - Each step says what it is, either side can pause, and one cancelled leaves
 //   nothing on disk.
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { randomInt } from 'node:crypto';
+import { filenames } from '../../../client/src/dropgate-core.js';
 import { startServer } from '../../../server/test/helpers/harness.mjs';
 import { addLink, addServer, cardButton, downloadCard, downloadCards, downloadStatus, expect, pickFolder, test, transfersIn } from '../helpers/desktop.mjs';
 import { madeUpFile, readZip, sparseFile, summary } from '../helpers/files.mjs';
@@ -189,6 +191,60 @@ test('connecting by a code can be cancelled, and with no server saved a code say
     await expect(boxes(window)).toBeEditable();
     await expect(boxes(window)).toBeFocused();
     await expect(downloadCards(window)).toHaveCount(0);
+
+    // The focus gone elsewhere meanwhile stays there as the try ends.
+    await pasteInto(boxes(window), code);
+    await expect(line(window)).toHaveText('Connecting…');
+    await window.locator('#link-input').click();
+    await window.evaluate(() => window.electronAPI.cancelCode());
+    await expect(cancelCode(window)).toBeHidden();
+    await expect(window.locator('#link-input')).toBeFocused();
+});
+
+test('just opened, with its default server not answering yet, a link is added and a code connects on another saved server', async ({ desktop, server, page }) => {
+    // The default: the test's server through a proxy of the test's own, which can be made to answer nothing.
+    let silent = false;
+    let asked = 0;
+    let givenUp = 0;
+    const proxy = http.createServer((request, response) => {
+        if (silent) {
+            asked++;
+            response.on('close', () => { givenUp++; });
+            return;
+        }
+        const on = http.request(`${server.baseUrl}${request.url}`, { method: request.method, headers: request.headers }, (answer) => {
+            response.writeHead(answer.statusCode, answer.headers);
+            answer.pipe(response);
+        });
+        on.on('error', () => response.destroy());
+        request.pipe(on);
+    });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const slow = `http://127.0.0.1:${proxy.address().port}`;
+    try {
+        desktop.alsoAllowed.push(slow);
+        const first = await desktop.launch();
+        const before = await first.window();
+        await desktop.setUp(before, { url: slow });
+        await addServer(before, desktop.serverUrl);
+        await first.quit();
+
+        const { code, link } = await sendDirectFromHomePage(page, [madeUpFile('Early é.bin', 20_000, 425)]);
+        silent = true;
+        const window = await (await desktop.launch()).window();
+        await window.locator('#nav-rail').getByRole('button', { name: 'Download' }).click();
+        await addLink(window, link);
+        await expect(downloadStatus(window)).toHaveText('Ready to Connect');
+        await serverOf(window).selectOption({ index: 1 });
+        expect([asked, givenUp], 'checks of the default, and those the app has given up on').toEqual([1, 0]);
+
+        await pasteInto(boxes(window), code);
+        await expect(downloadStatus(window)).toHaveText('The sender is waiting.', { timeout: 30_000 });
+        await expect(downloadCard(window)).toBeFocused();
+    } finally {
+        proxy.closeAllConnections();
+        proxy.close();
+    }
 });
 
 test('a link waits for Connect with nothing asked of its server, saved or not, and the page never has it again', async ({ desktop, server, page }) => {
@@ -239,13 +295,13 @@ test('a link that never got as far as its files can be tried again; one that did
 
 test('files offered are listed before any is saved, and all of them go into one new folder under safe names', async ({ desktop, page }) => {
     const { app, window } = await launched(desktop);
-    const names = ['CON.txt', 'Two é.bin', 'Three.bin', 'Four.bin', 'Five.bin', 'Six.bin', 'Seven.bin'];
+    const names = ['CON.txt', 'photo\u202Egnp.exe', 'Three.bin', 'Four.bin', 'Five.bin', 'Six.bin', 'Seven.bin'];
     const files = names.map((name, i) => madeUpFile(name, 30_000 + i, 410 + i));
     const { link } = await sendDirectFromHomePage(page, files);
     const card = await connected(window, link);
     await expect(card.locator('.kit-card-name')).toHaveText('7 files');
     await expect(offered(card)).toHaveCount(6);
-    await expect(card.locator('.offer-file-name')).toHaveText(names.slice(0, 5));
+    await expect(card.locator('.offer-file-name'), 'as they are saved, so none reads as what it is not').toHaveText(['_CON.txt', 'photo[U+202E]gnp.exe', 'Three.bin', 'Four.bin', 'Five.bin']);
     await expect(offered(card).last()).toHaveText('and 2 more');
     expect(listing(desktop.downloads), 'nothing is saved yet').toEqual([]);
 
@@ -267,7 +323,7 @@ test('files offered are listed before any is saved, and all of them go into one 
     await expect(offered(card), 'the list goes with the offer').toHaveCount(0);
     expect(listing(desktop.downloads)).toEqual([]);
     const [folder] = listing(chosen);
-    const safe = (name) => (name === 'CON.txt' ? '_CON.txt' : name);
+    const safe = filenames.sanitize;
     expect(listing(path.join(chosen, folder))).toEqual(names.map(safe).sort());
     for (const { name, buffer } of files) expect(summary(fs.readFileSync(path.join(chosen, folder, safe(name)))), name).toEqual(summary(buffer));
 });

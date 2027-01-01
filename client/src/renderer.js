@@ -1051,7 +1051,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             fillServers(made, chosen);
             const { value } = made;
             // Left as it is while nothing it says has changed: it may be open.
-            if (made.innerHTML !== select.innerHTML) select.replaceChildren(...made.options);
+            const words = ({ options }) => JSON.stringify([...options].map((option) => [option.value, option.text]));
+            if (words(made) !== words(select)) select.replaceChildren(...made.options);
             select.value = value;
         });
         refreshCodeServers();
@@ -1183,7 +1184,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (document.activeElement !== entry.select) fillFolders(entry.select, view.saveTo?.folder ?? 'default');
             const bar = ['running', 'paused'].includes(view.state);
             const offering = connecting(view) && view.files.length > 1;
-            if (offering) entry.offer ??= offeredFiles(view.files, formatBytes);
+            entry.offer = offering ? entry.offer ?? offeredFiles(view.files, formatBytes) : null;
             const percent = view.status === 'completing' ? null : view.status === 'finalising' ? 100 : view.percent ?? null;
             const focused = document.activeElement;
             const onCard = entry.card.element.contains(focused);
@@ -1261,7 +1262,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (waiting.length === 0) return;
             const bundles = waiting.filter(choosable);
             const many = waiting.length > 1;
-            const body = [optionsFor('download', many ? `For the ${countOf(waiting.length, 'download')} selected.` : downloadName(waiting[0]))];
+            const body = [optionsFor(!many && waiting[0].direct ? 'sync_alt' : 'download', many ? `For the ${countOf(waiting.length, 'download')} selected.` : downloadName(waiting[0]))];
 
             if (bundles.length === 0) {
                 body.push(element('p', 'kit-dialog-detail', many
@@ -2648,6 +2649,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // --- Initial Settings Load ---
         const settings = await kitApi.getSettings();
         saved = { ...saved, servers: settings.servers, defaultServer: settings.defaultServer };
+        refreshCodeServers();
         // The default's row opens with its settings for new uploads shown.
         if (defaultSaved()) openRows.add(defaultSaved().id);
         renderServers();
@@ -3018,11 +3020,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         interfaceSelect.addEventListener('change', async () => {
             const name = interfaceSelect.value || null;
             // What's running can't carry on on its old route, so it stops, and the person says so first.
-            const running = [...shown.values(), ...downloadsShown.values()].filter(({ view }) => view.state === 'running').length;
+            // A direct one holds its connection whatever its step, and can't be picked up where it was.
+            const stopping = [...shown.values(), ...downloadsShown.values()].map(({ view }) => view)
+                .filter((view) => view.state === 'running' || (isDirect(view) && ['sharing', 'paused'].includes(view.state)));
+            const running = stopping.length;
             if (running > 0) {
+                const body = stopping.some(isDirect)
+                    ? `This stops ${countOf(running, 'transfer')}. Direct transfers need a new code or link to start again.`
+                    : `This stops ${countOf(running, 'running transfer')}. Retry starts ${running === 1 ? 'it' : 'them'} again.`;
                 const ok = await kit.ui.confirm({
                     title: 'Change the Network Interface?',
-                    body: `This stops ${countOf(running, 'running transfer')}. Retry starts ${running === 1 ? 'it' : 'them'} again.`,
+                    body,
                     confirmLabel: 'Change and Stop',
                     variant: 'warning',
                     icon: 'lan',
@@ -3092,6 +3100,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         $('at-once-field').append(atOnceSlider.element);
 
+        // Each upload and download as it is now, and those removed, from main's registry: heard
+        // before the check below, which a server that doesn't answer holds up.
+        api.onTransferChanged((view) => draw(view));
+        api.onTransfersRemoved((ids) => forget(ids));
+
         await checkDefaultServer();
 
         // --- Event Listeners ---
@@ -3113,10 +3126,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         $('first-run-add').addEventListener('click', () => openAddServer());
 
         // --- IPC Listeners (Communication from Main Process) ---
-
-        // Each upload as it is now, and those removed, from main's registry.
-        api.onTransferChanged((view) => draw(view));
-        api.onTransfersRemoved((ids) => forget(ids));
 
         // An upload's outcome: its card says it, and this says what needs saying now.
         api.onUploadStatus((event) => {

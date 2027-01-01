@@ -440,7 +440,8 @@ function answerWindowChannels(main) {
         };
         const fileCount = (id) => transfers.get(id).files.length;
         if (isId(request?.id) && transfers.get(request.id)?.kind === 'download') {
-            const ownDownload = (id) => own('download')(id) || (transfers.canAccept(id) && transfers.get(id).owner === event.sender.id);
+            // A direct one's can change until it's accepted.
+            const ownDownload = (id) => own('download')(id) || (isDirect(transfers.get(id)) && canSaveTo(transfers.get(id)) && transfers.get(id).owner === event.sender.id);
             const { id, options } = downloadOptionsOf(request, ownDownload, fileCount);
             if (!transfers.choose(id, options)) throw new Error('Expected a download of this window\'s waiting to start.');
             return;

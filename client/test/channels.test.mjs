@@ -1472,7 +1472,12 @@ test('transfer:connect-code takes a code on a saved server, transfer:cancel-code
     await setup.main.invoke(IPC.TRANSFER_DECLINE, page, { id: mine });
     assert.deepEqual(setup.work.at(-1), ['decline', mine]);
 
-    // Its choices, and Download, are this window's until it's accepted.
+    // Its choices, and Download, are this window's until it's accepted: while it connects too.
+    const connecting = add({});
+    setup.transfers.get(connecting).state = 'sharing';
+    await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: connecting, options: { asZip: true } });
+    assert.equal(setup.transfers.get(connecting).asZip, true);
+    await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [[{ id: theirs, options: { asZip: true } }]], /Expected a download of this window's waiting to start\./);
     await setup.main.invoke(IPC.TRANSFER_SAVE_TO, page, { ids: [mine], folder: 'default' });
     await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id: mine, options: { asZip: true } });
     assert.equal(setup.transfers.get(mine).asZip, true);
@@ -1481,6 +1486,7 @@ test('transfer:connect-code takes a code on a saved server, transfer:cancel-code
     assert.deepEqual(setup.work.at(-1), ['start', mine, SERVER]);
     setup.transfers.accept(mine);
     await refusesAll(setup, IPC.TRANSFER_DECLINE, page, [[{ id: mine }]], /Expected files offered to this window\./);
+    await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [[{ id: mine, options: { asZip: false } }]], /Expected a download of this window's waiting to start\./);
     await refusesAll(setup, IPC.TRANSFER_START, page, [[{ ids: [mine] }]], /Expected uploads waiting to start\./);
 });
 

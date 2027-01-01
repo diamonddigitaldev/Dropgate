@@ -223,6 +223,10 @@ test('with a network adapter chosen, sending and receiving directly are refused,
     await window.getByRole('button', { name: 'Settings', exact: true }).click();
     await window.getByRole('tab', { name: 'Network' }).click();
     await window.locator('#network-interface').selectOption({ label: `${STAND_IN} · ${STAND_IN_ADDRESS}` });
+    const question = window.getByRole('alertdialog', { name: 'Change the Network Interface?' });
+    await expect(question).toContainText('This stops 1 transfer. Direct transfers need a new code or link to start again.');
+    expect((await cardOf(window, sharing.id)).state, 'until it is answered').toBe('sharing');
+    await question.getByRole('button', { name: 'Change and Stop' }).click();
     await until(window, sharing.id, 'failed');
     expect(await cardOf(window, sharing.id)).toMatchObject({ code: 'INTERFACE_CHANGED', share: null });
     await expect(window.locator('#network-interface-help')).toHaveText(new RegExp(`^Dropgate connects only through ${STAND_IN}\\.`));

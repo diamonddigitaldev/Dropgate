@@ -89,8 +89,11 @@ export function mountCodeEntry(root, { connect, cancel, connected, onLink }) {
         stop.hidden = true;
         server.disabled = false;
         boxes.setStatus(status);
-        if (here) input.focus();
-        input.select();
+        // Selecting takes the focus as well, so it's left alone if that has gone elsewhere.
+        if (here) {
+            input.focus();
+            input.select();
+        }
         return here;
     }
 
