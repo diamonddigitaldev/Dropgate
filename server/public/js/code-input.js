@@ -175,6 +175,7 @@ export function mountCodeInput(root, { onGo, onLink }) {
     cells = laidOut(input.value.slice(0, LENGTH));
     spot = -1;
     if (input.value) hadWhole = everWhole = true;
+    if (isWholeCode(input.value) && !busy) askForEnter();
   }
 
   /** The boxes a selection is over, and the one what's typed goes in. */
@@ -236,6 +237,13 @@ export function mountCodeInput(root, { onGo, onLink }) {
     paintStatus(root, status ?? {});
   }
 
+  /** A whole code is waiting for Enter: the line says so, once, not again at each key meanwhile. */
+  function askForEnter() {
+    if (waiting) return;
+    setStatus({ message: PRESS_ENTER });
+    waiting = true;
+  }
+
   function go() {
     if (!busy && isWholeCode(input.value)) onGo?.(withDash(input.value));
   }
@@ -258,9 +266,8 @@ export function mountCodeInput(root, { onGo, onLink }) {
     composing = pressing = false;
     spot = -1;
     if (focused()) goTo(Math.min(box, furthest()));
-    // Said once, not again at each key while it still waits.
-    if (!wait) setStatus(null);
-    else if (!waiting) { setStatus({ message: PRESS_ENTER }); waiting = true; }
+    if (wait) askForEnter();
+    else setStatus(null);
     keepTrack(input.value);
     paint();
     note();
@@ -454,12 +461,19 @@ export function mountCodeInput(root, { onGo, onLink }) {
   window.addEventListener('pageshow', repaint);
 
   paint();
+  if (isWholeCode(input.value)) askForEnter();
 
   return {
     /** Empties it, with no status. */
     clear() { input.value = ''; pressing = everWhole = false; laid.clear(); keepTrack(''); setStatus(null); paint(); note(); },
     /** `{ message, busy }` while something runs, `{ message, error: true }` for what went wrong, or null. */
     setStatus,
+    /** Back at the page, with what was opening left: it can be used again, and a whole code waits for Enter. */
+    resume() {
+      if (!isWholeCode(input.value)) { setStatus(null); return; }
+      hadWhole = everWhole = true;
+      askForEnter();
+    },
     focus() { input.focus(); },
     get value() { return input.value; },
   };

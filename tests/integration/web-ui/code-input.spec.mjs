@@ -459,8 +459,9 @@ test.describe('on the home page', () => {
         await expect(page).toHaveURL(`${server.baseUrl}/`);
         await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
         const value = code.replace('-', '');
-        // The browser puts the code back in the field, and the boxes show it.
+        // The browser puts the code back in the field, the boxes show it, and it waits.
         await expectHolds(page, value);
+        await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
         await clickBox(page, 0);
         const first = value[0] === 'K' ? 'M' : 'K';
         secretsOf(page).addCode(first + code.slice(1));
@@ -683,6 +684,47 @@ test.describe('on the home page', () => {
             await clickBox(page, 3);
             await page.keyboard.type('K');
             await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+        });
+
+        test('a whole code already in the field as the page starts waits for Enter, and says so', async ({ page }) => {
+            const code = madeUpCode(page).replace('-', '');
+            // As a browser would put it back before the page's own script has run.
+            await page.addInitScript((value) => {
+                new MutationObserver((_, observer) => {
+                    const field = document.querySelector('#codeInput');
+                    if (!field) return;
+                    observer.disconnect();
+                    field.value = value;
+                }).observe(document, { subtree: true, childList: true });
+            }, code);
+            await openHome(page);
+            await expectHolds(page, code);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            await page.locator('#codeInput').focus();
+            await page.keyboard.press('Enter');
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+        });
+
+        test("the line is still there when Back brings the page from the browser's cache", async ({ page }) => {
+            const code = await withFailedCode(page);
+            /** As a browser says it, with the page just as it was left. */
+            const comeBack = () => page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+            await clickBox(page, 2);
+            await page.keyboard.type(other(code[2]));
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            const said = await listen(page);
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            expect(await said()).toEqual([]);
+            // One that couldn't be opened waits for Enter as well.
+            await page.keyboard.press('Enter');
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            // One left part-way has nothing to say.
+            await page.keyboard.press('Backspace');
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText('');
         });
 
         test('a code filled in by something that says so twice is sent once', async ({ page }) => {

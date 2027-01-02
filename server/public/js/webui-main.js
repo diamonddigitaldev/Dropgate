@@ -1403,7 +1403,7 @@ function wireUI() {
     onLink: (link) => void openShare(link, 'Opening the link…'),
   });
   // Back from the back-forward cache, the page it opened was left: the code can be used again.
-  window.addEventListener('pageshow', (event) => { if (event.persisted) codeEntry.setStatus(null); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) codeEntry.resume(); });
 
   // Escape closes the modal that's open, as Cancel. With no modal, it resets
   // the page, but never under an upload or a direct send, whose card (and,
