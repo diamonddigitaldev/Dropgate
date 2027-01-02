@@ -454,6 +454,8 @@ test("each view's Cancel stops only its own, with an upload and a receive runnin
 
 test('refused for the adapter chosen, a send, a receive and a code each say all of why, with a button to Settings › Network', async ({ desktop, page }) => {
     const { window } = await launched(desktop);
+    // Settings › Network shown, as it is when an adapter is chosen: the adapters are listed first.
+    await window.evaluate(() => window.electronAPI.watchNetwork(true));
     const { code, link } = await sendDirectFromHomePage(page, [madeUpFile('Refused é.bin', 20_000, 560)]);
     await window.evaluate((name) => window.electronAPI.setNetworkInterface(name), STAND_IN);
     await expect.poll(async () => (await saved(window)).networkInterface).toBe(STAND_IN);

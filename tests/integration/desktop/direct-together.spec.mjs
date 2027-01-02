@@ -491,6 +491,8 @@ test('a code still connecting keeps the app in its tray once nothing else is lef
 
 test('a code cancelled, or stopped by an adapter chosen, as its files are offered makes no card, and its sender waits for someone else', async ({ desktop, page, otherContext }) => {
     const { app, window } = await launched(desktop);
+    // Settings › Network shown, as it is when an adapter is chosen: the adapters are listed first.
+    await window.evaluate(() => window.electronAPI.watchNetwork(true));
     await focus(app, false);
     const file = madeUpFile('Offered too late é.bin', 20_000, 663);
     desktop.secrets.addFiles([file]);
