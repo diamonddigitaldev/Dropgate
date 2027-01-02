@@ -61,8 +61,9 @@ export function operation(kind, options, snapshot, extra = {}) {
  * The page, loaded afresh.
  * @param {object} [opts]
  * @param {Promise<void>} [opts.ready] - When main answers that the page is ready: at once by default.
+ * @param {Function} [opts.Stats] - Core's TransferStats, where a test needs a speed: one that never knows it by default.
  */
-export async function transferPage({ ready = Promise.resolve() } = {}) {
+export async function transferPage({ ready = Promise.resolve(), Stats = null } = {}) {
     /** What the page told main: [method, ...args]. */
     const told = [];
     /** Every operation and call the page made of core, in order. */
@@ -149,7 +150,7 @@ export async function transferPage({ ready = Promise.resolve() } = {}) {
         window: { engine, addEventListener() {} },
         // One left going when a test ends doesn't hold the run.
         setInterval: (...args) => setInterval(...args).unref(),
-        core: { DropgateClient, DropgateError, TransferStats, filenames: { sanitize: (name) => name, unique: (name) => name }, formatEta: () => '14:32', lifetime: { toMs: (value) => value } },
+        core: { DropgateClient, DropgateError, TransferStats: Stats ?? TransferStats, filenames: { sanitize: (name) => name, unique: (name) => name }, formatEta: () => '14:32', lifetime: { toMs: (value) => value } },
     };
     const source = fs.readFileSync(path.join(SRC, 'transfer.js'), 'utf8')
         .replace(/^import (\{[^}]+\}) from '\.\/dropgate-core\.js';/m, `const { window, setInterval } = globalThis.${key};\nconst $1 = globalThis.${key}.core;`)

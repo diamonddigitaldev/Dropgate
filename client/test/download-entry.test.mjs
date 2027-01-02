@@ -17,7 +17,7 @@ test('what is in the box is an upload\'s link, a direct one, a code, an older Dr
         older: ['https://drop.example.com/p2p/ABCD-1234', `https://drop.example.com/b/${ID}#${KEY}`, `https://drop.example.com/${ID}#${KEY}=`, `https://drop.example.com/${ID}#${KEY}%3D`],
     };
     for (const [kind, values] of Object.entries(kinds)) for (const value of values) assert.equal(kindOf(value), kind, value);
-    for (const value of ['', 'hello', 'KWTP-482', 'KWTP-48211', 'KWTI-4821', 'https://example.com/', `ftp://drop.example.com/${ID}`, `https://drop.example.com/${ID}#${KEY}%3`]) assert.equal(kindOf(value), null, value);
+    for (const value of ['', 'hello', 'KWTP-482', 'KWTP-48211', 'KWTI-4821', 'https://example.com/', `ftp://drop.example.com/${ID}`, `https://drop.example.com/${ID}#${KEY}%3`, `https://drop.example.com/files#${KEY}=`]) assert.equal(kindOf(value), null, value);
 });
 
 test('a code is shown in capitals with its dash from its first digit on, and until then it may be a link', () => {
@@ -34,6 +34,8 @@ test('a paste of a code, a link, or a message with one code in it takes the plac
     assert.equal(pasted(' kwtp 4821\n'), 'KWTP-4821');
     assert.equal(pasted(` https://drop.example.com/${ID}#${KEY} `), `https://drop.example.com/${ID}#${KEY}`);
     assert.equal(pasted('The code is kwtp-4821, be quick.'), 'KWTP-4821');
+    assert.equal(pasted('The code is kwtp 4821, be quick.'), 'KWTP-4821');
+    for (const start of ['kwtp-48', 'KWTP 4']) assert.equal(pasted(start), null, 'the start of one goes in where the caret is');
     assert.equal(pasted('KWTP-4821 (kwtp4821)'), 'KWTP-4821', 'the same one twice');
     // A Dropgate link comes first, whatever else in the message looks like a code.
     const link = `https://drop.example.com/${ID}#${KEY}`;

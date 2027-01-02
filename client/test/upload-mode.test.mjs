@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { SWITCHED, directStatus, heldHere, shareRows } from '../src/direct-send.js';
+import { NEEDS_ANY_INTERFACE, SWITCHED, directStatus, heldHere, refusedForAdapter, shareRows } from '../src/direct-send.js';
 
 const require = createRequire(import.meta.url);
 const { modeInstead } = require('../src/core/servers.js');
@@ -190,4 +190,55 @@ test('no code free says so after 2 s without one, and stops as one comes; with c
     assert.deepEqual(off.draw({ codeState: 'off' }), ['link']);
     mock.timers.tick(10_000);
     assert.equal(off.drawn(), 0);
+});
+
+test('a send says what it can with nothing to go on, and only one refused for the adapter offers the way to its setting', () => {
+    assert.equal(says({ percent: null, fileIndex: null }), 'Sending · 0% Complete');
+    assert.equal(says({ status: 'reconnecting' }), 'Reconnecting…');
+    assert.equal(says({ state: 'failed' }), 'The transfer stopped.');
+    for (const [change, refused] of [[{ state: 'failed', code: NEEDS_ANY_INTERFACE }, true], [{ state: 'failed', code: 'PEER_CLOSED' }, false], [{ state: 'cancelled', code: NEEDS_ANY_INTERFACE }, false]]) {
+        assert.equal(refusedForAdapter(send(change)), refused, JSON.stringify(change));
+    }
+});
+
+test('a try still going says nothing yet of how it ended, and the code that comes meanwhile is kept for when it waits again', () => {
+    const { draw, said } = rowsOf();
+    draw({ code: 'ABCD-1234' });
+    // The next code is here already, while the try with the last still connects.
+    assert.deepEqual(draw({ code: 'EFGH-5678', lastTry: null }, { status: 'connecting' }), ['EFGH-5678', 'link']);
+    assert.deepEqual(said, []);
+    assert.deepEqual(draw({ code: 'EFGH-5678', lastTry: 'failed' }), ['EFGH-5678', "The connection failed. Here's a new code.", 'link']);
+    assert.deepEqual(draw({ code: 'EFGH-5678', lastTry: 'failed' }, { status: 'connecting' }), ['EFGH-5678', 'link'], 'not while someone connects');
+    // Used up in its turn: what was said of the one before goes.
+    draw({ code: null, codeState: 'unavailable', lastTry: null }, { status: 'connecting' });
+    assert.equal(said.at(-1), '');
+    assert.deepEqual(draw({ code: 'JKLM-9012', lastTry: 'connected' }), ['JKLM-9012', 'link']);
+});
+
+test('someone offered the files who then leaves was the last code\'s, and a transfer running gives out nothing', () => {
+    const { draw } = rowsOf();
+    draw({ code: 'ABCD-1234' });
+    assert.deepEqual(draw({ code: null, codeState: 'unavailable' }, { status: 'offered' }), []);
+    assert.deepEqual(draw({ code: 'EFGH-5678', lastTry: 'failed' }), ['EFGH-5678', "The connection failed. Here's a new code.", 'link']);
+    assert.deepEqual(draw({ code: 'EFGH-5678' }, { state: 'running' }), []);
+});
+
+test('no code said to be free is taken back as someone connects, and counted afresh once it waits again', () => {
+    const NONE = 'No code is free yet. Share the link, or wait for a code.';
+    const { draw, drawn } = rowsOf();
+    draw({ codeState: 'unavailable' });
+    mock.timers.tick(2_000);
+    assert.deepEqual(draw({ codeState: 'unavailable' }), [NONE, 'link']);
+    assert.deepEqual(draw({ codeState: 'unavailable' }, { status: 'connecting' }), ['link']);
+    assert.deepEqual(draw({ codeState: 'unavailable' }), ['link'], 'not at once');
+    mock.timers.tick(2_000);
+    assert.equal(drawn(), 2);
+    assert.deepEqual(draw({ codeState: 'unavailable' }), [NONE, 'link']);
+    // Ended, or accepted, while there was none: nothing is drawn for it later.
+    for (const over of [[null, { state: 'cancelled', status: 'cancelled' }], [null, { state: 'running', status: 'transferring' }]]) {
+        draw({ codeState: 'unavailable' });
+        draw(...over);
+        mock.timers.tick(10_000);
+        assert.equal(drawn(), 2);
+    }
 });

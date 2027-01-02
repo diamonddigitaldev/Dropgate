@@ -66,9 +66,15 @@ export function fakeMain({ settings = {} } = {}) {
             this.sent.push([channel, message]);
         }
 
-        on() {}
+        listeners = new Map();
+        on(event, listener) {
+            this.listeners.set(event, listener);
+        }
+
         once() {}
-        setWindowOpenHandler() {}
+        setWindowOpenHandler(handler) {
+            this.opens = handler;
+        }
     }
 
     class BrowserWindow {
@@ -79,7 +85,10 @@ export function fakeMain({ settings = {} } = {}) {
             windows.push(this);
         }
 
-        removeMenu() {}
+        removeMenu() {
+            this.menuRemoved = true;
+        }
+
         listeners = [];
         on(event, listener) {
             this.listeners.push([event, listener]);
