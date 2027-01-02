@@ -11,6 +11,8 @@
 // - The line under the box says it's connecting, or what went wrong, and the
 //   box keeps what was in it, selected. Otherwise the line is empty.
 
+import { NEEDS_ANY_INTERFACE } from './direct-send.js';
+
 const LETTER = 'A-HJ-NP-Z';
 const CODE = new RegExp(`^[${LETTER}]{4}-?\\d{4}$`, 'i');
 /** A code, or its start from the first digit on, with a dash, a space or nothing between its halves. */
@@ -102,19 +104,21 @@ export function pasted(text) {
  * @param {(server: string, code: string) => Promise<{ id: string } | { cancelled: true, by?: 'peer' } | { message: string }>} does.connect - Connect by a code: its download is main's to show.
  * @param {() => void} does.cancel - Stop connecting.
  * @param {(id: string) => void} does.show - Bring a download just made into view: it's last in the list.
+ * @param {() => void} does.openNetwork - Open Settings > Network, where the adapter that refused a code is chosen.
  */
-export function mountDownloadEntry(root, { addLink, connect, cancel, show }) {
+export function mountDownloadEntry(root, { addLink, connect, cancel, show, openNetwork }) {
     const part = (id) => root.querySelector(`#${id}`);
-    const [input, server, add, stop, line] = ['entry-input', 'entry-server', 'entry-add', 'entry-cancel', 'entry-status'].map(part);
+    const [input, server, add, stop, line, network] = ['entry-input', 'entry-server', 'entry-add', 'entry-cancel', 'entry-status', 'entry-network'].map(part);
     const said = line.querySelector('.entry-status-text');
     /** What's being added, and whether it's a code connecting, which has no card yet. */
     let going = null;
     /** The server picked here, if one was. */
     let picked = null;
 
-    /** The line under the box: `{ message, error }`, `{ message, busy }`, or nothing. */
-    function say({ message = '', busy = false, error = false } = {}) {
+    /** The line under the box: `{ message, error }`, `{ message, busy }`, or nothing. With core's or main's code for an error, a button where a setting is why. */
+    function say({ message = '', busy = false, error = false, code = null } = {}) {
         said.textContent = message;
+        network.hidden = !(error && code === NEEDS_ANY_INTERFACE);
         line.classList.toggle('is-busy', busy);
         line.classList.toggle('is-error', error);
         input.classList.toggle('is-invalid', error);
@@ -187,7 +191,7 @@ export function mountDownloadEntry(root, { addLink, connect, cancel, show }) {
             settle(undefined, { done: true });
             show(answer.id);
         } else if (answer.cancelled) settle(answer.by === 'peer' ? { message: SENDER_CANCELLED, error: true } : undefined);
-        else settle({ message: answer.message, error: true });
+        else settle({ message: answer.message, error: true, code: answer.code });
     }
 
     /** What's in the box changed: what was said of it goes. */
@@ -228,6 +232,7 @@ export function mountDownloadEntry(root, { addLink, connect, cancel, show }) {
     });
     add.addEventListener('click', go);
     stop.addEventListener('click', () => cancel());
+    network.addEventListener('click', () => openNetwork());
     server.addEventListener('change', () => { picked = server.value; });
     paint();
 

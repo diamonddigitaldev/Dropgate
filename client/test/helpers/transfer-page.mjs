@@ -20,9 +20,10 @@ export function deferred() {
 
 /** Core's error, as the page uses it. */
 export class DropgateError extends Error {
-    constructor({ code, message }) {
+    constructor({ code, message, status }) {
         super(message ?? code);
         this.code = code;
+        this.status = status;
     }
 
     static is(error, code) {

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import { inspect } from 'node:util';
-import { DropgateClient, DropgateError } from '../src/index.js';
+import { DIRECT_LIMITS, DropgateClient, DropgateError } from '../src/index.js';
 import type {
   DirectPeerConnectionClass, DirectReceiveHandle, DirectReceiveSnapshot, DirectSendHandle, DirectSendSnapshot, Outcome, DirectResult,
 } from '../src/index.js';
@@ -651,6 +651,15 @@ describe('the direct option and the runtime', () => {
     expect(helloOf(DEFAULT_DIRECT_SETTINGS)).toEqual({ pauseLimitSeconds: 0, reconnectWindowSeconds: 120 });
     expect(helloOf(directSettings({ pauseLimitMs: 604_800_000, reconnectWindowMs: 3_600_000 }, DEFAULT_DIRECT_SETTINGS)))
       .toEqual({ pauseLimitSeconds: 604_800, reconnectWindowSeconds: 3600 });
+  });
+
+  it('the limits it exports are the ones it holds to: each end is taken, and a second past it refused', () => {
+    expect(DIRECT_LIMITS).toEqual({ pauseLimitMs: { min: 60_000, max: 604_800_000 }, reconnectWindowMs: { min: 10_000, max: 3_600_000 } });
+    for (const setting of ['pauseLimitMs', 'reconnectWindowMs'] as const) {
+      const { min, max } = DIRECT_LIMITS[setting];
+      for (const ms of [min, max]) expect(directSettings({ [setting]: ms }, DEFAULT_DIRECT_SETTINGS)[setting]).toBe(ms);
+      for (const ms of [min - 1000, max + 1000]) expect(() => directSettings({ [setting]: ms }, DEFAULT_DIRECT_SETTINGS)).toThrow();
+    }
   });
 
   it('with no RTCPeerConnection given and none global, a direct call is RUNTIME_UNSUPPORTED before anything is sent', async () => {

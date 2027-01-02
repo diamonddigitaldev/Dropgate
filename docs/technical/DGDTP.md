@@ -1021,7 +1021,7 @@ A page that closes mid-transfer tells the other device it closed, best effort ([
 
 ### 20.2 Client Configuration Options
 
-A direct transfer takes three settings, from core's `direct` option on the client, each overridable per transfer ([§4.15](#415-in-cores-api); their ranges are in [§4.14](#414-constants)): the pause limit (none by default), the reconnect window (2 minutes) and STUN (on). The Web UI passes none, so core's defaults apply. In Node, the client also takes an `RTCPeerConnection` ([§15](#15-node)). Dropgate 3's options (its chunk size, acknowledgements, buffer marks, heartbeat and watchdog) went with its code.
+A direct transfer takes three settings, from core's `direct` option on the client, each overridable per transfer ([§4.15](#415-in-cores-api); their ranges are in [§4.14](#414-constants)): the pause limit (none by default), the reconnect window (2 minutes) and STUN (on). The Web UI passes none, so core's defaults apply. The desktop app passes all three, from its settings. In Node, the client also takes an `RTCPeerConnection` ([§15](#15-node)). Dropgate 3's options (its chunk size, acknowledgements, buffer marks, heartbeat and watchdog) went with its code.
 
 ---
 

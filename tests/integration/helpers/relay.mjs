@@ -140,6 +140,53 @@ export class UdpRelay {
     }
 }
 
+/** What points a page's candidates at the relay, run in the page. */
+function relayInPage() {
+    const Native = window.RTCPeerConnection;
+    if (!Native) return;
+    const relayed = (line) => /** @type {any} */ (window).__relayCandidate(line);
+    window.RTCPeerConnection = class extends Native {
+        #queue = Promise.resolve();
+
+        /** Runs `step` once every call before it has finished. */
+        #inOrder(step) {
+            const run = this.#queue.then(step);
+            this.#queue = run.catch(() => undefined);
+            return run;
+        }
+
+        addIceCandidate(candidate) {
+            if (!candidate?.candidate) return this.#inOrder(() => super.addIceCandidate(candidate));
+            return this.#inOrder(async () => {
+                const line = await relayed(candidate.candidate.replace(/^a=/, ''));
+                if (!line) return undefined;
+                return super.addIceCandidate({
+                    candidate: line,
+                    sdpMid: candidate.sdpMid,
+                    sdpMLineIndex: candidate.sdpMLineIndex,
+                    usernameFragment: candidate.usernameFragment,
+                });
+            });
+        }
+
+        setRemoteDescription(description) {
+            if (!description?.sdp?.includes('a=candidate:')) return this.#inOrder(() => super.setRemoteDescription(description));
+            return this.#inOrder(async () => {
+                const lines = [];
+                for (const sdpLine of description.sdp.split(/\r\n|\n/)) {
+                    if (!sdpLine.startsWith('a=candidate:')) {
+                        lines.push(sdpLine);
+                        continue;
+                    }
+                    const line = await relayed(sdpLine.slice(2));
+                    if (line) lines.push(`a=${line}`);
+                }
+                return super.setRemoteDescription({ type: description.type, sdp: lines.join('\r\n') });
+            });
+        }
+    };
+}
+
 /**
  * Points every candidate a peer connection in `context`'s pages is given at
  * `relay`: those given one at a time to addIceCandidate() and those in a
@@ -155,49 +202,16 @@ export class UdpRelay {
  */
 export async function relayPeerConnections(context, relay) {
     await context.exposeBinding('__relayCandidate', (_source, line) => relay.rewrite(line));
-    await context.addInitScript(() => {
-        const Native = window.RTCPeerConnection;
-        if (!Native) return;
-        const relayed = (line) => /** @type {any} */ (window).__relayCandidate(line);
-        window.RTCPeerConnection = class extends Native {
-            #queue = Promise.resolve();
+    await context.addInitScript(relayInPage);
+}
 
-            /** Runs `step` once every call before it has finished. */
-            #inOrder(step) {
-                const run = this.#queue.then(step);
-                this.#queue = run.catch(() => undefined);
-                return run;
-            }
-
-            addIceCandidate(candidate) {
-                if (!candidate?.candidate) return this.#inOrder(() => super.addIceCandidate(candidate));
-                return this.#inOrder(async () => {
-                    const line = await relayed(candidate.candidate.replace(/^a=/, ''));
-                    if (!line) return undefined;
-                    return super.addIceCandidate({
-                        candidate: line,
-                        sdpMid: candidate.sdpMid,
-                        sdpMLineIndex: candidate.sdpMLineIndex,
-                        usernameFragment: candidate.usernameFragment,
-                    });
-                });
-            }
-
-            setRemoteDescription(description) {
-                if (!description?.sdp?.includes('a=candidate:')) return this.#inOrder(() => super.setRemoteDescription(description));
-                return this.#inOrder(async () => {
-                    const lines = [];
-                    for (const sdpLine of description.sdp.split(/\r\n|\n/)) {
-                        if (!sdpLine.startsWith('a=candidate:')) {
-                            lines.push(sdpLine);
-                            continue;
-                        }
-                        const line = await relayed(sdpLine.slice(2));
-                        if (line) lines.push(`a=${line}`);
-                    }
-                    return super.setRemoteDescription({ type: description.type, sdp: lines.join('\r\n') });
-                });
-            }
-        };
-    });
+/**
+ * The same for one page already open, such as the desktop app's transfer
+ * window: every peer connection it makes from now on.
+ * @param {import('@playwright/test').Page} page
+ * @param {UdpRelay} relay
+ */
+export async function relayPageConnections(page, relay) {
+    await page.exposeBinding('__relayCandidate', (_source, line) => relay.rewrite(line));
+    await page.evaluate(relayInPage);
 }

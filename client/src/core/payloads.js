@@ -2,6 +2,7 @@
 
 const path = require('path');
 const { MAX_INTERFACE_NAME } = require('../constants');
+const { isPauseLimit, isReconnectTime } = require('./direct-settings');
 
 // What each channel takes, checked before main does anything with it: the
 // window's, from its page (window.electronAPI), and the transfer window's
@@ -134,7 +135,8 @@ function isLifetime(lifetime) {
 /**
  * transfer:set-options: Advanced Options on one of this window's uploads
  * waiting: its lifetime, its download limit, its Allow Fallback, its mode
- * (standard or direct), and the files
+ * (standard or direct), a direct one's pause limit (0 for none) and reconnect
+ * time, as core allows them, and the files
  * it keeps (their indexes in it, in order, at least one), any of them, at
  * least one. Or its
  * "To", alone: the server it goes to, a saved server by its ID (never an
@@ -145,7 +147,7 @@ function isLifetime(lifetime) {
  * @param {(id: string) => boolean} own - Whether it's an upload of this window's, waiting.
  * @param {(id: string) => number} fileCount - How many files it has.
  * @param {(id: string) => boolean} saved - Whether main has saved a server by this ID.
- * @returns {{ id: string, options: { lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', files?: number[], server?: string } }}
+ * @returns {{ id: string, options: { lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', pauseLimitMs?: number, reconnectMs?: number, files?: number[], server?: string } }}
  */
 function optionsOf(request, own, fileCount, saved) {
     if (!isRecord(request, ['id', 'options']) || !isId(request.id) || !own(request.id)) throw new Error('Expected an upload of this window\'s waiting to start.');
@@ -154,18 +156,21 @@ function optionsOf(request, own, fileCount, saved) {
         if (!isId(options.server) || !saved(options.server)) throw new Error('Expected a saved server.');
         return { id: request.id, options: { server: options.server } };
     }
-    const keys = ['lifetime', 'maxDownloads', 'allowFallback', 'mode', 'files'];
+    const keys = ['lifetime', 'maxDownloads', 'allowFallback', 'mode', 'pauseLimitMs', 'reconnectMs', 'files'];
     if (!isRecord(options, keys, []) || Object.keys(options).length === 0) throw new Error('Expected an upload\'s options.');
     if (Object.hasOwn(options, 'lifetime') && !isLifetime(options.lifetime)) throw new Error('Expected a file lifetime.');
     if (Object.hasOwn(options, 'maxDownloads') && !isCount(options.maxDownloads)) throw new Error('Expected a download limit.');
     if (Object.hasOwn(options, 'allowFallback') && typeof options.allowFallback !== 'boolean') throw new Error('Expected whether to allow fallback.');
     if (Object.hasOwn(options, 'mode') && !UPLOAD_MODES.includes(options.mode)) throw new Error('Expected how it goes.');
+    if (Object.hasOwn(options, 'pauseLimitMs') && !isPauseLimit(options.pauseLimitMs)) throw new Error('Expected a pause limit.');
+    if (Object.hasOwn(options, 'reconnectMs') && !isReconnectTime(options.reconnectMs)) throw new Error('Expected a reconnect time.');
     if (Object.hasOwn(options, 'files') && !indexesOf(options.files, fileCount(request.id))) throw new Error('Expected the files it keeps.');
     const copy = {};
     if (options.lifetime) copy.lifetime = { value: options.lifetime.value, unit: options.lifetime.unit };
     if (Object.hasOwn(options, 'maxDownloads')) copy.maxDownloads = options.maxDownloads;
     if (Object.hasOwn(options, 'allowFallback')) copy.allowFallback = options.allowFallback;
     if (Object.hasOwn(options, 'mode')) copy.mode = options.mode;
+    for (const limit of ['pauseLimitMs', 'reconnectMs']) if (Object.hasOwn(options, limit)) copy[limit] = options[limit];
     if (options.files) copy.files = [...options.files];
     return { id: request.id, options: copy };
 }
@@ -392,13 +397,12 @@ function saveToOf(request, own, chosen) {
 }
 
 /**
- * folder:set-default: a folder this window chose (folder:choose), or null for
- * the system's Downloads folder.
+ * folder:set-default: a folder this window chose (folder:choose).
  * @param {(folder: string) => boolean} chosen
  */
 function defaultFolderOf(request, chosen) {
     const folder = isRecord(request, ['folder']) ? request.folder : undefined;
-    if (!(folder === null || (isId(folder) && chosen(folder)))) throw new Error('Expected a folder this window chose.');
+    if (!isId(folder) || !chosen(folder)) throw new Error('Expected a folder this window chose.');
     return folder;
 }
 
@@ -458,7 +462,7 @@ function isDirectLink(link) {
     return !url.username && !url.password && url.search === '' && url.pathname === DIRECT_PATH && SECRET.test(url.hash);
 }
 
-/** engine:pause-ending: when a paused upload's server drops it, in ms since 1970. */
+/** engine:pause-ending: when a paused transfer ends unless it's resumed, in ms since 1970. */
 function deadlineOf(deadline) {
     if (!Number.isSafeInteger(deadline) || deadline <= 0) throw new Error('Expected a deadline of an upload running.');
     return deadline;

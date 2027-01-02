@@ -442,7 +442,7 @@ test.describe('when the network service stops', () => {
 });
 
 test.describe('the setting', () => {
-    test('a version 3 profile is brought to version 4 once, its servers kept; the page is refused the adapter; only a name the service lists now, or none, is taken', async ({ desktop, server }) => {
+    test('a version 3 profile is brought to version 5 once, its servers kept; the page is refused the adapter; only a name the service lists now, or none, is taken', async ({ desktop, server }) => {
         const servers = [{ id: '11111111-1111-4111-8111-111111111111', url: server.baseUrl, name: 'Kept', lifetime: { value: 3, unit: 'days' }, maxDownloads: 2, allowFallback: true }];
         fs.mkdirSync(desktop.profile, { recursive: true });
         const file = path.join(desktop.profile, 'config.json');
@@ -451,7 +451,7 @@ test.describe('the setting', () => {
         const app = await desktop.launch();
         const window = await app.window();
         const stored = () => JSON.parse(fs.readFileSync(file, 'utf8'));
-        expect(stored().settingsSchema).toBe(4);
+        expect(stored().settingsSchema).toBe(5);
         expect(stored().settings).toMatchObject({
             servers, defaultServer: servers[0].id, transfersAtOnce: 5, networkInterface: null, networkBar: false, externalIpCheck: false, barShowsIpv4: true, barShowsIpv6: true, locationRefresh: false,
         });

@@ -7,7 +7,7 @@
 //
 // Download (below, "--- Download ---") is a card for each download, made from
 // a link pasted into its box; Settings > Transfers says where downloads are
-// saved and how many transfers run at once.
+// saved, how many transfers run at once, and direct transfers' limits.
 //
 // Upload is a card for each upload in main's registry: waiting for Upload,
 // queued, running, paused, and once ended, done (with its link), failed or
@@ -69,8 +69,9 @@
 // someone to connect (direct-send.js). One is received on Download, by its code
 // or its link (direct-receive.js).
 
+import { PAUSE_LIMIT, RECONNECT_TIME, limitField } from './direct-limits.js';
 import { offeredFiles, receiveStatus } from './direct-receive.js';
-import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, shareRows } from './direct-send.js';
+import { NOT_SUPPORTED, OVER_LIMIT, SWITCHED, UPLOAD_MODES, directStatus, heldHere, refusedForAdapter, shareRows } from './direct-send.js';
 import { mountDownloadEntry } from './download-entry.js';
 import { showQrCode, startInView } from './links.js';
 import { hostOf, serverLabel } from './server-names.js';
@@ -234,6 +235,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             progressLabel: 'Uploads in progress',
         });
         $('action-bar').append(actions.element);
+
+        /** Settings > Network, where an adapter chosen stops every direct transfer. */
+        const networkButton = { label: 'Network Settings', onClick: () => shell.showSettings('network') };
+        /** Why a direct transfer was refused, in full: a status line would cut it short before it says what to change. */
+        const refusedRows = (view) => (refusedForAdapter(view) ? [element('div', 'refused-note', view.message)] : []);
+        /** Its status line: that reason takes its place. */
+        const statusUnless = (view, status) => (refusedForAdapter(view) ? {} : { status: status(view) });
 
         /** Whether a card can go: waiting, or ended. One going is cancelled first. */
         const removable = (view) => Boolean(view) && (view.state === 'waiting' || ENDED.includes(view.state));
@@ -527,7 +535,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     return view.canDelete ? [{ label: 'Delete', variant: 'outline-danger', onClick: (button) => deleteUpload(button, view) }] : [];
                 case 'failed':
                 case 'cancelled':
-                    return [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }];
+                    return [...(refusedForAdapter(view) ? [networkButton] : []), { label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }];
                 default:
                     return [];
             }
@@ -747,10 +755,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 name: nameOf(view),
                 meta: metaOf(view),
                 settings: settingsOf(view),
-                status: statusOf(view),
+                ...statusUnless(view, statusOf),
                 ...(bar ? { percent: partWay(view) || view.state === 'paused' ? view.percent ?? null : null, paused: view.state === 'paused' } : {}),
                 actions: actionsOf(view),
-                rows: view.state === 'done' && view.link ? [entry.link.group] : [sharing, standardRows(view), speedRows(entry)].find((rows) => rows.length > 0) ?? [],
+                rows: view.state === 'done' && view.link ? [entry.link.group] : [refusedRows(view), sharing, standardRows(view), speedRows(entry)].find((rows) => rows.length > 0) ?? [],
                 // Advanced Options and the server, until it starts (a share being asked about is the share's).
                 locked: !editable(view),
                 canRemove: removable(view),
@@ -851,7 +859,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .map((card) => downloadsShown.get(downloadIdOf.get(card))).filter(Boolean);
 
         /** Where new downloads are saved, as main says (Settings > Transfers): its path, shown there, and its name, shown on each download. */
-        let defaultFolder = { path: '', label: 'Downloads', chosen: false };
+        let defaultFolder = { path: '', label: 'Downloads' };
         /** The folders this window chose with the system's picker, by the ID main made: each one's name. */
         const chosenFolders = [];
 
@@ -978,6 +986,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             connect: (server, code) => api.connectByCode(server, code),
             cancel: () => api.cancelCode().catch(() => {}),
             show: (id) => downloadsShown.get(id)?.card.element.scrollIntoView({ block: 'nearest' }),
+            openNetwork: networkButton.onClick,
         });
         /** The servers a code can be tried on, as they're saved now. */
         const refreshCodeServers = () => downloadEntry.servers((select, chosen) => {
@@ -1086,7 +1095,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 case 'failed':
                 case 'cancelled':
                     // A direct link works once: it can be tried again only if its sender's files were never offered.
-                    return view.direct === (view.files.length === 0) ? [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }] : [];
+                    return [
+                        ...(refusedForAdapter(view) ? [networkButton] : []),
+                        ...(view.direct === (view.files.length === 0) ? [{ label: 'Retry', onClick: () => api.retryTransfer(id).catch(() => {}) }] : []),
+                    ];
                 default: return [];
             }
         }
@@ -1127,9 +1139,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 name: downloadName(view),
                 meta: downloadMeta(view),
                 settings: downloadSettings(view),
-                status: downloadStatus(view),
+                ...statusUnless(view, downloadStatus),
                 ...(bar ? { percent, paused: view.state === 'paused' } : {}),
-                rows: offering ? [entry.offer] : speedRows(entry),
+                rows: offering ? [entry.offer] : refusedForAdapter(view) ? refusedRows(view) : speedRows(entry),
                 actions: downloadButtons(view),
                 // Save to, while its list is read and it waits; hidden until there's a file to save, or a direct one to come.
                 ...(view.files.length === 0 && !(view.direct && saveable(view)) ? { route: false } : {}),
@@ -1188,7 +1200,8 @@ document.addEventListener('DOMContentLoaded', async () => {
          * files, each ticked to download or not (at least one), and Save as
          * one ZIP. For several (Bulk Edit, those selected): Save as one ZIP,
          * for each bundle among them. A direct one has only Save as one ZIP, as
-         * all its files are saved or none. A single file has nothing more to
+         * all its files are saved or none, and its limits were told to its
+         * sender as it connected. A single file has nothing more to
          * choose: where it's saved is its Save to. Apply sets them on main's
          * download; Cancel leaves it as it was.
          * @param {any[]} views
@@ -2589,6 +2602,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // --- Initial Settings Load ---
         const settings = await kitApi.getSettings();
+        const directLimits = await api.getDirectLimits();
+        const formParts = { element, formField, setHelp };
         saved = { ...saved, servers: settings.servers, defaultServer: settings.defaultServer };
         refreshCodeServers();
         // The default's row opens with its settings for new uploads shown.
@@ -2605,7 +2620,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             },
             onChange: (checked) => kitApi.setSettings({ keepLogOnDisk: checked }),
         });
-        $('privacy-settings').append(keepLog.element);
+        // The setting is whether one is asked; the switch turns that off.
+        const noStun = kit.ui.switchField({
+            id: 'no-stun',
+            label: "Don't use a STUN server",
+            checked: settings.directStun === false,
+            help: {
+                on: 'For direct transfers only. They may not work between different networks.',
+                off: "For direct transfers only. They ask the server's STUN server for a way through, and it sees your IP address.",
+            },
+            onChange: (checked) => kitApi.setSettings({ directStun: !checked }),
+        });
+        $('privacy-settings').append(keepLog.element, noStun.element);
 
         // --- Settings > Network ---
         // The Adapter card: Network interface, Any interface or one adapter by
@@ -3005,15 +3031,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }).observe($('network-settings'));
 
         // Settings > Transfers: where new downloads are saved, shown whole
-        // (Browse is the system's folder picker, in main; Reset goes back to
-        // the system's Downloads), and how many transfers run at once.
+        // (Browse is the system's folder picker, in main), and how many
+        // transfers run at once.
         const foldersInput = $('downloads-folder');
-        const resetFolderBtn = $('downloads-reset-btn');
         /** Show where new downloads are saved, and on every download waiting on it. */
         function showDefaultFolder(folder) {
             defaultFolder = folder;
             foldersInput.value = folder.path;
-            resetFolderBtn.disabled = !folder.chosen;
             refreshFolders();
         }
         showDefaultFolder(await api.getDownloadFolder());
@@ -3023,7 +3047,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             chosenFolders.push(picked);
             showDefaultFolder(await api.setDownloadFolder(picked.folder));
         });
-        resetFolderBtn.addEventListener('click', async () => showDefaultFolder(await api.setDownloadFolder(null)));
 
         atOnce = settings.transfersAtOnce;
         const atOnceSlider = kit.ui.stepSlider({
@@ -3042,6 +3065,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             },
         });
         $('at-once-field').append(atOnceSlider.element);
+
+        // Direct transfers' two limits, saved as they change while they're in core's range: one that isn't says so, and the last saved holds.
+        for (const [key, limit, id, range] of [['directPauseLimitMs', PAUSE_LIMIT, 'direct-pause-limit', directLimits.pauseLimitMs], ['directReconnectMs', RECONNECT_TIME, 'direct-reconnect', directLimits.reconnectMs]]) {
+            const field = limitField(limit, { id, values: [settings[key]], range }, formParts, () => {
+                const ms = field.read();
+                if (ms === null || ms === settings[key]) return;
+                settings[key] = ms;
+                kitApi.setSettings({ [key]: ms });
+            });
+            $('direct-limits').append(field.element);
+        }
+
+        // A notification clicked: the view it was about.
+        api.onShowView((view) => shell.showView(view));
 
         // Each upload and download as it is now, and those removed, from main's registry: heard
         // before the check below, which a server that doesn't answer holds up.
@@ -3381,7 +3418,8 @@ document.addEventListener('DOMContentLoaded', async () => {
          * held to the tightest of their limits, each help line naming the
          * server that sets it. Each server is checked first unless this run
          * found it already. Its Allow Fallback, from its server's. A direct
-         * one has only its files. Several have Upload Mode first, "(Mixed)" where
+         * one has its files and its own two limits, Settings > Transfers' until
+         * they're changed here. Several have Upload Mode first, "(Mixed)" where
          * theirs differ, and what fits the mode chosen under it. Apply sets
          * what was changed on main's upload; Cancel leaves it as it was.
          * @param {any[]} entries
@@ -3446,6 +3484,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (hosted) hostedPart.append(...hosted.body);
             if (hosted && (many || first.mode === 'standard')) body.push(hostedPart);
 
+            // And what only a direct one has: shown for Direct Transfer alone.
+            const limitOf = (own, setting) => views.map((view) => view.limits?.[own] ?? settings[setting]);
+            const limited = [
+                ['pauseLimitMs', limitOf('pauseLimitMs', 'directPauseLimitMs'), PAUSE_LIMIT],
+                ['reconnectMs', limitOf('reconnectMs', 'directReconnectMs'), RECONNECT_TIME],
+            ].map(([own, values, limit]) => ({ own, values, field: limitField(limit, { id: `options-${own}`, values, range: directLimits[own] }, formParts, () => check()) }));
+            const directPart = element('div', 'direct-limits');
+            directPart.append(...limited.map(({ field }) => field.element));
+            if (many || first.mode === 'direct') body.push(directPart);
+
             const dialog = kit.ui.dialog({
                 title: 'Advanced Options',
                 icon: 'tune',
@@ -3455,8 +3503,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             const apply = dialog.action(true);
             const check = () => {
                 const standard = modeNow() === 'standard';
+                const direct = modeNow() === 'direct';
                 hostedPart.hidden = !standard;
-                apply.disabled = standard && hosted !== null && !hosted.fits();
+                directPart.hidden = !direct;
+                apply.disabled = (standard && hosted !== null && !hosted.fits()) || (direct && !limited.every(({ field }) => field.fits()));
             };
             hosted?.onChange(check);
             mode?.select.addEventListener('change', check);
@@ -3466,6 +3516,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             apply.addEventListener('click', async () => {
                 const chosen = modeNow();
                 const options = { ...(chosen === 'standard' && hosted ? hosted.read() : {}) };
+                // Only what was changed, so the rest still follow Settings.
+                if (chosen === 'direct') {
+                    for (const { own, values, field } of limited) {
+                        const ms = field.read();
+                        if (ms !== null && values.some((was) => was !== ms)) options[own] = ms;
+                    }
+                }
                 if (!many && kept.length !== first.files.length) options.files = kept.map((file) => file.index);
                 const refused = [];
                 for (const view of views) {

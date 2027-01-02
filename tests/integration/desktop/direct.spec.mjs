@@ -202,7 +202,8 @@ test('quitting part-way tells the other device that Dropgate closed, whichever s
     const id = await addDownload(again, link);
     await expect.poll(async () => (await cardOf(again, id)).offered, { timeout: 30_000 }).toBe(true);
     await start(again, id);
-    await until(again, id, 'running');
+    // Running from the moment it's accepted: quitting before the sender hears of that has it wait for someone else.
+    await expect.poll(async () => (await cardOf(again, id)).status, { message: 'the files on their way', timeout: 30_000 }).toBe('transferring');
     await desktop.runs.at(-1).quit();
     await expect(sender.locator('body')).toContainText('The recipient closed Dropgate before the transfer finished.', { timeout: 30_000 });
     await nothingHeld(server, 'after quitting');

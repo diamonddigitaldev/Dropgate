@@ -206,6 +206,8 @@ clipboard.write = function (items, ...rest) {
 const show = Notification.prototype.show;
 Notification.prototype.show = function (...args) {
     record({ event: 'notification', title: this.title, body: this.body });
+    // Kept, for a test to click one: globalThis.__dropgateNotifications.at(-1).emit('click').
+    (globalThis.__dropgateNotifications ??= []).push(this);
     if (real) return show.apply(this, args);
 };
 

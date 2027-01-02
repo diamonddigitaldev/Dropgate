@@ -471,6 +471,15 @@ const failure = (error, begun) => ({
 });
 
 /**
+ * A direct transfer's error, without what the server said: its reason is a
+ * notification's too, which names no server or file, and the server is often
+ * of the other person's choosing. Core's own words for the code stand in.
+ * Core repeats a server only for these statuses here: for any other, such as
+ * an address that isn't a Dropgate server's, the words are its own.
+ */
+const inOurWords = (error) => (DropgateError.is(error) && (error.status === 429 || error.status >= 500) ? new DropgateError({ code: error.code }) : error);
+
+/**
  * Follow a transfer that has started in core: main hears each snapshot, and
  * its one outcome is given back, as main is told of it (`done` puts a
  * completed one's). Once core says an upload is
@@ -506,7 +515,7 @@ async function follow(id, transfer, operation, rules, done, server = null) {
     clearTimeout(transfer.trailing);
     warnBeforeDeadline(id, transfer, null);
     if (outcome.status === 'completed') return done(outcome.value);
-    if (outcome.status === 'failed') return failure(outcome.error, transfer.begun);
+    if (outcome.status === 'failed') return failure(rules.direct ? inOurWords(outcome.error) : outcome.error, transfer.begun);
     // The other device's doing is said as such: whoever cancelled it here knows.
     const { by, declined } = outcome.cancellation ?? {};
     return { status: 'cancelled', ...(rules.direct && by === 'peer' ? { by, declined: declined === true } : {}) };
@@ -619,7 +628,7 @@ engine.onDirectSend(({ id, server, direct, files }) => run(id, async (transfer) 
         const { send: sendDirect } = await directClient(transfer, server, signInFor(id, transfer));
         operation = await sendDirect({ files: files.map((file) => new GrantedFile(file)), direct, signal: transfer.cancel.signal });
     } catch (error) {
-        engine.finished(id, neverStarted(transfer, error));
+        engine.finished(id, neverStarted(transfer, inOurWords(error)));
         return;
     }
     engine.finished(id, await follow(id, transfer, operation, DIRECT, delivered));
@@ -642,7 +651,7 @@ engine.onDirectConnect(({ id, call, direct, server, code }) => run(id, async (tr
         const { receive } = await directClient(transfer, code ? server : kept.server);
         operation = await receive({ ...(code ? { code } : { link: kept.direct }), direct, signal: transfer.cancel.signal });
     } catch (error) {
-        engine.answer(call, neverStarted(transfer, error));
+        engine.answer(call, neverStarted(transfer, inOurWords(error)));
         return;
     }
     const outcome = follow(id, transfer, operation, DIRECT, delivered);
@@ -679,11 +688,13 @@ engine.onDirectDecline(({ id }) => {
 
 /** Tell main where a transfer is: a new step at once, progress alone at most every UPDATE_EVERY_MS. */
 function send(id, transfer, snapshot, { now = false } = {}) {
-    const { status, canPause, deadline } = snapshot;
+    const { status, canPause, deadline, pausedBy } = snapshot;
     // Paused, the server holds it until its deadline, and nothing resumes it but Resume. Core lets a paused one
-    // pause again, but not while it's still asking the server to resume it. No server holds a direct one.
-    if (status !== 'paused') warnBeforeDeadline(id, transfer, null);
-    if (status === 'paused' && canPause && deadline && !transfer.rules.direct) warnBeforeDeadline(id, transfer, deadline);
+    // pause again, but not while it's still asking the server to resume it. No server holds a direct one: its own pause limit, or the other device's, ends it.
+    // A direct one's pause limit counts on while it reconnects, held still: its deadline then may be the reconnecting's.
+    const { direct } = transfer.rules;
+    if (status !== 'paused' && !(direct && pausedBy)) warnBeforeDeadline(id, transfer, null);
+    if (status === 'paused' && (direct || canPause) && deadline) warnBeforeDeadline(id, transfer, deadline);
 
     const step = stepOf(snapshot, transfer.reconnecting);
     clearTimeout(transfer.trailing);
@@ -698,8 +709,8 @@ function send(id, transfer, snapshot, { now = false } = {}) {
 }
 
 /**
- * The notification that a paused transfer's server will drop it, 5 minutes
- * before its deadline, or at once when less is left: nothing resumes it by
+ * The notification that a paused transfer will end, as its server drops it or
+ * its pause limit runs out, 5 minutes before its deadline, or at once when less is left: nothing resumes it by
  * itself. With null, or a new deadline, the one waiting is called off. Pausing
  * again renews the deadline, and so the notification. Its timer is here, where
  * core's own deadline timer is.

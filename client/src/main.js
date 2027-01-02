@@ -13,6 +13,7 @@ const { Accounts } = require('./core/accounts');
 const { serverLabel } = require('./server-names.js');
 const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
+const { DIRECT_CHECKS, directOf, mended } = require('./core/direct-settings');
 const { endNotice, countsLine } = require('./core/notices');
 const {
     ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, modeInstead, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
@@ -166,7 +167,7 @@ const kit = require('@diamonddigitaldev/electron-kit/main').start({
         migrate: migrateSettings,
         obsoleteKeys: V3_STORE_KEYS,
         mainOnly: [...MAIN_ONLY_SETTINGS],
-        checks: SETTINGS_CHECKS,
+        checks: { ...SETTINGS_CHECKS, ...DIRECT_CHECKS },
     },
     log: 'memory',
     // A Share with Dropgate launch's files are main's to upload (handleArgs()), not Upload's to add.
@@ -192,6 +193,16 @@ const kit = require('@diamonddigitaldev/electron-kit/main').start({
     updates: wasLaunchedForBackgroundTask ? { checkOnLaunch: false } : {},
     openExternal: { allow: ['https://github.com/diamonddigitaldev/Dropgate/'] },
 });
+
+// A direct transfer limit edited by hand to one core doesn't take goes back to its default. One that can't be written is left: directOf() leaves it out.
+const outOfRange = mended(kit.settings.get(), SETTINGS_DEFAULTS);
+if (kit.primary && Object.keys(outOfRange).length > 0) {
+    try {
+        kit.settings.set(outOfRange);
+    } catch (error) {
+        kit.log.warn(`Couldn't save a direct transfer limit's default (${error?.code ?? 'error'}).`);
+    }
+}
 
 /** Transfers at once, as Settings > Transfers has it, held to its range. */
 function atOnceSetting() {
@@ -303,6 +314,16 @@ const goingTransfers = () => transfers.list().filter((card) => GOING.includes(ca
 
 /** The connection by code under way, if any: the ID its download will have, and the window that asked. */
 let codeTry = null;
+
+/** What's going, for the tray and the window's title: a code being tried waits too, with no card yet. */
+function countsNow() {
+    const counts = transfers.counts();
+    if (codeTry) counts.sharing++;
+    return counts;
+}
+
+/** The view a window is to show once its page is ready, for a notification clicked with no window open. */
+let viewDue = null;
 
 // Each transfer as the window draws it: a change of state at once, its progress at most TRANSFERS.UPDATES_PER_SECOND times a second.
 const pacer = new Pacer(TRANSFERS.UPDATES_PER_SECOND, (_id, card) => sendTo(mainWindow(), IPC.TRANSFER_CHANGED, card));
@@ -433,11 +454,11 @@ function watchWindow(win) {
         if (!going()) return;
         event.preventDefault();
         win.hide();
-        tray.show(transfers.counts());
+        tray.show(countsNow());
         if (!toldOfTray) {
             toldOfTray = true;
             // A share still being checked is going too, though it isn't a transfer yet.
-            const kinds = transfers.list().filter((card) => GOING.includes(card.state)).map((card) => card.kind);
+            const kinds = transfers.list().filter((card) => GOING.includes(card.state)).map((card) => (isDirect(card) ? 'transfer' : card.kind));
             const count = Math.max(1, kinds.length);
             const noun = kinds.every((kind) => kind === 'upload') ? 'upload' : kinds.every((kind) => kind === 'download') ? 'download' : 'transfer';
             showNotification('Still Running in the Tray', `${countOf(count, noun)} ${count === 1 ? 'goes' : 'go'} on in the background. Open or quit ${APP_NAME} from its tray icon.`);
@@ -494,13 +515,19 @@ function declineQuestionsOf(owner) {
     }
 }
 
-function showNotification(title, body) {
+/**
+ * @param {string} title
+ * @param {string} body
+ * @param {'upload' | 'download' | null} [view] - The view it's about: a click opens the window on it, and with none, as it was.
+ */
+function showNotification(title, body, view = null) {
     const notification = new Notification({ title, body });
     notification.on('click', () => {
         const win = mainWindow() ?? createWindow();
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
+        toFront(win);
+        if (view === null) return;
+        if (readyWindows.has(win.webContents.id)) sendTo(win, IPC.VIEW_SHOW, view);
+        else viewDue = { owner: win.webContents.id, view };
     });
     notification.show();
     return notification;
@@ -678,7 +705,7 @@ const labelOf = (folder) => path.basename(folder) || folder;
 function defaultFolder() {
     const { downloadFolder } = kit.settings.get();
     const folder = typeof downloadFolder === 'string' && path.isAbsolute(downloadFolder) ? downloadFolder : app.getPath('downloads');
-    return { path: folder, label: labelOf(folder), chosen: folder === downloadFolder };
+    return { path: folder, label: labelOf(folder) };
 }
 
 /** A download's Save to, as the window knows it: the default, or a folder it chose, by ID, with its name. */
@@ -710,12 +737,11 @@ async function chooseFolder(sender) {
 }
 
 /**
- * Settings > Transfers' Browse (a folder the window chose) or Reset (null:
- * the system's Downloads): saved, and every download still waiting on the
- * default shows its new name.
+ * Settings > Transfers' Browse, a folder the window chose: saved, and every
+ * download still waiting on the default shows its new name.
  */
 function setDefaultFolder(owner, folder) {
-    kit.settings.set({ downloadFolder: folder === null ? null : chosenFolders.get(folder).path });
+    kit.settings.set({ downloadFolder: chosenFolders.get(folder).path });
     const waiting = transfers.list().filter((card) => card.kind === 'download' && card.saveTo?.folder === 'default').map((card) => card.id);
     transfers.saveTo(waiting, saveToOf('default', owner));
     return defaultFolder();
@@ -762,12 +788,15 @@ async function connectByCode(owner, { server, host: serverHost, code }) {
     if (adapterChosen()) return { message: DIRECT_REFUSED, code: DIRECT_NEEDS_ANY_INTERFACE };
     const id = randomUUID();
     codeTry = { id, owner };
-    const answer = await host.directConnect(id, {}, { server, code });
+    followGoing();
+    const answer = await host.directConnect(id, directOf(kit.settings.get()), { server, code });
     const wanted = codeTry?.id === id;
     if (wanted) codeTry = null;
+    followGoing();
     const why = stopped.get(id);
     if (answer.files && wanted && !why) {
         transfers.add({ id, kind: 'download', direct: true, offered: true, owner, server, host: serverHost, files: answer.files, options: null, saveTo: saveToOf('default', owner) });
+        tellOfOffer();
         return { id };
     }
     // Offered as it was cancelled: it goes, and its end is nobody's to hear.
@@ -786,6 +815,12 @@ function cancelCode(owner) {
     const { id } = codeTry;
     codeTry = null;
     host.cancel(id);
+    followGoing();
+}
+
+/** A sender's files wait to be accepted, and the person isn't looking: who they're from, and what they are, is for the window to say. */
+function tellOfOffer() {
+    if (!watched()) showNotification('Files Ready to Accept', 'The offer lasts 10 minutes.', 'download');
 }
 
 /**
@@ -1160,6 +1195,8 @@ function numberShown(contents) {
 /** A window's page has set itself up: a question waiting for it is sent now. */
 function windowReady(contents) {
     readyWindows.add(contents.id);
+    if (viewDue?.owner === contents.id) sendTo(mainWindow(), IPC.VIEW_SHOW, viewDue.view);
+    viewDue = null;
     for (const card of transfers.list()) {
         if (card.ask?.owner === contents.id) sendQuestion(card.id);
     }
@@ -1204,8 +1241,9 @@ function runTransfer(card) {
 
 /**
  * A direct transfer starts: a send opens on its server, and a download's link
- * connects to its sender, whose files are then offered. Core's own settings
- * hold for each. With an adapter chosen the transfer window isn't told to start.
+ * connects to its sender, whose files are then offered. The settings hold for
+ * each, and a send's own limits over them. A receive has none of its own: the
+ * other device is told of them as it connects. With an adapter chosen the transfer window isn't told to start.
  */
 function runDirect(card) {
     const { id } = card;
@@ -1213,11 +1251,15 @@ function runDirect(card) {
         // Once the registry has finished starting it.
         setImmediate(() => endDirect(id, { status: 'error', message: DIRECT_REFUSED, code: DIRECT_NEEDS_ANY_INTERFACE }));
     } else if (card.kind === 'upload') {
-        host.directSend(id, card.server, {}, card.files);
+        host.directSend(id, card.server, directOf(kit.settings.get(), card.limits), card.files);
     } else {
-        host.directConnect(id, {}).then((answer) => {
-            if (answer.files) transfers.offered(id, answer.files);
-            else endDirect(id, answer);
+        host.directConnect(id, directOf(kit.settings.get())).then((answer) => {
+            if (!answer.files) {
+                endDirect(id, answer);
+                return;
+            }
+            transfers.offered(id, answer.files);
+            if (transfers.canAccept(id)) tellOfOffer();
         }, (error) => endDirect(id, { status: 'error', message: error.message }));
     }
 }
@@ -1226,8 +1268,9 @@ function runDirect(card) {
 const messageOf = (card, message, code) => (code === SIGN_IN_NEEDED && card.savedServer ? `${card.savedServer.host} needs a sign-in.` : message);
 
 /**
- * A direct transfer's one outcome, however it came: its card says it, and the
- * window title and taskbar follow. Nothing is copied, as its link is over. One
+ * A direct transfer's one outcome, however it came: its card says it, the
+ * window title and taskbar follow, and a notification comes unless the person
+ * is looking, or cancelled it here. Nothing is copied, as its link is over. One
  * connected by a code that was cancelled has no card.
  * @param {string} id
  * @param {{ status: 'success', assurance: string } | { status: 'cancelled', by?: 'peer', declined?: boolean } | { status: 'error', message: string, code?: string }} finished
@@ -1247,6 +1290,11 @@ function endDirect(id, finished) {
     } else if (main) {
         main.setTitle(APP_NAME);
         main.setProgressBar(-1);
+    }
+    if (!watched(main)) {
+        // The card names the server, as messageOf() does. No notification does, so this one leaves it out.
+        const error = code === SIGN_IN_NEEDED ? "You weren't signed in." : outcome.message;
+        ends.push({ ...outcome, kind: card.kind, direct: true, ...(outcome.status === 'error' ? { error } : {}), order: ++endCount });
     }
     tellOfEnds();
     settle();
@@ -1423,13 +1471,13 @@ function waitFor(work) {
  */
 function transferChanged(card, progress = false) {
     pacer.push(card.id, view(card), { now: !progress });
-    showProgress();
     followGoing();
 }
 
-/** The tray's counts and the power-save blocker, as what's going changes. */
+/** The title, the taskbar, the tray's counts and the power-save blocker, as what's going changes. */
 function followGoing() {
-    tray.update(transfers.counts());
+    showProgress();
+    tray.update(countsNow());
     keepAwake();
 }
 
@@ -1446,7 +1494,8 @@ function keepAwake() {
 
 /**
  * The main window's title and taskbar progress: one transfer's step and
- * percentage, or how many are going and how far they've got together. The
+ * percentage, or how many are going and how far those running have got
+ * together (the paused ones, while none runs). The
  * taskbar and window switchers show the title, so it never names a file.
  */
 function showProgress() {
@@ -1455,11 +1504,12 @@ function showProgress() {
     const active = goingTransfers();
     if (active.length === 0) return;
     if (active.length > 1) {
-        const sized = active.filter((card) => card.snapshot?.totalBytes);
+        const running = active.filter((card) => card.state === 'running');
+        const sized = (running.length > 0 ? running : active).filter((card) => card.snapshot?.totalBytes);
         const total = sized.reduce((sum, card) => sum + card.snapshot.totalBytes, 0);
         const done = sized.reduce((sum, card) => sum + (card.snapshot.processedBytes ?? 0), 0);
-        main.setTitle(`${APP_NAME} · ${countsLine(transfers.counts())}`);
-        main.setProgressBar(total > 0 ? done / total : 0, { mode: transfers.counts().running > 0 ? 'normal' : 'paused' });
+        main.setTitle(`${APP_NAME} · ${countsLine(countsNow())}`);
+        main.setProgressBar(total > 0 ? done / total : 0, { mode: running.length > 0 ? 'normal' : 'paused' });
         return;
     }
     const [card] = active;
@@ -1472,7 +1522,8 @@ function showProgress() {
         main.setTitle(`${APP_NAME} · Paused`);
         main.setProgressBar((progressData.percent ?? 0) / 100, { mode: 'paused' });
     } else if (typeof progressData.percent === 'number') {
-        main.setTitle(`${APP_NAME} · ${card.kind === 'download' ? 'Downloading' : 'Uploading'} ${Math.floor(progressData.percent)}%`);
+        const [up, down] = isDirect(card) ? ['Sending', 'Receiving'] : ['Uploading', 'Downloading'];
+        main.setTitle(`${APP_NAME} · ${card.kind === 'download' ? down : up} ${Math.floor(progressData.percent)}%`);
         main.setProgressBar(progressData.percent / 100);
     } else if (progressData.step) {
         main.setTitle(`${APP_NAME} · ${progressData.step}`);
@@ -1585,8 +1636,9 @@ function flushEnds() {
     // Quitting, there's no opening the app for a link any more; nor is there once something else was copied.
     for (const end of ends) if (end.link === 'later' && (quitting || !linkCopies.waiting(end.id))) end.link = 'failed';
     const notice = endNotice(ends.sort((a, b) => a.order - b.order));
+    const views = new Set(ends.map(({ kind }) => kind));
     ends = [];
-    if (notice) showNotification(notice.title, notice.body);
+    if (notice) showNotification(notice.title, notice.body, views.size === 1 ? [...views][0] : null);
 }
 
 /**
@@ -1637,15 +1689,21 @@ function settle() {
 }
 
 /**
- * A paused upload's server drops it at its deadline, and nothing resumes it by
- * itself, so the transfer window says so 5 minutes before (or as it pauses,
- * when the pause is shorter). The notification gives the time, never a file.
+ * A paused upload's server drops it at its deadline, and a paused direct
+ * transfer ends at its pause limit. Nothing resumes either by itself, so the
+ * transfer window says so 5 minutes before (or as it pauses, when the pause is
+ * shorter). The notification gives the time, never a file.
  */
 function pauseEnding(id, deadline) {
     // In the app's locale, as the window writes the deadline: main's own is the system's.
     const time = new Date(deadline).toLocaleTimeString(app.getLocale(), { hour: '2-digit', minute: '2-digit' });
-    const kind = transfers.get(id)?.kind === 'download' ? 'Download' : 'Upload';
-    showNotification(`${kind} Still Paused`, `The server drops it at ${time} unless it's resumed.`);
+    const card = transfers.get(id);
+    const view = card?.kind === 'download' ? 'download' : 'upload';
+    if (card && isDirect(card)) {
+        showNotification('Transfer Ending Soon', `It ends at ${time} unless it's resumed.`, view);
+        return;
+    }
+    showNotification(`${view === 'download' ? 'Download' : 'Upload'} Still Paused`, `The server drops it at ${time} unless it's resumed.`, view);
 }
 
 async function handleOpenDialog() {
