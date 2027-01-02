@@ -328,6 +328,8 @@ test('a network adapter chosen with a transfer at each step ends every one, sayi
     test.setTimeout(180_000);
     const { window } = await launched(desktop);
     const files = bigFiles(desktop);
+    // Settings › Network shown, as it is when an adapter is chosen: the adapters are listed before the transfers keep the computer busy.
+    await window.evaluate(() => window.electronAPI.watchNetwork(true));
     try {
         const steps = await atEveryStep(desktop, window, otherContext, files);
         // And a code still connecting: its server's answers are held.
