@@ -64,10 +64,20 @@ async function looksLike(page, expected) {
     await expect.poll(look).toBe(expected);
 }
 
-/** Click a box, this far across it. */
+/** Where in the field a box is, this far across it. */
+const boxIn = (page, index, across) => page.locator('#codeInput').evaluate((field, at) => {
+    const box = document.querySelectorAll('.code-cell')[at.index].getBoundingClientRect();
+    const { x, y } = field.getBoundingClientRect();
+    return { x: box.x - x + box.width * at.across, y: box.y - y + box.height / 2 };
+}, { index, across });
+
+/**
+ * Click a box, this far across it. It's a click on the field, which scrolls it
+ * into view first: after a reload or Back, a browser may leave the page at its
+ * top, with the boxes below the window.
+ */
 async function clickBox(page, index, across = 0.5) {
-    const box = await page.locator('.code-cell').nth(index).boundingBox();
-    await page.mouse.click(box.x + box.width * across, box.y + box.height / 2);
+    await page.locator('#codeInput').click({ position: await boxIn(page, index, across) });
 }
 
 /** A code made up for one test, noted so the privacy check looks for it in what was sent. */
@@ -134,8 +144,7 @@ test.describe('on the home page', () => {
         await openHome(page);
         await page.locator('#codeInput').tap();
         await page.keyboard.type('KMPR4');
-        const box = await page.locator('.code-cell').nth(1).boundingBox();
-        await page.touchscreen.tap(box.x + box.width * 0.8, box.y + box.height / 2);
+        await page.locator('#codeInput').tap({ position: await boxIn(page, 1, 0.8) });
         await looksLike(page, 'K [M] P R 4 _ _ _');
         await page.keyboard.type('x');
         await looksLike(page, 'K X [P] R 4 _ _ _');
@@ -691,12 +700,19 @@ test.describe('on the home page', () => {
             await page.reload();
             await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
             await page.locator('#codeInput').evaluate((el, value) => {
+                // Firefox puts the whole code back by itself: emptied first, as if it hadn't.
+                el.value = '';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
                 el.value = value;
                 window.dispatchEvent(new PageTransitionEvent('pageshow'));
             }, code.slice(0, 1) + code.slice(2));
             await looksLike(page, [...code.slice(0, 1), ...code.slice(2, 4), '_', ...code.slice(4)].join(' '));
+            await expect(page.locator('#code-status')).toHaveText('');
+            // At the top, where a browser may leave it.
+            await page.evaluate(() => window.scrollTo(0, 0));
             await clickBox(page, 3);
             await page.keyboard.type('K');
+            await expectHolds(page, code.slice(0, 1) + code.slice(2, 4) + 'K' + code.slice(4));
             await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
         });
 
