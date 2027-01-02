@@ -1287,8 +1287,8 @@ function endDirect(id, finished) {
         main.setProgressBar(-1);
     }
     if (!watched(main)) {
-        // No notification names a server, as messageOf() does for the card.
-        const error = code === SIGN_IN_NEEDED ? 'The server needs a sign-in.' : outcome.message;
+        // The card names the server, as messageOf() does. No notification does, so this one leaves it out.
+        const error = code === SIGN_IN_NEEDED ? "You weren't signed in." : outcome.message;
         ends.push({ ...outcome, kind: card.kind, direct: true, ...(outcome.status === 'error' ? { error } : {}), order: ++endCount });
     }
     tellOfEnds();
