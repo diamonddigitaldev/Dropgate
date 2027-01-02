@@ -86,6 +86,7 @@ test('a direct transfer ending says what its card does, and is told of when the 
         [direct('upload', 'cancelled', { by: 'peer', declined: true }), 'Transfer Cancelled', 'The recipient declined the transfer.'],
         [direct('upload', 'cancelled', { by: 'peer' }), 'Transfer Cancelled', 'The recipient cancelled the transfer.'],
         [direct('download', 'cancelled', { by: 'peer' }), 'Transfer Cancelled', 'The sender cancelled the transfer.'],
+        [direct('upload', 'error', { error: 'The recipient left.' }), 'Transfer Failed', 'The recipient left.'],
         [direct('download', 'error', { error: "Couldn't reconnect to the sender." }), 'Transfer Failed', "Couldn't reconnect to the sender."],
     ];
     for (const [end, title, body] of cases) assert.deepEqual(endNotice([end]), { title, body });

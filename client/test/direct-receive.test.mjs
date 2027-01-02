@@ -39,6 +39,13 @@ test('ended, it says by whom, or core\'s reason', () => {
     assert.deepEqual(says({ state: 'failed', message: "Couldn't reconnect to the sender." }), ["Couldn't reconnect to the sender.", 'danger']);
 });
 
+test('before its first percentage, or with no reason given, it says what it can', () => {
+    assert.deepEqual(says({ percent: null }), ['Receiving · 0% Complete · File 2 of 3', 'running']);
+    assert.deepEqual(says({ status: null }), ['Starting…', 'running']);
+    assert.deepEqual(says({ state: 'failed' }), ['The transfer stopped.', 'danger']);
+    assert.deepEqual(says({ status: 'reconnecting' }), ['Reconnecting…', 'warning']);
+});
+
 /** Just enough of a page to make elements in. */
 before(() => {
     globalThis.document = { createElement: (tag) => ({ tag, className: '', textContent: '', children: [], append(...made) { this.children.push(...made); } }) };
@@ -53,4 +60,7 @@ test('the files offered are listed by name and size, five of them, then how many
     assert.deepEqual(listed(2), [['<b>1</b>.bin', '0 bytes'], ['<b>2</b>.bin', '1 bytes']], 'a name is only text');
     assert.equal(listed(5).length, 5);
     assert.deepEqual(listed(12).slice(4), [['<b>5</b>.bin', '4 bytes'], 'and 7 more']);
+    const long = `${'a'.repeat(300)}.bin`;
+    const [row] = offeredFiles([{ name: long, size: 1 }], String).children;
+    assert.equal(row.children[0].title, long, 'a name cut short is whole on hover');
 });

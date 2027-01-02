@@ -6,6 +6,7 @@
 //   server is still to be told of an upload.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { DropgateError, deferred, settled, transferPage } from './helpers/transfer-page.mjs';
 
@@ -163,8 +164,8 @@ test('files offered are taken into the output main granted, or turned down; file
     failed.page.send('DirectAccept', { id: failed.id, output: randomUUID(), asZip: false });
     await settled();
     assert.equal(failed.op.cancelled, true);
-    const [[, { status, message }]] = failed.page.all('finished');
-    assert.deepEqual([status, message], ['error', "The file couldn't be saved."]);
+    const [[, { status, message, begun }]] = failed.page.all('finished');
+    assert.deepEqual([status, message, begun], ['error', "The file couldn't be saved.", true]);
 });
 
 test('quitting waits for an upload its server is still starting to be dropped there', async (t) => {
@@ -246,4 +247,283 @@ test('a direct transfer whose pause limit is near says so once, whoever holds it
     op.publish({ status: 'paused', pausedBy: 'self', deadline: Date.now() + minutes(1) });
     t.mock.timers.tick(0);
     assert.equal(told().length, 2);
+});
+
+const require = createRequire(import.meta.url);
+const { TransferStats } = require('../src/dropgate-core.js');
+
+/** A direct send running, its stand-in for core's operation, and what main has heard of it. */
+async function sending(options) {
+    const page = await transferPage(options);
+    const id = randomUUID();
+    page.send('DirectSend', { id, server: SERVER, direct: {}, files: FILES });
+    await settled();
+    return { page, id, op: page.operations.at(-1), updates: () => page.all('update').map(([, snapshot]) => snapshot) };
+}
+
+test('each kind of transfer tells main its own fields of core\'s snapshot, and no others', async () => {
+    const { op, updates, page } = await sending();
+    op.publish({ status: 'reconnecting', pausedBy: 'peer', stalled: true, peerAway: true, secret: 'x', phase: 'chunk' });
+    assert.deepEqual(Object.keys(updates().at(-1)).sort(), ['canPause', 'deadline', 'fileIndex', 'pausedBy', 'peerAway', 'percent', 'processedBytes', 'stalled', 'status', 'text', 'totalBytes', 'totalFiles']);
+    const id = randomUUID();
+    page.send('Upload', { id, server: SERVER, options: OPTIONS, files: FILES });
+    await settled();
+    page.operations.at(-1).publish({ status: 'uploading', phase: 'chunk', pausedBy: 'peer', stalled: true });
+    assert.deepEqual(updates().at(-1), { status: 'uploading', phase: 'chunk', deadline: null, reconnecting: false });
+});
+
+test('progress alone goes at most 4 times a second, its latest last; a change of step goes at once; and none follows the end', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+    const { op, updates, page } = await sending();
+    op.publish({ status: 'transferring' });
+    const from = updates().length;
+    const percents = () => updates().slice(from).map(({ percent }) => percent);
+    op.publish({ percent: 1 });
+    t.mock.timers.tick(100);
+    op.publish({ percent: 2 });
+    assert.deepEqual(percents(), []);
+    t.mock.timers.tick(149);
+    assert.deepEqual(percents(), []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(percents(), [2], 'the latest alone');
+    t.mock.timers.tick(250);
+    op.publish({ percent: 3 });
+    assert.deepEqual(percents(), [2, 3], 'long enough since the last');
+    op.publish({ percent: 4, stalled: true });
+    assert.deepEqual(percents(), [2, 3, 4], 'a new step');
+    t.mock.timers.tick(1_000);
+    assert.deepEqual(percents(), [2, 3, 4], 'nothing old follows it');
+    op.publish({ percent: 5 });
+    op.publish({ percent: 6 });
+    op.end({ status: 'completed', value: { assurance: 'saved' } });
+    await settled();
+    t.mock.timers.tick(60_000);
+    assert.deepEqual([percents(), page.told.at(-1)[0]], [[2, 3, 4, 5], 'finished'], 'its end is the last word');
+});
+
+test('a direct transfer\'s speed and ETA come while its files move, fall with time alone, and go as it pauses or stalls', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+    const { op, updates } = await sending({ Stats: TransferStats });
+    const total = 1_000_000;
+    let done = 0;
+    const move = (seconds) => {
+        for (let i = 0; i < seconds; i++) {
+            done += 1_000;
+            op.publish({ status: 'transferring', stalled: false, pausedBy: null, processedBytes: done, totalBytes: total });
+            t.mock.timers.tick(1_000);
+        }
+    };
+    const speed = () => { const { rate, eta } = updates().at(-1); return [rate, eta]; };
+    move(1);
+    assert.deepEqual(speed(), [undefined, undefined], 'too soon to say');
+    move(5);
+    assert.deepEqual(speed(), [1_000, '14:32']);
+    done += 1_000;
+    op.publish({ processedBytes: done, fileIndex: 1 });
+    assert.deepEqual(speed(), [1_000, '14:32'], 'kept as more comes');
+    // Nothing new has come: what main has heard changes all the same.
+    const before = updates().length;
+    t.mock.timers.tick(3_000);
+    assert.ok(updates().length > before && speed()[0] < 1_000, `it slows: ${speed()}`);
+    const quiet = updates().length;
+    for (const change of [{ stalled: true }, { status: 'paused', pausedBy: 'self' }]) {
+        move(6);
+        assert.deepEqual(speed(), [1_000, '14:32']);
+        op.publish(change);
+        assert.deepEqual(speed(), [undefined, undefined], JSON.stringify(change));
+    }
+    assert.ok(updates().length > quiet);
+    const idle = updates().length;
+    t.mock.timers.tick(10_000);
+    assert.equal(updates().length, idle, 'nothing changes, and nothing is told');
+});
+
+test('pause and resume ask core, each its own, and answer with why it couldn\'t, unless the transfer had moved on', async () => {
+    const { page, id, op, updates } = await sending();
+    op.publish({ status: 'transferring' });
+    const asked = [];
+    let refusal = null;
+    for (const name of ['pause', 'resume']) op[name] = async () => { asked.push(name); if (refusal) throw refusal; };
+    const answer = async (what, to = id) => {
+        const before = updates().length;
+        const call = randomUUID();
+        page.send(what, { id: to, call });
+        await settled();
+        assert.equal(page.all('answer').at(-1)[0], call);
+        assert.equal(updates().length, before + (to === id ? 1 : 0), 'the card\'s buttons, as it is now');
+        return page.all('answer').at(-1)[1];
+    };
+    assert.deepEqual([await answer('Pause'), await answer('Resume')], [{}, {}]);
+    assert.deepEqual(asked, ['pause', 'resume']);
+    refusal = new DropgateError({ code: 'SERVER_ERROR', message: 'Not now.' });
+    assert.deepEqual([await answer('Pause'), await answer('Resume')], [{ message: 'Not now.' }, { message: 'Not now.' }]);
+    refusal = new Error('');
+    assert.deepEqual([await answer('Pause'), await answer('Resume')], [{ message: "It couldn't be paused." }, { message: "It couldn't be resumed." }]);
+    refusal = new DropgateError({ code: 'PAUSE_UNAVAILABLE', message: 'Finishing.' });
+    assert.deepEqual(await answer('Pause'), {});
+    assert.deepEqual(await answer('Pause', randomUUID()), {}, 'one that isn\'t there');
+
+    // It ended as it was asked: its end is told, and nothing of the pause.
+    op.pause = async () => {
+        op.publish({ status: 'completed' });
+        op.end({ status: 'completed', value: { assurance: 'saved' } });
+        await op.result;
+        throw new Error('It is over.');
+    };
+    const call = randomUUID();
+    page.send('Pause', { id, call });
+    await settled();
+    assert.deepEqual(page.all('answer').at(-1), [call, {}]);
+    assert.deepEqual(page.told.filter(([name]) => name !== 'answer').at(-1), ['finished', id, { status: 'success', assurance: 'saved' }]);
+});
+
+test('a link is kept until it has connected or its card has gone, and goes to its own server', async () => {
+    const link = (server) => `${server}/p2p#${'s'.repeat(43)}`;
+    const page = await transferPage();
+    const connect = async (id, by = {}) => {
+        const call = randomUUID();
+        const before = page.operations.length;
+        page.send('DirectConnect', { id, call, direct: {}, ...by });
+        await settled();
+        return { op: page.operations[before], answer: page.all('answer').find(([asked]) => asked === call)?.[1] };
+    };
+    const gone = (answer) => assert.deepEqual([answer?.status, answer?.message], ['error', 'Paste the link again.']);
+    gone((await connect(randomUUID())).answer);
+
+    const id = randomUUID();
+    for (const [server, allowInsecure] of [['http://192.168.1.2:52443', true], ['https://dropgate.test', false]]) {
+        page.send('DirectLink', { id, link: link(server) });
+        const { op } = await connect(id);
+        assert.deepEqual([op.options.link, op.options.code], [link(server), undefined]);
+        assert.deepEqual([page.clients.at(-1).options.server, page.clients.at(-1).options.allowInsecure], [server, allowInsecure]);
+        // It failed before its files were offered: the link still works, and is tried again.
+        op.end({ status: 'failed', error: new Error('The sender is busy.') });
+        await settled();
+    }
+    const { op } = await connect(id);
+    assert.equal(op.options.link, link('https://dropgate.test'));
+    op.offered({ files: [{ name: 'a.bin', size: 1, type: '' }], totalSize: 1, tooLarge: false });
+    await settled();
+    assert.deepEqual(page.told.at(-1).slice(0, 2), ['update', id], 'main has its card only now, so it\'s told where it is');
+    op.end({ status: 'failed', error: new Error('Lost.') });
+    await settled();
+    gone((await connect(id)).answer);
+
+    page.send('DirectLink', { id, link: link('https://dropgate.test') });
+    page.send('Forget', { id });
+    gone((await connect(id)).answer);
+    page.send('DirectLink', { id, link: link('https://dropgate.test') });
+    page.send('Quit', { call: 'quit' });
+    gone((await connect(id)).answer);
+});
+
+test('an offer that\'s too large for here ends it, with core\'s reason as the answer', async () => {
+    const page = await transferPage();
+    const [id, call] = [randomUUID(), randomUUID()];
+    page.send('DirectConnect', { id, call, direct: {}, server: SERVER, code: 'ABCD-1234' });
+    await settled();
+    const op = page.operations.at(-1);
+    op.offered({ files: [{ name: 'a.bin', size: 1, type: '' }], totalSize: 1, tooLarge: true });
+    await settled();
+    assert.deepEqual(page.all('answer'), [], 'until it has ended');
+    op.end({ status: 'failed', error: new DropgateError({ code: 'FILE_TOO_LARGE', message: 'Too large.' }) });
+    await settled();
+    assert.deepEqual(page.all('answer').map(([asked, { status, message, code }]) => [asked, status, message, code]), [[call, 'error', 'Too large.', 'FILE_TOO_LARGE']]);
+    assert.deepEqual(page.all('finished'), []);
+});
+
+test('a code that has run out is never said to be ready, and the same share isn\'t told of twice', async () => {
+    const { page, id, op } = await sending();
+    const { link } = op.shared;
+    op.shared = { link, code: null };
+    op.publish({ code: 'ready' });
+    op.publish({ code: 'ready', percent: 1 });
+    op.publish({ code: 'off' });
+    op.shared = { link: null, code: null };
+    op.publish({ status: 'transferring' });
+    op.publish({ status: 'transferring', percent: 1 });
+    assert.deepEqual(page.all('directShare').slice(1), [
+        [id, { link, code: null, codeState: 'unavailable', lastTry: null }],
+        [id, { link, code: null, codeState: 'off', lastTry: null }],
+        [id, null],
+    ]);
+});
+
+test('only the other device\'s cancel is said to be one, and whether it turned the files down', async () => {
+    for (const [cancellation, outcome] of [
+        [undefined, {}], [{ by: 'self' }, {}], [{ by: 'peer' }, { by: 'peer', declined: false }], [{ by: 'peer', declined: true }, { by: 'peer', declined: true }],
+    ]) {
+        const { page, id, op } = await sending();
+        op.end({ status: 'cancelled', cancellation });
+        await settled();
+        assert.deepEqual(page.all('finished'), [[id, { status: 'cancelled', ...outcome }]], JSON.stringify(cancellation));
+    }
+});
+
+test('cancelled before the page can start it, it ends at once, whatever it waits for', async () => {
+    const page = await transferPage({ ready: new Promise(() => {}) });
+    const [id, other, call] = [randomUUID(), randomUUID(), randomUUID()];
+    page.send('DirectSend', { id, server: SERVER, direct: {}, files: FILES });
+    page.send('DirectConnect', { id: other, call, direct: {}, server: SERVER, code: 'ABCD-1234' });
+    for (const one of [id, other]) page.send('Cancel', { id: one });
+    await settled();
+    assert.deepEqual([page.all('finished'), page.all('answer')], [[[id, { status: 'cancelled' }]], [[call, { status: 'cancelled' }]]]);
+});
+
+test('once it has ended, nothing more is told of a direct transfer: no speed, and no warning of a pause', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+    const moving = await sending({ Stats: TransferStats });
+    for (let done = 1_000; done <= 6_000; done += 1_000) {
+        moving.op.publish({ status: 'transferring', processedBytes: done, totalBytes: 1_000_000 });
+        t.mock.timers.tick(1_000);
+    }
+    const paused = await sending();
+    paused.op.publish({ status: 'paused', pausedBy: 'self', deadline: Date.now() + 1_800_000 });
+    for (const { op } of [moving, paused]) op.end({ status: 'cancelled', cancellation: { by: 'peer' } });
+    await settled();
+    const told = [moving, paused].map(({ page }) => page.told.length);
+    t.mock.timers.tick(3_600_000);
+    assert.deepEqual([moving, paused].map(({ page }) => page.told.length), told);
+});
+
+test('a speed goes only with an ETA: main takes the two together or not at all', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+    const { op, updates } = await sending({ Stats: class { update() {} read() { return { speed: 5, endsAt: null }; } } });
+    op.publish({ status: 'transferring', processedBytes: 1, totalBytes: 2 });
+    t.mock.timers.tick(5_000);
+    for (const snapshot of updates()) assert.deepEqual([snapshot.rate, snapshot.eta], [undefined, undefined]);
+});
+
+test('a paused or stalled direct transfer is measured as waiting, so the time it stood still is never counted', async () => {
+    const states = [];
+    const { op } = await sending({ Stats: class { update(_key, { state }) { states.push(state); } read() { return { speed: null, endsAt: null }; } } });
+    const said = (change) => { op.publish(change); return states.at(-1); };
+    assert.deepEqual([said({ status: 'transferring' }), said({ stalled: true }), said({ stalled: false }), said({ status: 'paused' }), said({ status: 'reconnecting' }), said({ status: 'finalising' })],
+        ['moving', 'waiting', 'moving', 'waiting', 'waiting', 'waiting']);
+});
+
+test('a failure says whether it had begun; a server\'s words stay with an upload\'s, and go from a direct one\'s', async () => {
+    const error = new DropgateError({ code: 'SERVER_ERROR', message: 'The server said this.', status: 500 });
+    const { page, id, op } = await sending();
+    op.end({ status: 'failed', error });
+    await settled();
+    assert.deepEqual(page.all('finished'), [[id, { status: 'error', message: 'SERVER_ERROR', code: 'SERVER_ERROR', begun: true }]]);
+    const hosted = randomUUID();
+    page.send('Upload', { id: hosted, server: SERVER, options: OPTIONS, files: FILES });
+    await settled();
+    page.operations.at(-1).end({ status: 'failed', error });
+    await settled();
+    assert.deepEqual(page.all('finished').at(-1), [hosted, { status: 'error', message: 'The server said this.', code: 'SERVER_ERROR', begun: false }]);
+});
+
+test('quitting is answered only once a direct transfer has told its other device and ended', async () => {
+    const { page, op } = await sending();
+    const told = deferred();
+    op.client.direct.appClosing = () => { told.promise.then(() => op.cancel()); };
+    page.send('Quit', { call: 'quit' });
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    assert.deepEqual(page.all('answer'), []);
+    told.resolve();
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    assert.deepEqual([page.all('finished').length, page.all('answer')], [1, [['quit', {}]]]);
 });

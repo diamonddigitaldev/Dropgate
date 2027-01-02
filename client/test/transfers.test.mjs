@@ -598,3 +598,261 @@ test('a direct one\'s pause, stall and other device gone reach the window at onc
     transfers.updated(id, directStatus('transferring', { stalled: true, peerAway: true, pausedBy: 'peer', percent: 11 }));
     assert.deepEqual(told, [true]);
 });
+
+/** A registry telling of each change, and a card of each kind put in each state, past what led there. */
+function everyState() {
+    const told = [];
+    const gone = [];
+    const started = [];
+    const transfers = new Transfers({ atOnce: 3, start: (card) => started.push(card.id), resume() {}, changed: (card) => told.push(card.id), removed: (card) => gone.push(card.id) });
+    const STATES = ['reading', 'waiting', 'queued', 'sharing', 'running', 'paused', 'done', 'deleted', 'failed', 'cancelled'];
+    /** One of a kind ('upload', 'download', 'direct-upload' or 'direct-download') in this state. */
+    const one = (kind, state) => {
+        const direct = kind.startsWith('direct-');
+        const download = kind.endsWith('download');
+        const card = transfers.add({
+            kind: download ? 'download' : 'upload', owner: 1, server: SERVER, files: [{ path: '/secret/a.bin', name: 'a.bin', size: 1 }, { path: '/secret/b.bin', name: 'b.bin', size: 2 }], options: download ? null : structuredClone(OPTIONS),
+            ...(download ? { direct, host: 'dropgate.test', saveTo: { folder: 'default', label: 'Downloads' } } : { mode: direct ? 'direct' : 'standard' }),
+        });
+        card.state = state;
+        return card;
+    };
+    const KINDS = ['upload', 'download', 'direct-upload', 'direct-download'];
+    /** What `act` changes: every kind and state it does anything to, as "kind state". What it leaves alone, it leaves as it was, and tells nobody. */
+    const takes = (act) => {
+        const taken = [];
+        for (const kind of KINDS) {
+            for (const state of STATES) {
+                const card = one(kind, state);
+                const before = JSON.stringify(card);
+                told.length = 0;
+                act(card);
+                if (JSON.stringify(card) !== before) {
+                    assert.ok(told.includes(card.id), `${kind} ${state}: a change is told`);
+                    taken.push(`${kind} ${state}`);
+                } else {
+                    assert.deepEqual(told, [], `${kind} ${state}: no change, nothing told`);
+                }
+                card.state = 'done';
+                transfers.remove([card.id]);
+            }
+        }
+        return taken;
+    };
+    return { transfers, told, gone, started, one, takes };
+}
+
+test('each change is taken only by the kind of transfer it\'s for, in the states it can be made in, and told to the window', () => {
+    const { transfers, takes } = everyState();
+    const at = (kind, ...states) => states.map((state) => `${kind} ${state}`);
+    const files = [{ name: 'c.bin', size: 3 }];
+    assert.deepEqual(takes((card) => transfers.read(card.id, { files, encrypted: true })), [...at('download', 'reading'), ...at('direct-download', 'reading')]);
+    assert.deepEqual(takes((card) => transfers.shared(card.id, { link: 'x' })), [...at('upload', 'sharing'), ...at('direct-upload', 'sharing')]);
+    // Only a direct download connects to be offered anything: an upload says nothing of itself being direct but its mode.
+    assert.deepEqual(takes((card) => transfers.offered(card.id, files)), at('direct-download', 'sharing'));
+    assert.deepEqual(takes((card) => transfers.saveTo([card.id], { folder: 'x', label: 'X' })), [...at('download', 'reading', 'waiting'), ...at('direct-download', 'reading', 'waiting', 'sharing')]);
+    assert.deepEqual(takes((card) => transfers.choose(card.id, { asZip: true })), [...at('download', 'waiting'), ...at('direct-download', 'waiting', 'sharing')]);
+    assert.deepEqual(takes((card) => transfers.addFiles(card.id, [{ path: '/secret/c.bin', name: 'c.bin', size: 3 }])), [...at('upload', 'waiting'), ...at('direct-upload', 'waiting')]);
+    assert.deepEqual(takes((card) => transfers.setOptions(card.id, { pauseLimitMs: 60_000 })), [...at('upload', 'waiting'), ...at('direct-upload', 'waiting')]);
+    const other = { lifetime: { value: 1, unit: 'days' }, maxDownloads: 2, allowFallback: true };
+    assert.deepEqual(takes((card) => transfers.setServer(card.id, { id: 's', name: 'Other', host: 'other.test' }, other)), [...at('upload', 'waiting'), ...at('direct-upload', 'waiting')]);
+    assert.deepEqual(takes((card) => transfers.trying(card.id, 'Trying…')), [...at('upload', 'running'), ...at('direct-upload', 'running')]);
+    const to = { savedServer: { id: 's' }, server: SERVER, options: {}, from: { id: 'f' } };
+    assert.deepEqual(takes((card) => transfers.moveTo(card.id, to)), [...at('upload', 'running'), ...at('direct-upload', 'running')]);
+    assert.deepEqual(takes((card) => transfers.hold(card.id, { ...to, ask: {} })), [...at('upload', 'running'), ...at('direct-upload', 'running')]);
+    assert.deepEqual(takes((card) => transfers.deleted(card.id)), ['upload', 'download', 'direct-upload', 'direct-download'].map((kind) => `${kind} done`));
+});
+
+test('a transfer that has gone takes nothing and answers nothing', () => {
+    const { transfers, told } = everyState();
+    const gone = 'never-made';
+    const file = { path: '/a', name: 'a', size: 1 };
+    for (const answer of [
+        transfers.read(gone, { files: [], encrypted: true }), transfers.choose(gone, {}), transfers.accept(gone), transfers.addFiles(gone, [file]), transfers.setOptions(gone, {}), transfers.trying(gone, ''),
+        transfers.setServer(gone, {}, { lifetime: {} }), transfers.moveTo(gone, {}), transfers.hold(gone, {}), transfers.deleted(gone), transfers.retry(gone, 1), transfers.withdraw(gone), transfers.ended(gone, DONE),
+    ]) assert.equal(answer, null);
+    assert.deepEqual([transfers.pause(gone), transfers.resume(gone), transfers.canAccept(gone), transfers.remove([gone])], [false, false, false, []]);
+    for (const nothing of [
+        transfers.start(gone, SERVER), transfers.updated(gone, RUNNING), transfers.resumed(gone), transfers.shared(gone, SHARED), transfers.offered(gone, []), transfers.saveTo([gone], {}),
+        transfers.signingIn(gone, true), transfers.saved(gone, '/a'), transfers.tokensLost([gone]),
+    ]) assert.equal(nothing, undefined);
+    assert.deepEqual([told, transfers.list()], [[], []]);
+});
+
+test('a direct one starts once, on the server it has or the one given, and never as the app quits', () => {
+    const { transfers, started, one } = everyState();
+    const mine = one('direct-upload', 'waiting');
+    const other = { url: 'https://other.test', allowInsecure: false };
+    transfers.start(mine.id, other);
+    assert.deepEqual([mine.server, mine.state, mine.started], [SERVER, 'sharing', true], 'its own server stays');
+    transfers.start(mine.id, other);
+    assert.deepEqual(started, [mine.id], 'asked again, it isn\'t started twice');
+    assert.equal(transfers.withdraw(mine.id), null, 'the transfer window has it');
+
+    const late = transfers.add({ owner: 1, mode: 'direct', files: [], options: OPTIONS });
+    transfers.close();
+    assert.equal(transfers.has(late.id), false);
+    assert.equal(transfers.has(mine.id), true, 'one that started is ended by the transfer window');
+    const after = transfers.add({ owner: 1, mode: 'direct', files: [], options: OPTIONS });
+    transfers.start(after.id, other);
+    assert.deepEqual([after.state, started], ['waiting', [mine.id]]);
+});
+
+test('what a direct send gives out is copied, and a second offer changes nothing of the first', () => {
+    const { transfers, told, one } = everyState();
+    const sender = one('direct-upload', 'sharing');
+    const given = { ...SHARED };
+    transfers.shared(sender.id, given);
+    given.code = 'WXYZ-9876';
+    assert.equal(view(sender).share.code, 'ABCD-1234');
+    const receiver = one('direct-download', 'sharing');
+    transfers.offered(receiver.id, [{ name: 'a.bin', size: 1, path: '/secret' }]);
+    assert.deepEqual(receiver.files, [{ name: 'a.bin', size: 1 }], 'a name and a size, and nothing more');
+    told.length = 0;
+    transfers.offered(receiver.id, [{ name: 'other.bin', size: 9 }]);
+    assert.deepEqual([receiver.files, told], [[{ name: 'a.bin', size: 1 }], []]);
+});
+
+test('resume answers for each state: only a paused one is asked of the transfer window, and one already running is as asked', () => {
+    const { transfers, one } = everyState();
+    for (const kind of ['upload', 'direct-upload']) {
+        for (const [state, answer] of [['waiting', false], ['queued', false], ['sharing', false], ['running', true], ['paused', true], ['done', false], ['cancelled', false]]) {
+            const card = one(kind, state);
+            assert.equal(transfers.resume(card.id), answer, `${kind} ${state}`);
+            assert.equal(card.state, state === 'paused' && kind === 'upload' ? 'running' : state, `${kind} ${state}`);
+            card.state = 'done';
+        }
+    }
+    // Pause: one running, or a direct one held by the other device; one queued for its first start isn't the window's yet.
+    for (const [kind, state, answer] of [['upload', 'running', true], ['upload', 'paused', false], ['upload', 'queued', false], ['direct-upload', 'paused', true], ['direct-download', 'paused', true], ['direct-upload', 'sharing', false], ['direct-upload', 'done', false]]) {
+        const card = one(kind, state);
+        assert.equal(transfers.pause(card.id), answer, `${kind} ${state}`);
+        assert.equal(card.state, state);
+        card.state = 'done';
+    }
+});
+
+test('one that ends while it waits to resume leaves nothing of that behind, and tried again it starts from the beginning', () => {
+    const { transfers, started, resumed, startMany, states } = registry();
+    const ids = startMany(4);
+    transfers.updated(ids[0], PAUSED);
+    assert.equal(transfers.resume(ids[0]), false, 'queued: every place is taken');
+    transfers.ended(ids[0], { status: 'error', error: 'It was paused too long.', code: 'PAUSED_TOO_LONG' });
+    const card = transfers.get(ids[0]);
+    assert.deepEqual([card.resumeWhenFree, card.resuming, view(card).code, view(card).message, view(card).link], [false, false, 'PAUSED_TOO_LONG', 'It was paused too long.', null]);
+    assert.ok(transfers.retry(ids[0], 1));
+    assert.equal(view(card).code, null);
+    transfers.start(ids[0], SERVER);
+    transfers.ended(ids[1], DONE);
+    assert.deepEqual([states([ids[0]]), started.at(-1), resumed], [['running'], ids[0], []], 'started, not resumed');
+    transfers.ended(ids[0], { status: 'error', error: 'No.' });
+    assert.equal(view(card).code, null, 'a failure with no code says none');
+    assert.equal(transfers.ended(ids[0], DONE), null, 'its one outcome stays');
+    assert.equal(card.state, 'failed');
+});
+
+test('one taken back gives its turn to the next, and the window is told it has gone', () => {
+    const { transfers, gone, one } = everyState();
+    const waiting = one('direct-upload', 'waiting');
+    assert.equal(transfers.withdraw(waiting.id), waiting);
+    assert.deepEqual([transfers.has(waiting.id), gone], [false, [waiting.id]]);
+    for (const state of ['done', 'failed', 'cancelled']) {
+        const ended = one('upload', state);
+        assert.equal(transfers.withdraw(ended.id), null, state);
+        assert.ok(transfers.has(ended.id));
+    }
+    // Remove takes the ended and the waiting alone: a direct one sharing is cancelled instead.
+    for (const state of ['queued', 'sharing', 'running', 'paused']) {
+        const card = one('direct-upload', state);
+        assert.deepEqual(transfers.remove([card.id]), [], state);
+    }
+});
+
+test('an upload held for an answer gives its place up and waits on the next server, keeping the first it was for, and what to put back', () => {
+    const { transfers, started, startMany, states } = registry();
+    const ids = startMany(4);
+    const card = transfers.get(ids[0]);
+    card.savedServer = { id: 'first', name: 'First', host: 'first.test' };
+    const was = { savedServer: card.savedServer, server: card.server, options: { ...card.options }, movedFrom: null };
+    const ask = { kind: 'step-down' };
+    const next = { id: 'next', name: 'Next', host: 'next.test' };
+    assert.equal(transfers.hold(ids[0], { savedServer: next, server: { url: 'https://next.test', allowInsecure: false }, options: { maxDownloads: 5 }, from: was.savedServer, ask }), card);
+    assert.deepEqual([states(ids), started.at(-1)], [['waiting', 'running', 'running', 'running'], ids[3]], 'its place goes to the one queued');
+    assert.deepEqual([card.savedServer, card.server.url, card.options.maxDownloads, card.movedFrom, card.started, card.snapshot], [next, 'https://next.test', 5, was.savedServer, false, null]);
+    assert.deepEqual(card.ask, { ...ask, restore: was });
+    assert.deepEqual([view(card).asking, view(card).movedFrom], [true, was.savedServer]);
+    // A check changing what servers can take leaves the one being asked about as it is, and a share's.
+    const share = transfers.add({ owner: null, files: [], options: OPTIONS });
+    const mine = transfers.add({ owner: 1, files: [], options: OPTIONS });
+    const running = transfers.get(ids[1]);
+    card.owner = running.owner = 1;
+    transfers.switchModes(() => ({ mode: 'direct', why: 'over-limit' }));
+    assert.deepEqual([card, share, running, mine].map(({ mode, switched }) => [mode, switched]), [['standard', null], ['standard', null], ['standard', null], ['direct', 'over-limit']]);
+    // Moved again, it still says the first.
+    transfers.start(ids[0]);
+    transfers.ended(ids[1], DONE);
+    assert.ok(transfers.hold(ids[0], { savedServer: was.savedServer, server: SERVER, options: {}, from: next, ask }));
+    assert.deepEqual([card.movedFrom, card.ask.restore.movedFrom], [was.savedServer, was.savedServer]);
+});
+
+test('before its first snapshot a card says nothing of how it goes; each of its own fields is the page\'s alone', () => {
+    const { transfers, one } = everyState();
+    const upload = one('direct-upload', 'waiting');
+    const empty = view(upload);
+    for (const field of ['status', 'step', 'phase', 'percent', 'fileIndex', 'deadline', 'rate', 'eta', 'pausedBy', 'link', 'message', 'code', 'assurance', 'endedBy', 'share', 'movedFrom', 'switched']) assert.equal(empty[field], null, field);
+    for (const field of ['canPause', 'reconnecting', 'stalled', 'peerAway', 'declined', 'canDelete', 'asking', 'putBack', 'signingIn']) assert.equal(empty[field], false, field);
+    assert.deepEqual([empty.host, empty.canShow, empty.offered], [undefined, undefined, undefined], 'a download\'s own');
+    upload.state = 'sharing';
+    transfers.updated(upload.id, { ...directStatus('paused', { pausedBy: 'both', stalled: true }), deadline: 1_800_000_000_000, fileIndex: 0 });
+    const { pausedBy, stalled, peerAway, deadline, fileIndex } = view(upload);
+    assert.deepEqual([pausedBy, stalled, peerAway, deadline, fileIndex], ['both', true, false, 1_800_000_000_000, 0]);
+
+    const download = one('direct-download', 'sharing');
+    download.saveTo = undefined;
+    assert.deepEqual([view(download).offered, view(download).saveTo, view(download).mode, view(download).share], [false, null, undefined, undefined]);
+    transfers.offered(download.id, [{ name: 'a.bin', size: 1 }]);
+    assert.equal(view(download).offered, true);
+    transfers.accept(download.id);
+    assert.equal(view(download).offered, false, 'accepted, it\'s no longer an offer');
+    transfers.saved(download.id, '/downloads/a.bin');
+    assert.equal(view(download).canShow, false, 'not until it\'s done');
+    transfers.ended(download.id, { status: 'success', assurance: 'saved' });
+    assert.deepEqual([view(download).canShow, JSON.stringify(view(download)).includes('/downloads')], [true, false]);
+    const unsaved = one('download', 'done');
+    assert.equal(view(unsaved).canShow, false);
+});
+
+test('each of a direct send\'s options changes alone, and its server is the one chosen last', () => {
+    const { transfers, told, one } = everyState();
+    const card = one('direct-upload', 'waiting');
+    transfers.setOptions(card.id, { pauseLimitMs: 60_000 });
+    transfers.setOptions(card.id, { reconnectMs: 30_000 });
+    transfers.setOptions(card.id, { allowFallback: false });
+    assert.deepEqual(view(card).limits, { pauseLimitMs: 60_000, reconnectMs: 30_000 });
+    // It was going to SERVER: another chosen, that's where it starts.
+    const other = { url: 'https://other.test', allowInsecure: false };
+    transfers.setServer(card.id, { id: 'o', name: 'Other', host: 'other.test' }, { lifetime: { value: 1, unit: 'days' }, maxDownloads: 1, allowFallback: false });
+    transfers.start(card.id, other);
+    assert.deepEqual(card.server, other);
+
+    // Standard by hand holds for the files it was chosen for: some taken out, a check may switch it again, and the window is told.
+    const standard = one('upload', 'waiting');
+    transfers.setOptions(standard.id, { mode: 'standard' });
+    transfers.setOptions(standard.id, { files: [0, 1] });
+    assert.equal(view(standard).putBack, true, 'the same files');
+    transfers.setOptions(standard.id, { files: [0] });
+    assert.equal(view(standard).putBack, false);
+    const download = one('download', 'waiting');
+    told.length = 0;
+    const asked = [];
+    transfers.switchModes((each) => { asked.push(each.id); return { mode: 'direct', why: 'over-limit' }; });
+    assert.deepEqual([asked, told, download.mode], [[standard.id], [standard.id], undefined], 'an upload\'s alone');
+
+    const receiver = one('direct-download', 'sharing');
+    transfers.choose(receiver.id, { asZip: true });
+    transfers.choose(receiver.id, {});
+    assert.equal(receiver.asZip, true);
+    const ended = one('direct-upload', 'sharing');
+    transfers.ended(ended.id, { status: 'cancelled' });
+    assert.deepEqual([view(ended).assurance, view(ended).endedBy], [null, null]);
+});

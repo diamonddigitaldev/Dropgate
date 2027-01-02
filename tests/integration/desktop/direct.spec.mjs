@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { STAND_IN, STAND_IN_ADDRESS, expect, saved, test } from '../helpers/desktop.mjs';
+import { addDownload, addUpload, cancel, cardOf, connectByCode, launched, nothingHeld, sendDirect, start, stateOf, until } from '../helpers/desktop-direct.mjs';
 import { madeUpBytes, madeUpFile, readZip, sparseFile, summary } from '../helpers/files.mjs';
 import { heldIn } from '../helpers/profile.mjs';
 import { download, openDirectLink, sendDirectFromHomePage, typeTheCode } from '../helpers/webui.mjs';
@@ -20,52 +21,6 @@ import { download, openDirectLink, sendDirectFromHomePage, typeTheCode } from '.
 test.use({ localStun: true, serverHeld: true, serverEnv: { RATE_LIMIT_MAX_REQUESTS: '0', UPLOAD_MAX_FILE_SIZE_MB: '0' } });
 
 const REFUSED = "Direct transfers can't use a chosen network adapter. Change it in Settings › Network.";
-
-/** One transfer's card, as the window is sent it. */
-const cardOf = (window, id) => window.evaluate(async (wanted) => (await window.electronAPI.listTransfers()).find((card) => card.id === wanted) ?? null, id);
-const stateOf = async (window, id) => (await cardOf(window, id))?.state;
-const until = (window, id, state, timeout = 30_000) => expect.poll(() => stateOf(window, id), { message: 'the state of the transfer', timeout }).toBe(state);
-
-/** Files on disk as an upload waiting in the app, in direct mode or not. */
-const addUpload = (window, paths, mode = 'direct') => window.evaluate(async ([files, how]) => {
-    const { files: held } = await window.electronAPI.addFiles(files);
-    const { id } = await window.electronAPI.addUpload({ files: held.map(({ handle }) => handle) });
-    if (how === 'direct') await window.electronAPI.setTransferOptions(id, { mode: 'direct' });
-    return id;
-}, [paths, mode]);
-
-const start = (window, id) => window.evaluate((one) => window.electronAPI.startTransfers([one]), id);
-const cancel = (window, id) => window.evaluate((one) => window.electronAPI.cancelTransfer(one), id);
-/** Add a direct link, which connects at once, and give its card's id. */
-const addDownload = (window, link) => window.evaluate(async (one) => (await window.electronAPI.addDownload(one)).id, link);
-
-/** Connect by a code, on the default server: the download's ID, or why it couldn't. */
-async function connectByCode(window, code) {
-    const { defaultServer } = await saved(window);
-    return window.evaluate(([server, typed]) => window.electronAPI.connectByCode(server, typed), [defaultServer, code]);
-}
-
-/** Start a direct send of files on disk, and wait for its link and code. */
-async function sendDirect(desktop, window, paths) {
-    const id = await addUpload(window, paths);
-    await start(window, id);
-    await expect.poll(async () => (await cardOf(window, id)).share?.code ?? null, { message: 'the code to give out' }).toMatch(/^[A-HJ-NP-Z]{4}-\d{4}$/);
-    const { share } = await cardOf(window, id);
-    desktop.secrets.addLink(share.link);
-    desktop.secrets.addCode(share.code);
-    return { id, ...share };
-}
-
-/** The app, its server saved, and its window. */
-async function launched(desktop) {
-    const app = await desktop.launch();
-    const window = await app.window();
-    await desktop.setUp(window);
-    return { app, window };
-}
-
-/** Nothing of a direct transfer is on the server. */
-const nothingHeld = (server, what) => expect.poll(() => server.rendezvousHeld(), { message: `what the rendezvous holds: ${what}`, timeout: 10_000 }).toMatchObject({ sockets: 0, rooms: 0 });
 
 test('files go from the app to a page and back byte for byte, with nothing of them on the server or in a log, and no request from the window', async ({ desktop, server, page, otherContext }) => {
     const files = [madeUpFile('Secret plans é.bin', 3_000_000, 90), madeUpFile('Secret notes.txt', 70_000, 91), madeUpFile('Secret empty.bin', 0, 92)];

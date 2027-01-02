@@ -16,6 +16,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { afterEach, mock, test } from 'node:test';
 import { fakeMain } from './helpers/main-process.mjs';
 
@@ -413,4 +414,266 @@ test('what an invite or an admin\'s call gives is checked too, and only reading 
         }
     }
     host.close();
+});
+
+/** A host recording everything it tells main, with its transfer window started and ready, and these direct transfers running there. */
+async function hostRunning({ sends = 0 } = {}) {
+    const main = fakeMain();
+    const told = [];
+    const tell = (name) => (...args) => { told.push([name, ...args]); };
+    const { createTransferHost } = main.load('../src/transfer-host.js');
+    const host = createTransferHost({
+        kit: main.kit, appInfo: { name: 'Dropgate Client', version: '4.0.0' },
+        onUpdate: tell('update'), onShare: tell('share'), onPauseEnding: tell('pause-ending'), onFinished: tell('finished'), onTokensLost: tell('tokens-lost'), onSaved: tell('saved'),
+        onCredential: async (...args) => { told.push(['credential', ...args]); return 'a-token'; },
+    });
+    hosts.push(host);
+    const ids = Array.from({ length: sends }, () => randomUUID());
+    for (const id of ids) host.directSend(id, SERVER, {}, FILES);
+    const win = main.windows.at(-1);
+    const page = win && main.transferPage(win.webContents);
+    if (page) await main.invoke(ENGINE.READY, page);
+    return { main, host, told, ids, win, page };
+}
+
+test('the transfer window is hidden, shut off from Node and its preload\'s alone, goes nowhere, and isn\'t slowed down while it\'s hidden', async () => {
+    const { main, win } = await hostRunning({ sends: 1 });
+    const { show, webPreferences } = win.options;
+    const { preload, session, ...rest } = webPreferences;
+    assert.equal(show, false);
+    assert.deepEqual(rest, { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false });
+    assert.match(preload, /transfer-preload\.js$/);
+    assert.equal(session, main.transferSession);
+    assert.match(win.page, /transfer\.html$/);
+    assert.equal(win.menuRemoved, true);
+    const { listeners, opens } = win.webContents;
+    for (const event of ['will-navigate', 'will-redirect', 'will-attach-webview']) {
+        let stopped = 0;
+        listeners.get(event)({ preventDefault: () => { stopped++; } });
+        assert.equal(stopped, 1, event);
+    }
+    assert.deepEqual(opens({ url: 'https://dropgate.test' }), { action: 'deny' });
+});
+
+test('a transfer window whose page crashes fails each transfer there, once, and a new one starts clean', async () => {
+    const { main, host, told, ids, win, page } = await hostRunning({ sends: 2 });
+    win.webContents.listeners.get('render-process-gone')();
+    assert.equal(win.destroyed, true);
+    const failed = { status: 'error', message: 'The transfer window stopped.' };
+    assert.deepEqual(told, ids.map((id) => ['finished', id, failed]));
+    // The crash told again, or a word from the page that has gone, changes nothing.
+    win.webContents.listeners.get('render-process-gone')();
+    for (const channel of [ENGINE.READY, ENGINE.UPDATE, ENGINE.FINISHED]) await assert.rejects(main.invoke(channel, page, ids[0], { status: 'cancelled' }), /Not the transfer window\./);
+    assert.equal(told.length, 2);
+    assert.equal(main.processes[0].killed, true);
+
+    // The next has a file service of its own, and is sent its work only once its page is ready.
+    const next = randomUUID();
+    host.directSend(next, SERVER, {}, FILES);
+    assert.deepEqual([main.windows.length, main.processes.length], [2, 2]);
+    const again = main.windows[1];
+    assert.deepEqual(again.webContents.sent, []);
+    await main.invoke(ENGINE.READY, main.transferPage(again.webContents));
+    assert.deepEqual(again.webContents.sent.map(([channel]) => channel), [ENGINE.PORT, ENGINE.DIRECT_SEND]);
+    // The old page isn't the new window's, though its session is.
+    await assert.rejects(main.invoke(ENGINE.READY, page), /Not the transfer window\./);
+});
+
+test('work waiting for a window that stopped before it was ready goes with it, and isn\'t sent to the next', async () => {
+    const { main, host, told } = await hostRunning();
+    const first = randomUUID();
+    host.directSend(first, SERVER, {}, FILES);
+    main.windows[0].destroy();
+    assert.deepEqual(told.map(([what, id]) => [what, id]), [['finished', first]]);
+    const second = randomUUID();
+    host.directSend(second, SERVER, {}, FILES);
+    const next = main.windows[1];
+    await main.invoke(ENGINE.READY, main.transferPage(next.webContents));
+    assert.deepEqual(next.webContents.sent.filter(([channel]) => channel === ENGINE.DIRECT_SEND).map(([, { id }]) => id), [second]);
+});
+
+test('main closing the transfer window tells of no failure, and answers each call waiting there', async () => {
+    const { host, told, win } = await hostRunning({ sends: 1 });
+    const check = assert.rejects(host.check(SERVER), /The transfer window stopped\./);
+    host.close();
+    assert.equal(win.destroyed, true);
+    await check;
+    assert.deepEqual(told, [], 'quitting: nobody is told it failed');
+    // Asked again with nothing there, it's done at once.
+    await host.close();
+});
+
+test('closing waits for the file service to go, 3 seconds at most, so nothing holds a partial file', async (t) => {
+    t.after(() => mock.timers.reset());
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const settled = async (promise) => {
+        let done = false;
+        promise.then(() => { done = true; });
+        await new Promise(setImmediate);
+        return () => done;
+    };
+    const first = await hostRunning({ sends: 1 });
+    const byExit = await settled(first.host.close());
+    assert.equal(byExit(), false);
+    first.main.processes[0].emit('exit', 0);
+    await new Promise(setImmediate);
+    assert.equal(byExit(), true);
+
+    const second = await hostRunning({ sends: 1 });
+    const byTime = await settled(second.host.close());
+    mock.timers.tick(2_999);
+    await new Promise(setImmediate);
+    assert.equal(byTime(), false);
+    mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.equal(byTime(), true);
+});
+
+test('a direct transfer gives a sign-in to no other, ends once, and leaves no link to keep', async () => {
+    const { main, host, told, ids: [id], page } = await hostRunning({ sends: 1 });
+    await assert.rejects(main.invoke(ENGINE.CREDENTIAL, page, { id: randomUUID(), operation: 'direct.send', reason: 'required', begun: false }), /what a sign-in is for/);
+    assert.deepEqual(await main.invoke(ENGINE.CREDENTIAL, page, { id, operation: 'direct.send', reason: 'required', begun: false }), { token: 'a-token' });
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'success', assurance: 'saved' });
+    assert.equal(host.keeping, false, 'nothing on a server to delete');
+    await assert.rejects(main.invoke(ENGINE.FINISHED, page, id, { status: 'cancelled' }), /how an upload running finished/);
+    for (const wrong of [undefined, 7, id]) await assert.rejects(main.invoke(ENGINE.ANSWER, page, wrong, {}), /Expected the answer to a call\./);
+    assert.deepEqual(told.map(([what]) => what), ['credential', 'finished']);
+});
+
+test('an ID that isn\'t main\'s, or is already at work, starts nothing more', async () => {
+    const { main, host, ids: [id], win } = await hostRunning({ sends: 1 });
+    const sent = win.webContents.sent.length;
+    const messages = main.processes[0].messages.length;
+    const link = `https://dropgate.test/p2p#${'s'.repeat(43)}`;
+    for (const wrong of ['x', undefined, id]) {
+        for (const start of [
+            () => host.directSend(wrong, SERVER, {}, FILES), () => host.upload(wrong, SERVER, OPTIONS, FILES), () => host.keepLink(wrong, link),
+            () => host.download(wrong, '/downloads', {}), () => host.directConnect(wrong, {}, { server: SERVER, code: 'ABCD-1234' }), () => host.metadata(wrong, link),
+        ]) await assert.rejects(async () => start(), /Expected a new (?:upload|download)\./);
+    }
+    for (const wrong of [randomUUID(), id]) assert.throws(() => host.directAccept(wrong, '/downloads', false, 1), /Expected files offered\./, 'nothing offered: none there, or a send');
+    const kept = randomUUID();
+    host.keepLink(kept, link);
+    assert.throws(() => host.keepLink(kept, link), /Expected a new download\./);
+    assert.deepEqual([win.webContents.sent.length, main.processes[0].messages.length], [sent + 1, messages], 'its link, and nothing else');
+});
+
+test('pause, resume, cancel and decline go to the transfer window for a transfer running there, and for no other', async () => {
+    const { main, host, ids: [id], win, page } = await hostRunning({ sends: 1 });
+    const sent = () => win.webContents.sent.slice(2).map(([channel, work]) => [channel, work.id]);
+    const gone = randomUUID();
+    host.cancel(gone);
+    host.directDecline(gone);
+    assert.deepEqual([await host.pause(gone), await host.resume(gone), sent()], [{}, {}, []]);
+    for (const [ask, channel] of [[host.pause, ENGINE.PAUSE], [host.resume, ENGINE.RESUME]]) {
+        const asked = ask(id);
+        await main.invoke(ENGINE.ANSWER, page, win.webContents.sent.at(-1)[1].call, { message: 'Not now.' });
+        assert.deepEqual([await asked, sent().at(-1)], [{ message: 'Not now.' }, [channel, id]]);
+    }
+    host.directDecline(id);
+    host.cancel(id);
+    assert.deepEqual(sent().slice(-2), [[ENGINE.DIRECT_DECLINE, id], [ENGINE.CANCEL, id]]);
+});
+
+test('where a direct download landed is told for its own output, while it runs or just after, and for nothing else', async () => {
+    const { main, host, told, win, page } = await hostRunning({ sends: 1 });
+    const id = randomUUID();
+    const connecting = host.directConnect(id, {}, { server: SERVER, code: 'ABCD-1234' });
+    await main.invoke(ENGINE.ANSWER, page, win.webContents.sent.at(-1)[1].call, { files: [{ name: 'a.bin', size: 1 }] });
+    await connecting;
+    host.directAccept(id, '/downloads', false, 1);
+    const [service] = main.processes;
+    const LANDED = path.resolve('/downloads/a.bin');
+    const { output } = service.messages.at(-1);
+    const saved = (change = {}) => service.emit('message', { type: 'saved', output, path: LANDED, ...change });
+    const landed = () => told.filter(([what]) => what === 'saved');
+    for (const wrong of [{ output: randomUUID() }, { path: 'a.bin' }, { type: 'other' }, { path: 7 }]) saved(wrong);
+    assert.deepEqual(landed(), []);
+    saved();
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'success', assurance: 'saved' });
+    assert.deepEqual(service.messages.at(-1), { type: 'revoke', output });
+    // Its report was on its way as it ended.
+    saved();
+    assert.deepEqual(landed(), [['saved', id, LANDED], ['saved', id, LANDED]]);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    saved();
+    assert.equal(landed().length, 2, 'and none after');
+});
+
+test('a link whose card goes is forgotten, before the page is ready too; one never kept asks nothing', async () => {
+    const link = `https://dropgate.test/p2p#${'s'.repeat(43)}`;
+    const { main, host } = await hostRunning();
+    const [early, late] = [randomUUID(), randomUUID()];
+    host.forget(early);
+    assert.equal(main.windows.length, 0, 'nothing is started for it');
+    host.keepLink(early, link);
+    host.forget(early);
+    const [win] = main.windows;
+    assert.deepEqual(win.webContents.sent, []);
+    await main.invoke(ENGINE.READY, main.transferPage(win.webContents));
+    host.keepLink(late, link);
+    assert.ok(host.holds(late));
+    host.forget(late);
+    host.forget(late);
+    assert.deepEqual(win.webContents.sent.slice(1).map(([channel, { id }]) => [channel, id]), [[ENGINE.DIRECT_LINK, early], [ENGINE.FORGET, early], [ENGINE.DIRECT_LINK, late], [ENGINE.FORGET, late]]);
+    assert.deepEqual([host.holds(late), host.keeping], [false, false]);
+});
+
+test('with nothing kept or running, quitting asks nothing; with only a direct one cancelled, its server has nothing left to be told', async () => {
+    const { main, host, told, ids: [id], win, page } = await hostRunning({ sends: 1 });
+    assert.equal(host.busy, true);
+    await main.invoke(ENGINE.FINISHED, page, id, { status: 'cancelled' });
+    assert.equal(host.busy, false);
+    const before = win.webContents.sent.length;
+    await host.quit();
+    assert.equal(win.webContents.sent.length, before);
+    assert.deepEqual(told.map(([what]) => what), ['finished'], 'no links were lost');
+});
+
+test('the transfer window stays while anything is at work there, whatever else ends, and goes once an answer it couldn\'t give is refused', async (t) => {
+    t.after(() => mock.timers.reset());
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const { main, host, ids: [first, second], win, page } = await hostRunning({ sends: 2 });
+    await main.invoke(ENGINE.FINISHED, page, first, { status: 'cancelled' });
+    mock.timers.tick(600_000);
+    assert.equal(win.destroyed, false, 'one still runs');
+    const checking = host.check(SERVER);
+    const check = win.webContents.sent.at(-1)[1].call;
+    await main.invoke(ENGINE.FINISHED, page, second, { status: 'cancelled' });
+    mock.timers.tick(600_000);
+    assert.equal(win.destroyed, false, 'a server is being asked');
+    await main.invoke(ENGINE.ANSWER, page, check, { ok: true });
+    await checking;
+    const connecting = host.directConnect(randomUUID(), {}, { server: SERVER, code: 'ABCD-1234' });
+    await assert.rejects(main.invoke(ENGINE.ANSWER, page, win.webContents.sent.at(-1)[1].call, { files: [] }));
+    assert.equal((await connecting).status, 'error');
+    mock.timers.tick(29_999);
+    assert.equal(win.destroyed, false);
+    mock.timers.tick(1);
+    assert.equal(win.destroyed, true);
+});
+
+test('the transfer window started for one question alone goes 30 seconds after its answer', async (t) => {
+    t.after(() => mock.timers.reset());
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const { main, host, ready, answer } = setUp();
+    const checking = host.check(SERVER);
+    const [win] = main.windows;
+    await ready(win);
+    await answer(win, ENGINE.CHECK, { ok: true });
+    await checking;
+    mock.timers.tick(30_000);
+    assert.equal(win.destroyed, true);
+});
+
+test('a page that has gone by the time its network is settled is given nothing', async () => {
+    let settle;
+    const { main, host } = setUp({ refusal: () => null, whenSettled: () => new Promise((resolve) => { settle = resolve; }) });
+    host.directSend(randomUUID(), SERVER, {}, FILES);
+    const [win] = main.windows;
+    const ready = main.invoke(ENGINE.READY, main.transferPage(win.webContents));
+    win.destroy();
+    settle();
+    await assert.rejects(ready, /Not the transfer window\./);
+    assert.deepEqual(win.webContents.sent, []);
 });

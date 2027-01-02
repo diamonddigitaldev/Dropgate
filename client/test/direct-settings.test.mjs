@@ -51,6 +51,10 @@ test('a field shows a time in the largest unit it is whole in, and reads it back
     }
 });
 
+test('a time that is whole in no unit shows in the smallest', () => {
+    assert.deepEqual(amountOf(1_500, RECONNECT_TIME.units), { value: '1.5', unit: 'seconds' });
+});
+
 test('a field takes only what core allows, to the second', () => {
     assert.deepEqual(limits(), { pauseLimitMs: { ...DIRECT_LIMITS.pauseLimitMs }, reconnectMs: { ...DIRECT_LIMITS.reconnectWindowMs } });
     const { pauseLimitMs, reconnectMs } = limits();
