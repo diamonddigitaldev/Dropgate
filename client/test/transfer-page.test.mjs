@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { deferred, settled, transferPage } from './helpers/transfer-page.mjs';
+import { DropgateError, deferred, settled, transferPage } from './helpers/transfer-page.mjs';
 
 const SERVER = { url: 'https://dropgate.test', allowInsecure: false };
 const OPTIONS = { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true };
@@ -108,6 +108,27 @@ test('what a direct send gives out goes in its own message, and stops before the
     op.end({ status: 'cancelled', cancellation: { by: 'peer', declined: true } });
     await settled();
     assert.deepEqual(page.all('finished'), [[id, { status: 'cancelled', by: 'peer', declined: true }]]);
+});
+
+test('a server\'s own words never go with a direct transfer\'s failure, as they may name it or a file', async () => {
+    const said = (status) => new DropgateError({ code: 'SERVER_ERROR', message: 'files.example.com lost Secret.pdf', status });
+    for (const [error, message] of [[said(503), 'SERVER_ERROR'], [said(undefined), 'files.example.com lost Secret.pdf']]) {
+        const opening = await transferPage();
+        opening.holds.room = Promise.reject(error);
+        opening.holds.room.catch(() => {});
+        const id = randomUUID();
+        opening.send('DirectSend', { id, server: SERVER, direct: {}, files: FILES });
+        await settled();
+        assert.deepEqual(opening.all('finished'), [[id, { status: 'error', message, code: 'SERVER_ERROR', begun: false }]], 'as it opens');
+
+        const page = await transferPage();
+        const call = randomUUID();
+        page.send('DirectConnect', { id, call, direct: {}, server: SERVER, code: 'ABCD-1234' });
+        await settled();
+        page.operations.at(-1).end({ status: 'failed', error });
+        await settled();
+        assert.equal(page.all('answer')[0]?.[1].message, message, 'as it connects');
+    }
 });
 
 test('files offered are taken into the output main granted, or turned down; files that can\'t be taken end it with why', async () => {

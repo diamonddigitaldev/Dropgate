@@ -101,6 +101,7 @@ test('direct transfers ending with others are counted with them, and none is sai
     assert.deepEqual(endNotice([sent, got]), { title: '2 Transfers Finished', body: 'Every transfer succeeded.' });
     assert.deepEqual(endNotice([ok, sent]), { title: '2 Transfers Finished', body: 'The latest link is copied to the clipboard.' });
     assert.deepEqual(endNotice([lost, lost]), { title: '2 Transfers Failed', body: 'None of them finished.' });
+    assert.deepEqual(endNotice([declined, declined]), { title: '2 Transfers Cancelled', body: 'None of them finished.' });
     assert.deepEqual(endNotice([sent, lost, declined]), { title: '3 Transfers Finished', body: '1 succeeded, 1 failed, 1 cancelled.' });
     assert.deepEqual(endNotice([lost, declined]), { title: '2 Transfers Finished', body: '1 failed, 1 cancelled.' });
 });

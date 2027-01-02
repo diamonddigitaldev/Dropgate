@@ -471,6 +471,13 @@ const failure = (error, begun) => ({
 });
 
 /**
+ * A direct transfer's error, without what the server said: its reason is a
+ * notification's too, which names no server or file, and the server is often
+ * of the other person's choosing. Core's own words for the code stand in.
+ */
+const inOurWords = (error) => (DropgateError.is(error) && error.status !== undefined ? new DropgateError({ code: error.code }) : error);
+
+/**
  * Follow a transfer that has started in core: main hears each snapshot, and
  * its one outcome is given back, as main is told of it (`done` puts a
  * completed one's). Once core says an upload is
@@ -506,7 +513,7 @@ async function follow(id, transfer, operation, rules, done, server = null) {
     clearTimeout(transfer.trailing);
     warnBeforeDeadline(id, transfer, null);
     if (outcome.status === 'completed') return done(outcome.value);
-    if (outcome.status === 'failed') return failure(outcome.error, transfer.begun);
+    if (outcome.status === 'failed') return failure(rules.direct ? inOurWords(outcome.error) : outcome.error, transfer.begun);
     // The other device's doing is said as such: whoever cancelled it here knows.
     const { by, declined } = outcome.cancellation ?? {};
     return { status: 'cancelled', ...(rules.direct && by === 'peer' ? { by, declined: declined === true } : {}) };
@@ -619,7 +626,7 @@ engine.onDirectSend(({ id, server, direct, files }) => run(id, async (transfer) 
         const { send: sendDirect } = await directClient(transfer, server, signInFor(id, transfer));
         operation = await sendDirect({ files: files.map((file) => new GrantedFile(file)), direct, signal: transfer.cancel.signal });
     } catch (error) {
-        engine.finished(id, neverStarted(transfer, error));
+        engine.finished(id, neverStarted(transfer, inOurWords(error)));
         return;
     }
     engine.finished(id, await follow(id, transfer, operation, DIRECT, delivered));
@@ -642,7 +649,7 @@ engine.onDirectConnect(({ id, call, direct, server, code }) => run(id, async (tr
         const { receive } = await directClient(transfer, code ? server : kept.server);
         operation = await receive({ ...(code ? { code } : { link: kept.direct }), direct, signal: transfer.cancel.signal });
     } catch (error) {
-        engine.answer(call, neverStarted(transfer, error));
+        engine.answer(call, neverStarted(transfer, inOurWords(error)));
         return;
     }
     const outcome = follow(id, transfer, operation, DIRECT, delivered);

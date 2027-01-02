@@ -48,4 +48,9 @@ function directOf(settings, own = null) {
     };
 }
 
-module.exports = { DIRECT_CHECKS, directOf, isPauseLimit, isReconnectTime, limits };
+/** The settings that are out of range, as only an edit by hand leaves them, each as it is by default: what the window shows is then what's used. */
+function mended(settings, defaults) {
+    return Object.fromEntries(Object.entries(DIRECT_CHECKS).filter(([key, fits]) => !fits(settings[key])).map(([key]) => [key, defaults[key]]));
+}
+
+module.exports = { DIRECT_CHECKS, directOf, mended, isPauseLimit, isReconnectTime, limits };

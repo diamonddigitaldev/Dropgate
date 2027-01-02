@@ -51,6 +51,7 @@ function endNotice(ends) {
     if (failed === told.length) {
         return { title: `${told.length} ${several} Failed`, body: kinds.has('download') || kinds.has('transfer') ? 'None of them finished.' : `None of them finished, so there's no link.` };
     }
+    if (cancelled === told.length) return { title: `${told.length} ${several} Cancelled`, body: 'None of them finished.' };
     const latest = linked
         ? { copied: ' The latest link is copied to the clipboard.', later: ` Open ${APP_NAME} to copy the latest link.` }[linked.link] ?? " The latest link couldn't be copied."
         : '';

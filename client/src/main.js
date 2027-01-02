@@ -13,7 +13,7 @@ const { Accounts } = require('./core/accounts');
 const { serverLabel } = require('./server-names.js');
 const { stunSourceOf } = require('./core/external-ip');
 const { Handles, describeFile } = require('./core/handles');
-const { DIRECT_CHECKS, directOf } = require('./core/direct-settings');
+const { DIRECT_CHECKS, directOf, mended } = require('./core/direct-settings');
 const { endNotice, countsLine } = require('./core/notices');
 const {
     ServerChecks, Servers, anyStepDown, canTake, encryptsBy, heldTo, modeInstead, movesOn, serverOf, serversBelow, stepDowns, uploadServerOf,
@@ -193,6 +193,10 @@ const kit = require('@diamonddigitaldev/electron-kit/main').start({
     updates: wasLaunchedForBackgroundTask ? { checkOnLaunch: false } : {},
     openExternal: { allow: ['https://github.com/diamonddigitaldev/Dropgate/'] },
 });
+
+// A direct transfer limit edited by hand to one core doesn't take goes back to its default.
+const outOfRange = mended(kit.settings.get(), SETTINGS_DEFAULTS);
+if (Object.keys(outOfRange).length > 0) kit.settings.set(outOfRange);
 
 /** Transfers at once, as Settings > Transfers has it, held to its range. */
 function atOnceSetting() {
@@ -1462,12 +1466,12 @@ function waitFor(work) {
  */
 function transferChanged(card, progress = false) {
     pacer.push(card.id, view(card), { now: !progress });
-    showProgress();
     followGoing();
 }
 
-/** The tray's counts and the power-save blocker, as what's going changes. */
+/** The title, the taskbar, the tray's counts and the power-save blocker, as what's going changes. */
 function followGoing() {
+    showProgress();
     tray.update(countsNow());
     keepAwake();
 }

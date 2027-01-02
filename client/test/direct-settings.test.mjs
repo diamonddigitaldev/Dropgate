@@ -9,7 +9,7 @@ import { readSource } from './helpers/source.mjs';
 
 const require = createRequire(import.meta.url);
 const { SETTINGS_DEFAULTS } = require('../src/constants.js');
-const { directOf, limits } = require('../src/core/direct-settings.js');
+const { directOf, limits, mended } = require('../src/core/direct-settings.js');
 
 /** Whether core takes it: a client can't be made with settings it refuses. */
 const taken = (direct) => new DropgateClient({ clientVersion: '4.0.0', server: 'https://dropgate.test', direct });
@@ -32,6 +32,13 @@ test('every direct transfer main starts is given them, a send with its own limit
     const main = readSource('main.js');
     assert.deepEqual([...main.matchAll(/host\.direct(?:Send|Connect)\([^;]*;/g)].map(([call]) => call.match(/directOf\(kit\.settings\.get\(\)[^)]*\)/)?.[0]),
         ['directOf(kit.settings.get())', 'directOf(kit.settings.get(), card.limits)', 'directOf(kit.settings.get())']);
+});
+
+test('a limit edited by hand to one core doesn\'t take goes back to its default, and nothing else changes', () => {
+    const defaults = { directPauseLimitMs: 0, directReconnectMs: 120_000, directStun: true };
+    for (const pause of [30_000, 90_500, -1]) assert.deepEqual(mended({ ...defaults, directPauseLimitMs: pause, directStun: false }, defaults), { directPauseLimitMs: 0 }, String(pause));
+    assert.deepEqual(mended({ ...defaults, directReconnectMs: 5 }, defaults), { directReconnectMs: 120_000 });
+    assert.deepEqual(mended({ ...defaults, directPauseLimitMs: 60_000 }, defaults), {});
 });
 
 test('a field shows a time in the largest unit it is whole in, and reads it back', () => {
