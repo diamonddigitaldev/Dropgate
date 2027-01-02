@@ -12,6 +12,8 @@
 //   the page stays signed in; Sign Out signs out here and on the server.
 // - Redeem Invite takes a whole link on this server, and the path the server's
 //   log gives; an upload waiting for the sign-in starts once Continue is pressed.
+// - Sign In and Redeem can't be pressed, and Enter does nothing, until there's
+//   something in the box.
 // - Every error shows in red in the help line's place, the field marked
 //   invalid and the error said aloud.
 // - Over plain HTTP, the corner's Sign In asks first, and an upload's warning
@@ -414,6 +416,83 @@ test("every error says what's wrong in the help line's place, marked invalid and
     await redeem.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => secretsInPage(page, secrets), { message: 'the page, once the dialog has gone' }).toEqual([]);
 });
+
+for (const { name, field: ids, go, wrong, error, sent, open } of [
+    {
+        name: 'Sign In', field: SIGN_IN_FIELD, go: '#signInGo', wrong: '1234', error: SIGN_IN_HELP, sent: '**/api/v4/account/sign-in',
+        open: async (page) => { await page.locator('#signInBtn').click(); },
+    },
+    {
+        name: 'Redeem', field: REDEEM_FIELD, go: '#redeemGo', wrong: 'https://elsewhere.example/invite', error: "That isn't an invite link for this server.", sent: '**/api/v4/account/redeem',
+        open: async (page) => {
+            await page.locator('#signInBtn').click();
+            await signInDialog(page).getByRole('button', { name: 'Redeem Invite' }).click();
+        },
+    },
+]) {
+    test(`${name} can't be pressed until its box has something in it, and Enter does nothing`, async ({ page }) => {
+        await openHome(page);
+        const button = page.locator(go);
+        const field = page.locator(`#${ids.input}`);
+        const help = (await fieldLine(page, ids)).text;
+        const expectOff = async (what) => {
+            await expect(button, what).toBeDisabled();
+            await field.press('Enter');
+            expect(await fieldLine(page, ids), `${what}, after Enter`).toMatchObject({ text: help, red: false, invalid: false, said: '' });
+            await expect(button, `${what}, after Enter`).toHaveText(name);
+        };
+
+        await open(page);
+        await expect(field).toBeFocused();
+        await expect(field).toHaveAttribute('required');
+        // Said outright, so no browser tells a screen reader that the empty box is wrong.
+        await expect(field).toHaveAttribute('aria-invalid', 'false');
+        await expectOff('opened');
+        await field.fill('   ');
+        await expectOff('only spaces');
+
+        // A wrong value can be pressed, and says what's wrong. So can it again.
+        await field.fill(wrong);
+        await expect(button).toBeEnabled();
+        await button.click();
+        await expect.poll(() => fieldLine(page, ids)).toMatchObject({ text: error, red: true, invalid: true, said: error });
+        await expect(button).toBeEnabled();
+        await field.fill('');
+        await expectOff('emptied');
+
+        // Opened again after something was typed in it.
+        await field.fill(wrong);
+        await expect(button).toBeEnabled();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toBeHidden();
+        await open(page);
+        await expect(field).toBeFocused();
+        await expectOff('opened again');
+
+        // Filled by something that says only that it changed, as some password managers might.
+        await field.evaluate((el, value) => {
+            el.value = value;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }, wrong);
+        await expect(button).toBeEnabled();
+
+        // Emptied by something else, such as a password manager, while it was busy.
+        let answer;
+        await page.route(sent, (route) => { answer = () => route.abort(); });
+        await field.fill(name === 'Redeem' ? `${new URL(page.url()).origin}/invite#${'A'.repeat(43)}` : NO_SUCH_NUMBER);
+        await button.click();
+        await expect.poll(() => Boolean(answer)).toBe(true);
+        await field.evaluate((el) => {
+            el.value = '';
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await expect(button).toBeDisabled();
+        answer();
+        await expect(button).toHaveText(name);
+        await expect(button, 'no longer busy, and empty').toBeDisabled();
+    });
+}
 
 test('a double-click on Rotate leaves the new number showing', async ({ page, server, secrets }) => {
     await holdStep(page);

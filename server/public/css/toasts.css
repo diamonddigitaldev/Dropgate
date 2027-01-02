@@ -22,11 +22,15 @@
   pointer-events: none;
 }
 
+/* The icon and the close button are centred on the message, however many lines
+   it's on. A line and both icons are 24px, and everything sits 0.4375px down,
+   clear of every half pixel, so the browser rounds all three the same way at
+   every scaling. A toast of one line is 44px. */
 .toast-note {
   display: flex;
-  align-items: flex-start;
-  gap: 0.6rem;
-  padding: 0.7rem 1rem;
+  align-items: center;
+  gap: 0.625rem;
+  padding: calc(0.625rem + 0.4375px) 1rem calc(0.625rem - 0.4375px);
   border-left: 4px solid;
   border-radius: 6px;
   box-shadow: var(--bs-box-shadow);
@@ -52,16 +56,29 @@
 .toast-success { background-color: #198754; border-color: #146c43; color: #fff; }
 .toast-danger  { background-color: #dc3545; border-color: #b02a37; color: #fff; }
 
-/* The glyph sits on the body's first line. */
 .toast-note .toast-icon {
   flex-shrink: 0;
   font-size: 18px;
-  line-height: 1.3125rem;
+  line-height: 1.5rem;
 }
 
+/* No word is left alone on the last line. Firefox has no pretty, so it evens
+   the lines out instead. */
 .toast-body {
   flex: 1 1 auto;
-  line-height: 1.3125rem;
+  line-height: 1.5rem;
+  text-wrap: balance;
+  text-wrap: pretty;
+}
+
+/* A font has more room above its capitals than below them, which draws the text
+   low beside an icon. Its box is trimmed to the capitals, then padded evenly
+   back to the lines' height, so the capitals are what's centred. */
+@supports (text-box: trim-both cap alphabetic) {
+  .toast-body {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2) calc((1lh - 1cap) / 2 + 0.016px);
+  }
 }
 
 .toast-close {
@@ -82,7 +99,7 @@
 
 .toast-close .material-icons-round {
   font-size: 18px;
-  line-height: 1.3125rem;
+  line-height: 1.5rem;
 }
 
 /* The ring in the toast's own text colour: the accent's text shade isn't made

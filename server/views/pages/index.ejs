@@ -20,37 +20,37 @@
 </head>
 
 <body>
-  <main>
-    <div class="container-main">
-      <%# The corner: Sign In, or who's signed in with their menu (account.js). Only on a server with accounts on. %>
-      <div class="acct-bar" id="accountBar" hidden>
-        <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="signInBtn">
-          <span class="material-icons-round" aria-hidden="true">login</span>Sign In
-        </button>
-        <div class="acct-menu" id="accountMenu" hidden>
-          <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenuList">
-            <span class="material-icons-round" aria-hidden="true">account_circle</span><span class="acct-name" id="accountName">Account</span><span class="material-icons-round" aria-hidden="true">expand_more</span>
+  <%# The corner: Sign In, or who's signed in with their menu (account.js). Only on a server with accounts on. %>
+  <div class="acct-bar" id="accountBar" hidden>
+    <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="signInBtn">
+      <span class="material-icons-round" aria-hidden="true">login</span>Sign In
+    </button>
+    <div class="acct-menu" id="accountMenu" hidden>
+      <button type="button" class="btn btn-outline-secondary btn-sm acct-btn" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenuList">
+        <span class="material-icons-round" aria-hidden="true">account_circle</span><span class="acct-name" id="accountName">Account</span><span class="material-icons-round" aria-hidden="true">expand_more</span>
+      </button>
+      <%# Not Bootstrap's dropdown-menu: its script takes the keys of every one, and fails with no toggle of its own. %>
+      <div class="acct-dropdown" id="accountMenuList">
+        <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
+        <div role="menu" aria-labelledby="accountSignedInAs">
+          <% if (accountsView) { %>
+          <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="accountsBtn" hidden>
+            <span class="material-icons-round" aria-hidden="true">group</span>Accounts
           </button>
-          <%# Not Bootstrap's dropdown-menu: its script takes the keys of every one, and fails with no toggle of its own. %>
-          <div class="acct-dropdown" id="accountMenuList">
-            <div class="dropdown-header" id="accountSignedInAs">Signed in</div>
-            <div role="menu" aria-labelledby="accountSignedInAs">
-              <% if (accountsView) { %>
-              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="accountsBtn" hidden>
-                <span class="material-icons-round" aria-hidden="true">group</span>Accounts
-              </button>
-              <% } %>
-              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="rotateNumberBtn">
-                <span class="material-icons-round" aria-hidden="true">autorenew</span>Rotate Account Number
-              </button>
-              <hr class="dropdown-divider" />
-              <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="signOutBtn">
-                <span class="material-icons-round" aria-hidden="true">logout</span>Sign Out
-              </button>
-            </div>
-          </div>
+          <% } %>
+          <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="rotateNumberBtn">
+            <span class="material-icons-round" aria-hidden="true">autorenew</span>Rotate Account Number
+          </button>
+          <hr class="dropdown-divider" />
+          <button type="button" class="dropdown-item" role="menuitem" tabindex="-1" id="signOutBtn">
+            <span class="material-icons-round" aria-hidden="true">logout</span>Sign Out
+          </button>
         </div>
       </div>
+    </div>
+  </div>
+  <main>
+    <div class="container-main">
       <%- include('../partials/header') %>
         <p id="tagline" class="lead text-center mb-4">Send files securely, or enter a sharing code to receive.</p>
         <%- include('../partials/insecure-banner') %>

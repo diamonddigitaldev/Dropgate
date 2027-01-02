@@ -418,7 +418,7 @@ const inDialog = () => Boolean(document.activeElement?.closest('.modal.show'));
 async function open() {
   if (!visit) {
     visit = {};
-    page.setAway(true);
+    page.setAway("Manage this server's accounts and invites.");
     $('accountsLoading').hidden = false;
     $('accountsLists').hidden = true;
     $('accountsCard').hidden = false;
@@ -441,7 +441,7 @@ function close() {
   $('accountsList').replaceChildren();
   $('invitesList').replaceChildren();
   $('accountsCard').hidden = true;
-  page.setAway(false);
+  page.setAway(null);
 }
 
 function back() {

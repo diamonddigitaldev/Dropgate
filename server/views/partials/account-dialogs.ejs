@@ -16,7 +16,7 @@
         <label class="form-label fw-semibold" for="signInNumber">Account number</label>
         <div class="input-group">
           <input id="signInNumber" name="password" class="form-control number-input" type="password" inputmode="numeric"
-            autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="signInHelp" />
+            autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="signInHelp" required />
           <button type="button" class="btn btn-outline-secondary" id="signInShow" aria-label="Show Number" title="Show Number">
             <span class="material-icons-round" aria-hidden="true">visibility</span>
           </button>
@@ -46,7 +46,7 @@
       </div>
       <form class="modal-body" id="redeemForm" novalidate>
         <label class="form-label fw-semibold" for="redeemLink">Invite link</label>
-        <input id="redeemLink" class="form-control" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="redeemHelp" />
+        <input id="redeemLink" class="form-control" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="redeemHelp" required />
         <div class="form-text" id="redeemHelp">Paste the link you were sent.</div>
         <div class="visually-hidden" role="alert" id="redeemAlert"></div>
       </form>

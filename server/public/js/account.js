@@ -75,6 +75,13 @@ export function setBusy(button, busy, label) {
 }
 
 /**
+ * A form's button can't be pressed while its one required box is empty, and
+ * with it off, Enter in the box does nothing either. setBusy() turns the button
+ * back on, so this is asked again after it.
+ */
+const needs = (button, input) => { button.disabled = !input.value.trim(); };
+
+/**
  * A field's help line, or in its place what's wrong with it, in red: the
  * field is marked invalid too, and its alert says it aloud, so colour never
  * carries it alone.
@@ -94,7 +101,8 @@ function fieldLine({ input, help, alert, text }) {
       help.textContent = text;
       help.classList.remove('is-error');
       input.classList.remove('is-invalid');
-      input.removeAttribute('aria-invalid');
+      // Said outright: with none, a browser may call an empty required box invalid.
+      input.setAttribute('aria-invalid', 'false');
       alert.textContent = '';
     },
   };
@@ -239,6 +247,7 @@ function hideModal(modalEl) {
 }
 
 const signInLine = () => fieldLine({ input: $('signInNumber'), help: $('signInHelp'), alert: $('signInAlert'), text: SIGN_IN_HELP });
+const paintSignInGo = () => { if (!signInBusy) needs($('signInGo'), $('signInNumber')); };
 
 function showNumberField(shown) {
   const input = $('signInNumber');
@@ -261,6 +270,7 @@ function openSignIn(reason, opener) {
   $('signInNumber').value = '';
   showNumberField(false);
   signInLine().clear();
+  paintSignInGo();
   afterSignIn = null;
 
   showModal(modalEl, opener);
@@ -301,6 +311,7 @@ async function submitSignIn() {
     $('signInNumber').focus();
   } finally {
     setBusy(go, false);
+    paintSignInGo();
     $('signInNumber').readOnly = false;
     $('signInCancel').disabled = false;
     $('redeemInviteBtn').disabled = false;
@@ -313,7 +324,12 @@ function wireSignIn() {
     void submitSignIn();
   });
   $('signInShow').addEventListener('click', () => showNumberField($('signInNumber').type === 'password'));
-  $('signInNumber').addEventListener('input', () => signInLine().clear());
+  $('signInNumber').addEventListener('input', () => {
+    signInLine().clear();
+    paintSignInGo();
+  });
+  // A password manager might say only that it changed.
+  $('signInNumber').addEventListener('change', paintSignInGo);
   $('signInCancel').addEventListener('click', () => hideModal($('signInModal')));
   $('redeemInviteBtn').addEventListener('click', () => {
     afterSignIn = () => openRedeem();
@@ -330,11 +346,13 @@ let redeemBusy = false;
 let redeemed = null;
 
 const redeemLine = () => fieldLine({ input: $('redeemLink'), help: $('redeemHelp'), alert: $('redeemAlert'), text: REDEEM_HELP });
+const paintRedeemGo = () => { if (!redeemBusy) needs($('redeemGo'), $('redeemLink')); };
 
 function openRedeem() {
   const modalEl = $('redeemModal');
   $('redeemLink').value = '';
   redeemLine().clear();
+  paintRedeemGo();
   redeemed = null;
   // The focus goes back to the corner, or to what asked for the sign-in.
   showModal(modalEl, $('signInBtn').hidden ? document.body : $('signInBtn'));
@@ -369,6 +387,7 @@ async function submitRedeem() {
     $('redeemLink').focus();
   } finally {
     setBusy(go, false);
+    paintRedeemGo();
     $('redeemLink').readOnly = false;
     $('redeemCancel').disabled = false;
   }
@@ -379,7 +398,11 @@ function wireRedeem() {
     e.preventDefault();
     void submitRedeem();
   });
-  $('redeemLink').addEventListener('input', () => redeemLine().clear());
+  $('redeemLink').addEventListener('input', () => {
+    redeemLine().clear();
+    paintRedeemGo();
+  });
+  $('redeemLink').addEventListener('change', paintRedeemGo);
   $('redeemCancel').addEventListener('click', () => hideModal($('redeemModal')));
   $('redeemModal').addEventListener('hide.bs.modal', (e) => { if (redeemBusy) e.preventDefault(); });
 }
@@ -402,13 +425,23 @@ if (location.pathname.replace(/\/+$/, '').toLowerCase() === '/invite') {
   inviteView = true;
 }
 
-/** Which of the invite view's cards shows, or none to leave it. */
+/** The line under the page's name with each of the invite view's cards. */
+const INVITE_LINES = {
+  invite: 'This link is an invite.',
+  number: 'Your account is ready.',
+  invalid: "This link can't be used.",
+};
+
+/**
+ * Shows one of the invite view's cards, or none to leave it.
+ * @param {keyof typeof INVITE_LINES | null} which
+ */
 function showInviteCard(which) {
   $('inviteCard').hidden = which !== 'invite';
   $('numberCard').hidden = which !== 'number';
   $('inviteInvalidCard').hidden = which !== 'invalid';
   inviteView = which !== null;
-  away(inviteView);
+  away(which && INVITE_LINES[which]);
   paintCorner();
 }
 
@@ -633,7 +666,7 @@ export function accountEscape() {
  * @param {object} opts
  * @param {import('./dropgate-core.js').DropgateClient} opts.client - The page's client, made with accountAuth.
  * @param {(text: string, type?: string) => void} opts.showToast
- * @param {(away: boolean) => void} opts.setAway - Hides the home page's cards for the invite and Accounts views, and shows them again.
+ * @param {(line: string | null) => void} opts.setAway - Hides the home page's cards for the invite and Accounts views, with the view's line under the page's name, and shows them again with null.
  * @param {(url: string, opener: HTMLElement) => Promise<void>} opts.showQRModal - Shows a link as a QR code, until it's closed.
  */
 export function mountAccounts(opts) {

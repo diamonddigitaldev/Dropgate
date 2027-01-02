@@ -1,12 +1,16 @@
 // The sharing code entry, on the home page and on a bare /p2p: one real text
 // field drawn as eight boxes (four letters, a drawn dash, four digits).
 // - Typing: the letters A to Z without I and O, upper-cased, then digits;
-//   anything else is refused and changes nothing; Backspace, Delete, the
-//   arrows, Home and End are the field's own.
+//   anything else is refused and changes nothing.
+// - A filled box that's clicked or moved to is picked: tinted, with the ring and
+//   no caret, and what's typed takes its character's place. An empty one has
+//   the caret inside it. What's deleted leaves its box empty, and the others
+//   where they are.
 // - There's no Go: the eighth character sends the code. Enter sends a whole
-//   code again after something stopped it.
+//   code again after something stopped it, and a whole code that's changed
+//   waits for it, saying so, so one only half put right is never sent.
 // - Pasting: a code in any form, or text with exactly one code in it, sends
-//   it; a piece of a code goes in where the caret is if it fits; a link opens
+//   it; a piece of a code goes in from the box it's in if it fits; a link opens
 //   (a hosted one with its key, a direct one its Ready to Connect, a Dropgate 3
 //   one the older-version page); another server's link, and anything else,
 //   say so on the line under the boxes.
@@ -20,6 +24,7 @@ import { expect, test } from '../helpers/test.mjs';
 import { pasteInto, typeIntoCodeBoxes } from '../helpers/webui.mjs';
 
 const NOT_A_CODE = "That isn't a code or a Dropgate link.";
+const PRESS_ENTER = 'Press Enter to confirm.';
 const HINT = 'Four letters, then four digits. You may also paste a code or a link.';
 
 /** Open the home page, once it has the server's settings. */
@@ -35,6 +40,44 @@ const boxes = (page) => page.locator('.code-cell').allTextContents();
 async function expectHolds(page, value) {
     await expect(page.locator('#codeInput')).toHaveValue(value);
     await expect.poll(() => boxes(page)).toEqual([...value.padEnd(8, ' ')].map((c) => c.trim()));
+}
+
+/**
+ * How the boxes look: each one's character, or '_' with none, in `[]` if it's
+ * picked, `()` if it has the caret, and `<>` if it's in a longer selection.
+ * Checks each looks as it's marked: the tint and ring, and a caret that's inside its box.
+ */
+async function looksLike(page, expected) {
+    const look = () => page.locator('.code-cell').evaluateAll((all) => all.map((box) => {
+        const ch = box.textContent || '_';
+        const style = getComputedStyle(box);
+        const ring = style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) === 2;
+        const tint = style.backgroundColor !== getComputedStyle(document.body).backgroundColor;
+        const caret = getComputedStyle(box, '::after');
+        const drawn = caret.content !== 'none';
+        const inside = drawn && parseFloat(caret.left) > 0 && parseFloat(caret.left) < box.clientWidth;
+        if (ring && tint && !drawn) return `[${ch}]`;
+        if (ring && !tint && inside) return `(${ch})`;
+        if (!ring && tint && !drawn) return `<${ch}>`;
+        return ring || tint || drawn ? `?${ch}?` : ch;
+    }).join(' '));
+    await expect.poll(look).toBe(expected);
+}
+
+/** Where in the field a box is, this far across it. */
+const boxIn = (page, index, across) => page.locator('#codeInput').evaluate((field, at) => {
+    const box = document.querySelectorAll('.code-cell')[at.index].getBoundingClientRect();
+    const { x, y } = field.getBoundingClientRect();
+    return { x: box.x - x + box.width * at.across, y: box.y - y + box.height / 2 };
+}, { index, across });
+
+/**
+ * Click a box, this far across it. It's a click on the field, which scrolls it
+ * into view first: after a reload or Back, a browser may leave the page at its
+ * top, with the boxes below the window.
+ */
+async function clickBox(page, index, across = 0.5) {
+    await page.locator('#codeInput').click({ position: await boxIn(page, index, across) });
 }
 
 /** A code made up for one test, noted so the privacy check looks for it in what was sent. */
@@ -61,46 +104,292 @@ test.describe('on the home page', () => {
         await expect(page.locator('#code-hint')).toBeVisible();
     });
 
-    test('Backspace, Delete, the arrows, Home, End and a selection work as in any field', async ({ page }) => {
+    test('a filled box that is clicked is picked, wherever on it, and what is typed takes its place', async ({ page }) => {
+        await openHome(page);
+        await page.locator('#codeInput').click();
+        await looksLike(page, '(_) _ _ _ _ _ _ _');
+        await page.keyboard.type('KMPR48');
+        await looksLike(page, 'K M P R 4 8 (_) _');
+        for (const across of [0.1, 0.5, 0.9]) {
+            await clickBox(page, 0);
+            await looksLike(page, '[K] M P R 4 8 _ _');
+            await clickBox(page, 2, across);
+            await looksLike(page, 'K M [P] R 4 8 _ _');
+        }
+        // The wrong kind of character changes nothing, and it stays picked.
+        await page.keyboard.type('7');
+        await looksLike(page, 'K M [P] R 4 8 _ _');
+        // The right one takes its place, and the next box is picked, over the dash too.
+        await page.keyboard.type('x');
+        await looksLike(page, 'K M X [R] 4 8 _ _');
+        await page.keyboard.type('y');
+        await looksLike(page, 'K M X Y [4] 8 _ _');
+        await page.keyboard.type('a');
+        await looksLike(page, 'K M X Y [4] 8 _ _');
+        await page.keyboard.type('90');
+        await looksLike(page, 'K M X Y 9 0 (_) _');
+        await expectHolds(page, 'KMXY90');
+        // A click on any empty box goes to the first.
+        await clickBox(page, 1);
+        await clickBox(page, 7);
+        await looksLike(page, 'K M X Y 9 0 (_) _');
+        await page.locator('#codeInput').blur();
+        await looksLike(page, 'K M X Y 9 0 _ _');
+        await expect(page).toHaveURL(/\/$/);
+    });
+
+    test('a tap picks a box as a click does', async ({ browser, baseURL }) => {
+        const context = await browser.newContext({ hasTouch: true, baseURL, viewport: { width: 375, height: 700 } });
+        const page = await context.newPage();
+        await openHome(page);
+        await page.locator('#codeInput').tap();
+        await page.keyboard.type('KMPR4');
+        await page.locator('#codeInput').tap({ position: await boxIn(page, 1, 0.8) });
+        await looksLike(page, 'K [M] P R 4 _ _ _');
+        await page.keyboard.type('x');
+        await looksLike(page, 'K X [P] R 4 _ _ _');
+        await context.close();
+    });
+
+    test('the arrows, Home and End go from box to box, and Shift selects', async ({ page }) => {
+        await openHome(page);
+        await page.locator('#codeInput').click();
+        await page.keyboard.type('KMPR4');
+        for (const [key, look] of [
+            ['ArrowRight', 'K M P R 4 (_) _ _'],
+            ['ArrowLeft', 'K M P R [4] _ _ _'],
+            ['ArrowLeft', 'K M P [R] 4 _ _ _'],
+            ['ArrowRight', 'K M P R [4] _ _ _'],
+            ['ArrowRight', 'K M P R 4 (_) _ _'],
+            ['Home', '[K] M P R 4 _ _ _'],
+            ['ArrowLeft', '[K] M P R 4 _ _ _'],
+            ['ArrowRight', 'K [M] P R 4 _ _ _'],
+            ['Shift+ArrowRight', 'K <M> <P> R 4 _ _ _'],
+            ['Shift+ArrowLeft', 'K [M] P R 4 _ _ _'],
+            ['Shift+ArrowLeft', '<K> <M> P R 4 _ _ _'],
+            ['ArrowRight', 'K M [P] R 4 _ _ _'],
+            ['Shift+Home', '<K> <M> <P> R 4 _ _ _'],
+            ['ArrowLeft', '[K] M P R 4 _ _ _'],
+            ['End', 'K M P R 4 (_) _ _'],
+            ['Shift+ArrowLeft', 'K M P R [4] _ _ _'],
+            ['Shift+ArrowLeft', 'K M P <R> <4> _ _ _'],
+            ['Shift+ArrowLeft', 'K M <P> <R> <4> _ _ _'],
+        ]) {
+            await page.keyboard.press(key);
+            await test.step(key, () => looksLike(page, look));
+        }
+        // Typed over a selection: it all goes, and the rest stays where it is.
+        await page.keyboard.type('x');
+        await looksLike(page, 'K M X (_) _ _ _ _');
+        await page.keyboard.type('y482');
+        // Keys faster than the page draws.
+        for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowLeft', '5', '6']) await page.keyboard.press(key);
+        await looksLike(page, 'K M X Y 5 6 [2] _');
+        // Ctrl+A, or Tab into the field, selects it all, and what's typed takes its place.
+        await page.keyboard.press('ControlOrMeta+A');
+        await looksLike(page, '<K> <M> <X> <Y> <5> <6> <2> _');
+        await page.keyboard.type('r');
+        await looksLike(page, 'R (_) _ _ _ _ _ _');
+    });
+
+    test('Backspace and Delete leave the box empty, with the caret in it, and the others where they are', async ({ page }) => {
         await openHome(page);
         await page.locator('#codeInput').click();
         await page.keyboard.type('KMPR48');
-        await page.keyboard.press('ArrowLeft');
-        await page.keyboard.press('ArrowLeft');
         await page.keyboard.press('Backspace');
-        // The digits move up into a letter's box, which shows it's wrong.
-        await expectHolds(page, 'KMP48');
-        await expect(page.locator('.code-cell.is-wrong')).toHaveCount(1);
-        // Only what puts it right can go in there.
-        await page.keyboard.type('7');
-        await expectHolds(page, 'KMP48');
-        await page.keyboard.type('R');
-        await expectHolds(page, 'KMPR48');
+        await looksLike(page, 'K M P R 4 (_) _ _');
+        await page.keyboard.type('8');
+        await clickBox(page, 3);
+        await page.keyboard.press('Backspace');
+        await looksLike(page, 'K M P (_) 4 8 _ _');
+        await expect(page.locator('#codeInput')).toHaveValue('KMP48');
         await expect(page.locator('.code-cell.is-wrong')).toHaveCount(0);
+        // Only what goes there can.
+        await page.keyboard.type('7');
+        await looksLike(page, 'K M P (_) 4 8 _ _');
+        // Again goes back another; Delete takes the next.
+        await page.keyboard.press('Backspace');
+        await looksLike(page, 'K M (_) _ 4 8 _ _');
+        await page.keyboard.press('Delete');
+        await looksLike(page, 'K M (_) _ _ 8 _ _');
+        // The arrows go through a gap box by box.
+        for (const look of ['K M _ (_) _ 8 _ _', 'K M _ _ (_) 8 _ _', 'K M _ _ _ [8] _ _', 'K M _ _ _ 8 (_) _', 'K M _ _ _ 8 (_) _']) {
+            await page.keyboard.press('ArrowRight');
+            await looksLike(page, look);
+        }
+        for (const look of ['K M _ _ _ [8] _ _', 'K M _ _ (_) 8 _ _', 'K M _ (_) _ 8 _ _', 'K M (_) _ _ 8 _ _']) {
+            await page.keyboard.press('ArrowLeft');
+            await looksLike(page, look);
+        }
+        await page.keyboard.press('ArrowLeft');
+        await looksLike(page, 'K [M] _ _ _ 8 _ _');
+        await page.keyboard.type('n');
+        await looksLike(page, 'K N (_) _ _ 8 _ _');
+        await page.keyboard.press('End');
+        await looksLike(page, 'K N _ _ _ 8 (_) _');
+        await page.keyboard.type('2');
+        // A click goes to the very box in a gap, and what's typed goes there.
+        await clickBox(page, 4);
+        await looksLike(page, 'K N _ _ (_) 8 2 _');
+        await page.keyboard.type('4');
+        await looksLike(page, 'K N _ _ 4 [8] 2 _');
+        await clickBox(page, 2);
+        await page.keyboard.type('pr4');
+        await looksLike(page, 'K N P R 4 [8] 2 _');
+        await expectHolds(page, 'KNPR482');
         await page.keyboard.press('Home');
         await page.keyboard.press('Delete');
-        await expectHolds(page, 'MPR48');
-        await page.keyboard.type('K');
-        await expectHolds(page, 'KMPR48');
-        await page.keyboard.press('End');
-        await page.keyboard.type('2');
-        await page.keyboard.press('Shift+ArrowLeft');
-        await page.keyboard.press('Shift+ArrowLeft');
-        await page.keyboard.press('Shift+ArrowLeft');
-        await expect(page.locator('.code-cell.is-selected')).toHaveCount(3);
-        await page.keyboard.type('9');
-        await expectHolds(page, 'KMPR9');
-        // A click puts the caret at the cell clicked (here before the 9), not where the input's hidden text would.
-        const cell = await page.locator('.code-cell').nth(4).boundingBox();
-        await page.mouse.click(cell.x + cell.width * 0.25, cell.y + cell.height / 2);
-        await page.keyboard.press('Backspace');
-        await expectHolds(page, 'KMP9');
-        await page.keyboard.type('R');
-        await expectHolds(page, 'KMPR9');
+        await looksLike(page, '(_) N P R 4 8 2 _');
         // Enter with the code not whole does nothing.
         await page.keyboard.press('Enter');
-        await expectHolds(page, 'KMPR9');
+        await looksLike(page, '(_) N P R 4 8 2 _');
         await expect(page).toHaveURL(/\/$/);
+    });
+
+    test('a character deleted beside an empty box is typed again where it was', async ({ page }) => {
+        await openHome(page);
+        await page.locator('#codeInput').click();
+        await page.keyboard.type('KMPR48');
+        await clickBox(page, 4);
+        await page.keyboard.press('Delete');
+        await clickBox(page, 5);
+        await page.keyboard.press('Delete');
+        await looksLike(page, 'K M P R _ (_) _ _');
+        await page.keyboard.type('9');
+        await looksLike(page, 'K M P R _ 9 (_) _');
+        await clickBox(page, 3);
+        await page.keyboard.press('Backspace');
+        await clickBox(page, 4);
+        await page.keyboard.type('5');
+        await looksLike(page, 'K M P _ 5 [9] _ _');
+        // All of it selected, with the first box empty: what's typed or pasted starts from the first.
+        for (const again of [() => page.keyboard.type('WXY'), () => pasteInto(page.locator('#codeInput'), 'WXY')]) {
+            await clickBox(page, 0);
+            await page.keyboard.press('Delete');
+            await page.keyboard.press('ControlOrMeta+A');
+            await again();
+            await looksLike(page, 'W X Y (_) _ _ _ _');
+            // And the same with them all deleted first.
+            await clickBox(page, 0);
+            await page.keyboard.press('Delete');
+            await page.keyboard.press('ControlOrMeta+A');
+            await page.keyboard.press('Delete');
+            await looksLike(page, '(_) _ _ _ _ _ _ _');
+            await again();
+            await looksLike(page, 'W X Y (_) _ _ _ _');
+        }
+    });
+
+    test('a piece pasted in the middle goes over what is there, and one that does not fit changes nothing', async ({ page }) => {
+        await openHome(page);
+        await page.locator('#codeInput').click();
+        await page.keyboard.type('KMPR482');
+        await clickBox(page, 1);
+        await pasteInto(page.locator('#codeInput'), 'xy');
+        await looksLike(page, 'K X Y [R] 4 8 2 _');
+        await pasteInto(page.locator('#codeInput'), 'nn');
+        await expect(page.locator('#code-status')).toHaveText(NOT_A_CODE);
+        await looksLike(page, 'K X Y [R] 4 8 2 _');
+        await pasteInto(page.locator('#codeInput'), 'z-90');
+        await looksLike(page, 'K X Y Z 9 0 [2] _');
+        await expect(page.locator('#code-status')).toHaveText('');
+        // A dash alone does nothing.
+        await pasteInto(page.locator('#codeInput'), '-');
+        await looksLike(page, 'K X Y Z 9 0 [2] _');
+    });
+
+    test('what a keyboard puts in or takes out without a word first is taken box by box too', async ({ page }) => {
+        await openHome(page);
+        const field = page.locator('#codeInput');
+        await field.click();
+        await page.keyboard.type('KMPR');
+        /** As a phone's keyboard may: the value is changed, then there's only an input event. */
+        const change = (value, caret) => field.evaluate((el, to) => {
+            el.value = to.value;
+            el.setSelectionRange(to.caret, to.caret);
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+        }, { value, caret });
+        await page.keyboard.press('Home');
+        await page.keyboard.press('Delete');
+        await looksLike(page, '(_) M P R _ _ _ _');
+        await page.keyboard.press('End');
+        await looksLike(page, '_ M P R (_) _ _ _');
+        // A space or a dash: nothing moves.
+        await change('MPR ', 4);
+        await looksLike(page, '_ M P R (_) _ _ _');
+        // A Backspace it calls composing.
+        await change('MP', 2);
+        await looksLike(page, '_ M P (_) _ _ _ _');
+        await clickBox(page, 1);
+        await looksLike(page, '_ [M] P _ _ _ _ _');
+        await change('-P', 1);
+        await looksLike(page, '_ [M] P _ _ _ _ _');
+        await change('xP', 1);
+        await looksLike(page, '_ X [P] _ _ _ _ _');
+        // All of it selected, and typed over with the letter it began with.
+        await page.keyboard.press('ControlOrMeta+A');
+        await looksLike(page, '_ <X> <P> _ _ _ _ _');
+        await change('X', 1);
+        await looksLike(page, 'X (_) _ _ _ _ _ _');
+    });
+
+    test('Undo puts a character back in the box it was in, and picks it', async ({ page }) => {
+        await openHome(page);
+        const field = page.locator('#codeInput');
+        await field.click();
+        await page.keyboard.type('KMPR4');
+        await clickBox(page, 1);
+        await page.keyboard.press('Delete');
+        await looksLike(page, 'K (_) P R 4 _ _ _');
+        await clickBox(page, 3);
+        await page.keyboard.press('Delete');
+        await looksLike(page, 'K _ P (_) 4 _ _ _');
+        // Browsers differ in what they undo, so each step is put back as one would.
+        const undo = (value) => field.evaluate((el, to) => {
+            el.value = to;
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
+        }, value);
+        await undo('KPR4');
+        await looksLike(page, 'K _ P [R] 4 _ _ _');
+        // Several at once: what's typed next carries on after them.
+        await page.keyboard.press('ControlOrMeta+A');
+        await page.keyboard.press('Delete');
+        await looksLike(page, '(_) _ _ _ _ _ _ _');
+        await undo('KPR4');
+        await looksLike(page, 'K _ P R 4 (_) _ _');
+        // And in the middle: the box after them.
+        await clickBox(page, 0);
+        await page.keyboard.press('Shift+ArrowRight');
+        await looksLike(page, '<K> _ <P> R 4 _ _ _');
+        await page.keyboard.press('Delete');
+        await looksLike(page, '(_) _ _ R 4 _ _ _');
+        await undo('KPR4');
+        await looksLike(page, 'K _ P [R] 4 _ _ _');
+        // One it has never held: letters in the first four, digits in the last.
+        await undo('KM48');
+        await looksLike(page, 'K M _ _ 4 8 (_) _');
+    });
+
+    test("a phone keyboard's composed character goes in the picked box, as a typed one does", async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'Only Chromium lets a test compose text');
+        await openHome(page);
+        await page.locator('#codeInput').click();
+        await page.keyboard.type('KMPR4');
+        await clickBox(page, 1);
+        await looksLike(page, 'K [M] P R 4 _ _ _');
+        const cdp = await page.context().newCDPSession(page);
+        const compose = async (text) => {
+            await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+            await cdp.send('Input.insertText', { text: '' }).catch(() => {});
+        };
+        await compose('x');
+        await looksLike(page, 'K X [P] R 4 _ _ _');
+        // One of the wrong kind is put back.
+        await compose('7');
+        await looksLike(page, 'K X [P] R 4 _ _ _');
+        await page.keyboard.press('End');
+        await compose('8');
+        await looksLike(page, 'K X P R 4 8 (_) _');
     });
 
     test('the eighth character opens the receive page with the code after the #, with no Go to press', async ({ page, server }) => {
@@ -182,6 +471,30 @@ test.describe('on the home page', () => {
         await expect(page.locator('#code-status')).toHaveText('');
         await expect(field).not.toHaveAttribute('aria-invalid', 'true');
         await expect(page.locator('#code-hint')).toBeVisible();
+    });
+
+    for (const [how, keys] of [['typed over', []], ['deleted and typed again', ['Delete']]]) test(`back at the home page after a code failed, a code with a character ${how} waits for Enter`, async ({ page, server }) => {
+        await openHome(page);
+        const code = madeUpCode(page);
+        await typeIntoCodeBoxes(page, code);
+        await expect(page).toHaveURL(`${server.baseUrl}/p2p`);
+        await page.goBack();
+        await expect(page).toHaveURL(`${server.baseUrl}/`);
+        await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
+        const value = code.replace('-', '');
+        // The browser puts the code back in the field, the boxes show it, and it waits.
+        await expectHolds(page, value);
+        await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+        await clickBox(page, 0);
+        const first = value[0] === 'K' ? 'M' : 'K';
+        secretsOf(page).addCode(first + code.slice(1));
+        for (const key of keys) await page.keyboard.press(key);
+        await page.keyboard.type(first);
+        await expectHolds(page, first + value.slice(1));
+        await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+        await expect(page).toHaveURL(`${server.baseUrl}/`);
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(`${server.baseUrl}/p2p`);
     });
 
     test("an upload's ID with a code's shape between its dashes isn't a code: nothing opens, and no try is spent", async ({ page, server }) => {
@@ -290,6 +603,188 @@ test.describe('on the home page', () => {
             await page.keyboard.press('Enter');
             await expect.poll(() => page.evaluate(() => window.__said)).toContain('Opening the transfer…');
             await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+        });
+
+        /** What the line under the boxes says from here on, each change to it, as a screen reader would hear it. */
+        async function listen(page) {
+            await page.evaluate(() => {
+                window.__said = [];
+                const line = document.querySelector('#code-status');
+                new MutationObserver(() => window.__said.push(line.textContent)).observe(line, { subtree: true, childList: true, characterData: true });
+            });
+            return () => page.evaluate(() => window.__said.splice(0));
+        }
+
+        /** Another character of the same kind. */
+        const other = (ch) => (/[0-9]/.test(ch) ? String((Number(ch) + 1) % 10) : ch === 'K' ? 'M' : 'K');
+
+        /** The home page with a whole code in the boxes, which couldn't be opened. */
+        async function withFailedCode(page) {
+            await openHome(page);
+            const code = madeUpCode(page).replace('-', '');
+            await typeIntoCodeBoxes(page, code);
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+            return code;
+        }
+
+        test('a whole code that is changed waits for Enter, says so once, and is never sent half put right', async ({ page }) => {
+            const code = await withFailedCode(page);
+            // Nothing is left to pick after the eighth: it's the last box, with no caret outside it.
+            await looksLike(page, `${[...code.slice(0, 7)].join(' ')} [${code[7]}]`);
+            const said = await listen(page);
+            const fixed = code.slice(0, 1) + other(code[1]) + code.slice(2, 6) + other(code[6]) + code[7];
+            secretsOf(page).addCode(`${fixed.slice(0, 4)}-${fixed.slice(4)}`);
+            await clickBox(page, 1);
+            await page.keyboard.type(fixed[1]);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            await expect(page.locator('#code-hint')).toBeHidden();
+            await expect(page.locator('#codeInput')).not.toHaveAttribute('aria-invalid', 'true');
+            await clickBox(page, 6);
+            // The wrong kind of character changes nothing, and it still waits.
+            await page.keyboard.type('x');
+            await page.keyboard.type(fixed[6]);
+            await expectHolds(page, fixed);
+            expect(await said()).toEqual([PRESS_ENTER]);
+            await page.keyboard.press('Enter');
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+            expect(await said()).toEqual(['Opening the transfer…', 'Direct transfer is disabled on this server.']);
+        });
+
+        test('a whole code changed and changed back, or with a character deleted and typed again, waits for Enter too', async ({ page }) => {
+            const code = await withFailedCode(page);
+            const said = await listen(page);
+            await clickBox(page, 2);
+            await page.keyboard.type(other(code[2]));
+            await page.keyboard.press('ArrowLeft');
+            await page.keyboard.type(code[2]);
+            await expectHolds(page, code);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            expect(await said()).toEqual([PRESS_ENTER]);
+
+            await clickBox(page, 5);
+            await page.keyboard.press('Backspace');
+            // Not whole, there's nothing to confirm: the hint is back, and Enter does nothing.
+            await expect(page.locator('#code-status')).toHaveText('');
+            await expect(page.locator('#code-hint')).toBeVisible();
+            await page.keyboard.press('Enter');
+            await page.keyboard.type(code[5]);
+            await expectHolds(page, code);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            // A piece pasted over some of it waits as well.
+            await clickBox(page, 4);
+            await pasteInto(page.locator('#codeInput'), code.slice(4, 6));
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            expect(await said()).not.toContain('Opening the transfer…');
+        });
+
+        test('a code Undo brings back waits for Enter', async ({ page }) => {
+            const code = await withFailedCode(page);
+            const said = await listen(page);
+            await page.keyboard.press('ControlOrMeta+A');
+            await page.keyboard.press('Delete');
+            await expectHolds(page, '');
+            await page.keyboard.press('ControlOrMeta+Z');
+            // Whether a browser undoes this is its own affair: brought back as one would, it's the same.
+            await page.locator('#codeInput').evaluate((el, value) => {
+                el.value = value;
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
+            }, code);
+            await expectHolds(page, code);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            expect(await said()).not.toContain('Opening the transfer…');
+        });
+
+        test('a code half put right when the page was reloaded still waits for Enter', async ({ page }) => {
+            const code = await withFailedCode(page);
+            // Put back as a browser would: into the field, with no input event, in a page that never saw the whole code.
+            await page.reload();
+            await expect(page.locator('#securityText')).not.toHaveText(/checking/i);
+            await page.locator('#codeInput').evaluate((el, value) => {
+                // Firefox puts the whole code back by itself: emptied first, as if it hadn't.
+                el.value = '';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.value = value;
+                window.dispatchEvent(new PageTransitionEvent('pageshow'));
+            }, code.slice(0, 1) + code.slice(2));
+            await looksLike(page, [...code.slice(0, 1), ...code.slice(2, 4), '_', ...code.slice(4)].join(' '));
+            await expect(page.locator('#code-status')).toHaveText('');
+            // At the top, where a browser may leave it.
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await clickBox(page, 3);
+            await page.keyboard.type('K');
+            await expectHolds(page, code.slice(0, 1) + code.slice(2, 4) + 'K' + code.slice(4));
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+        });
+
+        test('a whole code already in the field as the page starts waits for Enter, and says so', async ({ page }) => {
+            const code = madeUpCode(page).replace('-', '');
+            // As a browser would put it back before the page's own script has run.
+            await page.addInitScript((value) => {
+                new MutationObserver((_, observer) => {
+                    const field = document.querySelector('#codeInput');
+                    if (!field) return;
+                    observer.disconnect();
+                    field.value = value;
+                }).observe(document, { subtree: true, childList: true });
+            }, code);
+            await openHome(page);
+            await expectHolds(page, code);
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            await page.locator('#codeInput').focus();
+            await page.keyboard.press('Enter');
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+        });
+
+        test("the line is still there when Back brings the page from the browser's cache", async ({ page }) => {
+            const code = await withFailedCode(page);
+            /** As a browser says it, with the page just as it was left. */
+            const comeBack = () => page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+            await clickBox(page, 2);
+            await page.keyboard.type(other(code[2]));
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            const said = await listen(page);
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            expect(await said()).toEqual([]);
+            // One that couldn't be opened waits for Enter as well.
+            await page.keyboard.press('Enter');
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText(PRESS_ENTER);
+            // One left part-way has nothing to say.
+            await page.keyboard.press('Backspace');
+            await comeBack();
+            await expect(page.locator('#code-status')).toHaveText('');
+        });
+
+        test('a code filled in by something that says so twice is sent once', async ({ page }) => {
+            await openHome(page);
+            const said = await listen(page);
+            await page.locator('#codeInput').evaluate((el, value) => {
+                for (let i = 0; i < 2; i++) {
+                    el.value = value;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }, madeUpCode(page).replace('-', ''));
+            await expect(page.locator('#code-status')).toHaveText('Direct transfer is disabled on this server.');
+            expect(await said()).toEqual(['Opening the transfer…', 'Direct transfer is disabled on this server.']);
+        });
+
+        test('a whole code pasted over another goes at once, and so does a new one typed after the boxes were emptied or all selected', async ({ page }) => {
+            await withFailedCode(page);
+            const said = await listen(page);
+            const sentOnce = async (what) => {
+                await expect(page.locator('#code-status'), what).toHaveText('Direct transfer is disabled on this server.');
+                await expect.poll(async () => (await said()).filter((text) => text === 'Opening the transfer…').length, what).toBe(1);
+            };
+            await clickBox(page, 3);
+            await pasteInto(page.locator('#codeInput'), madeUpCode(page));
+            await sentOnce('pasted');
+            for (const [what, keys] of [['emptied', ['ControlOrMeta+A', 'Backspace']], ['all selected', ['ControlOrMeta+A']]]) {
+                for (const key of keys) await page.keyboard.press(key);
+                await page.keyboard.type(madeUpCode(page));
+                await sentOnce(what);
+            }
         });
     });
 });

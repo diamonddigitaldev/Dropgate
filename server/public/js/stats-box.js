@@ -90,8 +90,9 @@ export function mountStatsBox() {
   const isUp = () => main.classList.contains('stats-up');
   /** The space over the page's content when it's centred, without the box: below 0 when it's taller than the screen. */
   const centred = () => {
-    const { paddingTop, paddingBottom } = getComputedStyle(document.body);
-    const room = document.body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom) - footer.offsetHeight;
+    const { paddingBottom } = getComputedStyle(document.body);
+    // From main's top: on the home page, the account button can be over it.
+    const room = document.body.clientHeight - main.offsetTop - parseFloat(paddingBottom) - footer.offsetHeight;
     // Held still, the box takes no room of its own.
     const height = container.offsetHeight - (isStill() ? 0 : box.offsetHeight);
     return (room - height) / 2;

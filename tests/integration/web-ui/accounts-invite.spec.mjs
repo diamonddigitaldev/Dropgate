@@ -64,6 +64,7 @@ test('an invite opens the invite view, which leaves the address bar at once, and
     await page.locator('#inviteAccept').click();
     const card = page.locator('#numberCard');
     await expect(card.getByRole('heading')).toHaveText('Your Account Number');
+    await expect(page.locator('#tagline')).toHaveText('Your account is ready.');
     await expect(card.locator('#numberAdmin')).toBeHidden();
     const box = card.getByRole('textbox', { name: 'Account number' });
     await expect(box).toHaveValue(NUMBER_SHOWN);
@@ -88,6 +89,7 @@ test('an invite opens the invite view, which leaves the address bar at once, and
     await card.getByRole('button', { name: 'Continue' }).click();
     await expect(page.locator('#panels')).toBeVisible();
     await expect(page.locator('#codeCard')).toBeVisible();
+    await expect(page.locator('#tagline')).toHaveText('Send files securely, or enter a sharing code to receive.');
     await expect(card).toBeHidden();
     await expect(page.locator('#accountBtn')).toBeFocused();
     await expect.poll(() => secretsInPage(page, secrets), { message: 'the page, once Continue' }).toEqual([]);
@@ -198,10 +200,12 @@ test('a used invite says so only after Accept, and a mistyped one without sendin
 
     await openInvite(page, baseURL, `/invite#${used}`);
     await expectInvited(page);
+    await expect(page.locator('#tagline')).toHaveText('This link is an invite.');
     await page.locator('#inviteAccept').click();
     const invalid = page.locator('#inviteInvalidCard');
     await expect(invalid.getByRole('heading')).toHaveText('Invite Invalid');
     await expect(invalid).toContainText('Ask for a new one.');
+    await expect(page.locator('#tagline')).toHaveText("This link can't be used.");
     await expect(page.locator('#inviteCard')).toBeHidden();
     await expect(invalid.getByRole('button', { name: 'Continue' })).toBeFocused();
     expect(redeemRequests(server), 'redeems').toHaveLength(before + 1);
@@ -221,6 +225,7 @@ test('Not Now goes home, signed out, with nothing sent', async ({ page, server, 
     await openInvite(page, baseURL, `/invite#${secret}`);
     await page.locator('#inviteNotNow').click();
     await expect(page.locator('#panels')).toBeVisible();
+    await expect(page.locator('#tagline')).toHaveText('Send files securely, or enter a sharing code to receive.');
     await expect(page.locator('#inviteCard')).toBeHidden();
     await expect(page.locator('#signInBtn')).toBeVisible();
     expect(redeemRequests(server), 'redeems').toEqual([]);

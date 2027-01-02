@@ -209,8 +209,20 @@ function setSelected(btnA, btnB, aSelected) {
 
 /** The card the page shows: 'main' | 'progress' | 'p2pwait' | 'share'. */
 let panelShown = 'main';
-/** Whether the invite view (account.js) or the Accounts view (accounts-view.js) has the cards hidden. */
-let away = false;
+/** The line under the page's name, for what the home page is doing. */
+let homeLine = els.tagline.textContent;
+/** The line of the view that has the cards hidden, the invite view (account.js) or the Accounts view (accounts-view.js), or null on the home page. */
+let awayLine = null;
+
+/** Sets the home page's line, which shows once no other view has the page. */
+function setLine(text) {
+  homeLine = text;
+  paintLine();
+}
+
+function paintLine() {
+  els.tagline.textContent = awayLine ?? homeLine;
+}
 
 function showPanels(which) {
   panelShown = which;
@@ -218,7 +230,7 @@ function showPanels(which) {
 }
 
 function paintPanels() {
-  const which = away ? null : panelShown;
+  const which = awayLine === null ? panelShown : null;
   setHidden(els.panels, which !== 'main');
   setHidden(els.progressCard, which !== 'progress');
   // How it ended has a card of its own, and the stats box goes back in from there.
@@ -226,16 +238,20 @@ function paintPanels() {
   else if (panelShown === 'share') statsBox.moveTo(els.shareCard);
   setHidden(els.p2pWaitCard, which !== 'p2pwait');
   setHidden(els.shareCard, which !== 'share');
-  setHidden(els.tagline, away);
+  paintLine();
   // Hide code card when not in main view
   setHidden(els.codeCard, which !== 'main');
 }
 
-/** The invite and Accounts views hide the page's cards, and leaving one shows them as they were. */
-function setAway(on) {
-  away = on;
+/**
+ * The invite and Accounts views hide the page's cards and put a line of their
+ * own under its name, and leaving one shows both as they were.
+ * @param {string | null} line - The view's line, or null to leave it.
+ */
+function setAway(line) {
+  awayLine = line;
   paintPanels();
-  statsBox.setAway(on);
+  statsBox.setAway(line !== null);
 }
 
 function updateFileUI() {
@@ -767,7 +783,7 @@ function resetToMain() {
   state.files = [];
   state.fileTooLargeForStandard = false;
   updateFileUI();
-  els.tagline.textContent = 'Send files securely, or enter a sharing code to receive.';
+  setLine('Send files securely, or enter a sharing code to receive.');
   showPanels('main');
   els.shareLink.value = '';
   els.p2pLink.value = '';
@@ -866,7 +882,7 @@ async function startStandardUpload() {
   if (state.info?.capabilities?.upload?.credentialRequired && !(await signInFirst('hosted.upload', els.startBtn))) return;
 
   const lifetimeMs = lifetimeMsFromUI();
-  els.tagline.textContent = 'Standard Upload';
+  setLine('Standard Upload');
 
   showProgress({ title: 'Uploading…', sub: 'Starting…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'cloud_upload', iconColor: 'text-primary' });
 
@@ -1195,7 +1211,7 @@ async function startP2PSendFlow() {
 
   const files = [...state.files];
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
-  els.tagline.textContent = 'Direct Transfer (P2P)';
+  setLine('Direct Transfer (P2P)');
   showProgress({ title: 'Starting Transfer…', sub: 'Opening the transfer…', percent: 0, doneBytes: 0, totalBytes: totalSize, icon: 'sync_alt', iconColor: 'text-primary' });
   hidePauseControls();
 
@@ -1387,7 +1403,7 @@ function wireUI() {
     onLink: (link) => void openShare(link, 'Opening the link…'),
   });
   // Back from the back-forward cache, the page it opened was left: the code can be used again.
-  window.addEventListener('pageshow', (event) => { if (event.persisted) codeEntry.setStatus(null); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) codeEntry.resume(); });
 
   // Escape closes the modal that's open, as Cancel. With no modal, it resets
   // the page, but never under an upload or a direct send, whose card (and,
