@@ -393,7 +393,10 @@ utilityProcess.fork = function (modulePath, forkArgs = [], options = {}) {
 // window says it's ready once it has loaded its settings and set up its
 // buttons. An upload ends in the transfer window (engine:finished), or, one a
 // window stopped before it started, in that window (upload:finished), or in
-// main itself (above).
+// main itself (above). A test can hold the files a code's sender offers on
+// their way to main, and what comes after them, while the promise in
+// globalThis.__dropgateOfferHold, if any, is pending: __dropgateOfferHeld is
+// true once there's an offer waiting.
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, listener) => handle(channel, async (event, ...args) => {
     measure(`page → main ${channel}`, args);
@@ -401,6 +404,15 @@ ipcMain.handle = (channel, listener) => handle(channel, async (event, ...args) =
     if (channel === 'upload:finished') record({ event: 'upload-finished', status: args[0]?.status, error: args[0]?.error });
     if (channel === 'engine:finished') {
         record({ event: downloadIds.has(args[0]) ? 'download-finished' : 'upload-finished', status: args[1]?.status, error: args[1]?.message });
+    }
+    const hold = globalThis.__dropgateOfferHold;
+    if (hold && channel === 'engine:answer' && args[1]?.files) {
+        globalThis.__dropgateOfferHeld = true;
+        await hold;
+    } else if (hold && channel === 'engine:finished') {
+        // In the order they came.
+        await hold;
+        await new Promise(setImmediate);
     }
     const reporting = channel === 'upload:finished' || channel === 'engine:finished';
     // The handler tells the main window as it runs, before its first await.

@@ -214,6 +214,10 @@ test('a pause says who made it and when it ends; past its limit, a send ends at 
     expect(soon.title).toBe('Transfer Ending Soon');
     expect(soon.body).toMatch(/^It ends at \d{1,2}[:.]\d{2}.* unless it's resumed\.$/);
     expect(soon.body).not.toMatch(/é|dropgate|127\.|server/i);
+    await nav(window, 'Download');
+    await clickNotification(app, 'Transfer Ending Soon');
+    await expect(window.locator('#upload-grid'), 'a click opens its view').toBeVisible();
+    await focus(app, false);
 
     await expect.poll(async () => (await transfersIn(window))[0].state, { message: 'its end, a minute on', timeout: 90_000 }).toBe('failed');
     expect(Date.now() - from, 'not before its limit').toBeGreaterThan(55_000);
@@ -380,6 +384,7 @@ test('closed while a send waits, the app waits in the tray and says what it does
     for (const { title, body } of notifications(app)) {
         for (const secret of [file.name, 'Still waiting', link, otherLink, new URL(link).host]) expect(`${title}\n${body}`).not.toContain(secret);
     }
+    expect(await app.exited(), 'with nothing left to stay for, the app quits').toBe(0);
 });
 
 test('files offered while the window is out of sight notify, and a click opens Download, where they are received', async ({ desktop, page }) => {

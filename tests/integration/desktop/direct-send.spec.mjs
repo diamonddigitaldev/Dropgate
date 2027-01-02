@@ -13,6 +13,7 @@
 import { randomInt } from 'node:crypto';
 import { ACCOUNTS_ON, newAccount } from '../helpers/accounts.mjs';
 import { enter, launchWith, signInDialog } from '../helpers/desktop-accounts.mjs';
+import { focus, notifications } from '../helpers/desktop-direct.mjs';
 import { cardButton, expect, openServers, serverRow, test, transfersIn, uploadCards, uploadsStarted } from '../helpers/desktop.mjs';
 import { madeUpFile, summary } from '../helpers/files.mjs';
 import { download, openDirectLink, openReceivePage, slowWrites, typeTheCode } from '../helpers/webui.mjs';
@@ -538,8 +539,13 @@ test.describe('on a server with accounts', () => {
         await expect(dialog).toContainText(`Sign in to ${new URL(desktop.serverUrl).host} to start your upload.`);
         await expect(status(card)).toHaveText('Waiting for Sign-In…');
         await expect(card.locator('.kit-card-actions button')).toHaveText(['Cancel']);
+        // Turned down with the window out of focus: the notification leaves out the server the card names.
+        const app = desktop.runs.at(-1);
+        await focus(app, false);
         await dialog.getByRole('button', { name: 'Cancel' }).click();
         await expect(status(card)).toHaveText(`${new URL(desktop.serverUrl).host} needs a sign-in.`);
+        await expect.poll(() => notifications(app)).toEqual([{ title: 'Transfer Failed', body: "You weren't signed in." }]);
+        await focus(app, true);
 
         await cardButton(card, 'Retry').click();
         await cardButton(card, 'Start Transfer').click();

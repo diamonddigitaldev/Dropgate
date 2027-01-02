@@ -5,13 +5,20 @@
 // saved and one left paused at quit, nothing anywhere in the profile holds a
 // file's name, path, folder or bytes, a link, a key, an upload's ID or a
 // manage token. What the person chose to save is the one exception: it's in
-// the folders they chose, outside the profile.
+// the folders they chose, outside the profile. Direct transfers are searched
+// for the same, with their codes and the other device's addresses, and so are
+// the notifications, the tray and the window's title.
 import fs from 'node:fs';
 import path from 'node:path';
-import { madeUpFile } from '../helpers/files.mjs';
+import {
+    addDownload, cardOf, closeWindow, connectByCode, focus, launched, notifications, offeredBy, pause, sendDirect, start, trayLine, until, windowTitle,
+} from '../helpers/desktop-direct.mjs';
+import { madeUpFile, sparseFile } from '../helpers/files.mjs';
 import { addLink, cardButton, downloadCards, expect, pickFolder, test, uploadCard, uploadCards } from '../helpers/desktop.mjs';
 import { trickle, uploadWithCore } from '../helpers/hosted.mjs';
 import { heldIn, secretHashedIn } from '../helpers/profile.mjs';
+import { UdpRelay, relayPageConnections, relayPeerConnections } from '../helpers/relay.mjs';
+import { download, openDirectLink, sendDirectFromHomePage, typeTheCode } from '../helpers/webui.mjs';
 
 // The app's own uploads end-to-end encrypted (to an https:// address, through the test's TLS proxy), and a
 // download that can be paused.
@@ -162,4 +169,108 @@ test('after uploads, a Delete, downloads saved and one paused at quit, nothing i
     for (const hash of hashes) expect(secretHashedIn(desktop.profile, hash), 'a manage token, in the profile').toEqual([]);
     // What the person chose to save is where they chose: the bundle, in its own folder.
     expect(listing(path.join(chosen, listing(chosen)[0]))).toEqual(bundle.map((file) => file.name).sort());
+});
+
+test.describe('direct transfers', () => {
+    // Over plain HTTP, as the app's page at the other end is.
+    test.use({ tlsProxy: false, localStun: true, serverHeld: true, serverEnv: { RATE_LIMIT_MAX_REQUESTS: '0' } });
+
+    test('sent, received, declined, failed and quit part-way, with the log kept on disk: nothing in the log, the profile, a notification, the tray or the title holds a name, path, bytes, code, link or the other device\'s address', async ({ desktop, server, page, otherContext }) => {
+        test.setTimeout(180_000);
+        const relay = new UdpRelay();
+        const big = sparseFile('Kept quit part-way é.bin', 1_500_000_000);
+        try {
+            // Every address the app is given for the other device is one of the relay's, whose ports are nobody else's.
+            await relayPeerConnections(otherContext, relay);
+            const { app, window } = await launched(desktop);
+            await relayPageConnections(await app.transferWindow(), relay);
+            const privacy = await openSettings(window, 'Privacy');
+            await privacy.getByRole('switch', { name: 'Keep log on disk for troubleshooting' }).click();
+            const log = path.join(desktop.profile, 'debug.log');
+            await expect.poll(() => fs.existsSync(log), { message: 'whether debug.log was written' }).toBe(true);
+            await focus(app, false);
+            const titles = new Set();
+            const look = async () => { titles.add(await windowTitle(app, window)); };
+
+            const files = ['sent', 'by a link', 'by a code', 'declined', 'failed'].map((what, i) => madeUpFile(`Kept ${what} é.bin`, 200_000 + i, 230 + i));
+            const [sentFile, linkFile, codeFile, declinedFile, failedFile] = files;
+            desktop.secrets.addFiles([...files, { name: 'Kept quit part-way é.bin' }]);
+            const links = [];
+            const codes = [];
+            const note = ({ link, code }) => {
+                links.push(link);
+                if (code) codes.push(code);
+                return link;
+            };
+            const other = await otherContext.newPage();
+
+            // Sent, after someone typed a code that isn't its own.
+            const sent = await sendDirect(desktop, window, [desktop.addFile(sentFile)]);
+            note(sent);
+            const wrong = `${sent.code.slice(0, 5)}${String((Number(sent.code.slice(5)) + 1) % 10_000).padStart(4, '0')}`;
+            await typeTheCode(other, server.baseUrl, wrong);
+            await expect.poll(async () => (await cardOf(window, sent.id)).share?.code ?? sent.code, { message: 'a new code, the last one spent', timeout: 30_000 }).not.toBe(sent.code);
+            codes.push((await cardOf(window, sent.id)).share.code);
+            desktop.secrets.addCode(codes.at(-1));
+            await openDirectLink(other, sent.link);
+            await look();
+            await download(other, other.locator('#download-button'));
+            await until(window, sent.id, 'done');
+
+            // Received by a link, and by a code; declined; and failed, as its sender went before it was accepted.
+            const received = await offeredBy(window, note(await sendDirectFromHomePage(other, [linkFile])));
+            await start(window, received);
+            await until(window, received, 'done');
+            const byCode = await sendDirectFromHomePage(other, [codeFile]);
+            note(byCode);
+            const { id: coded } = await connectByCode(window, byCode.code);
+            await start(window, coded);
+            await until(window, coded, 'done');
+            const declined = await offeredBy(window, note(await sendDirectFromHomePage(other, [declinedFile])));
+            await window.evaluate((id) => window.electronAPI.declineTransfer(id), declined);
+            await until(window, declined, 'cancelled');
+            const gone = await sendDirectFromHomePage(other, [failedFile]);
+            note(gone);
+            await other.close();
+            const failed = await addDownload(window, gone.link);
+            await until(window, failed, 'failed', 60_000);
+
+            // And one on its way, paused in the tray, as the app quits.
+            const last = await otherContext.newPage();
+            const quitting = await offeredBy(window, note(await sendDirectFromHomePage(last, [big.path])));
+            await start(window, quitting);
+            await expect.poll(async () => (await cardOf(window, quitting)).status, { timeout: 30_000 }).toBe('transferring');
+            await look();
+            await pause(window, quitting);
+            await until(window, quitting, 'paused');
+            await look();
+            await closeWindow(app, window);
+            await expect.poll(() => trayLine(app)).toBe('1 Paused');
+            const logged = () => (fs.readFileSync(log, 'utf8').match(/Direct (upload|download) finished: \w+/g) ?? []);
+            await expect.poll(logged, { message: 'each, in the log' }).toEqual([
+                'Direct upload finished: success', 'Direct download finished: success', 'Direct download finished: success', 'Direct download finished: cancelled', 'Direct download finished: error',
+            ]);
+            await app.quit();
+
+            expect(relay.fronts.length, "the other device's addresses").toBeGreaterThan(0);
+            expect(relay.stats.forwarded, 'packets through them').toBeGreaterThan(0);
+            const addresses = [...new Set(relay.fronts.flatMap(({ address, port }) => [`${address}:${port}`, `${address} ${port}`, ...(/^127\.|^::1$/.test(address) ? [] : [address])]))];
+            const names = [...files.map(({ name }) => name), 'Kept quit part-way é.bin'];
+            const places = [desktop.folder, path.basename(desktop.folder), big.dir, desktop.downloads, partialsOf(desktop)];
+            const secrets = [...names, ...places, ...codes, ...codes.map((code) => code.replace('-', '')), ...links.flatMap((link) => [link, new URL(link).hash.slice(1)]), ...addresses];
+            // The log is in the profile, and searched with it.
+            expect(heldIn(desktop.profile, { texts: secrets, bytes: files.map(({ buffer }) => buffer) }), 'what the profile holds').toEqual([]);
+
+            const trays = app.eventsOf('tray').map(({ tooltip, labels }) => [tooltip, ...labels].join('\n'));
+            const told = notifications(app).map(({ title, body }) => `${title}\n${body}`);
+            expect(trays.length, 'what the tray said').toBeGreaterThan(0);
+            expect(told.length, 'what the notifications said').toBeGreaterThanOrEqual(5);
+            expect([...titles].join('\n'), 'the titles').toMatch(/Receiving|Paused/);
+            const shown = [...trays, ...told, ...titles].join('\n').toLowerCase();
+            for (const secret of [...secrets, new URL(server.baseUrl).host]) expect(shown, `what was shown, for ${secret}`).not.toContain(secret.toLowerCase());
+        } finally {
+            big.remove();
+            await relay.close();
+        }
+    });
 });
