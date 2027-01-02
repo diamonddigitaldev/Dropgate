@@ -342,9 +342,23 @@ test.describe('on the home page', () => {
         }, value);
         await undo('KPR4');
         await looksLike(page, 'K _ P [R] 4 _ _ _');
+        // Several at once: what's typed next carries on after them.
+        await page.keyboard.press('ControlOrMeta+A');
+        await page.keyboard.press('Delete');
+        await looksLike(page, '(_) _ _ _ _ _ _ _');
+        await undo('KPR4');
+        await looksLike(page, 'K _ P R 4 (_) _ _');
+        // And in the middle: the box after them.
+        await clickBox(page, 0);
+        await page.keyboard.press('Shift+ArrowRight');
+        await looksLike(page, '<K> _ <P> R 4 _ _ _');
+        await page.keyboard.press('Delete');
+        await looksLike(page, '(_) _ _ R 4 _ _ _');
+        await undo('KPR4');
+        await looksLike(page, 'K _ P [R] 4 _ _ _');
         // One it has never held: letters in the first four, digits in the last.
         await undo('KM48');
-        await looksLike(page, 'K [M] _ _ 4 8 _ _');
+        await looksLike(page, 'K M _ _ 4 8 (_) _');
     });
 
     test("a phone keyboard's composed character goes in the picked box, as a typed one does", async ({ page, browserName }) => {

@@ -333,8 +333,10 @@ export function mountCodeInput(root, { onGo, onLink }) {
     if (type.startsWith('history') && PARTLY.test(compact)) {
       hadWhole = everWhole;
       const next = [...(laid.get(compact) ?? laidOut(compact))];
-      const changed = next.findIndex((ch, i) => ch !== was.cells[i]);
-      setCells(next, changed === -1 ? LENGTH : changed);
+      // To the box that changed, or the one after them if several characters came back.
+      const changed = next.map((_, i) => i).filter((i) => next[i] !== was.cells[i]);
+      const back = changed.filter((i) => next[i]);
+      setCells(next, back.length > 1 ? back.at(-1) + 1 : changed[0] ?? LENGTH);
       return;
     }
     // Some of it went, whatever a keyboard calls that: its boxes are left empty.
