@@ -25,7 +25,7 @@ export class Secrets {
     names = new Set();
     /** Names of files uploaded without encryption, which the server stores. */
     storedNames = new Set();
-    /** Keys from links, as they appear after the #, by the link's path. */
+    /** Keys from links, as they appear after the #, each with its link's path: direct links all share one. */
     keys = new Map();
     /** Every WebSocket message a page sent, as { url, payload }. */
     messagesSent = [];
@@ -44,7 +44,7 @@ export class Secrets {
     /** Note the key in a share link's fragment, if it has one. */
     addLink(link) {
         const url = new URL(link);
-        if (url.hash.length > 1) this.keys.set(url.pathname, url.hash.slice(1));
+        if (url.hash.length > 1) this.keys.set(url.hash.slice(1), url.pathname);
     }
 
     /** Direct transfer codes, such as ABCD-1234, that only the two browsers may hold. */
@@ -198,7 +198,7 @@ function lookFor(secrets) {
             forms: [...new Set(forms.flatMap((f) => [f, f.toLowerCase()]))].flatMap(spellings).map((s) => Buffer.from(s)),
         });
     }
-    for (const [path, key] of secrets.keys) {
+    for (const [key, path] of secrets.keys) {
         const raw = Buffer.from(key, 'base64');
         wanted.push({
             what: `the key from the link to ${path}`,

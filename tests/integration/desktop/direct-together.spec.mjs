@@ -202,13 +202,20 @@ test.describe('with the connection cut', () => {
         return { app, window };
     }
 
-    /** Cut it until the app has noticed, then bring it back. */
-    async function outage(window, id) {
-        relay.drop(true);
-        await expect.poll(async () => (await cardOf(window, id)).status, { message: 'the cut noticed', timeout: 40_000 }).toBe('reconnecting');
-        relay.drop(false);
-        await expect.poll(async () => (await cardOf(window, id)).status, { message: 'it is back', timeout: 60_000 }).not.toBe('reconnecting');
-    }
+    /** Hold a context's pages on the write that makes a file whole, until `__lastWriteGo()`. */
+    const holdLastWrite = (context, size) => context.addInitScript((whole) => {
+        const write = WritableStreamDefaultWriter.prototype.write;
+        const go = new Promise((resolve) => { window.__lastWriteGo = resolve; });
+        let written = 0;
+        WritableStreamDefaultWriter.prototype.write = async function held(chunk) {
+            written += chunk?.byteLength ?? 0;
+            if (written >= whole) {
+                window.__lastWriteHeld = true;
+                await go;
+            }
+            return write.call(this, chunk);
+        };
+    }, size);
 
     test('while paused, it is paused still once back, and carries on when resumed', async ({ desktop, otherContext }) => {
         test.setTimeout(180_000);
@@ -252,15 +259,17 @@ test.describe('with the connection cut', () => {
         test.setTimeout(150_000);
         const { window } = await throughRelay(desktop, otherContext);
         const file = madeUpFile('Cut at the end é.bin', 16 * MiB, 632);
+        await holdLastWrite(otherContext, file.buffer.length);
         desktop.secrets.addFiles([file]);
         const sent = await sendDirect(desktop, window, [desktop.addFile(file)]);
         const receiver = await otherContext.newPage();
         const got = await takenBy(receiver, sent.link);
-        await window.waitForFunction(async (id) => {
-            const card = (await window.electronAPI.listTransfers()).find((one) => one.id === id);
-            return card.percent >= 90 || card.status === 'finalising';
-        }, sent.id, { polling: 20, timeout: 60_000 });
-        await outage(window, sent.id);
+        // Everything has come, and the last of it isn't saved yet, so the recipient can't have said it's whole.
+        await receiver.waitForFunction(() => window.__lastWriteHeld, null, { timeout: 60_000 });
+        relay.drop(true);
+        await expect.poll(async () => (await cardOf(window, sent.id)).status, { message: 'the cut noticed', timeout: 40_000 }).toBe('reconnecting');
+        await receiver.evaluate(() => window.__lastWriteGo());
+        relay.drop(false);
         await until(window, sent.id, 'done', 60_000);
         expect(summary(await got())).toEqual(summary(file.buffer));
         await expect(receiver.locator('#title')).toHaveText(/complete|finished|success/i);
@@ -301,7 +310,9 @@ async function atEveryStep(desktop, window, context, { sends, received }) {
 
 /** A sender whose recipient left before accepting anything: its link still works, so it waits for someone again, and its room is its own until it's closed. */
 async function waitsAgain(page) {
+    // The card is there once someone connects too, with the code hidden.
     await expect(page.locator('#p2pWaitCard')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('#p2pCode')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('#p2pCode')).toHaveText(/^[A-HJ-NP-Z]{4}-\d{4}$/, { timeout: 15_000 });
 }
 
@@ -352,7 +363,10 @@ test('quit with a transfer at each step, every other device is told, and nothing
     const { app, window } = await launched(desktop);
     const files = bigFiles(desktop);
     try {
+        // Looked at while files are offered, which would notify, and not as it quits.
+        await focus(app, true);
         const steps = await atEveryStep(desktop, window, otherContext, files);
+        await focus(app, false);
         await app.quit();
         for (const [step, { page, other }] of Object.entries(steps)) {
             const gone = other === 'recipient' ? 'sender' : 'recipient';
