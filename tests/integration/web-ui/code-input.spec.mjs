@@ -324,7 +324,7 @@ test.describe('on the home page', () => {
         await looksLike(page, 'X (_) _ _ _ _ _ _');
     });
 
-    test('Undo puts a character back in the box it was in', async ({ page }) => {
+    test('Undo puts a character back in the box it was in, and picks it', async ({ page }) => {
         await openHome(page);
         const field = page.locator('#codeInput');
         await field.click();
@@ -341,10 +341,10 @@ test.describe('on the home page', () => {
             el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
         }, value);
         await undo('KPR4');
-        await looksLike(page, 'K _ P R 4 (_) _ _');
+        await looksLike(page, 'K _ P [R] 4 _ _ _');
         // One it has never held: letters in the first four, digits in the last.
         await undo('KM48');
-        await looksLike(page, 'K M _ _ 4 8 (_) _');
+        await looksLike(page, 'K [M] _ _ 4 8 _ _');
     });
 
     test("a phone keyboard's composed character goes in the picked box, as a typed one does", async ({ page, browserName }) => {

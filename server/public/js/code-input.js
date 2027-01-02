@@ -332,7 +332,9 @@ export function mountCodeInput(root, { onGo, onLink }) {
     // Undo and Redo may bring back a code that was sent, or one only half put right.
     if (type.startsWith('history') && PARTLY.test(compact)) {
       hadWhole = everWhole;
-      setCells([...(laid.get(compact) ?? laidOut(compact))], LENGTH);
+      const next = [...(laid.get(compact) ?? laidOut(compact))];
+      const changed = next.findIndex((ch, i) => ch !== was.cells[i]);
+      setCells(next, changed === -1 ? LENGTH : changed);
       return;
     }
     // Some of it went, whatever a keyboard calls that: its boxes are left empty.
