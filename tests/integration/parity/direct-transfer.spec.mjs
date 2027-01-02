@@ -22,6 +22,7 @@
 //
 // If the peers never connect, or the transfer fails after they do, the failure
 // says what each page saw.
+import net from 'node:net';
 import os from 'node:os';
 import { holdsPlaintext, madeUpFile, readZip, summary } from '../helpers/files.mjs';
 import { expect, savedName, test } from '../helpers/test.mjs';
@@ -57,6 +58,9 @@ async function recordBoth(browserName, ...contexts) {
     for (const context of contexts) await recordPeerConnections(context, { dropMdnsNames: hidesAddresses(browserName) });
 }
 
+/** An address as Node writes it. Chromium shortens a single zero group of an IPv6 one to "::", and Node doesn't. */
+const asNode = (address) => (net.isIPv6(address ?? '') ? new net.SocketAddress({ address, family: 'ipv6' }).address : address);
+
 const isMdnsName = (address) => /\.local\.?$/i.test(address ?? '');
 
 /**
@@ -69,7 +73,7 @@ const isMdnsName = (address) => /\.local\.?$/i.test(address ?? '');
  * candidates only.
  */
 async function expectOnlyLocalCandidates(stun, browserName, ...pages) {
-    const ownAddresses = Object.values(os.networkInterfaces()).flat().map((i) => i?.address);
+    const ownAddresses = Object.values(os.networkInterfaces()).flat().map((i) => asNode(i?.address));
     for (const page of pages) {
         const started = await peerConnections(page);
         const where = new URL(page.url()).pathname;
@@ -84,7 +88,7 @@ async function expectOnlyLocalCandidates(stun, browserName, ...pages) {
                     continue;
                 }
                 const at = `a ${c.type} candidate a peer connection on ${where} found, at ${c.address}, is one of this machine's addresses`;
-                expect(ownAddresses.includes(c.address), at).toBe(true);
+                expect(ownAddresses.includes(asNode(c.address)), at).toBe(true);
             }
             for (const c of pc.remoteCandidates) {
                 if (!isMdnsName(c.address)) continue;
