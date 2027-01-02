@@ -74,6 +74,8 @@
                 <button type="button" class="btn btn-sm btn-outline-danger" id="entry-cancel" hidden>Cancel</button>
             </div>
             <div id="entry-status" class="entry-status" role="status"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span class="entry-status-text"></span></div>
+            <!-- Where an adapter chosen in Settings > Network is why a code can't connect: outside the line above, which is read out as it changes. -->
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="entry-network" hidden>Network Settings</button>
         </div>
         <div id="download-bulk"></div>
         <div id="download-area" class="upload-area">
@@ -114,11 +116,18 @@
         </div>
         <div id="at-once-field"></div>
         <p class="form-text">Each server has its own file lifetime and max downloads, in Servers.</p>
+        <!-- Direct transfers' two limits (direct-limits.js), which a send's Advanced Options can change for itself. -->
+        <section class="card update-card">
+            <div class="card-body">
+                <h3 class="update-card-title">Direct Transfers</h3>
+                <div id="direct-limits" class="direct-limits"></div>
+            </div>
+        </section>
     </div>
 
     <!-- Settings > Privacy, moved into its tab by renderer.js: the kit's keepLogOnDisk, off by default,
-         as the kit's switch (kit.ui.switchField()), whose help line says what each state does. -->
-    <div id="privacy-settings"></div>
+         and whether direct transfers ask a STUN server, each the kit's switch (kit.ui.switchField()), whose help line says what each state does. -->
+    <div id="privacy-settings" class="d-flex flex-column gap-3"></div>
 
     <!-- Settings > Network, moved into its tab by renderer.js: the Update tab's cards, filling the pane.
          Connection is the health and the External IPs, as main last said. Network interface is the adapter

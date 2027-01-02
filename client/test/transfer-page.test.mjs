@@ -188,3 +188,40 @@ test('quitting tells a direct transfer\'s other device the app closed, whatever 
     await new Promise((resolve) => { setTimeout(resolve, 100); });
     assert.equal(page.told.at(-1)[0], 'answer', 'answered once each has ended');
 });
+
+test('a direct transfer whose pause limit is near says so once, whoever holds it, and not again while it reconnects held', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const page = await transferPage();
+    const id = randomUUID();
+    page.send('DirectSend', { id, server: SERVER, direct: {}, files: FILES });
+    await settled();
+    const op = page.operations.at(-1);
+    const minutes = (n) => n * 60_000;
+    const told = () => page.all('pauseEnding');
+    const deadline = Date.now() + minutes(30);
+    op.publish({ status: 'paused', pausedBy: 'peer', canPause: false, deadline });
+    t.mock.timers.tick(minutes(25) - 1);
+    assert.deepEqual(told(), [], 'before its last 5 minutes');
+    t.mock.timers.tick(1);
+    assert.deepEqual(told(), [[id, deadline]]);
+    // The connection drops and comes back, still held: the same pause, told of already.
+    op.publish({ status: 'reconnecting', pausedBy: 'peer', deadline: Date.now() + minutes(1) });
+    op.publish({ status: 'paused', pausedBy: 'peer', deadline });
+    t.mock.timers.tick(minutes(1));
+    assert.equal(told().length, 1);
+
+    // Resumed in time, the next pause is its own, and one called off says nothing.
+    op.publish({ status: 'transferring', pausedBy: null, deadline: null });
+    op.publish({ status: 'paused', pausedBy: 'self', deadline: Date.now() + minutes(30) });
+    op.publish({ status: 'transferring', pausedBy: null, deadline: null });
+    t.mock.timers.tick(minutes(60));
+    assert.equal(told().length, 1);
+    // No limit, no warning; a limit shorter than the 5 minutes is told of at once.
+    op.publish({ status: 'paused', pausedBy: 'self', deadline: null });
+    t.mock.timers.tick(minutes(600));
+    assert.equal(told().length, 1);
+    op.publish({ status: 'transferring', pausedBy: null, deadline: null });
+    op.publish({ status: 'paused', pausedBy: 'self', deadline: Date.now() + minutes(1) });
+    t.mock.timers.tick(0);
+    assert.equal(told().length, 2);
+});

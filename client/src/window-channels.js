@@ -6,6 +6,7 @@ const {
     accountToChange, accountToRemove, codeToConnect, defaultFolderOf, downloadLink, downloadOptionsOf, failureOf, filesToAdd, handleOf, interfaceOf, inviteToMake, inviteToWithdraw, isId, linkOf, newUpload,
     nothingWith, offerOf, optionsOf, pathList, redeemRequest, saveToOf, savedServerOf, serverAddress, serverMoveOf, serverOptionsOf, serverToAdd, shownCodeOf, signInRequest, numberOf, transfersOf, uploadOf, uploadsToStart, watchingOf,
 } = require('./core/payloads');
+const { limits } = require('./core/direct-settings');
 const { NEW_SERVER, canTake, encryptsBy, hostOf, modeInstead, neverEncrypts, plainHttpOf, serverOf, uploadServerOf } = require('./core/servers');
 const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
 
@@ -427,8 +428,8 @@ function answerWindowChannels(main) {
     });
 
     // Advanced Options (and Bulk Edit, one call each) on a transfer of this
-    // window's waiting: an upload's lifetime, download limit, Allow Fallback, mode
-    // and the files it keeps (a share's, or one being asked about, is the
+    // window's waiting: an upload's lifetime, download limit, Allow Fallback, mode,
+    // a direct one's two limits, and the files it keeps (a share's, or one being asked about, is the
     // share's own, or the fallback's), or its
     // "To" (and the bulk bar's "Upload all to"): a saved server, by its ID,
     // whose settings for new uploads it takes; a download's files it saves and
@@ -473,6 +474,9 @@ function answerWindowChannels(main) {
     // upload waits as queued.
     kit.ipc.handle(IPC.TRANSFER_PAUSE, (_event, request) => main.pause(uploadOf(request, has)));
     kit.ipc.handle(IPC.TRANSFER_RESUME, (_event, request) => main.resume(uploadOf(request, has)));
+
+    // What a direct transfer's two limits may be, for the window's fields.
+    kit.ipc.handle(IPC.DIRECT_LIMITS, () => limits());
 
     // Cancel, from any window: an upload may run for Share with Dropgate while the
     // person clicks Cancel in the main window. A share waiting on its question is

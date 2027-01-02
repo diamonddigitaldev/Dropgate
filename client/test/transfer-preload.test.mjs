@@ -142,14 +142,16 @@ test('the window runs no core and makes no request: core, and every server check
     const links = readSource('links.js');
     const direct = readSource('direct-send.js');
     const receive = readSource('direct-receive.js');
+    const limits = readSource('direct-limits.js');
     const entry = readSource('download-entry.js');
     const names = readSource('server-names.js');
     const importsOf = (source) => source.match(/^\s*import\b.*$/gm)?.map((line) => line.match(/from '(.+)';$/)?.[1]);
-    assert.deepEqual(importsOf(renderer), ['./direct-receive.js', './direct-send.js', './download-entry.js', './links.js', './server-names.js'], 'renderer.js imports only a direct transfer\'s cards, Download\'s box, the link boxes and how servers are named');
+    assert.deepEqual(importsOf(renderer), ['./direct-limits.js', './direct-receive.js', './direct-send.js', './download-entry.js', './links.js', './server-names.js'], 'renderer.js imports only a direct transfer\'s limits and cards, Download\'s box, the link boxes and how servers are named');
     assert.deepEqual(importsOf(receive), ['./direct-send.js'], 'direct-receive.js imports only the words it shares with a send');
-    assert.doesNotMatch(renderer + direct + receive + entry + links + names, /\bimport\(/);
-    for (const [name, source] of Object.entries({ 'links.js': links, 'direct-send.js': direct, 'download-entry.js': entry, 'server-names.js': names })) assert.doesNotMatch(source, /^\s*import\b/m, `${name} imports nothing`);
-    assert.doesNotMatch(renderer + direct + receive + entry + links + names + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+    assert.deepEqual(importsOf(entry), ['./direct-send.js'], 'download-entry.js imports only why a direct transfer is refused');
+    assert.doesNotMatch(renderer + direct + limits + receive + entry + links + names, /\bimport\(/);
+    for (const [name, source] of Object.entries({ 'links.js': links, 'direct-limits.js': limits, 'direct-send.js': direct, 'server-names.js': names })) assert.doesNotMatch(source, /^\s*import\b/m, `${name} imports nothing`);
+    assert.doesNotMatch(renderer + direct + limits + receive + entry + links + names + index, /dropgate-core|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
     assert.doesNotMatch(main, /\bnet\.(?:request|fetch)\(|require\('(?:node:)?https?'\)/, 'main asks no server anything (the kit\'s updater is the kit\'s)');
 });
 

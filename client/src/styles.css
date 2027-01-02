@@ -267,6 +267,22 @@ textarea,
     color: var(--bs-secondary-color);
 }
 
+/* Why a direct transfer was refused, in full, as a status line has room for only half of it. */
+.refused-note {
+    font-size: 0.8rem;
+    color: var(--bs-form-invalid-color);
+}
+
+/* The button under Download's box, where the reason is a setting. */
+#entry-network {
+    margin-top: 0.35rem;
+}
+
+#download-view.is-empty #entry-network {
+    align-self: center;
+    margin-top: 0;
+}
+
 /* The files a direct transfer's sender offers, on its card. */
 .offer-files {
     margin: 0;
@@ -503,6 +519,21 @@ textarea,
 /* What only an upload to a server has, laid out as if each part were the dialog's own. */
 .options-hosted:not([hidden]) {
     display: contents;
+}
+
+/* Direct transfers' two limits, in Settings and in a send's options. */
+.direct-limits {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.direct-limits[hidden] {
+    display: none;
+}
+
+.direct-limits .limit-group {
+    width: min(100%, 20rem);
 }
 
 /* What it's for: the kind's glyph, then the name, cut off with an ellipsis. */

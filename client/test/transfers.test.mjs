@@ -42,7 +42,7 @@ test('three run at once; the rest wait as queued, and start in the order added a
     const ids = startMany(5);
     assert.deepEqual(states(ids), ['running', 'running', 'running', 'queued', 'queued']);
     assert.deepEqual(started, ids.slice(0, 3));
-    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 2, sharing: 0, downloading: 0 });
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 2, sharing: 0, downloading: 0, sending: 0, receiving: 0 });
 
     transfers.ended(ids[1], DONE);
     assert.deepEqual(states(ids), ['running', 'done', 'running', 'running', 'queued']);
@@ -147,7 +147,7 @@ test('an ended one stays, with its link or its reason, until it\'s removed; a fa
     assert.equal(transfers.get(ids[1]).message, 'The server closed the connection.');
     assert.equal(transfers.ended(ids[0], { status: 'cancelled' }), null, 'it ends once');
     assert.equal(transfers.busy(), true, 'one still runs');
-    assert.deepEqual(transfers.counts(), { running: 1, paused: 0, queued: 0, sharing: 0, downloading: 0 }, 'ended ones are counted nowhere');
+    assert.deepEqual(transfers.counts(), { running: 1, paused: 0, queued: 0, sharing: 0, downloading: 0, sending: 0, receiving: 0 }, 'ended ones are counted nowhere');
     assert.equal(transfers.withdraw(ids[3]), null, 'an ended one isn\'t taken back, it\'s removed');
 
     // Remove takes waiting and ended ones; one going stays.
@@ -201,7 +201,7 @@ test('the window is sent a transfer\'s names and sizes and how it\'s going, neve
         id, kind: 'upload', state: 'running', files: [{ name: 'plans.bin', size: 1 }], status: 'uploading',
         step: RUNNING.text, phase: 'chunk', percent: 10, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false, server: null,
-        movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, share: null, signingIn: false,
+        movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, limits: {}, share: null, signingIn: false,
     });
     assert.doesNotMatch(JSON.stringify(drawn), /secret/);
 });
@@ -395,7 +395,7 @@ test('a download reads its list of files, then waits; Save to changes until it s
     // Two uploads run; the download takes the third place, and counts as one downloading.
     startMany(2);
     transfers.start(card.id, SERVER);
-    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 0, sharing: 0, downloading: 1 });
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 0, sharing: 0, downloading: 1, sending: 0, receiving: 0 });
     assert.equal(started.at(-1), card.id);
     transfers.saveTo([card.id], { folder: 'default', label: 'Downloads' });
     assert.deepEqual(view(card).saveTo, { folder: 'a-folder-id', label: 'Projects' }, 'started: its folder stays');
@@ -480,11 +480,11 @@ test('a direct send waits in no place and isn\'t queued; accepted, it runs with 
         transfers.updated(id, directStatus(status));
         assert.equal(transfers.get(id).state, 'sharing', status);
     }
-    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 1, sharing: 1, downloading: 0 });
+    assert.deepEqual(transfers.counts(), { running: 3, paused: 0, queued: 1, sharing: 1, downloading: 0, sending: 0, receiving: 0 });
     assert.equal(transfers.busy(), true);
 
     transfers.updated(id, directStatus('transferring'));
-    assert.deepEqual(transfers.counts(), { running: 4, paused: 0, queued: 1, sharing: 0, downloading: 0 });
+    assert.deepEqual(transfers.counts(), { running: 4, paused: 0, queued: 1, sharing: 0, downloading: 0, sending: 1, receiving: 0 });
     transfers.ended(hosted[0], DONE);
     assert.deepEqual(states(hosted), ['done', 'running', 'running', 'queued'], 'its place counts: three still run');
     transfers.ended(hosted[1], DONE);
@@ -573,7 +573,7 @@ test('a direct download connects, is offered its files, and runs once they are a
     assert.equal(transfers.accept(id).id, id);
     // Its last word as an offer comes after.
     transfers.updated(id, directStatus('offered'));
-    assert.deepEqual([transfers.get(id).state, transfers.counts().running, transfers.counts().downloading], ['running', 4, 1]);
+    assert.deepEqual([transfers.get(id).state, transfers.counts().running, transfers.counts().downloading, transfers.counts().receiving], ['running', 4, 0, 1]);
     assert.equal(transfers.choose(id, { asZip: false }), null);
     transfers.ended(id, { status: 'error', error: 'The connection was lost.' });
     assert.equal(transfers.retry(id, 1), null, 'the link is spent');

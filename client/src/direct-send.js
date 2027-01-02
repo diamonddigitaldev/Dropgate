@@ -29,6 +29,12 @@ const NO_CODE = 'No code is free yet. Share the link, or wait for a code.';
 /** How long there's no code before the card says so: every try leaves a moment without one. */
 const NO_CODE_AFTER_MS = 2_000;
 
+/** The code a direct transfer is refused with while a network adapter is chosen: constants.js' DIRECT_NEEDS_ANY_INTERFACE. */
+export const NEEDS_ANY_INTERFACE = 'DIRECT_NEEDS_ANY_INTERFACE';
+
+/** Whether it was refused for that. What its card says then is too long for a status line, so it's a row of its own, and a button goes to the setting. */
+export const refusedForAdapter = (view) => view.state === 'failed' && view.code === NEEDS_ANY_INTERFACE;
+
 /** Whether this device holds the pause. */
 export const heldHere = (view) => ['self', 'both'].includes(view.pausedBy);
 

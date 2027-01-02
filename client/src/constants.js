@@ -53,6 +53,7 @@ const IPC = Object.freeze({
     FOLDER_SET_DEFAULT: 'folder:set-default',   // ({ folder }) Settings > Transfers' Browse (a folder from folder:choose) or Reset (null: the system's) -> folder:default's answer
     TRANSFER_PAUSE: 'transfer:pause',           // ({ id }) -> { message? }, core's reason when it couldn't
     TRANSFER_RESUME: 'transfer:resume',         // ({ id }) -> { message? }
+    DIRECT_LIMITS: 'direct:limits',             // () -> { pauseLimitMs, reconnectMs }, each { min, max } in ms: what core lets direct transfers' two limits be
     TRANSFER_CANCEL: 'transfer:cancel',         // ({ id }) a running upload, or one waiting: a share's question declined
     TRANSFER_BUSY: 'transfer:busy',             // () -> whether any transfer runs, is paused or is queued (or a share is under way), for Restart Now
     TRANSFERS_LIST: 'transfers:list',           // () -> every transfer in main's registry, as transfer:changed draws it, as the page sets itself up
@@ -79,6 +80,7 @@ const IPC = Object.freeze({
     ACCOUNTS_CHANGE: 'accounts:change',         // ({ id, account, changes: { name?, role?, disabled? } }) -> { account }, as it is now
     ACCOUNTS_REMOVE: 'accounts:remove',         // ({ id, account, you }) removed; you: the one signed in here, which is signed out
     // Main to page.
+    VIEW_SHOW: 'view:open',                     // push: 'upload' | 'download', the view a notification just clicked is about
     FILE_OPENED: 'file:opened',                 // push: { handle, name, size }, a file picked with Open File
     FILE_OPEN_ERROR: 'file:open-error',         // push: the message, when the file picked can't be read
     TRANSFER_ASK_INSECURE: 'transfer:ask-insecure', // push: { id, host }, a share to a server with no end-to-end encryption: the Upload Security Warning, answered with transfer:start or transfer:cancel
@@ -94,7 +96,7 @@ const IPC = Object.freeze({
 
 /** The pushes, which main sends and the page only listens for. */
 const PUSHES = Object.freeze([
-    IPC.FILE_OPENED, IPC.FILE_OPEN_ERROR, IPC.TRANSFER_ASK_INSECURE, IPC.TRANSFER_ASK_FALLBACK, IPC.TRANSFER_CHANGED, IPC.TRANSFER_REMOVED, IPC.UPLOAD_STATUS, IPC.SERVERS_CHANGED, IPC.ACCOUNT_ASK, IPC.ACCOUNT_ASK_OVER, IPC.NETWORK_CHANGED,
+    IPC.VIEW_SHOW, IPC.FILE_OPENED, IPC.FILE_OPEN_ERROR, IPC.TRANSFER_ASK_INSECURE, IPC.TRANSFER_ASK_FALLBACK, IPC.TRANSFER_CHANGED, IPC.TRANSFER_REMOVED, IPC.UPLOAD_STATUS, IPC.SERVERS_CHANGED, IPC.ACCOUNT_ASK, IPC.ACCOUNT_ASK_OVER, IPC.NETWORK_CHANGED,
 ]);
 
 /**
@@ -261,6 +263,13 @@ const SETTINGS_DEFAULTS = Object.freeze({
     // transfers run at once, uploads and downloads together.
     downloadFolder: null,
     transfersAtOnce: 3,
+    // Direct transfers (Settings > Transfers, and Settings > Privacy for the
+    // last): how long one may stay paused (0 for no limit) and how long a lost
+    // connection is waited for, in ms, and whether the server's STUN server is
+    // asked. Core's own, unless they're changed (core/direct-settings.js).
+    directPauseLimitMs: 0,
+    directReconnectMs: 120_000,
+    directStun: true,
     // Settings > Network: the adapter every connection is held to, by the
     // name the OS gives it, null for any (the OS chooses): main's alone
     // (MAIN_ONLY_SETTINGS), as the page asks it to (network:set-interface);
@@ -303,10 +312,10 @@ const SETTINGS_CHECKS = Object.freeze({
  * kept its settings as top-level keys of config.json, which v4 doesn't carry
  * over (Will, 2026-10-03): the person enters their server once more. 2: the
  * downloads folder and transfers at once. 3: the saved servers, in place of
- * the one server and its settings for new uploads. 4: Settings > Network's
- * (migrateSettings()).
+ * the one server and its settings for new uploads. 4: Settings > Network's.
+ * 5: direct transfers' (migrateSettings()).
  */
-const SETTINGS_SCHEMA_VERSION = 4;
+const SETTINGS_SCHEMA_VERSION = 5;
 
 /**
  * Bring stored settings up to SETTINGS_SCHEMA_VERSION, once: the kit calls it
@@ -314,7 +323,7 @@ const SETTINGS_SCHEMA_VERSION = 4;
  * gain version 2's at their defaults (the system's Downloads folder, 3 at
  * once); version 1's and 2's one server, with its settings for new uploads,
  * becomes the first saved server, and the default (none, if none was given);
- * and all of them gain version 4's at their defaults. Nothing older was ever
+ * and each gains version 4's and 5's at their defaults, where it has none. Nothing older was ever
  * under the kit's key (v3's, version 0, are deleted by V3_STORE_KEYS), so
  * nothing of it is kept.
  * @param {object} settings
@@ -322,13 +331,15 @@ const SETTINGS_SCHEMA_VERSION = 4;
  */
 function migrateSettings(settings, from) {
     if (from < 1) return {};
-    const four = {
+    // Version 4's own are kept: among them, the adapter every connection is held to.
+    const four = from < 4 ? {
         networkInterface: null, networkBar: false, externalIpCheck: false, barShowsIpv4: true, barShowsIpv6: true, locationRefresh: false,
-    };
-    if (from >= 3) return { ...settings, ...four };
+    } : {};
+    const five = { directPauseLimitMs: 0, directReconnectMs: 120_000, directStun: true };
+    if (from >= 3) return { ...settings, ...four, ...five };
     const { serverURL, lifetimeValue, lifetimeUnit, maxDownloads, ...rest } = settings;
     const two = from < 2 ? { downloadFolder: null, transfersAtOnce: 3 } : {};
-    return { ...rest, ...two, ...serversFrom({ serverURL, lifetimeValue, lifetimeUnit, maxDownloads }), ...four };
+    return { ...rest, ...two, ...serversFrom({ serverURL, lifetimeValue, lifetimeUnit, maxDownloads }), ...four, ...five };
 }
 
 /** v3's top-level keys in config.json, deleted once by the kit's migration. windowBounds is the kit's key too, so it carries over. */

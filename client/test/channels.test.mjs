@@ -293,6 +293,7 @@ test('transfer:add-upload takes handles this window holds, and nothing else: its
         mode: 'standard',
         switched: null,
         putBack: false,
+        limits: {},
         offered: false,
         accepted: false,
         gives: null,
@@ -709,12 +710,20 @@ test('transfer:set-options takes a lifetime, a download limit and the files kept
     await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [
         [{ id, options: { maxDownloads: -1 } }], [{ id, options: { maxDownloads: 1.5 } }], [{ id, options: { maxDownloads: 2 ** 53 } }], [{ id, options: { maxDownloads: '5' } }],
     ], /Expected a download limit\./);
+    await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [59_000, 604_801_000, 60_500, -1, null, '60000', Infinity].map((pauseLimitMs) => [{ id, options: { pauseLimitMs } }]), /Expected a pause limit\./);
+    await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [0, 9_000, 3_601_000, 10_500, null, '10000'].map((reconnectMs) => [{ id, options: { reconnectMs } }]), /Expected a reconnect time\./);
     await refusesAll(setup, IPC.TRANSFER_SET_OPTIONS, page, [
         [{ id, options: { files: [] } }], [{ id, options: { files: [2] } }], [{ id, options: { files: [1, 0] } }], [{ id, options: { files: [0, 0] } }],
         [{ id, options: { files: [-1] } }], [{ id, options: { files: [0.5] } }], [{ id, options: { files: [first.handle] } }], [{ id, options: { files: [FILE] } }],
         [{ id, options: { files: 0 } }],
     ], /Expected the files it keeps\./);
     assert.deepEqual(setup.transfers.get(id).options, before, 'nothing refused changed it');
+    assert.deepEqual(setup.transfers.get(id).limits, {}, 'nor its limits');
+    assert.deepEqual(await setup.main.invoke(IPC.DIRECT_LIMITS, page), { pauseLimitMs: { min: 60_000, max: 604_800_000 }, reconnectMs: { min: 10_000, max: 3_600_000 } });
+    for (const limits of [{ pauseLimitMs: 0, reconnectMs: 10_000 }, { pauseLimitMs: 604_800_000, reconnectMs: 3_600_000 }]) {
+        await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id, options: limits });
+        assert.deepEqual(setup.transfers.get(id).limits, limits);
+    }
 
     await setup.main.invoke(IPC.TRANSFER_SET_OPTIONS, page, { id, options: { lifetime: { value: 3, unit: 'days' }, maxDownloads: 10, files: [1] } });
     assert.deepEqual(setup.transfers.get(id).options, { lifetime: { value: 3, unit: 'days' }, maxDownloads: 10, allowFallback: false });
@@ -891,7 +900,7 @@ test('transfers:list gives every transfer as the window draws it: names and size
         id, kind: 'upload', state: 'running', files: [{ name: 'Secret plans é.bin', size: 1000 }], status: 'uploading',
         step: SNAPSHOT.text, phase: 'chunk', percent: 33.3, fileIndex: 0, canPause: true, deadline: null, reconnecting: false, rate: null, eta: null,
         options: { lifetime: { value: 24, unit: 'hours' }, maxDownloads: 1, encrypt: true, allowFallback: false }, link: null, message: null, code: null, canDelete: false,
-        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, share: null, signingIn: false,
+        server: { id: SETTINGS.defaultServer, name: 'dropgate.test', host: 'dropgate.test' }, movedFrom: null, asking: false, mode: 'standard', switched: null, putBack: false, limits: {}, share: null, signingIn: false,
     }]);
     assert.doesNotMatch(JSON.stringify(list), new RegExp(path.basename(folder)), 'no folder in what the window gets');
 });
@@ -1316,14 +1325,15 @@ test('where a download landed is taken from the file service for an output main 
 
 test('the page\'s settings changes go through the kit: never the saved servers or the downloads folder, transfers at once from 1 to 6, and main hears each', () => {
     const { MAIN_ONLY_SETTINGS, SETTINGS_CHECKS, SETTINGS_DEFAULTS } = require('../src/constants.js');
+    const { DIRECT_CHECKS } = require('../src/core/direct-settings.js');
     // main.js gives the kit both, and hears each change; the kit's own store, run with them here, does the refusing.
     const source = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-    assert.match(source, /mainOnly: \[\.\.\.MAIN_ONLY_SETTINGS\],\s+checks: SETTINGS_CHECKS,/);
+    assert.match(source, /mainOnly: \[\.\.\.MAIN_ONLY_SETTINGS\],\s+checks: \{ \.\.\.SETTINGS_CHECKS, \.\.\.DIRECT_CHECKS \},/);
     assert.match(source, /kit\.settings\.onChange\(\(changes\) => \{\s+if \(Object\.hasOwn\(changes, 'transfersAtOnce'\)\) transfers\.setAtOnce\(atOnceSetting\(\)\);/);
     const kitStore = require(path.join(path.dirname(require.resolve('@diamonddigitaldev/electron-kit/package.json')), 'main', 'store.js'));
     const file = new Map();
     const settings = kitStore.createSettings({
-        defaults: SETTINGS_DEFAULTS, mainOnly: [...MAIN_ONLY_SETTINGS], checks: SETTINGS_CHECKS,
+        defaults: SETTINGS_DEFAULTS, mainOnly: [...MAIN_ONLY_SETTINGS], checks: { ...SETTINGS_CHECKS, ...DIRECT_CHECKS },
         open: () => ({ get: (key) => structuredClone(file.get(key)), set: (key, value) => file.set(key, structuredClone(value)), delete: (key) => file.delete(key) }),
     });
     const stored = () => structuredClone(file.get(kitStore.STORE_KEY));
@@ -1332,6 +1342,9 @@ test('the page\'s settings changes go through the kit: never the saved servers o
         [{ servers: [] }, /"servers" can't be changed from the page\./], [{ defaultServer: randomUUID() }, /"defaultServer" can't be changed from the page\./],
         [{ navCollapsed: true, downloadFolder: folder }, /"downloadFolder" can't be changed from the page\./],
         [{ transfersAtOnce: 0 }, /"transfersAtOnce" doesn't take that value\./], [{ transfersAtOnce: 7 }, /"transfersAtOnce" doesn't take that value\./],
+        ...[59_000, 604_801_000, 60_500, -1].map((ms) => [{ directPauseLimitMs: ms }, /"directPauseLimitMs" doesn't take that value\./]),
+        ...[0, 9_000, 3_601_000, 10_500].map((ms) => [{ directReconnectMs: ms }, /"directReconnectMs" doesn't take that value\./]),
+        [{ directPauseLimitMs: null }, /"directPauseLimitMs" takes a number\./], [{ directStun: 'no' }, /"directStun" takes/],
         [{ transfersAtOnce: 2.5 }, /"transfersAtOnce" doesn't take that value\./], [{ transfersAtOnce: '3' }, /"transfersAtOnce" takes a number\./],
         [null, /an object of settings/], [[], /an object of settings/],
     ]) {

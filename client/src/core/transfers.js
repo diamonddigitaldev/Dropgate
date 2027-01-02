@@ -112,7 +112,7 @@ class Transfers {
         const offered = fields.offered === true;
         const card = {
             id: randomUUID(), ...DIRECT_FRESH, ...fields, kind, state: offered ? 'sharing' : kind === 'download' && !fields.direct ? 'reading' : 'waiting', started: offered, snapshot: null,
-            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard', switched: null, putBack: false }),
+            resumeWhenFree: false, resuming: false, link: null, message: null, deletable: false, ...(kind === 'download' ? { encrypted: null, saved: null, chosen: null, asZip: false, direct: fields.direct === true, byLink: fields.direct === true && !offered } : { mode: fields.mode ?? 'standard', switched: null, putBack: false, limits: {} }),
         };
         this.#cards.set(card.id, card);
         this.changed(card);
@@ -200,12 +200,15 @@ class Transfers {
         return [...this.#cards.values()];
     }
 
-    /** How many run (and of them, how many are downloads), are paused, are queued, and share (direct ones not accepted yet). */
+    /** How many run (and of them, how many are downloads, and direct ones sent and received), are paused, are queued, and share (direct ones not accepted yet). */
     counts() {
-        const counts = { running: 0, paused: 0, queued: 0, sharing: 0, downloading: 0 };
-        for (const { state, kind } of this.#cards.values()) {
+        const counts = { running: 0, paused: 0, queued: 0, sharing: 0, downloading: 0, sending: 0, receiving: 0 };
+        for (const card of this.#cards.values()) {
+            const { state, kind } = card;
             if (Object.hasOwn(counts, state)) counts[state]++;
-            if (state === 'running' && kind === 'download') counts.downloading++;
+            if (state !== 'running') continue;
+            if (isDirect(card)) counts[kind === 'download' ? 'receiving' : 'sending']++;
+            else if (kind === 'download') counts.downloading++;
         }
         return counts;
     }
@@ -411,19 +414,22 @@ class Transfers {
 
     /**
      * Advanced Options on a waiting transfer: its lifetime and download limit,
-     * its Allow Fallback, its mode, and the files it keeps (by their indexes, in order).
+     * its Allow Fallback, its mode, a direct one's own pause limit (0 for none) and
+     * reconnect time, and the files it keeps (by their indexes, in order).
      * Returns it, or null when it isn't waiting any more (it has started: its
      * options are sealed).
      * @param {string} id
-     * @param {{ lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', files?: number[] }} options
+     * @param {{ lifetime?: { value: number, unit: string }, maxDownloads?: number, allowFallback?: boolean, mode?: 'standard' | 'direct', pauseLimitMs?: number, reconnectMs?: number, files?: number[] }} options
      */
-    setOptions(id, { lifetime, maxDownloads, allowFallback, mode, files }) {
+    setOptions(id, { lifetime, maxDownloads, allowFallback, mode, pauseLimitMs, reconnectMs, files }) {
         const card = this.#cards.get(id);
         if (!card || card.kind !== 'upload' || card.state !== 'waiting') return null;
         if (files && files.some((index) => index >= card.files.length)) return null;
         if (lifetime) card.options.lifetime = { value: lifetime.value, unit: lifetime.unit };
         if (maxDownloads !== undefined) card.options.maxDownloads = maxDownloads;
         if (allowFallback !== undefined) card.options.allowFallback = allowFallback;
+        if (pauseLimitMs !== undefined) card.limits.pauseLimitMs = pauseLimitMs;
+        if (reconnectMs !== undefined) card.limits.reconnectMs = reconnectMs;
         if (files) {
             if (files.length !== card.files.length) card.putBack = false;
             card.files = files.map((index) => card.files[index]);
@@ -704,6 +710,8 @@ function view(card) {
             asking: Boolean(card.ask),
             // How it goes, and while a direct one waits for its recipient, what to give them.
             mode: card.mode,
+            // A direct one's own limits, where Advanced Options set them: the settings' hold for the rest.
+            limits: { ...card.limits },
             // Why it was switched to that mode by itself, or null when it wasn't.
             switched: card.switched,
             // Whether it's Standard by hand, which being over the upload limit doesn't switch.

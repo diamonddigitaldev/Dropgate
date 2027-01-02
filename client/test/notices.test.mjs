@@ -74,3 +74,40 @@ test('a download ending is told of as its own, with no link, and never its name 
     assert.deepEqual(endNotice([ok, lost, saved]), { title: '3 Transfers Finished', body: '2 succeeded, 1 failed. The latest link is copied to the clipboard.' });
     for (const ends of [[saved], [lost], [saved, saved], [ok, saved], [saved, lost]]) assert.ok(titleCase(endNotice(ends).title));
 });
+
+/** A direct transfer's end, as main.js gives it. */
+const direct = (kind, status, more = {}) => ({ kind, status, direct: true, ...more });
+
+test('a direct transfer ending says what its card does, and is told of when the other device ended it, with no name', () => {
+    const cases = [
+        [direct('upload', 'success', { assurance: 'saved' }), 'Transfer Successful', 'The recipient has the files.'],
+        [direct('upload', 'success', { assurance: 'delivered' }), 'Transfer Successful', "Delivered to the recipient's browser."],
+        [direct('download', 'success', { assurance: 'saved' }), 'Transfer Successful', "It's saved in its folder."],
+        [direct('upload', 'cancelled', { by: 'peer', declined: true }), 'Transfer Cancelled', 'The recipient declined the transfer.'],
+        [direct('upload', 'cancelled', { by: 'peer' }), 'Transfer Cancelled', 'The recipient cancelled the transfer.'],
+        [direct('download', 'cancelled', { by: 'peer' }), 'Transfer Cancelled', 'The sender cancelled the transfer.'],
+        [direct('download', 'error', { error: "Couldn't reconnect to the sender." }), 'Transfer Failed', "Couldn't reconnect to the sender."],
+    ];
+    for (const [end, title, body] of cases) assert.deepEqual(endNotice([end]), { title, body });
+    assert.equal(endNotice([direct('upload', 'cancelled'), direct('download', 'cancelled')]), null, 'cancelled here, the person knows');
+});
+
+test('direct transfers ending with others are counted with them, and none is said to be where it isn\'t', () => {
+    const sent = direct('upload', 'success', { assurance: 'saved' });
+    const got = direct('download', 'success', { assurance: 'saved' });
+    const lost = direct('upload', 'error', { error: 'Reason.' });
+    const declined = direct('upload', 'cancelled', { by: 'peer', declined: true });
+    assert.deepEqual(endNotice([got, got]), { title: '2 Transfers Finished', body: 'Each is saved in its folder.' });
+    assert.deepEqual(endNotice([sent, got]), { title: '2 Transfers Finished', body: 'Every transfer succeeded.' });
+    assert.deepEqual(endNotice([ok, sent]), { title: '2 Transfers Finished', body: 'The latest link is copied to the clipboard.' });
+    assert.deepEqual(endNotice([lost, lost]), { title: '2 Transfers Failed', body: 'None of them finished.' });
+    assert.deepEqual(endNotice([sent, lost, declined]), { title: '3 Transfers Finished', body: '1 succeeded, 1 failed, 1 cancelled.' });
+    assert.deepEqual(endNotice([lost, declined]), { title: '2 Transfers Finished', body: '1 failed, 1 cancelled.' });
+});
+
+test('the tray says direct transfers sending, receiving and waiting, apart from uploads and downloads', () => {
+    assert.equal(countsLine({ running: 0, paused: 0, queued: 0, sharing: 1 }), '1 Waiting');
+    assert.equal(countsLine({ running: 1, paused: 0, queued: 0, sending: 1 }), '1 Sending');
+    assert.equal(countsLine({ running: 1, paused: 0, queued: 0, receiving: 1 }), '1 Receiving');
+    assert.equal(countsLine({ running: 5, paused: 1, queued: 3, sharing: 2, downloading: 1, sending: 1, receiving: 1 }), '2 Uploading · 1 Downloading · 1 Sending · 1 Receiving · 2 Waiting · 1 Paused · 3 Queued');
+});

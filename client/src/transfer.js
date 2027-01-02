@@ -679,11 +679,13 @@ engine.onDirectDecline(({ id }) => {
 
 /** Tell main where a transfer is: a new step at once, progress alone at most every UPDATE_EVERY_MS. */
 function send(id, transfer, snapshot, { now = false } = {}) {
-    const { status, canPause, deadline } = snapshot;
+    const { status, canPause, deadline, pausedBy } = snapshot;
     // Paused, the server holds it until its deadline, and nothing resumes it but Resume. Core lets a paused one
-    // pause again, but not while it's still asking the server to resume it. No server holds a direct one.
-    if (status !== 'paused') warnBeforeDeadline(id, transfer, null);
-    if (status === 'paused' && canPause && deadline && !transfer.rules.direct) warnBeforeDeadline(id, transfer, deadline);
+    // pause again, but not while it's still asking the server to resume it. No server holds a direct one: its own pause limit, or the other device's, ends it.
+    // A direct one's pause limit counts on while it reconnects, held still: its deadline then may be the reconnecting's.
+    const { direct } = transfer.rules;
+    if (status !== 'paused' && !(direct && pausedBy)) warnBeforeDeadline(id, transfer, null);
+    if (status === 'paused' && (direct || canPause) && deadline) warnBeforeDeadline(id, transfer, deadline);
 
     const step = stepOf(snapshot, transfer.reconnecting);
     clearTimeout(transfer.trailing);
@@ -698,8 +700,8 @@ function send(id, transfer, snapshot, { now = false } = {}) {
 }
 
 /**
- * The notification that a paused transfer's server will drop it, 5 minutes
- * before its deadline, or at once when less is left: nothing resumes it by
+ * The notification that a paused transfer will end, as its server drops it or
+ * its pause limit runs out, 5 minutes before its deadline, or at once when less is left: nothing resumes it by
  * itself. With null, or a new deadline, the one waiting is called off. Pausing
  * again renews the deadline, and so the notification. Its timer is here, where
  * core's own deadline timer is.
