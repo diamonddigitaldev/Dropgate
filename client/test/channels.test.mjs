@@ -121,8 +121,8 @@ function setUp({ settings = SETTINGS, check = { ok: true }, answers = {} } = {})
         show: record('show'),
         chooseFolder: record('chooseFolder', Promise.resolve(null)),
         chose: (_owner, chosen) => chosen === CHOSEN,
-        defaultFolder: record('defaultFolder', { path: folder, label: 'Downloads', chosen: false }),
-        setDefaultFolder: record('setDefaultFolder', { path: folder, label: 'Downloads', chosen: false }),
+        defaultFolder: record('defaultFolder', { path: folder, label: 'Downloads' }),
+        setDefaultFolder: record('setDefaultFolder', { path: folder, label: 'Downloads' }),
     });
 
     const { createTransferHost } = main.load('../src/transfer-host.js');
@@ -1171,7 +1171,7 @@ test('transfer:save-to takes downloads of this window\'s not started, and the de
     assert.deepEqual(setup.work, [['saveTo', [mine], CHOSEN, page.sender.id], ['saveTo', [mine], 'default', page.sender.id]]);
 });
 
-test('transfer:show takes a finished download that was saved; folder:set-default a folder this window chose, or null; folder:choose and folder:default nothing', async () => {
+test('transfer:show takes a finished download that was saved; folder:set-default a folder this window chose; folder:choose and folder:default nothing', async () => {
     const setup = setUp();
     const page = setup.main.windowPage();
     const id = waitingDownload(setup, page.sender.id);
@@ -1185,11 +1185,10 @@ test('transfer:show takes a finished download that was saved; folder:set-default
     assert.deepEqual(setup.work, [['show', id]]);
 
     await refusesAll(setup, IPC.FOLDER_SET_DEFAULT, page, [
-        [], [CHOSEN], [{ folder }], [{ folder: FILE }], [{ folder: randomUUID() }], [{ folder: 'default' }], [{}], [{ folder: CHOSEN, path: folder }],
+        [], [CHOSEN], [{ folder }], [{ folder: FILE }], [{ folder: randomUUID() }], [{ folder: 'default' }], [{ folder: null }], [{}], [{ folder: CHOSEN, path: folder }],
     ], /Expected a folder this window chose\./);
-    assert.deepEqual(await setup.main.invoke(IPC.FOLDER_SET_DEFAULT, page, { folder: CHOSEN }), { path: folder, label: 'Downloads', chosen: false });
-    await setup.main.invoke(IPC.FOLDER_SET_DEFAULT, page, { folder: null });
-    assert.deepEqual(setup.work.slice(-2), [['setDefaultFolder', page.sender.id, CHOSEN], ['setDefaultFolder', page.sender.id, null]]);
+    assert.deepEqual(await setup.main.invoke(IPC.FOLDER_SET_DEFAULT, page, { folder: CHOSEN }), { path: folder, label: 'Downloads' });
+    assert.deepEqual(setup.work.at(-1), ['setDefaultFolder', page.sender.id, CHOSEN]);
 
     assert.equal(await setup.main.invoke(IPC.FOLDER_CHOOSE, page), null);
     assert.deepEqual(setup.work.at(-1), ['chooseFolder', page.sender]);

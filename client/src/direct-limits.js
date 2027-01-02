@@ -16,7 +16,9 @@ export const PAUSE_LIMIT = {
     label: 'Pause limit',
     units: ['minutes', 'hours', 'days', 'none'],
     wrong: 'Enter 1 minute to 1 week.',
-    help: (ms) => (ms === NO_LIMIT ? "A paused transfer waits until it's resumed." : 'A transfer paused for longer than this ends.'),
+    help: (ms) => (ms === NO_LIMIT
+        ? "A paused transfer waits until it's resumed, unless the other device has a limit."
+        : "A transfer paused for longer than this ends. The shorter of the two devices' limits is used."),
 };
 
 export const RECONNECT_TIME = {

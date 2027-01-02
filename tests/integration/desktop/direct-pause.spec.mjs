@@ -99,14 +99,14 @@ test('Pause limit, Reconnect time and the STUN switch start as core has them, ke
     const reconnectUnit = window.getByRole('combobox', { name: 'Reconnect time unit' });
     await expect(pauseUnit.locator('option:checked')).toHaveText('No limit');
     await expect(pause).toBeDisabled();
-    await expect(pause).toHaveAccessibleDescription("A paused transfer waits until it's resumed.");
+    await expect(pause).toHaveAccessibleDescription("A paused transfer waits until it's resumed, unless the other device has a limit.");
     await expect(reconnect).toHaveValue('2');
     await expect(reconnectUnit).toHaveValue('minutes');
 
     await pauseUnit.selectOption('hours');
     await expect(pause).toBeEnabled();
     await pause.fill('36');
-    await expect(pause).toHaveAccessibleDescription('A transfer paused for longer than this ends.');
+    await expect(pause).toHaveAccessibleDescription("A transfer paused for longer than this ends. The shorter of the two devices' limits is used.");
     await expect.poll(async () => (await limitsIn(window)).directPauseLimitMs).toBe(36 * 3_600_000);
     // Past core's week: it says so, and the last one holds.
     await pause.fill('169');
@@ -118,8 +118,9 @@ test('Pause limit, Reconnect time and the STUN switch start as core has them, ke
     await settingsTab(window, 'Privacy');
     const stun = window.getByRole('switch', { name: "Don't use a STUN server" });
     await expect(stun).not.toBeChecked();
+    await expect(stun).toHaveAccessibleDescription("For direct transfers only. They ask the server's STUN server for a way through, and it sees your IP address.");
     await stun.click();
-    await expect(window.getByText('Direct transfers may then work only on the same network.')).toBeVisible();
+    await expect(stun).toHaveAccessibleDescription('For direct transfers only. They may not work between different networks.');
     const kept = { directPauseLimitMs: 36 * 3_600_000, directReconnectMs: 45_000, directStun: false };
     await expect.poll(() => limitsIn(window)).toEqual(kept);
     await app.quit();

@@ -859,7 +859,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .map((card) => downloadsShown.get(downloadIdOf.get(card))).filter(Boolean);
 
         /** Where new downloads are saved, as main says (Settings > Transfers): its path, shown there, and its name, shown on each download. */
-        let defaultFolder = { path: '', label: 'Downloads', chosen: false };
+        let defaultFolder = { path: '', label: 'Downloads' };
         /** The folders this window chose with the system's picker, by the ID main made: each one's name. */
         const chosenFolders = [];
 
@@ -2626,8 +2626,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             label: "Don't use a STUN server",
             checked: settings.directStun === false,
             help: {
-                on: 'Direct transfers may then work only on the same network.',
-                off: "Direct transfers ask the server's STUN server for a way through. It sees your IP address.",
+                on: 'For direct transfers only. They may not work between different networks.',
+                off: "For direct transfers only. They ask the server's STUN server for a way through, and it sees your IP address.",
             },
             onChange: (checked) => kitApi.setSettings({ directStun: !checked }),
         });
@@ -3031,15 +3031,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }).observe($('network-settings'));
 
         // Settings > Transfers: where new downloads are saved, shown whole
-        // (Browse is the system's folder picker, in main; Reset goes back to
-        // the system's Downloads), and how many transfers run at once.
+        // (Browse is the system's folder picker, in main), and how many
+        // transfers run at once.
         const foldersInput = $('downloads-folder');
-        const resetFolderBtn = $('downloads-reset-btn');
         /** Show where new downloads are saved, and on every download waiting on it. */
         function showDefaultFolder(folder) {
             defaultFolder = folder;
             foldersInput.value = folder.path;
-            resetFolderBtn.disabled = !folder.chosen;
             refreshFolders();
         }
         showDefaultFolder(await api.getDownloadFolder());
@@ -3049,7 +3047,6 @@ document.addEventListener('DOMContentLoaded', async () => {
             chosenFolders.push(picked);
             showDefaultFolder(await api.setDownloadFolder(picked.folder));
         });
-        resetFolderBtn.addEventListener('click', async () => showDefaultFolder(await api.setDownloadFolder(null)));
 
         atOnce = settings.transfersAtOnce;
         const atOnceSlider = kit.ui.stepSlider({

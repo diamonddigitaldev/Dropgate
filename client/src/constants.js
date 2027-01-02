@@ -49,8 +49,8 @@ const IPC = Object.freeze({
     TRANSFER_SAVE_TO: 'transfer:save-to',       // ({ ids, folder }) where downloads waiting are saved: 'default' (Settings > Transfers') or a folder from folder:choose
     TRANSFER_SHOW: 'transfer:show',             // ({ id }) Show in Folder: the folder a finished download was saved in, with it selected; Open Folder: a bundle's own folder; nothing received is ever opened
     FOLDER_CHOOSE: 'folder:choose',             // () -> { folder, label } | null, the system's folder picker: an opaque ID for this run, and the folder's own name
-    FOLDER_DEFAULT: 'folder:default',           // () -> { path, label, chosen }, where new downloads are saved (Settings > Transfers): the system's Downloads unless one was chosen
-    FOLDER_SET_DEFAULT: 'folder:set-default',   // ({ folder }) Settings > Transfers' Browse (a folder from folder:choose) or Reset (null: the system's) -> folder:default's answer
+    FOLDER_DEFAULT: 'folder:default',           // () -> { path, label }, where new downloads are saved (Settings > Transfers): the system's Downloads unless one was chosen
+    FOLDER_SET_DEFAULT: 'folder:set-default',   // ({ folder }) Settings > Transfers' Browse: a folder from folder:choose -> folder:default's answer
     TRANSFER_PAUSE: 'transfer:pause',           // ({ id }) -> { message? }, core's reason when it couldn't
     TRANSFER_RESUME: 'transfer:resume',         // ({ id }) -> { message? }
     DIRECT_LIMITS: 'direct:limits',             // () -> { pauseLimitMs, reconnectMs }, each { min, max } in ms: what core lets direct transfers' two limits be

@@ -55,8 +55,8 @@ const { ENDED, canSaveTo, isDirect, view } = require('./core/transfers');
  * @param {(sender: Electron.WebContents) => Promise<{ folder: string, label: string } | null>} main.chooseFolder - The system's folder picker.
  * @param {(owner: number, folder: string) => boolean} main.chose - Whether this window chose this folder (folder:choose).
  * @param {() => boolean} main.adapterChosen - Whether Settings > Network has an adapter chosen, which no direct transfer can use.
- * @param {() => { path: string, label: string, chosen: boolean }} main.defaultFolder - Where new downloads are saved.
- * @param {(owner: number, folder: string | null) => { path: string, label: string, chosen: boolean }} main.setDefaultFolder - Settings > Transfers' Browse or Reset.
+ * @param {() => { path: string, label: string }} main.defaultFolder - Where new downloads are saved.
+ * @param {(owner: number, folder: string) => { path: string, label: string }} main.setDefaultFolder - Settings > Transfers' Browse.
  */
 function answerWindowChannels(main) {
     const { kit, handles, transfers, servers, checks, accounts } = main;
@@ -421,7 +421,7 @@ function answerWindowChannels(main) {
     // Where new downloads are saved, for Settings > Transfers to show.
     kit.ipc.handle(IPC.FOLDER_DEFAULT, () => main.defaultFolder());
 
-    // Settings > Transfers' Browse (a folder this window chose) or Reset (null: the system's Downloads).
+    // Settings > Transfers' Browse: a folder this window chose.
     kit.ipc.handle(IPC.FOLDER_SET_DEFAULT, (event, request) => {
         const owner = event.sender.id;
         return main.setDefaultFolder(owner, defaultFolderOf(request, (chosen) => main.chose(owner, chosen)));

@@ -705,7 +705,7 @@ const labelOf = (folder) => path.basename(folder) || folder;
 function defaultFolder() {
     const { downloadFolder } = kit.settings.get();
     const folder = typeof downloadFolder === 'string' && path.isAbsolute(downloadFolder) ? downloadFolder : app.getPath('downloads');
-    return { path: folder, label: labelOf(folder), chosen: folder === downloadFolder };
+    return { path: folder, label: labelOf(folder) };
 }
 
 /** A download's Save to, as the window knows it: the default, or a folder it chose, by ID, with its name. */
@@ -737,12 +737,11 @@ async function chooseFolder(sender) {
 }
 
 /**
- * Settings > Transfers' Browse (a folder the window chose) or Reset (null:
- * the system's Downloads): saved, and every download still waiting on the
- * default shows its new name.
+ * Settings > Transfers' Browse, a folder the window chose: saved, and every
+ * download still waiting on the default shows its new name.
  */
 function setDefaultFolder(owner, folder) {
-    kit.settings.set({ downloadFolder: folder === null ? null : chosenFolders.get(folder).path });
+    kit.settings.set({ downloadFolder: chosenFolders.get(folder).path });
     const waiting = transfers.list().filter((card) => card.kind === 'download' && card.saveTo?.folder === 'default').map((card) => card.id);
     transfers.saveTo(waiting, saveToOf('default', owner));
     return defaultFolder();

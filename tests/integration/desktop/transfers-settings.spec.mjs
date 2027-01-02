@@ -1,6 +1,6 @@
 // Settings > Transfers, in the desktop app: Save downloads to (the system's
-// Downloads until Browse picks another with the system's picker, and Reset
-// goes back), and Transfers at once (the kit's stepped slider, 1 to 6, 3 by
+// Downloads until Browse picks another with the system's picker, and again
+// if the settings hold none), and Transfers at once (the kit's stepped slider, 1 to 6, 3 by
 // default), both kept after a restart; downloadFolder is null in the
 // settings until a folder is chosen, and the page can't set it itself. A
 // profile at settings version 1 is brought to version 2 once, keeping its
@@ -22,12 +22,11 @@ async function openTransfers(window) {
     await window.getByRole('tab', { name: 'Transfers' }).click();
 }
 
-test('Save downloads to and Transfers at once: the system\'s Downloads and 3 at first, Browse and the slider kept after a restart, Reset back', async ({ desktop, server }) => {
+test('Save downloads to and Transfers at once: the system\'s Downloads and 3 at first, Browse and the slider kept after a restart; with no folder in the settings, the system\'s again', async ({ desktop, server }) => {
     let app = await desktop.launch();
     let window = await app.window();
     await openTransfers(window);
     await expect(window.locator('#downloads-folder')).toHaveValue(desktop.downloads);
-    await expect(window.locator('#downloads-reset-btn')).toBeDisabled();
     const slider = window.getByRole('slider', { name: 'Transfers at once' });
     await expect(slider).toHaveValue('3');
     await expect(slider).toHaveAttribute('aria-valuetext', '3 transfers');
@@ -39,7 +38,6 @@ test('Save downloads to and Transfers at once: the system\'s Downloads and 3 at 
     await pickFolder(app, chosen);
     await window.locator('#downloads-browse-btn').click();
     await expect(window.locator('#downloads-folder')).toHaveValue(chosen);
-    await expect(window.locator('#downloads-reset-btn')).toBeEnabled();
     await slider.focus();
     await window.keyboard.press('ArrowRight');
     await window.keyboard.press('ArrowRight');
@@ -66,10 +64,15 @@ test('Save downloads to and Transfers at once: the system\'s Downloads and 3 at 
     await expect(downloadStatus(window)).toHaveText('Saved to Downloads Chosen', { timeout: 30_000 });
     expect(summary(fs.readFileSync(path.join(chosen, file.name)))).toEqual(summary(file.buffer));
 
-    await openTransfers(window);
-    await window.locator('#downloads-reset-btn').click();
-    await expect(window.locator('#downloads-folder')).toHaveValue(desktop.downloads);
-    await expect.poll(() => stored(desktop).settings.downloadFolder, { message: 'the folder, reset' }).toBe(null);
+    for (const none of ['', null]) {
+        await app.quit();
+        const config = stored(desktop);
+        fs.writeFileSync(path.join(desktop.profile, 'config.json'), JSON.stringify({ ...config, settings: { ...config.settings, downloadFolder: none } }));
+        app = await desktop.launch();
+        window = await app.window();
+        await openTransfers(window);
+        await expect(window.locator('#downloads-folder'), `the folder, saved as ${JSON.stringify(none)}`).toHaveValue(desktop.downloads);
+    }
 });
 
 test.describe('on a server allowing 5 downloads', () => {

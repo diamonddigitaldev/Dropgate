@@ -397,13 +397,12 @@ function saveToOf(request, own, chosen) {
 }
 
 /**
- * folder:set-default: a folder this window chose (folder:choose), or null for
- * the system's Downloads folder.
+ * folder:set-default: a folder this window chose (folder:choose).
  * @param {(folder: string) => boolean} chosen
  */
 function defaultFolderOf(request, chosen) {
     const folder = isRecord(request, ['folder']) ? request.folder : undefined;
-    if (!(folder === null || (isId(folder) && chosen(folder)))) throw new Error('Expected a folder this window chose.');
+    if (!isId(folder) || !chosen(folder)) throw new Error('Expected a folder this window chose.');
     return folder;
 }
 
