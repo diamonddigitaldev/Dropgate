@@ -311,6 +311,8 @@ await client.direct.send({ files, direct: { pauseLimitMs: null, stun: false } })
 
 Each setting given to a send or receive wins over the client's, one by one. Each device applies its own and tells the other as they connect, in whole seconds. Anything else, an unknown setting included, is `INVALID_ARGUMENT`: from the constructor for the client's, and from `send()` or `receive()` for a transfer's.
 
+The package exports the two ranges as `DIRECT_LIMITS`, for an app that lets people choose: `DIRECT_LIMITS.pauseLimitMs` and `DIRECT_LIMITS.reconnectWindowMs`, each `{ min, max }` in milliseconds.
+
 #### Dropgate 3's calls
 
 A `send()` or `receive()` made Dropgate 3's way, passing PeerJS's `Peer` option, is refused with `INVALID_ARGUMENT` before anything is made or sent: "Dropgate 4's direct transfers take no Peer option. Use the handle that send() or receive() gives." Its listeners (`onCode`, `onMeta`, `onData` and the rest) and its sessions are gone; the handles above do what they did.

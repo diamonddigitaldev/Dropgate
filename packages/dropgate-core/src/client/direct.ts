@@ -51,6 +51,12 @@ export const MIN_RECONNECT_WINDOW_MS = 10_000;
 /** The longest reconnect window, in milliseconds: one hour. */
 export const MAX_RECONNECT_WINDOW_MS = 3_600_000;
 
+/** The range of each setting that has one, in milliseconds, for an app that offers them: each takes whole seconds in it, and a pause limit `null` too. */
+export const DIRECT_LIMITS = Object.freeze({
+  pauseLimitMs: Object.freeze({ min: MIN_PAUSE_LIMIT_MS, max: MAX_PAUSE_LIMIT_MS }),
+  reconnectWindowMs: Object.freeze({ min: MIN_RECONNECT_WINDOW_MS, max: MAX_RECONNECT_WINDOW_MS }),
+});
+
 /** A direct link's path on its server: the secret follows the `#`, nothing follows the path. */
 export const DIRECT_LINK_PATH = '/p2p';
 

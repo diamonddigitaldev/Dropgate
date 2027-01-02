@@ -14619,6 +14619,10 @@ var MIN_PAUSE_LIMIT_MS = 6e4;
 var MAX_PAUSE_LIMIT_MS = 6048e5;
 var MIN_RECONNECT_WINDOW_MS = 1e4;
 var MAX_RECONNECT_WINDOW_MS = 36e5;
+var DIRECT_LIMITS = Object.freeze({
+  pauseLimitMs: Object.freeze({ min: MIN_PAUSE_LIMIT_MS, max: MAX_PAUSE_LIMIT_MS }),
+  reconnectWindowMs: Object.freeze({ min: MIN_RECONNECT_WINDOW_MS, max: MAX_RECONNECT_WINDOW_MS })
+});
 var DIRECT_LINK_PATH = "/p2p";
 var SETTINGS = ["pauseLimitMs", "reconnectWindowMs", "stun"];
 var invalid11 = (message) => new DropgateError({ code: "INVALID_ARGUMENT", message });
@@ -17517,6 +17521,7 @@ function formatEta(endsAt, now, locale) {
   return days <= 0 ? time : `${formats.day.format(at)} ${time}`;
 }
 export {
+  DIRECT_LIMITS,
   DropgateClient,
   DropgateError,
   ERROR_CODES,

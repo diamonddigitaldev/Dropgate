@@ -1,6 +1,7 @@
 // Client
 export { DropgateClient } from './client/DropgateClient.js';
 export { INSECURE_RECEIVE_LIMIT } from './constants.js';
+export { DIRECT_LIMITS } from './client/direct.js';
 export type {
   HostedApi, DirectApi, LinksApi, ServerApi, ServerConnection, ServerInfoResult, InsecureTransportEvent,
 } from './client/DropgateClient.js';
