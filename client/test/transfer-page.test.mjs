@@ -111,8 +111,9 @@ test('what a direct send gives out goes in its own message, and stops before the
 });
 
 test('a server\'s own words never go with a direct transfer\'s failure, as they may name it or a file', async () => {
-    const said = (status) => new DropgateError({ code: 'SERVER_ERROR', message: 'files.example.com lost Secret.pdf', status });
-    for (const [error, message] of [[said(503), 'SERVER_ERROR'], [said(undefined), 'files.example.com lost Secret.pdf']]) {
+    const said = (status, message = 'files.example.com lost Secret.pdf') => new DropgateError({ code: 'SERVER_ERROR', message, status });
+    // Any other status is core's own telling: an address that isn't a Dropgate server's answers 404.
+    for (const [error, message] of [[said(503), 'SERVER_ERROR'], [said(429), 'SERVER_ERROR'], [said(404, "That isn't a Dropgate server."), "That isn't a Dropgate server."]]) {
         const opening = await transferPage();
         opening.holds.room = Promise.reject(error);
         opening.holds.room.catch(() => {});

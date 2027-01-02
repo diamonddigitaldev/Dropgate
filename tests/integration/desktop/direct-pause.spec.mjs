@@ -13,6 +13,7 @@
 // - Each card's Cancel leaves the other view's transfers going.
 // - Refused for the adapter chosen, it says all of why, with a button to it.
 import fs from 'node:fs';
+import path from 'node:path';
 import {
     STAND_IN, STAND_IN_ADDRESS, addLink, cardButton, downloadCard, downloadStatus, expect, holdChunks, saved, test, transfersIn, uploadButton, uploadCards,
 } from '../helpers/desktop.mjs';
@@ -123,13 +124,21 @@ test('Pause limit, Reconnect time and the STUN switch start as core has them, ke
     await expect.poll(() => limitsIn(window)).toEqual(kept);
     await app.quit();
 
-    const again = await (await desktop.launch()).window();
+    const second = await desktop.launch();
+    const again = await second.window();
     expect(await limitsIn(again)).toEqual(kept);
     await settingsTab(again, 'Transfers');
     await expect(again.getByLabel('Pause limit', { exact: true })).toHaveValue('36');
     await expect(again.getByLabel('Reconnect time', { exact: true })).toHaveValue('45');
     await settingsTab(again, 'Privacy');
     await expect(again.getByRole('switch', { name: "Don't use a STUN server" })).toBeChecked();
+    await second.quit();
+
+    // Edited by hand to less than core takes: its default again, and the rest kept.
+    const config = path.join(desktop.profile, 'config.json');
+    const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+    fs.writeFileSync(config, JSON.stringify({ ...saved, settings: { ...saved.settings, directPauseLimitMs: 30_000 } }));
+    expect(await limitsIn(await (await desktop.launch()).window())).toEqual({ ...kept, directPauseLimitMs: 0 });
 });
 
 test('Advanced Options changes the limits of the sends it is for, and the rest follow Settings', async ({ desktop }) => {

@@ -474,8 +474,10 @@ const failure = (error, begun) => ({
  * A direct transfer's error, without what the server said: its reason is a
  * notification's too, which names no server or file, and the server is often
  * of the other person's choosing. Core's own words for the code stand in.
+ * Core repeats a server only for these statuses here: for any other, such as
+ * an address that isn't a Dropgate server's, the words are its own.
  */
-const inOurWords = (error) => (DropgateError.is(error) && error.status !== undefined ? new DropgateError({ code: error.code }) : error);
+const inOurWords = (error) => (DropgateError.is(error) && (error.status === 429 || error.status >= 500) ? new DropgateError({ code: error.code }) : error);
 
 /**
  * Follow a transfer that has started in core: main hears each snapshot, and

@@ -194,9 +194,15 @@ const kit = require('@diamonddigitaldev/electron-kit/main').start({
     openExternal: { allow: ['https://github.com/diamonddigitaldev/Dropgate/'] },
 });
 
-// A direct transfer limit edited by hand to one core doesn't take goes back to its default.
+// A direct transfer limit edited by hand to one core doesn't take goes back to its default. One that can't be written is left: directOf() leaves it out.
 const outOfRange = mended(kit.settings.get(), SETTINGS_DEFAULTS);
-if (Object.keys(outOfRange).length > 0) kit.settings.set(outOfRange);
+if (kit.primary && Object.keys(outOfRange).length > 0) {
+    try {
+        kit.settings.set(outOfRange);
+    } catch (error) {
+        kit.log.warn(`Couldn't save a direct transfer limit's default (${error?.code ?? 'error'}).`);
+    }
+}
 
 /** Transfers at once, as Settings > Transfers has it, held to its range. */
 function atOnceSetting() {
